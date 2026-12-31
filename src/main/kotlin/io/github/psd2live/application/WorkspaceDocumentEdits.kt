@@ -407,33 +407,60 @@ internal object WorkspaceDocumentEdits {
                 }
                 continue
             }
-            if (op == "canvas_geometry") {
+            if (op == "canvas_geometry" && remaining.isEmpty()) {
                 val kind = cmd["kind"]?.jsonPrimitive?.contentOrNull
                 val id = cmd["id"]?.jsonPrimitive?.contentOrNull
                 val key = cmd["key"]?.jsonObject
                 val isRest = key == null || key.isEmpty()
+                val pose = cmd["pose"]?.jsonObject
+                val hasPose = pose != null && pose.isNotEmpty()
                 val preserveChildren = cmd["preserve_children"]?.jsonPrimitive?.booleanOrNull == true
+                val preserveImage = cmd["preserve_image"]?.jsonPrimitive?.booleanOrNull
+                val keepScale = cmd["keep_scale"]?.jsonPrimitive?.booleanOrNull == true
                 val pts = cmd["points"]?.jsonArray?.map { it.jsonPrimitive.float }?.toFloatArray()
-                if (isRest && !preserveChildren && id != null && pts != null) {
+                if (isRest && !hasPose && !preserveChildren && id != null && pts != null) {
                     when (kind) {
-                        "mesh" -> if (curScene.mesh(id) != null && pts.size == curScene.requireMesh(id).restPositions.size) {
-                            curScene = io.github.psd2live.core.scene.SceneMutations.editMeshVertices(curScene, id, pts)
-                            continue
+                        "mesh" -> {
+                            val meshNode = curScene.mesh(id)
+                            if (meshNode != null &&
+                                pts.size == meshNode.restPositions.size &&
+                                !io.github.psd2live.core.scene.SceneMutations.hasMeshDeformsAtRest(curScene, id)
+                            ) {
+                                curScene = io.github.psd2live.core.scene.SceneMutations.editMeshVertices(
+                                    scene = curScene,
+                                    meshId = id,
+                                    nextRestPositions = pts,
+                                    preserveImage = preserveImage ?: true,
+                                )
+                                continue
+                            }
                         }
-                        "warp" -> if (curScene.deformer(id) is io.github.psd2live.document.scene.WarpDeformerNode) {
-                            curScene = io.github.psd2live.core.scene.SceneMutations.editWarpControlPoints(curScene, id, pts)
-                            continue
+                        "warp" -> {
+                            val warpNode = curScene.deformer(id) as? io.github.psd2live.document.scene.WarpDeformerNode
+                            if (warpNode != null &&
+                                pts.size == warpNode.controlPoints.size &&
+                                preserveImage != true &&
+                                !io.github.psd2live.core.scene.SceneMutations.hasWarpBlendShapes(curScene, id) &&
+                                io.github.psd2live.core.scene.SceneMutations.warpRestMatchesControlPoints(curScene, id, warpNode)
+                            ) {
+                                curScene = io.github.psd2live.core.scene.SceneMutations.editWarpControlPoints(curScene, id, pts)
+                                continue
+                            }
                         }
-                        "rotation" -> if (curScene.deformer(id) is io.github.psd2live.document.scene.RotationDeformerNode && pts.size >= 2) {
-                            curScene = io.github.psd2live.core.scene.SceneMutations.editRotationPivot(
-                                curScene,
-                                id,
-                                originX = pts[0],
-                                originY = pts[1],
-                                angle = cmd["angle"]?.jsonPrimitive?.floatOrNull,
-                                scale = cmd["scale"]?.jsonPrimitive?.floatOrNull,
-                            )
-                            continue
+                        "rotation" -> {
+                            if (curScene.deformer(id) is io.github.psd2live.document.scene.RotationDeformerNode &&
+                                pts.size == 4 &&
+                                !io.github.psd2live.core.scene.SceneMutations.hasBoundRotationKeyforms(curScene, id) &&
+                                !io.github.psd2live.core.scene.SceneMutations.hasRotationBlendShapes(curScene, id)
+                            ) {
+                                curScene = io.github.psd2live.core.scene.SceneMutations.editRotationHandle(
+                                    scene = curScene,
+                                    deformerId = id,
+                                    points = pts,
+                                    keepScale = keepScale,
+                                )
+                                continue
+                            }
                         }
                     }
                 }
@@ -446,6 +473,7 @@ internal object WorkspaceDocumentEdits {
             }
             val sourceRig = model.authored.rig
             val refPuppet = sourceRig.puppet
+            val usedAtlas = model.modifierAuthorAtlas ?: model.atlas
             val basePuppet = if (curScene.meshes.isNotEmpty()) {
                 val raw = io.github.psd2live.core.scene.SceneStateMapper.toPuppetModel(curScene, curDoc.atlas.plan)
                 val refTiles = refPuppet.atlas
@@ -455,15 +483,27 @@ internal object WorkspaceDocumentEdits {
                     refPuppet.drawables.mapNotNull { d -> d.mesh?.let { m -> d.id.raw to m.uvs } }.toMap()
                 } else emptyMap()
                 val tileIds = refTiles.tileById.keys
-                val layerByMesh = curScene.meshes.associate { it.id to it.layerId }
+                val meshById = curScene.meshes.associateBy { it.id }
                 raw.copy(
                     drawables = raw.drawables.map { d ->
+                        val sceneMesh = meshById[d.id.raw]
                         val tid = d.atlasTileId
                             ?: tileByDrawable[d.id.raw]
-                            ?: layerByMesh[d.id.raw]?.let { lid -> PuppetSourceAtlas.tileIdFor(lid) }?.takeIf { it in tileIds }
-                        val refUvs = uvsByDrawable[d.id.raw]
-                        val fixedMesh = if (refUvs != null && d.mesh != null && d.mesh.uvs.size == refUvs.size) {
-                            io.github.psd2live.rig.model.DrawableMesh(d.mesh.positions, refUvs.copyOf(), d.mesh.indices)
+                            ?: sceneMesh?.layerId?.let { lid -> PuppetSourceAtlas.tileIdFor(lid) }?.takeIf { it in tileIds }
+                        val projectedUvs = if (curDoc.atlas.plan == null && sceneMesh != null) {
+                            val placement = sceneMesh.layerId?.let(usedAtlas.placementByLayerId::get)
+                            val page = placement?.let { usedAtlas.pages.getOrNull(it.page) }
+                            if (placement != null && !placement.collapsed && page != null && page.width > 0 && page.height > 0) {
+                                io.github.psd2live.core.scene.SceneStateMapper.projectAssetUvsToAtlas(
+                                    sceneMesh.assetUvs,
+                                    placement,
+                                    page.width,
+                                    page.height,
+                                )
+                            } else uvsByDrawable[d.id.raw]
+                        } else null
+                        val fixedMesh = if (projectedUvs != null && d.mesh != null && d.mesh.uvs.size == projectedUvs.size) {
+                            io.github.psd2live.rig.model.DrawableMesh(d.mesh.positions, projectedUvs.copyOf(), d.mesh.indices)
                         } else d.mesh
                         d.copy(
                             atlasTileId = tid ?: d.atlasTileId,
@@ -533,7 +573,40 @@ internal object WorkspaceDocumentEdits {
                 ) {
                     om
                 } else if (om != null && om.vertexCount == nm.vertexCount) {
-                    val candidate = nm.copy(assetId = om.assetId, layerId = om.layerId, assetUvs = om.assetUvs)
+                    val baseMesh = (baseDrawablesById[nm.id] ?: reverseMeshRenames[nm.id]?.let(baseDrawablesById::get))?.mesh
+                    val updMesh = updatedDrawablesById[nm.id]?.mesh
+                    val uvsChanged = baseMesh != null && updMesh != null && !baseMesh.uvs.contentEquals(updMesh.uvs)
+                    val nextAssetUvs = if (!uvsChanged) {
+                        om.assetUvs
+                    } else {
+                        val islandPlacement = curDoc.atlas.plan?.placementForMesh(nm.id)
+                            ?: reverseMeshRenames[nm.id]?.let { curDoc.atlas.plan?.placementForMesh(it) }
+                        val usedNormalIsland = islandPlacement != null &&
+                            islandPlacement.kind == io.github.psd2live.document.atlas.AtlasIslandKind.NORMAL
+                        val usedNormalLayer = islandPlacement == null &&
+                            om.layerId != null &&
+                            usedAtlas.placementByLayerId[om.layerId]?.collapsed == false
+                        when {
+                            baseMesh.uvs.contentEquals(om.assetUvs) -> updMesh.uvs.copyOf()
+                            usedNormalIsland || usedNormalLayer -> nm.assetUvs
+                            else -> {
+                                val inv = RigGeometryTools.uvAffine(baseMesh.uvs, om.assetUvs)
+                                if (inv != null) {
+                                    FloatArray(updMesh.uvs.size).also { out ->
+                                        var i = 0
+                                        while (i + 1 < updMesh.uvs.size) {
+                                            val u = updMesh.uvs[i]
+                                            val v = updMesh.uvs[i + 1]
+                                            out[i] = inv[0] * u + inv[1] * v + inv[4]
+                                            out[i + 1] = inv[2] * u + inv[3] * v + inv[5]
+                                            i += 2
+                                        }
+                                    }
+                                } else nm.assetUvs
+                            }
+                        }
+                    }
+                    val candidate = nm.copy(assetId = om.assetId, layerId = om.layerId, assetUvs = nextAssetUvs)
                     if (candidate == om) om else candidate
                 } else if (om != null) {
                     val islandPlacement = curDoc.atlas.plan?.placementForMesh(nm.id)

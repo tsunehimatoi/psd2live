@@ -3,6 +3,7 @@ package io.github.psd2live.core.scene
 import io.github.psd2live.core.AdaptiveMeshGenerator
 import io.github.psd2live.core.DeformPathTools
 import io.github.psd2live.core.LayerSpace
+import io.github.psd2live.core.RigGeometryTools
 import io.github.psd2live.document.MeshSettings
 import io.github.psd2live.document.art.SourceLayer
 import io.github.psd2live.document.asset.AssetPool
@@ -15,12 +16,23 @@ import io.github.psd2live.document.scene.SceneKeyformTargetKind
 import io.github.psd2live.document.scene.SceneState
 import io.github.psd2live.document.scene.WarpDeformerNode
 import io.github.psd2live.document.transform
+import io.github.psd2live.format.compile.RigIrBinary
 import io.github.psd2live.rig.edit.VertexSource
+import io.github.psd2live.rig.model.Deformer
 import io.github.psd2live.rig.model.DrawableId
 import io.github.psd2live.rig.model.DrawableMesh
+import io.github.psd2live.rig.model.PuppetModel
+import io.github.psd2live.rig.model.RigIrMapper
 import io.github.psd2live.rig.model.canvasToParentSpaceForRig
+import io.github.psd2live.util.IdentityWeakCache
+import java.util.Base64
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
 import kotlin.math.hypot
+import kotlin.math.round
+import kotlin.math.sin
 
 /**
  * Direct Immediate-Mode mutations over [SceneState].
@@ -31,8 +43,63 @@ import kotlin.math.hypot
  * - Deformer and keyform edits mutate ONLY deformers/keyforms with zero asset or UV side effects.
  */
 internal object SceneMutations {
+	private const val RIG_EXT_PREFIX = "rigir_ext:"
+
+	private class CachedExtPuppet(val puppet: PuppetModel?)
+
+	private val extPuppetCache = IdentityWeakCache<List<String>, CachedExtPuppet>()
+
+	private fun extPuppet(scene: SceneState): PuppetModel? {
+		val entries = scene.authoredVirtualBones
+		if (entries.isEmpty()) return null
+		return extPuppetCache.getOrPut(entries) {
+			val raw = entries.firstOrNull { it.startsWith(RIG_EXT_PREFIX) }?.removePrefix(RIG_EXT_PREFIX)
+			val puppet = raw?.let { RigIrMapper.fromIr(RigIrBinary.decode(Base64.getDecoder().decode(it))) }
+			CachedExtPuppet(puppet)
+		}.puppet
+	}
+
+	internal fun rotationHandleLength(scene: SceneState, deformerId: String): Float =
+		(extPuppet(scene)?.deformers?.firstOrNull { it.id.raw == deformerId } as? Deformer.Rotation)?.handleLength ?: 100f
+
+	internal fun hasRotationBlendShapes(scene: SceneState, deformerId: String): Boolean =
+		(extPuppet(scene)?.deformers?.firstOrNull { it.id.raw == deformerId } as? Deformer.Rotation)?.blendShapes?.isNotEmpty() == true
+
+	internal fun hasBoundRotationKeyforms(scene: SceneState, deformerId: String): Boolean =
+		scene.keyforms.any {
+			it.targetKind == SceneKeyformTargetKind.ROTATION &&
+				it.targetId == deformerId &&
+				it.coordinate.isNotEmpty() &&
+				(it.originX != null || it.originY != null || it.angle != null || it.scale != null)
+		}
+
+	internal fun hasWarpBlendShapes(scene: SceneState, deformerId: String): Boolean =
+		(extPuppet(scene)?.deformers?.firstOrNull { it.id.raw == deformerId } as? Deformer.Warp)?.blendShapes?.isNotEmpty() == true
+
+	internal fun warpRestMatchesControlPoints(scene: SceneState, deformerId: String, node: WarpDeformerNode): Boolean {
+		val entries = scene.keyforms.filter {
+			it.targetKind == SceneKeyformTargetKind.WARP && it.targetId == deformerId && it.controlPoints != null
+		}
+		if (entries.isEmpty()) return true
+		val defaults = scene.parameters.associate { it.id to it.default }
+		val allAxes = entries.flatMapTo(HashSet()) { it.coordinate.keys }
+		val restEntry = entries.firstOrNull {
+			it.coordinate.keys == allAxes && isRestCoordinate(it.coordinate, defaults)
+		} ?: return false
+		return restEntry.controlPoints!!.contentEquals(node.controlPoints)
+	}
+
+	internal fun hasMeshDeformsAtRest(scene: SceneState, meshId: String): Boolean =
+		extPuppet(scene)?.drawables?.firstOrNull { it.id.raw == meshId }?.blendShapes?.isNotEmpty() == true ||
+			scene.keyforms.any {
+				it.targetKind == SceneKeyformTargetKind.MESH && it.targetId == meshId && it.vertexDeltas != null
+			}
+
 	/**
 	 * Directly updates vertex rest positions (and optional asset-pixel UVs) on [meshId] only.
+	 * When [nextAssetUvs] is null and [preserveImage] is true, recomputes [ArtMeshNode.assetUvs] through
+	 * the mesh's own position-to-UV affine map ([RigGeometryTools.uvAffine]) so dragged vertices keep
+	 * sampling the same image texels (matching `DrawableMesh.movedBy`).
 	 * Never touches [AssetPool] or sibling meshes referencing the same [io.github.psd2live.document.asset.AssetId].
 	 */
 	fun editMeshVertices(
@@ -40,13 +107,34 @@ internal object SceneMutations {
 		meshId: String,
 		nextRestPositions: FloatArray,
 		nextAssetUvs: FloatArray? = null,
+		preserveImage: Boolean = false,
 	): SceneState {
 		val target = scene.requireMesh(meshId)
 		require(nextRestPositions.size == target.restPositions.size) {
 			"Vertex count mismatch on $meshId: expected ${target.restPositions.size}, got ${nextRestPositions.size}"
 		}
 		require(nextRestPositions.all(Float::isFinite)) { "Mesh restPositions must be finite" }
-		val uvs = nextAssetUvs ?: target.assetUvs
+		val uvs = when {
+			nextAssetUvs != null -> nextAssetUvs
+			preserveImage -> {
+				val phi = RigGeometryTools.uvAffine(target.restPositions, target.assetUvs)
+				if (phi == null) {
+					target.assetUvs
+				} else {
+					FloatArray(target.assetUvs.size).also { out ->
+						var i = 0
+						while (i + 1 < nextRestPositions.size) {
+							val x = nextRestPositions[i]
+							val y = nextRestPositions[i + 1]
+							out[i] = phi[0] * x + phi[1] * y + phi[4]
+							out[i + 1] = phi[2] * x + phi[3] * y + phi[5]
+							i += 2
+						}
+					}
+				}
+			}
+			else -> target.assetUvs
+		}
 		require(uvs.size == nextRestPositions.size) {
 			"assetUvs length (${uvs.size}) must match restPositions (${nextRestPositions.size})"
 		}
@@ -129,29 +217,76 @@ internal object SceneMutations {
 		return editMeshTopology(scene, meshId, restPositions, assetUvs, generated.indices)
 	}
 
-	/** Direct Immediate-Mode Warp control point edit with zero asset/mesh/UV side effects. */
+	/**
+	 * Direct Immediate-Mode Warp control point edit with zero asset/mesh/UV side effects.
+	 * Shifts every bound warp keyform cell by the rest displacement `(nextControlPoints - oldControlPoints)`
+	 * so relative parameter deformations are preserved (matching `CanvasEdits` rest warp drag semantics).
+	 */
 	fun editWarpControlPoints(scene: SceneState, deformerId: String, nextControlPoints: FloatArray): SceneState {
+		val oldNode = scene.requireDeformer(deformerId)
+		require(oldNode is WarpDeformerNode) { "Deformer $deformerId is not a Warp deformer" }
+		require(nextControlPoints.size == oldNode.controlPoints.size) {
+			"Warp control point count mismatch on $deformerId"
+		}
+		require(nextControlPoints.all(Float::isFinite)) { "Warp control points must be finite" }
+		val shift = FloatArray(nextControlPoints.size) { i -> nextControlPoints[i] - oldNode.controlPoints[i] }
 		val updated = scene.updateDeformer(deformerId) { node ->
-			require(node is WarpDeformerNode) { "Deformer $deformerId is not a Warp deformer" }
-			require(nextControlPoints.size == node.controlPoints.size) {
-				"Warp control point count mismatch on $deformerId"
-			}
-			require(nextControlPoints.all(Float::isFinite)) { "Warp control points must be finite" }
-			node.copy(controlPoints = nextControlPoints.copyOf())
+			(node as WarpDeformerNode).copy(controlPoints = nextControlPoints.copyOf())
 		}
 		val defaults = updated.parameters.associate { it.id to it.default }
 		var keyformsChanged = false
 		val nextKeyforms = updated.keyforms.map { entry ->
+			val cp = entry.controlPoints
 			if (entry.targetKind == SceneKeyformTargetKind.WARP &&
 				entry.targetId == deformerId &&
-				entry.controlPoints != null &&
-				isRestCoordinate(entry.coordinate, defaults)
+				cp != null &&
+				cp.size == shift.size
 			) {
 				keyformsChanged = true
-				entry.copy(controlPoints = nextControlPoints.copyOf())
+				val shifted = if (isRestCoordinate(entry.coordinate, defaults) && cp.contentEquals(oldNode.controlPoints)) {
+					nextControlPoints.copyOf()
+				} else {
+					FloatArray(cp.size) { i -> cp[i] + shift[i] }
+				}
+				entry.copy(controlPoints = shifted)
 			} else entry
 		}
 		return if (keyformsChanged) updated.copy(keyforms = nextKeyforms) else updated
+	}
+
+	/**
+	 * Direct Immediate-Mode Rotation edit from the 4-float canvas handle `[ox, oy, tx, ty]`, computing
+	 * origin, continuous unwrapped angle, and scale with exact `CanvasEdits` parity.
+	 */
+	fun editRotationHandle(
+		scene: SceneState,
+		deformerId: String,
+		points: FloatArray,
+		keepScale: Boolean = false,
+		handleLength: Float = rotationHandleLength(scene, deformerId),
+	): SceneState {
+		require(points.size == 4) { "Rotation handle requires 4 coordinates [ox, oy, tx, ty], got ${points.size}" }
+		require(points.all(Float::isFinite)) { "Rotation handle points must be finite" }
+		val node = scene.requireDeformer(deformerId)
+		require(node is RotationDeformerNode) { "Deformer $deformerId is not a Rotation deformer" }
+		val dx = points[2] - points[0]
+		val dy = points[3] - points[1]
+		val shownRadians = (node.angle + node.baseAngle) * PI.toFloat() / 180f
+		val prevLen = hypot(cos(shownRadians) * handleLength * node.scale, sin(shownRadians) * handleLength * node.scale)
+		val prevScale = (prevLen / handleLength).coerceAtLeast(1e-5f)
+		val scale = if (keepScale) prevScale else (hypot(dx, dy) / handleLength).coerceAtLeast(1e-5f)
+		require(scale > 1e-5f) { "Rotation scale must be positive" }
+		val wrapped = atan2(dy, dx) * 180f / PI.toFloat() - node.baseAngle
+		val reference = node.angle
+		val angle = wrapped + 360f * round((reference - wrapped) / 360f)
+		return editRotationPivot(
+			scene = scene,
+			deformerId = deformerId,
+			originX = points[0],
+			originY = points[1],
+			angle = angle,
+			scale = scale,
+		)
 	}
 
 	/** Direct Immediate-Mode Rotation pivot edit with zero asset/mesh/UV side effects. */
