@@ -476,7 +476,10 @@ internal object RigModifierRasterAssets {
             val assetUvs = extraAssetUvsByDrawableId[ownId]
                 ?: modifiedBaseAssetUvsById[ownId]?.takeIf { it.size == mesh.uvs.size }
                 ?: baseMeshById[ownId]?.assetUvs?.takeIf { it.size == mesh.uvs.size }
-                ?: srcId?.let { baseMeshById[it]?.assetUvs?.takeIf { a -> a.size == mesh.uvs.size } }
+                // A copy with its texture source's UVs samples the same texels, also when a modifier changed those UVs.
+                ?: srcId?.takeIf { evaluatedById[it]?.mesh?.uvs.contentEquals(mesh.uvs) }
+                    ?.let { modifiedBaseAssetUvsById[it] ?: baseMeshById[it]?.assetUvs }
+                    ?.takeIf { it.size == mesh.uvs.size }
                 ?: run {
                     // For meshes whose topology was modified by a modifier (e.g. split/subdivided), unproject from
                     // old baseAtlas placement into asset pixels before projecting onto the unified placement.
