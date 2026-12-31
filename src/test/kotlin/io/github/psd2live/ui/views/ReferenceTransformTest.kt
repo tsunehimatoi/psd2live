@@ -4,14 +4,18 @@ import androidx.compose.ui.geometry.Offset
 import io.github.psd2live.document.CanvasViewport
 import io.github.psd2live.document.LayerCanvasRect
 import io.github.psd2live.project.LayoutReference
+import io.github.psd2live.project.WorkspaceLayout
 import io.github.psd2live.ui.BoundingHandle
 import io.github.psd2live.ui.TransformDrag
 import io.github.psd2live.ui.TransformHandles
 import io.github.psd2live.ui.outOfTransformFrame
 import io.github.psd2live.ui.rotateVector
+import io.github.psd2live.ui.state.PSD2LiveState
+import io.github.psd2live.ui.state.ReferenceTarget
 import io.github.psd2live.ui.transformHandleAt
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -87,5 +91,74 @@ class ReferenceTransformTest {
 		assertNull(interaction.release(), "Release may commit only once")
 		interaction.cancel()
 		assertNull(interaction.draft)
+	}
+
+	@Test fun lockedForegroundAndBackgroundReferencesPassThroughCanvasPicking() {
+		val view = CanvasViewport(1.0, 0.0, 0.0, 500f, 400f)
+		val rect = LayerCanvasRect(50f, 50f, 200f, 200f)
+		val inside = Offset(150f, 150f)
+		val lockedForeground = LayoutReference("mat_fg", rect, id = "ref_fg", locked = true, under = false)
+		val lockedBackground = LayoutReference("mat_bg", rect, id = "ref_bg", locked = true, under = true)
+
+		var probedModel = false
+		assertNull(
+			pickCanvasReference(listOf(lockedForeground, lockedBackground), inside, view) {
+				probedModel = true
+				false
+			},
+			"Locked foreground and background references must not intercept canvas clicks",
+		)
+		assertFalse(probedModel, "Locked background references should be skipped without probing model layers")
+
+		val interaction = ReferenceCanvasInteraction()
+		assertFalse(interaction.press(lockedForeground, view, inside, TransformHandles.ALL))
+		assertFalse(interaction.active)
+		interaction.hover(lockedForeground, view, inside, TransformHandles.ALL)
+		assertEquals(BoundingHandle.NONE, interaction.hovered)
+	}
+
+	@Test fun lockedReferenceFallsThroughToUnlockedReferenceAndRespectsPlanesAndVisibility() {
+		val view = CanvasViewport(1.0, 0.0, 0.0, 500f, 400f)
+		val rect = LayerCanvasRect(50f, 50f, 200f, 200f)
+		val inside = Offset(150f, 150f)
+		val unlockedBg = LayoutReference("mat_bg", rect, id = "ref_bg", locked = false, under = true)
+		val unlockedFg = LayoutReference("mat_fg", rect, id = "ref_fg", locked = false, under = false)
+		val lockedTopFg = LayoutReference("mat_top", rect, id = "ref_top", locked = true, under = false)
+		val hiddenTopFg = LayoutReference("mat_hidden", rect, id = "ref_hidden", visible = false, locked = false, under = false)
+
+		// Locked and hidden foreground references do not block an unlocked foreground reference underneath.
+		assertEquals(
+			unlockedFg.id,
+			pickCanvasReference(listOf(unlockedBg, unlockedFg, lockedTopFg, hiddenTopFg), inside, view) { true }?.id,
+		)
+		// When only locked foreground and unlocked background overlap, background is picked off-model only.
+		assertEquals(
+			unlockedBg.id,
+			pickCanvasReference(listOf(unlockedBg, lockedTopFg), inside, view) { false }?.id,
+		)
+		assertNull(
+			pickCanvasReference(listOf(unlockedBg, lockedTopFg), inside, view) { true },
+			"Unlocked background reference yields to model layers at the pointer",
+		)
+	}
+
+	@Test fun canvasContextMenuIgnoresLockedReferenceImagesWhileHierarchyKeepsThemSelectable() {
+		val rect = LayerCanvasRect(0f, 0f, 100f, 100f)
+		val lockedRef = LayoutReference("mat_locked", rect, id = "ref_locked", locked = true, under = true)
+		val unlockedRef = LayoutReference("mat_unlocked", rect, id = "ref_unlocked", locked = false, under = false)
+		val layout = WorkspaceLayout(
+			references = listOf(lockedRef, unlockedRef),
+			referenceLayerIds = setOf("layer_ref"),
+		)
+
+		val lockedSelected = PSD2LiveState(layout = layout, selectedReferenceId = lockedRef.id, recentFiles = emptyList())
+		assertEquals(ReferenceTarget.Image(lockedRef.id), selectedReferenceRow(lockedSelected)?.target)
+		assertNull(selectedCanvasReferenceRow(lockedSelected), "Locked reference image must pass canvas context menu through to tools")
+
+		val unlockedSelected = PSD2LiveState(layout = layout, selectedReferenceId = unlockedRef.id, recentFiles = emptyList())
+		assertEquals(ReferenceTarget.Image(unlockedRef.id), selectedCanvasReferenceRow(unlockedSelected)?.target)
+
+		val refLayerSelected = PSD2LiveState(layout = layout, selectedLayerId = "layer_ref", recentFiles = emptyList())
+		assertEquals(ReferenceTarget.Layer("layer_ref"), selectedCanvasReferenceRow(refLayerSelected)?.target)
 	}
 }

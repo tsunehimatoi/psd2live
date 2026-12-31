@@ -15,8 +15,12 @@ import io.github.psd2live.ui.components.TreeContextMenu
 import io.github.psd2live.ui.tooloptions.menuOptions
 import io.github.psd2live.ui.views.tooloptions.ToolOptionMenu
 
+/** Selected reference row targeted by the canvas context menu; locked reference images pass through to tools. */
+internal fun selectedCanvasReferenceRow(state: io.github.psd2live.ui.state.PSD2LiveState): ReferenceRow? =
+    selectedReferenceRow(state)?.takeUnless { it.locked }
+
 /** Whether a right press on [editor]'s canvas has a menu to open: the tool in hand has options or actions for it. */
-internal fun canvasContextMenuHasContent(editor: CanvasEditor): Boolean = selectedReferenceRow(editor.state) != null || menuOptions(editor).isNotEmpty()
+internal fun canvasContextMenuHasContent(editor: CanvasEditor): Boolean = selectedCanvasReferenceRow(editor.state) != null || menuOptions(editor).isNotEmpty()
 
 /**
  * The canvas context menu, opened where the right press landed: the tool in hand's actions and its most used
@@ -33,7 +37,7 @@ internal fun CanvasContextMenu(
 ) {
     if (!expanded && !canvasContextMenuHasContent(editor)) return
     PressMenu(expanded, clickOffset, onDismissRequest) {
-        val reference = selectedReferenceRow(editor.state)
+        val reference = selectedCanvasReferenceRow(editor.state)
         if (reference != null) ReferenceMenu(reference, editor.state, editor.viewModel, close = onDismissRequest, onAction = onAction)
         else ToolOptionMenu(editor, onDismiss = onDismissRequest, onAction = onAction)
     }

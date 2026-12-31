@@ -621,7 +621,11 @@ fun CanvasViewportComposable(
 	val pinnedAwayImages = canvasState.pinnedAwayReferenceImageIds
 	// A reference being moved, scaled or turned on this canvas, shown as it goes until the edit lands. Only the draw
 	// reads it, so a drag redraws the canvas without composing it again.
-	LaunchedEffect(layoutReferences) { referenceInteraction.settle() }
+	LaunchedEffect(layoutReferences) {
+		val activeId = referenceInteraction.referenceId ?: selectedReferenceId
+		if (layoutReferences.firstOrNull { it.first.id == activeId }?.first?.locked == true) referenceInteraction.cancel()
+		else referenceInteraction.settle()
+	}
 	LaunchedEffect(selectedReferenceId, mode) {
 		if (mode != CanvasMode.EDIT || referenceInteraction.referenceId != selectedReferenceId) referenceInteraction.cancel()
 	}
@@ -800,12 +804,12 @@ fun CanvasViewportComposable(
 	val pumpInterval = frameIntervalNanos(previewFrameRate)
 	// The window whose Skia context this preview draws in; the frame's texture lives there.
 	fun selectedReference() = shownReferences().firstOrNull { it.first.id == viewModel.uiState.value.forCanvas(canvasId).selectedReferenceId }?.first
+	fun editableSelectedReference() = selectedReference()?.takeUnless { it.locked }
 	fun referenceAt(at: Offset): io.github.psd2live.project.LayoutReference? {
 		val viewport = currentViewportFor(viewSize)
-		val references = shownReferences().map { it.first }
-		return references.lastOrNull { !it.under && it.contains(at, viewport) }
-			?: references.lastOrNull { it.under && it.contains(at, viewport) }
-				?.takeIf { editor.layerCandidates(at, viewport).isEmpty() }
+		return pickCanvasReference(shownReferences().map { it.first }, at, viewport) {
+			editor.layerCandidates(at, viewport).isNotEmpty()
+		}
 	}
 
 	// Read where the canvas draws: each requested frame redraws it, and the draw runs the GPU work first. Not while
@@ -1402,18 +1406,21 @@ fun CanvasViewportComposable(
 		}
 	}
 
-	fun resolveCanvasCursor(): Cursor = when {
-		(guideDrag.draft ?: guideDrag.hovered) != null -> Cursor.getPredefinedCursor(
-			if ((guideDrag.draft ?: guideDrag.hovered)!!.vertical) Cursor.E_RESIZE_CURSOR else Cursor.N_RESIZE_CURSOR,
-		)
-		camera.isDragging && camera.zoomDragAnchor != null -> Cursor.getPredefinedCursor(Cursor.N_RESIZE_CURSOR)
-		camera.isDragging -> Cursor.getPredefinedCursor(Cursor.MOVE_CURSOR)
-		mode == CanvasMode.EDIT && canvasState.selectedReferenceId != null -> io.github.psd2live.ui.CanvasCursors.transform(
-			if (referenceInteraction.active) referenceInteraction.activeHandle else referenceInteraction.hovered,
-			layoutReferences.firstOrNull { it.first.id == canvasState.selectedReferenceId }?.first?.rotation ?: 0f,
-		)
-		mode == CanvasMode.EDIT -> editor.activeCursor()
-		else -> Cursor.getDefaultCursor()
+	fun resolveCanvasCursor(): Cursor {
+		val activeReference = if (mode == CanvasMode.EDIT) editableSelectedReference() else null
+		return when {
+			(guideDrag.draft ?: guideDrag.hovered) != null -> Cursor.getPredefinedCursor(
+				if ((guideDrag.draft ?: guideDrag.hovered)!!.vertical) Cursor.E_RESIZE_CURSOR else Cursor.N_RESIZE_CURSOR,
+			)
+			camera.isDragging && camera.zoomDragAnchor != null -> Cursor.getPredefinedCursor(Cursor.N_RESIZE_CURSOR)
+			camera.isDragging -> Cursor.getPredefinedCursor(Cursor.MOVE_CURSOR)
+			activeReference != null -> io.github.psd2live.ui.CanvasCursors.transform(
+				if (referenceInteraction.active) referenceInteraction.activeHandle else referenceInteraction.hovered,
+				activeReference.rotation,
+			)
+			mode == CanvasMode.EDIT -> editor.activeCursor()
+			else -> Cursor.getDefaultCursor()
+		}
 	}
 	fun syncCursor() {
 		if (mode == CanvasMode.EDIT && editor.hasCoalescedHover) return
@@ -1433,6 +1440,8 @@ fun CanvasViewportComposable(
 		editor.inGesture,
 		canvasState.selectedReferenceId,
 		layoutReferences,
+		viewOptions.showReference,
+		pinnedAwayImages,
 	) {
 		syncCursor()
 	}
@@ -1688,7 +1697,7 @@ fun CanvasViewportComposable(
                 // (parameters + topology/paint actions).
                 if (mode == CanvasMode.EDIT && previewModel != null && event.button == PointerButton.Secondary &&
                     gesture == null && !camera.isDragging && !editor.inGesture && !editor.adjustingBrush &&
-                    viewModel.swingSession == null && (selectedReference() != null || referenceAt(change.position) != null || canvasContextMenuHasContent(editor))
+                    viewModel.swingSession == null && (editableSelectedReference() != null || referenceAt(change.position) != null || canvasContextMenuHasContent(editor))
                 ) {
                     if (mode == CanvasMode.EDIT && editor.tool == CanvasTool.ARTMESH_SPLIT && editor.splitSession?.drawingCurve == true) {
                         editor.splitSession?.finishCurrentCurve()
@@ -1714,9 +1723,8 @@ fun CanvasViewportComposable(
                             change.consume(); return@onPointerEvent
                         }
                         val picked = if (editor.objectMode) referenceAt(change.position) else null
-                        if (picked != null) {
+                        if (picked != null && referenceInteraction.press(picked, viewport, change.position, referenceHandles)) {
                             viewModel.selectReference(picked.id, canvasId, canvasState.activeWorkspace.id)
-                            referenceInteraction.press(picked, viewport, change.position, referenceHandles)
                             change.consume(); return@onPointerEvent
                         }
                         if (selected != null) viewModel.selectReference(null, canvasId, canvasState.activeWorkspace.id)
@@ -1938,8 +1946,9 @@ fun CanvasViewportComposable(
                         referenceInteraction.move(change.position, event.keyboardModifiers.isShiftPressed, event.keyboardModifiers.isAltPressed, referenceHandles)
                         change.consume(); return@onPointerEvent
                     }
-                    referenceInteraction.hover(selectedReference(), currentViewportFor(viewSize), change.position, referenceHandles)
-                    if (selectedReference() != null) { editor.clearHover(); return@onPointerEvent }
+                    val editableSelected = editableSelectedReference()
+                    referenceInteraction.hover(editableSelected, currentViewportFor(viewSize), change.position, referenceHandles)
+                    if (editableSelected != null) { editor.clearHover(); return@onPointerEvent }
                     // The brush gesture takes over the pointer: skipping move() here is what keeps the outline
                     // parked at the press point, so the viewport stops feeding hover updates for the duration.
                     // A move with no button held after a missed release closes the gesture instead of

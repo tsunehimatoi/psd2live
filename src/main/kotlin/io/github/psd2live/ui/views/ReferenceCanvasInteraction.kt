@@ -13,6 +13,23 @@ internal fun LayoutReference.contains(pointer: Offset, viewport: CanvasViewport)
     return frame.bounds.contains(pointer.intoTransformFrame(frame.pivot, frame.angleDeg))
 }
 
+/**
+ * Picks the topmost visible, unlocked reference under [pointer]: foreground references first, then background
+ * references when no model layer occupies [pointer]. Locked references are click-through on the canvas and remain
+ * selectable from the hierarchy.
+ */
+internal fun pickCanvasReference(
+    references: List<LayoutReference>,
+    pointer: Offset,
+    viewport: CanvasViewport,
+    hasModelLayerAtPointer: () -> Boolean,
+): LayoutReference? {
+    val interactive = references.filter { it.visible && !it.locked }
+    return interactive.lastOrNull { !it.under && it.contains(pointer, viewport) }
+        ?: interactive.lastOrNull { it.under && it.contains(pointer, viewport) }
+            ?.takeIf { !hasModelLayerAtPointer() }
+}
+
 /** Canvas-owned input and preview. Neither the tree nor the transform frame owns a second selection. */
 internal class ReferenceCanvasInteraction {
     var draft by mutableStateOf<LayoutReference?>(null)
