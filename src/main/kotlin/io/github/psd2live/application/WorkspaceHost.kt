@@ -374,7 +374,7 @@ internal class WorkspaceHost<V>(
             expectedState, "Deleted physics group $id").first
     }
 
-	internal val editMutex = Mutex()
+	internal val editMutex = TrackedEditMutex()
 	internal val historyLock = Any()
 	internal var workspaceStore = WorkspaceStore(storeRoot)
 	/** Names the project whose unsaved edits only the store holds, so a killed app can offer them back. */
@@ -420,8 +420,10 @@ internal class WorkspaceHost<V>(
     internal val physicsAuditionSessions = io.github.psd2live.application.WorkspacePhysicsAuditionSessions(runtime)
     internal val draftScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     internal val directEditLock = Any()
-    @Volatile
-    internal var activeDirectEditJob: kotlinx.coroutines.Job? = null
+    internal val pendingDirectEdits = ArrayDeque<DirectEditTask>()
+    internal var inFlightDirectEdit: DirectEditTask? = null
+    internal var inFlightDirectEditJob: kotlinx.coroutines.Job? = null
+    internal var directEditDrainJob: kotlinx.coroutines.Job? = null
     private val textureCommands = WorkspaceTextureCommands(runtime)
     internal val crossProjectPaste = WorkspaceCrossProjectPaste(runtime)
 
@@ -517,15 +519,12 @@ internal class WorkspaceHost<V>(
         }
     }
     internal fun discardEditorQueues() {
-        synchronized(directEditLock) {
-            activeDirectEditJob?.cancel()
-            activeDirectEditJob = null
-        }
+        doDiscardDirectEdits()
         presentation.discardDrafts()
     }
 
     internal suspend fun captureForMutation(): WorkspaceCapture<io.github.psd2live.core.RigPreviewModel> {
-        activeDirectEditJob?.join()
+        awaitDirectEditsSettled()
         return runtime.capture().also { currentCoroutineContext()[WorkspaceExecution]?.check(it.projectId, it.state) }
     }
 
@@ -652,11 +651,11 @@ internal class WorkspaceHost<V>(
         if (keys.isEmpty()) this else mapNotNull { change -> JsonObject(change - keys).takeIf { it.isNotEmpty() } }
 
     override suspend fun awaitEditorDrafts() {
-        activeDirectEditJob?.join()
+        awaitDirectEditsSettled()
     }
 
     override suspend fun settleEditorDrafts(projectId: String, state: String): String {
-        activeDirectEditJob?.join()
+        awaitDirectEditsSettled()
         val captured = runtime.capture()
         if (captured.projectId != projectId) throw WorkspaceConflict(state, captured.state)
         return captured.state
@@ -668,7 +667,7 @@ internal class WorkspaceHost<V>(
     internal data class ProjectOpenExpectation<V>(val view: V, val runtimeState: String)
 
     internal suspend fun captureProjectOpen(discardUnsaved: Boolean): ProjectOpenExpectation<V> {
-        activeDirectEditJob?.join()
+        awaitDirectEditsSettled()
         val expected = expectedRuntimeState()
         val current = presentation.current()
         check(!current.facts().analyzing && !current.facts().generating) { "Workspace is still loading" }

@@ -10,15 +10,22 @@ import io.github.psd2live.project.WorkspaceRevisions
 import io.github.psd2live.project.WorkspaceStore
 import io.github.psd2live.project.WorkspaceTaskSnapshot
 import io.github.psd2live.project.rawConfig
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -35,6 +42,53 @@ import java.util.concurrent.TimeUnit
 import javax.swing.SwingUtilities
 
 /** Export, editor draft queue, skeleton draft, legacy PSD recovery, and project install/capture helpers for [WorkspaceHost]. */
+
+/**
+ * [Mutex] wrapper that tracks which coroutine currently holds the lock so [awaitDirectEditsSettled]
+ * can drain queued direct edits inline when already inside [WorkspaceHost.editMutex] instead of
+ * waiting on a background drainer coroutine that is itself waiting to acquire [WorkspaceHost.editMutex].
+ */
+internal class TrackedEditMutex(
+    private val delegate: Mutex = Mutex(),
+) : Mutex by delegate {
+    @Volatile
+    private var holderJob: Job? = null
+
+    override suspend fun lock(owner: Any?) {
+        delegate.lock(owner)
+        holderJob = currentCoroutineContext()[Job]
+    }
+
+    override fun tryLock(owner: Any?): Boolean =
+        delegate.tryLock(owner)
+
+    override fun unlock(owner: Any?) {
+        val previousHolder = holderJob
+        holderJob = null
+        try {
+            delegate.unlock(owner)
+        } catch (failure: Throwable) {
+            holderJob = previousHolder
+            throw failure
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    suspend fun isHeldByCurrentCoroutine(): Boolean {
+        val holder = holderJob ?: return false
+        var job: Job? = currentCoroutineContext()[Job]
+        while (job != null) {
+            if (job === holder) return true
+            job = job.parent
+        }
+        return false
+    }
+}
+
+internal class DirectEditTask(
+    val result: CompletableDeferred<WorkspaceMutationResult> = CompletableDeferred(),
+    val execute: suspend () -> WorkspaceMutationResult,
+)
 
 internal suspend fun <V> WorkspaceHost<V>.doExportPsd(
     state: String,
@@ -150,66 +204,253 @@ internal fun <V> WorkspaceHost<V>.submitDirectEdit(
 ): Deferred<WorkspaceMutationResult> {
     val expectedUi = presentation.current()
     val document = editorDraft.document
-    return synchronized(directEditLock) {
-        val previousJob = activeDirectEditJob
-        val deferred = draftScope.async {
-            previousJob?.join()
-            editMutex.withLock {
-                val captured = runtime.capture()
-                require(captured.projectId == projectId) { "Editor edit targets another project" }
-                val prepared = prepare(
-                    WorkspaceDraft(captured.document, captured.auxiliary),
-                    captured.model,
-                    document,
-                    editorDraft.yieldedSettings,
-                )
-                val preview = previewBuilder.build(prepared.document, captured.model)
-                val committed = runtime.commitPrepared(
-                    projectId = captured.projectId,
-                    expectedState = captured.state,
-                    summary = summary,
-                    author = author,
-                    document = prepared.document,
-                    model = preview,
-                    auxiliary = prepared.auxiliary,
-                ) { _, next, model ->
-                    val current = presentation.current()
-                    check(
-                        current.facts().projectId == expectedUi.facts().projectId &&
-                            current.facts().openGeneration == expectedUi.facts().openGeneration,
-                    ) { "Editor edit belongs to an old project load" }
-                    // Settings still showing this edit follow its commit; later ones belong to an edit yet to commit.
-                    showCommit(model, next, summary, current, base = document)
+    val task = DirectEditTask {
+        currentCoroutineContext().ensureActive()
+        val captured = runtime.capture()
+        require(captured.projectId == projectId) { "Editor edit targets another project" }
+        val prepared = prepare(
+            WorkspaceDraft(captured.document, captured.auxiliary),
+            captured.model,
+            document,
+            editorDraft.yieldedSettings,
+        )
+        currentCoroutineContext().ensureActive()
+        val preview = previewBuilder.build(prepared.document, captured.model)
+        currentCoroutineContext().ensureActive()
+        val committed = runtime.commitPrepared(
+            projectId = captured.projectId,
+            expectedState = captured.state,
+            summary = summary,
+            author = author,
+            document = prepared.document,
+            model = preview,
+            auxiliary = prepared.auxiliary,
+        ) { _, next, model ->
+            val current = presentation.current()
+            check(
+                current.facts().projectId == expectedUi.facts().projectId &&
+                    current.facts().openGeneration == expectedUi.facts().openGeneration,
+            ) { "Editor edit belongs to an old project load" }
+            // Settings still showing this edit follow its commit; later ones belong to an edit yet to commit.
+            showCommit(model, next, summary, current, base = document)
+        }
+        WorkspaceDocumentCommands.changedPoses(captured, prepared, preview).takeIf { it.isNotEmpty() }
+            ?.let { presentation.posesChanged(expectedUi, it) }
+        synchronized(historyLock) {
+            val current = presentation.current()
+            if (current.facts().projectId == expectedUi.facts().projectId &&
+                current.facts().openGeneration == expectedUi.facts().openGeneration
+            ) {
+                if (committed.applied) {
+                    scheduleHistoryPersistence(projectId)
+                } else {
+                    showCommit(committed.capture.model, committed.capture.document, summary, current, base = document)
                 }
-                WorkspaceDocumentCommands.changedPoses(captured, prepared, preview).takeIf { it.isNotEmpty() }
-                    ?.let { presentation.posesChanged(expectedUi, it) }
-                synchronized(historyLock) {
-                    val current = presentation.current()
-                    if (current.facts().projectId == expectedUi.facts().projectId &&
-                        current.facts().openGeneration == expectedUi.facts().openGeneration
-                    ) {
-                        if (committed.applied) {
-                            scheduleHistoryPersistence(projectId)
-                        } else {
-                            showCommit(committed.capture.model, committed.capture.document, summary, current, base = document)
-                        }
-                        presentation.modelPublished(committed.capture.model)
-                    }
-                }
-                WorkspaceMutationResult(
-                    committed.capture.historyHead,
-                    committed.capture.revision,
-                    emptyList(),
-                    summary,
-                    applied = committed.applied,
-                    state = committed.capture.state,
-                    projectId = committed.capture.projectId,
-                )
+                presentation.modelPublished(committed.capture.model)
             }
         }
-        activeDirectEditJob = deferred
-        deferred
+        WorkspaceMutationResult(
+            committed.capture.historyHead,
+            committed.capture.revision,
+            emptyList(),
+            summary,
+            applied = committed.applied,
+            state = committed.capture.state,
+            projectId = committed.capture.projectId,
+        )
     }
+    return enqueueDirectEdit(task)
+}
+
+internal fun <V> WorkspaceHost<V>.enqueueDirectEdit(task: DirectEditTask): Deferred<WorkspaceMutationResult> {
+    var closed = false
+    val drainer = synchronized(directEditLock) {
+        if (isClosed.get() || !draftScope.isActive) {
+            closed = true
+            null
+        } else {
+            pendingDirectEdits.addLast(task)
+            ensureDirectEditDrainerLocked()
+        }
+    }
+    if (closed) {
+        task.result.cancel(CancellationException("Workspace host is closed"))
+    } else {
+        startDirectEditDrainer(drainer)
+    }
+    return task.result
+}
+
+// Must be called while holding directEditLock. Returns a newly created LAZY drainer that the caller
+// MUST start via startDirectEditDrainer() after releasing directEditLock.
+private fun <V> WorkspaceHost<V>.ensureDirectEditDrainerLocked(): Job? {
+    val existing = directEditDrainJob
+    if (existing != null && !existing.isCompleted && !existing.isCancelled) return null
+    if (pendingDirectEdits.isEmpty()) return null
+    if (isClosed.get() || !draftScope.isActive) return null
+    val launched = draftScope.launch(start = CoroutineStart.LAZY) {
+        val selfJob = coroutineContext[Job]
+        while (true) {
+            val hasWork = synchronized(directEditLock) {
+                if (pendingDirectEdits.isEmpty()) {
+                    if (directEditDrainJob === selfJob) {
+                        directEditDrainJob = null
+                    }
+                    false
+                } else {
+                    true
+                }
+            }
+            if (!hasWork) break
+            editMutex.withLock {
+                drainPendingDirectEditsHoldingEditMutex()
+            }
+        }
+    }
+    directEditDrainJob = launched
+    return launched
+}
+
+private fun <V> WorkspaceHost<V>.startDirectEditDrainer(drainer: Job?) {
+    if (drainer == null) return
+    drainer.invokeOnCompletion {
+        val replacement = synchronized(directEditLock) {
+            if (directEditDrainJob === drainer) {
+                directEditDrainJob = null
+            }
+            if (pendingDirectEdits.isNotEmpty() && !isClosed.get() && draftScope.isActive) {
+                ensureDirectEditDrainerLocked()
+            } else {
+                null
+            }
+        }
+        startDirectEditDrainer(replacement)
+    }
+    drainer.start()
+}
+
+/**
+ * Executes all pending direct edits in FIFO submission order while the caller already holds [WorkspaceHost.editMutex].
+ */
+internal suspend fun <V> WorkspaceHost<V>.drainPendingDirectEditsHoldingEditMutex() {
+    try {
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            var cancelledBecauseClosed: List<DirectEditTask>? = null
+            var nextTask: DirectEditTask? = null
+            val runner: Job? = synchronized(directEditLock) {
+                if (isClosed.get() || !draftScope.isActive) {
+                    if (pendingDirectEdits.isNotEmpty()) {
+                        cancelledBecauseClosed = pendingDirectEdits.toList()
+                        pendingDirectEdits.clear()
+                    }
+                    null
+                } else {
+                    while (pendingDirectEdits.isNotEmpty()) {
+                        val candidate = pendingDirectEdits.removeFirst()
+                        if (!candidate.result.isCompleted) {
+                            nextTask = candidate
+                            break
+                        }
+                    }
+                    val task = nextTask ?: return@synchronized null
+                    inFlightDirectEdit = task
+                    val launched = draftScope.launch(start = CoroutineStart.LAZY) {
+                        try {
+                            val outcome = task.execute()
+                            task.result.complete(outcome)
+                        } catch (cancelled: CancellationException) {
+                            task.result.cancel(cancelled)
+                            throw cancelled
+                        } catch (failure: Throwable) {
+                            task.result.completeExceptionally(failure)
+                        }
+                    }
+                    inFlightDirectEditJob = launched
+                    launched
+                }
+            }
+            val closedTasks = cancelledBecauseClosed
+            if (closedTasks != null) {
+                val reason = CancellationException("Workspace host is closed")
+                for (task in closedTasks) {
+                    task.result.cancel(reason)
+                }
+                return
+            }
+            val task = nextTask ?: return
+            val launched = runner ?: return
+            launched.invokeOnCompletion { cause ->
+                if (cause != null) {
+                    if (cause is CancellationException) {
+                        task.result.cancel(cause)
+                    } else {
+                        task.result.completeExceptionally(cause)
+                    }
+                }
+                synchronized(directEditLock) {
+                    if (inFlightDirectEdit === task) inFlightDirectEdit = null
+                    if (inFlightDirectEditJob === launched) inFlightDirectEditJob = null
+                }
+            }
+            launched.start()
+            try {
+                launched.join()
+            } finally {
+                if (!launched.isCompleted) {
+                    withContext(NonCancellable) {
+                        launched.join()
+                    }
+                }
+            }
+        }
+    } catch (cancelled: CancellationException) {
+        val respawn = synchronized(directEditLock) {
+            if (pendingDirectEdits.isNotEmpty() && !isClosed.get() && draftScope.isActive) {
+                ensureDirectEditDrainerLocked()
+            } else {
+                null
+            }
+        }
+        startDirectEditDrainer(respawn)
+        throw cancelled
+    }
+}
+
+internal suspend fun <V> WorkspaceHost<V>.awaitDirectEditsSettled() {
+    if (editMutex.isHeldByCurrentCoroutine()) {
+        drainPendingDirectEditsHoldingEditMutex()
+        return
+    }
+    val (activeRunner, snapshot, drainer) = synchronized(directEditLock) {
+        val pending = pendingDirectEdits.toList()
+        val launched = if (pending.isNotEmpty()) ensureDirectEditDrainerLocked() else null
+        Triple(inFlightDirectEditJob, pending, launched)
+    }
+    startDirectEditDrainer(drainer)
+    activeRunner?.join()
+    for (task in snapshot) {
+        task.result.join()
+    }
+}
+
+internal fun <V> WorkspaceHost<V>.doDiscardDirectEdits() {
+    val toCancel: List<DirectEditTask>
+    val activeRunner: Job?
+    val activeDrainer: Job?
+    synchronized(directEditLock) {
+        toCancel = pendingDirectEdits.toList()
+        pendingDirectEdits.clear()
+        activeRunner = inFlightDirectEditJob
+        activeDrainer = directEditDrainJob
+        directEditDrainJob = null
+    }
+    val reason = CancellationException("Editor draft queue discarded")
+    for (task in toCancel) {
+        task.result.cancel(reason)
+    }
+    activeRunner?.cancel(reason)
+    activeDrainer?.cancel(reason)
 }
 
 internal suspend fun <V> WorkspaceHost<V>.doCaptureProject(
@@ -217,7 +458,6 @@ internal suspend fun <V> WorkspaceHost<V>.doCaptureProject(
     actor: String,
     alwaysCommit: Boolean,
 ): WorkspaceHost.ProjectCapture<V> = editMutex.withLock {
-    awaitEditorDrafts()
     val before = captureForMutation()
     val captureAuthor = mutationAuthor(if (actor == "agent") MutationAuthor.AGENT else MutationAuthor.USER)
     val state = presentation.current()
@@ -463,7 +703,7 @@ internal fun <V> WorkspaceHost<V>.sourceConfig(state: WorkspaceRuntimeState<RigP
     )
 
 internal suspend fun <V> WorkspaceHost<V>.captureSourceImport(discardUnsaved: Boolean): Pair<WorkspaceRuntimeState<RigPreviewModel>, V> {
-    activeDirectEditJob?.join()
+    awaitDirectEditsSettled()
     val state = runtime.state.value
     currentCoroutineContext()[WorkspaceExecution]?.check(state.capture?.projectId, state.state)
     val current = presentation.current()
@@ -492,7 +732,7 @@ internal suspend fun <V> WorkspaceHost<V>.doImportCmo3(
     mode: io.github.psd2live.core.import.Cmo3ImportMode,
     discardUnsaved: Boolean,
 ): WorkspaceMutationResult = editMutex.withLock {
-    activeDirectEditJob?.join()
+    awaitDirectEditsSettled()
     val state = runtime.state.value
     currentCoroutineContext()[WorkspaceExecution]?.check(state.capture?.projectId, state.state)
     val current = presentation.current()
