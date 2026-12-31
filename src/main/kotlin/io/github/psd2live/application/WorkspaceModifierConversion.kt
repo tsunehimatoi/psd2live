@@ -272,8 +272,24 @@ internal object WorkspaceModifierConversion {
                 if (genAssetId != null && enrichedAssets.asset(mesh.assetId) == null) mesh.copy(assetId = genAssetId) else mesh
             })
         }
-        val effectiveAtlas = preserveAtlasState(ingested, model, bakedScene, enrichedAssets)
+        val effectiveAtlas = withCopySettings(preserveAtlasState(ingested, model, bakedScene, enrichedAssets), ingested.scene, bakedRig)
         return ingested.copy(source = updatedSource, assets = enrichedAssets, scene = bakedScene, rigEdits = overlay, atlas = effectiveAtlas)
+    }
+
+    /**
+     * Gives the copies in [rig] that [before] does not hold yet the atlas settings of their texture source. They share its
+     * island, where a mesh without settings asks for full density and the highest density wins.
+     */
+    internal fun withCopySettings(
+        atlas: io.github.psd2live.document.atlas.AtlasState,
+        before: io.github.psd2live.document.scene.SceneState,
+        rig: BuiltRig,
+    ): io.github.psd2live.document.atlas.AtlasState {
+        val existing = before.meshes.mapTo(HashSet()) { it.id }
+        val settings = rig.puppet.drawables.filter { it.id.raw !in existing }.mapNotNull { copy ->
+            copy.textureSourceId?.let { atlas.overrides[it.raw] }?.let { copy.id.raw to it }
+        }
+        return if (settings.isEmpty()) atlas else atlas.copy(overrides = atlas.overrides + settings)
     }
 
     /**

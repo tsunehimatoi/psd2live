@@ -57,6 +57,11 @@ internal data class UvIsland(
 	val shaped: Boolean = true,
 	/** Backing [AssetPixelData] so [AtlasPageBaker] reuses its cached SHA-256 without double-hashing. */
 	val pixelData: AssetPixelData? = null,
+	/**
+	 * Orders equally large islands during packing: the [id] this island has without copies of its own meshes. A
+	 * see-through copy that becomes an ordinary mesh renames the island and must not move it.
+	 */
+	val packingId: String = id,
 ) {
 	/** Lazy cryptographic pixel digest (never computed during geometry-only `solve()`). */
 	val pixelSha256: String by lazy(LazyThreadSafetyMode.PUBLICATION) {
@@ -263,6 +268,11 @@ internal object UvIslandExtractor {
 					rasterHeight = raster.height,
 					claimedIds = claimedExistingIds,
 				)
+				fun nameFor(meshes: List<ArtMeshNode>): String = when {
+					meshes.size == 1 -> meshes.single().id
+					clusters.size == 1 -> "asset:${assetId.raw}"
+					else -> "asset:${assetId.raw}:${meshes.minOf { it.id }}"
+				}
 				val islandId = if (matchedExisting != null) {
 					claimedExistingIds += matchedExisting.islandId
 					// Adopt existing crop when it encloses the surviving cluster so stored placement dimensions stay exact.
@@ -282,14 +292,13 @@ internal object UvIslandExtractor {
 					}
 					matchedExisting.islandId
 				} else {
-					val baseId = when {
-						cluster.size == 1 -> cluster.single().id
-						clusters.size == 1 -> "asset:${assetId.raw}"
-						else -> "asset:${assetId.raw}:${meshIds.first()}"
-					}
-					uniqueIslandId(baseId, usedIslandIds)
+					uniqueIslandId(nameFor(cluster), usedIslandIds)
 				}
 				usedIslandIds += islandId
+				// Copies follow their source in the scene, so the first mesh with a footprint is the original.
+				val packingId = if (matchedExisting != null) islandId else nameFor(cluster.filterIndexed { index, mesh ->
+					cluster.subList(0, index).none { it.hasFootprintOf(mesh) }
+				})
 
 				val defaultShaped = matchedExisting?.shaped ?: true
 				val isShaped = cluster.all { overrides[it.id]?.shaped ?: overrides[it.layerId]?.shaped ?: overrides[islandId]?.shaped ?: defaultShaped }
@@ -316,13 +325,16 @@ internal object UvIslandExtractor {
 					localUvs = localUvs, localIndices = localIndices,
 					hullPoints = if (isShaped) localUvs else floatArrayOf(0f, 0f, sw.toFloat(), 0f, sw.toFloat(), sh.toFloat(), 0f, sh.toFloat()),
 					kind = AtlasIslandKind.NORMAL, density = maxDensity, locked = locked,
-					hasHollowInterior = hasHole, shaped = isShaped, pixelData = asset.pixels,
+					hasHollowInterior = hasHole, shaped = isShaped, pixelData = asset.pixels, packingId = packingId,
 				)
 			}
 		}
 
 		return out
 	}
+
+	private fun ArtMeshNode.hasFootprintOf(other: ArtMeshNode): Boolean =
+		indices.contentEquals(other.indices) && assetUvs.contentEquals(other.assetUvs)
 
 	private fun matchExistingPlacement(
 		assetExisting: List<AtlasIslandPlacement>,
