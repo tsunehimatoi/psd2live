@@ -416,7 +416,7 @@ class PSD2LivePipeline {
 		val classifiedLayers = if (atlas.mode == AtlasMode.EXTERNAL) {
 			emptyList()
 		} else {
-			effectiveSource.layers.map { layer ->
+			val classified = effectiveSource.layers.map { layer ->
 				val backed = layer as? io.github.psd2live.document.asset.AssetBackedSourceLayer
 				val token = if (backed != null) io.github.psd2live.core.atlas.AtlasInputSignature.pixelToken(backed.pixels)
 					else layer.raster.rgba
@@ -428,6 +428,7 @@ class PSD2LivePipeline {
 					left = layer.bounds.left,
 					top = layer.bounds.top,
 					opacityBits = layer.opacity.toRawBits(),
+					blend = layer.blend,
 					visible = layer.visible,
 					name = layer.name,
 					groupPath = layer.groupPath,
@@ -439,6 +440,11 @@ class PSD2LivePipeline {
 					record = backed?.record,
 				)
 				atlasBuildCache.getOrClassify(key) { CharacterAnalyzer.classify(layer, effectiveConfig) }
+			}
+			// Roles and inferred sides depend on the other layers too, so a layer's own cache entry cannot hold them.
+			val artKey = listOf(classified, effectiveSource.widthPx, effectiveSource.groups, effectiveConfig.layerOverrides)
+			atlasBuildCache.getOrInferSemantics(artKey) {
+				CharacterAnalyzer.inferSemantics(classified, effectiveSource, effectiveConfig)
 			}
 		}
 		val box = Bounds(0f, 0f, effectiveSource.widthPx.toFloat(), effectiveSource.heightPx.toFloat())

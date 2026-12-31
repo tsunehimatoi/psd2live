@@ -288,8 +288,11 @@ internal object MetaRigLandmarksExtractor {
 				else !sameRect(lm.restBounds, cl.bounds.toLandmarkRect())
 			val centroidDiff = if (baseLm != null) abs(lm.centroidX - baseLm.centroidX) > EPS || abs(lm.centroidY - baseLm.centroidY) > EPS
 				else abs(lm.centroidX - cl.centroidX) > EPS || abs(lm.centroidY - cl.centroidY) > EPS
-			val semDiff = targetTag != cl.semantic.tag || targetSide != cl.semantic.side ||
-				(targetRole != null && targetRole != cl.semantic.role)
+			// Landmarks hold the classification of the import, so only their change since [baseline] applies. The rest
+			// would undo what the user has set on the layer since then, such as [PartRole.PLAIN].
+			val semChanged = baseLm == null || lm.semanticTag != baseLm.semanticTag || lm.side != baseLm.side || lm.role != baseLm.role
+			val semDiff = semChanged && (targetTag != cl.semantic.tag || targetSide != cl.semantic.side ||
+				(targetRole != null && targetRole != cl.semantic.role))
 			if (!boundsDiff && !centroidDiff && !semDiff) {
 				cl
 			} else {

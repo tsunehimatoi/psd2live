@@ -37,7 +37,7 @@ internal object ProjectHeadCache {
 	 * Raise when generation changes in a way the entries' own keys would not notice, so caches written by
 	 * earlier builds of the same version are ignored.
 	 */
-	const val GENERATOR = 2
+	const val GENERATOR = 3
 	private const val SKELETON = "skeleton-bake"
 	const val MODIFIER_HEAD = "modifier-head"
 	/** An entry larger than this is not written: rebuilding is cheaper than carrying it in every save. */
