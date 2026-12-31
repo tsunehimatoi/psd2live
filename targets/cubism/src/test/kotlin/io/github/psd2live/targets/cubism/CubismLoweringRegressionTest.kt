@@ -11,6 +11,8 @@ import io.github.psd2live.format.model.Composite
 import io.github.psd2live.format.model.DeformInfluence
 import io.github.psd2live.format.model.Deformer
 import io.github.psd2live.format.model.Floats
+import io.github.psd2live.format.model.Glue
+import io.github.psd2live.format.model.GluePair
 import io.github.psd2live.format.model.GroupMode
 import io.github.psd2live.format.model.HitAreaIR
 import io.github.psd2live.format.model.InfluenceBlendMode
@@ -31,6 +33,10 @@ import io.github.psd2live.format.model.RigIR
 import io.github.psd2live.format.model.SurfaceSlice
 import io.github.psd2live.format.model.Textures
 import io.github.psd2live.format.eval.IrDeformationEvaluator
+import io.github.psd2live.targets.cubism.cmo3.Cmo3AtlasUndedup
+import io.github.psd2live.targets.cubism.cmo3.Cmo3Conversion
+import io.github.psd2live.targets.cubism.internal.PngCodec
+import io.github.psd2live.targets.cubism.internal.RasterImage
 import io.github.psd2live.targets.cubism.internal.withDerivedRenderRoot
 import io.github.psd2live.targets.cubism.lowering.CubismBoneLowering
 import io.github.psd2live.targets.cubism.lowering.CubismInfluenceBakeFallback
@@ -1146,5 +1152,287 @@ class CubismLoweringRegressionTest {
 		assertEquals(3, reason.maxAxes)
 		assertEquals(1, reason.droppedParameterIds.size)
 		assertEquals(ExportEntityCategory.Drawable, trunc.category)
+	}
+
+	@Test
+	fun parameterRepeatPreservedAcrossCubism30And42Exports() {
+		val pLoop = Parameter("ParamLoop", "Loop", -30f, 30f, 0f, repeat = true)
+		val mesh = Mesh(
+			id = "LoopMesh",
+			name = "LoopMesh",
+			parent = null,
+			geometry = MeshGeometry(
+				positions = Floats.values(0f, 0f, 32f, 0f, 32f, 32f, 0f, 32f),
+				uvs = Floats.values(0f, 0f, 1f, 0f, 1f, 1f, 0f, 1f),
+				indices = Ints.values(0, 1, 2, 0, 2, 3),
+			),
+			offsets = KeyGrid(
+				listOf(KeyAxis("ParamLoop", Floats.values(-30f, 0f, 30f))),
+				listOf(
+					KeyCell(Ints.values(0), MeshOffsets(Floats.values(-10f, 0f, -10f, 0f, -10f, 0f, -10f, 0f))),
+					KeyCell(Ints.values(1), MeshOffsets(Floats.wrap(FloatArray(8)))),
+					KeyCell(Ints.values(2), MeshOffsets(Floats.values(10f, 0f, 10f, 0f, 10f, 0f, 10f, 0f))),
+				),
+			),
+			page = 0,
+		)
+		val ir = RigIR(
+			canvas = Canvas(128f, 128f),
+			parameters = listOf(pLoop),
+			parts = listOf(Part("PartMain", "Main", listOf(ChildRef.MeshRef("LoopMesh")))),
+			rootChildren = listOf(ChildRef.PartRef("PartMain")),
+			meshes = listOf(mesh),
+		).withDerivedRenderRoot()
+
+		for (ver in listOf(MocVersion.V30, MocVersion.V33, MocVersion.V40, MocVersion.V42, MocVersion.V50)) {
+			val (bytes, report) = Moc3Export.write(ir, ver)
+			assertTrue(
+				report.notices.none { it is ExportNotice.FeatureStripped && it.feature == RuntimeFeature.ParameterRepeat },
+				"ParameterRepeat must not be stripped on $ver: ${report.notices}",
+			)
+			val reimported = Moc3Import.fromMocDocument(Moc3.read(bytes), null)
+			assertTrue(
+				reimported.parameters.single { it.id == "ParamLoop" }.repeat,
+				"ParamLoop.repeat must round-trip intact through $ver",
+			)
+		}
+	}
+
+	@Test
+	fun chainedStaticAndDynamicSeamsWithTransitive100PercentReplacementReconstructWithoutProxies() {
+		// Topology:
+		//   order 0 (static): MeshAnchor <-> MeshMid (v0: w=(0.5, 0.5), v1: w=(0.0, 1.0) 100% replaces MeshMid.v1)
+		//   order 1 (static): MeshSideA <-> MeshMid (v0: w=(0.5, 0.5), v1: w=(0.5, 0.5) touching 100%-replaced MeshMid.v1)
+		//   order 2 (static): MeshSideB <-> MeshMid (v0: w=(1.0, 0.0), v1: w=(1.0, 0.0) one-way onto 100%-replaced MeshMid.v1)
+		//   order 3 (dynamic): MeshCap <-> MeshMid (v0: w=(1.0, 0.0), v1: w=(1.0, 0.0))
+		// Lifting produces transitive order-0 entries on MeshSideA, MeshSideB, and MeshCap.
+		// Lowering must disambiguate reciprocal order-0 endpoints and recover static indirect pairs
+		// with zero proxy meshes and zero baking approximation.
+		val pMove = Parameter("ParamMove", "Move", -1f, 1f, 0f)
+		val pMix = Parameter("ParamMix", "Mix", 0f, 1f, 0f)
+		fun rot(id: String, dx: Float, dy: Float) = Deformer.Rotation(
+			id = id,
+			name = id,
+			parent = null,
+			part = "PartMain",
+			baseAngle = 0f,
+			pivot = KeyGrid(
+				listOf(KeyAxis("ParamMove", Floats.values(-1f, 0f, 1f))),
+				listOf(
+					KeyCell(Ints.values(0), Pivot(-dx, -dy, 0f, 1f)),
+					KeyCell(Ints.values(1), Pivot(0f, 0f, 0f, 1f)),
+					KeyCell(Ints.values(2), Pivot(dx, dy, 0f, 1f)),
+				),
+			),
+		)
+		val deformers = listOf(
+			rot("RotAnchor", 20f, 0f),
+			rot("RotMid", 0f, 20f),
+			rot("RotSideA", -15f, 10f),
+			rot("RotSideB", 12f, -18f),
+			rot("RotCap", -8f, -12f),
+		)
+		fun quad(id: String, parent: String) = Mesh(
+			id = id,
+			name = id,
+			parent = parent,
+			geometry = MeshGeometry(
+				positions = Floats.values(10f, 10f, 40f, 10f, 40f, 40f, 10f, 40f),
+				uvs = Floats.values(0f, 0f, 1f, 0f, 1f, 1f, 0f, 1f),
+				indices = Ints.values(0, 1, 2, 0, 2, 3),
+			),
+			offsets = null,
+			page = 0,
+		)
+		val meshes = listOf(
+			quad("MeshAnchor", "RotAnchor"),
+			quad("MeshMid", "RotMid"),
+			quad("MeshSideA", "RotSideA"),
+			quad("MeshSideB", "RotSideB"),
+			quad("MeshCap", "RotCap"),
+		)
+		val dynGrid = KeyGrid<ChannelValue>(
+			listOf(KeyAxis("ParamMix", Floats.values(0f, 1f))),
+			listOf(
+				KeyCell(Ints.values(0), ChannelValue.Scalar(0.2f)),
+				KeyCell(Ints.values(1), ChannelValue.Scalar(1.0f)),
+			),
+		)
+		val glues = listOf(
+			Glue(
+				id = "SeamAnchorMid",
+				meshA = "MeshAnchor",
+				meshB = "MeshMid",
+				pairs = listOf(GluePair(0, 0, 0.5f, 0.5f), GluePair(1, 1, 0f, 1f)),
+			),
+			Glue(
+				id = "SeamSideAMid",
+				meshA = "MeshSideA",
+				meshB = "MeshMid",
+				pairs = listOf(GluePair(0, 0, 0.5f, 0.5f), GluePair(1, 1, 0.5f, 0.5f)),
+			),
+			Glue(
+				id = "SeamSideBMid",
+				meshA = "MeshSideB",
+				meshB = "MeshMid",
+				pairs = listOf(GluePair(0, 0, 1f, 0f), GluePair(1, 1, 1f, 0f)),
+			),
+			Glue(
+				id = "SeamCapMid",
+				meshA = "MeshCap",
+				meshB = "MeshMid",
+				pairs = listOf(GluePair(0, 0, 1f, 0f), GluePair(1, 1, 1f, 0f)),
+				channels = mapOf(Channel.GLUE_INTENSITY to dynGrid),
+			),
+		)
+		val baseIr = RigIR(
+			canvas = Canvas(128f, 128f),
+			parameters = listOf(pMove, pMix),
+			parts = listOf(Part("PartMain", "Main", meshes.map { ChildRef.MeshRef(it.id) })),
+			rootChildren = listOf(ChildRef.PartRef("PartMain")),
+			deformers = deformers,
+			meshes = meshes,
+			glues = glues,
+		).withDerivedRenderRoot()
+
+		// Export -> import lifts glues into canonical influences, then re-export lowers them via CubismInfluenceCompat.
+		val (firstBytes, _) = Moc3Export.write(baseIr, MocVersion.V42)
+		val liftedIr = Moc3Import.fromMocDocument(Moc3.read(firstBytes), null)
+		val (rtBytes, _) = Moc3Export.write(liftedIr, MocVersion.V42)
+		val rtIr = Moc3Import.fromMocDocument(Moc3.read(rtBytes), null)
+
+		assertTrue(
+			rtIr.meshes.none { it.id.startsWith("__p2l_proxy_") },
+			"Chained static+dynamic seams must reconstruct without hidden proxy meshes, got ${rtIr.meshes.map { it.id }}",
+		)
+		for (m in rtIr.meshes) {
+			assertTrue(m.offsets?.axes.orEmpty().isEmpty(), "Mesh ${m.id} must not fall back to keyform baking, got axes=${m.offsets?.axes}")
+		}
+		for (pose in listOf(
+			mapOf("ParamMove" to -1f, "ParamMix" to 0f),
+			mapOf("ParamMove" to 0.37f, "ParamMix" to 0.63f),
+			mapOf("ParamMove" to 1f, "ParamMix" to 1f),
+		)) {
+			val ea = IrDeformationEvaluator.evaluate(liftedIr, pose)
+			val eb = IrDeformationEvaluator.evaluate(rtIr, pose)
+			for (m in meshes) {
+				val va = ea.worldPositions.getValue(m.id)
+				val vb = eb.worldPositions.getValue(m.id)
+				for (i in va.indices) {
+					assertTrue(
+						kotlin.math.abs(va[i] - vb[i]) < 1e-3f,
+						"Mismatch on ${m.id}[$i] at $pose: orig=${va[i]} rt=${vb[i]}",
+					)
+				}
+			}
+		}
+	}
+
+	@Test
+	fun cmo3AtlasUndedupPreservesBilinearBorderTexelsForInteriorAndBoundaryPatches() {
+		val pageW = 64
+		val pageH = 64
+		val rgba = ByteArray(pageW * pageH * 4)
+		for (y in 0 until pageH) {
+			for (x in 0 until pageW) {
+				val o = (y * pageW + x) * 4
+				// Distinct color gradient + full opacity across the whole source page so any bilinear bleed
+				// into a transparent gutter or wrong neighbor shows up immediately.
+				rgba[o] = (20 + x * 3).coerceIn(0, 255).toByte()
+				rgba[o + 1] = (30 + y * 3).coerceIn(0, 255).toByte()
+				rgba[o + 2] = 180.toByte()
+				rgba[o + 3] = 255.toByte()
+			}
+		}
+		val sourcePage = RasterImage(pageW, pageH, rgba)
+		val sourceAtlasPage = Cmo3Conversion.AtlasPage(PngCodec.write(sourcePage), pageW, pageH)
+
+		fun uvQuad(id: String, posOffsetX: Float, u0: Float, v0: Float, u1: Float, v1: Float): Mesh =
+			Mesh(
+				id = id,
+				name = id,
+				parent = null,
+				geometry = MeshGeometry(
+					positions = Floats.values(
+						posOffsetX, 0f,
+						posOffsetX + 20f, 0f,
+						posOffsetX + 20f, 20f,
+						posOffsetX, 20f,
+					),
+					uvs = Floats.values(
+						u0 / pageW, v0 / pageH,
+						u1 / pageW, v0 / pageH,
+						u1 / pageW, v1 / pageH,
+						u0 / pageW, v1 / pageH,
+					),
+					indices = Ints.values(0, 1, 2, 0, 2, 3),
+				),
+				offsets = null,
+				page = 0,
+			)
+
+		// Pair 1: interior sub-patch whose UV edges (10.1, 19.9) bilinear-sample neighbor texels 9 and 20.
+		// Pair 2: page-boundary sub-patch touching (0.0, 0.0) whose bilinear taps rely on CLAMP_TO_EDGE.
+		val meshes = listOf(
+			uvQuad("InteriorA", 0f, 10.1f, 10.1f, 19.9f, 19.9f),
+			uvQuad("InteriorB", 100f, 10.1f, 10.1f, 19.9f, 19.9f),
+			uvQuad("EdgeA", 0f, 0.0f, 0.0f, 8.0f, 8.0f),
+			uvQuad("EdgeB", 100f, 0.0f, 0.0f, 8.0f, 8.0f),
+		)
+		val ir = RigIR(
+			canvas = Canvas(256f, 256f),
+			parameters = emptyList(),
+			parts = listOf(Part("PartMain", "Main", meshes.map { ChildRef.MeshRef(it.id) })),
+			rootChildren = listOf(ChildRef.PartRef("PartMain")),
+			meshes = meshes,
+		).withDerivedRenderRoot()
+		val pageIndexByDrawable = meshes.associate { it.id to 0 }
+
+		val result = Cmo3AtlasUndedup.undeduplicate(ir, listOf(sourceAtlasPage), pageIndexByDrawable)
+		assertEquals(setOf("InteriorB", "EdgeB"), result.duplicatedDrawableIds.toSet())
+		assertTrue(result.pages.size >= 2, "Expected undeduplicated meshes to pack onto a new page")
+
+		val decodedPages = result.pages.map { PngCodec.read(it.pngBytes) }
+
+		fun sampleBilinearClamp(img: RasterImage, u: Float, v: Float): FloatArray {
+			val fx = (u * img.width - 0.5f).coerceIn(0f, (img.width - 1).toFloat())
+			val fy = (v * img.height - 0.5f).coerceIn(0f, (img.height - 1).toFloat())
+			val x0 = fx.toInt()
+			val y0 = fy.toInt()
+			val x1 = (x0 + 1).coerceAtMost(img.width - 1)
+			val y1 = (y0 + 1).coerceAtMost(img.height - 1)
+			val wx = fx - x0
+			val wy = fy - y0
+			return FloatArray(4) { c ->
+				val c00 = img.rgba[(y0 * img.width + x0) * 4 + c].toInt() and 0xFF
+				val c10 = img.rgba[(y0 * img.width + x1) * 4 + c].toInt() and 0xFF
+				val c01 = img.rgba[(y1 * img.width + x0) * 4 + c].toInt() and 0xFF
+				val c11 = img.rgba[(y1 * img.width + x1) * 4 + c].toInt() and 0xFF
+				val top = c00 * (1f - wx) + c10 * wx
+				val bot = c01 * (1f - wx) + c11 * wx
+				top * (1f - wy) + bot * wy
+			}
+		}
+
+		val remappedById = result.ir.meshes.associateBy { it.id }
+		for (dupId in listOf("InteriorB", "EdgeB")) {
+			val origMesh = meshes.first { it.id == dupId }
+			val remappedMesh = remappedById.getValue(dupId)
+			val newPageIndex = result.pageIndexByDrawableId.getValue(dupId)
+			assertTrue(newPageIndex > 0, "$dupId should be placed on a new page, got $newPageIndex")
+			val newPage = decodedPages[newPageIndex]
+			val origUvs = origMesh.geometry!!.uvs.shared()
+			val newUvs = remappedMesh.geometry!!.uvs.shared()
+			for (vIdx in 0 until origUvs.size / 2) {
+				val expected = sampleBilinearClamp(sourcePage, origUvs[vIdx * 2], origUvs[vIdx * 2 + 1])
+				val actual = sampleBilinearClamp(newPage, newUvs[vIdx * 2], newUvs[vIdx * 2 + 1])
+				for (c in 0..3) {
+					assertTrue(
+						kotlin.math.abs(expected[c] - actual[c]) < 1e-2f,
+						"$dupId corner $vIdx channel $c drifted: expected=${expected[c]} actual=${actual[c]}",
+					)
+				}
+			}
+		}
 	}
 }

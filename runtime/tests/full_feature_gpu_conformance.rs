@@ -19,8 +19,8 @@ use std::sync::Arc;
 use p2l_runtime::ffi::{
     p2l_evaluate, p2l_gpu_create_software, p2l_gpu_destroy, p2l_gpu_draw_rig,
     p2l_gpu_target_create, p2l_gpu_target_destroy, p2l_gpu_target_ensure,
-    p2l_gpu_target_read_pixels, p2l_gpu_upload_texture, p2l_render, p2l_render_texture,
-    p2l_set_parameter, Handle, Model,
+    p2l_gpu_target_read_pixels, p2l_gpu_upload_texture, p2l_physics_reset, p2l_render,
+    p2l_render_texture, p2l_set_parameter, p2l_update, Handle, Model,
 };
 use p2l_runtime::gpu::{FILTER_BILINEAR, PIXEL_RGBA8_STRAIGHT};
 use p2l_runtime::rig::*;
@@ -897,6 +897,453 @@ fn full_feature_matrix_gpu_matches_cpu_across_poses_viewports_and_scales() {
                         assert!(got[fo] > 200 && got[fo + 2] < 80, "Rest pose must show RED on top, got {:?}", &got[fo..fo + 4]);
                     } else if pose_name == "extreme" {
                         assert!(got[fo + 2] > 200 && got[fo] < 80, "Extreme pose must flip BLUE on top via BlendShape drawOrder, got {:?}", &got[fo..fo + 4]);
+                    }
+                }
+            }
+        }
+    }
+
+    unsafe {
+        p2l_gpu_target_destroy(gpu, target);
+        p2l_gpu_destroy(gpu);
+    }
+}
+
+/// Coupled Standard-mode (Cubism 3.0–5.3 compatible) GPU-vs-CPU conformance test.
+///
+/// Packs repeat-wrapping parameters, 0.001 step-switch keyforms, collapsed zero-area Warp ->
+/// child Rotation, multi-writer X/Y/Angle physics driving deformers & glues, chained static +
+/// dynamic + 100%-replacement glues attached to masked & blended meshes, shared-mask corner reuse
+/// (PR #121), premultiplied Cubism additive glow over alpha=0, fractional BlendShape drawOrder
+/// flip with duplicate limit knots, and nested Isolated offscreen groups with zero-opacity culling
+/// into ONE interacting model verified at scale=1 and scale=2 across 4 adversarial viewports.
+#[test]
+fn standard_cubism_coupled_gpu_conformance() {
+    // Parameters:
+    //  0: ParamMove     [-1..1]   (0.001 step-switch at 0.499/0.500, drives warp, physics, iso opacity)
+    //  1: ParamRepeat   [0..10]   (repeat=true, wrapped at -3.5 and 12.5, drives rotation & physics)
+    //  2: ParamBlend    [0..1]    (blend=true, drives BlendShape drawOrder flip + rotation/warp blend)
+    //  3: ParamLimit    [0..1]    (drives duplicate-knot Limit + part gating)
+    //  4: ParamCollapse [0..1]    (collapses parent warp to zero area at 1.0)
+    //  5: ParamPhysOutX [-30..30] (physics X output -> drives deformer)
+    //  6: ParamPhysOutY [-30..30] (physics Y output -> drives seam rotation)
+    //  7: ParamPhysOutA [-30..30] (multi-writer physics Angle output -> drives hero rotation)
+    let parameters = vec![
+        Parameter { id: "ParamMove".into(), name: "Move".into(), min: -1.0, max: 1.0, default: 0.0, blend: false, repeat: false },
+        Parameter { id: "ParamRepeat".into(), name: "Repeat".into(), min: 0.0, max: 10.0, default: 0.0, blend: false, repeat: true },
+        Parameter { id: "ParamBlend".into(), name: "Blend".into(), min: 0.0, max: 1.0, default: 0.0, blend: true, repeat: false },
+        Parameter { id: "ParamLimit".into(), name: "Limit".into(), min: 0.0, max: 1.0, default: 1.0, blend: false, repeat: false },
+        Parameter { id: "ParamCollapse".into(), name: "Collapse".into(), min: 0.0, max: 1.0, default: 0.0, blend: false, repeat: false },
+        Parameter { id: "ParamPhysOutX".into(), name: "PhysOutX".into(), min: -30.0, max: 30.0, default: 0.0, blend: false, repeat: false },
+        Parameter { id: "ParamPhysOutY".into(), name: "PhysOutY".into(), min: -30.0, max: 30.0, default: 0.0, blend: false, repeat: false },
+        Parameter { id: "ParamPhysOutA".into(), name: "PhysOutA".into(), min: -30.0, max: 30.0, default: 0.0, blend: false, repeat: false },
+    ];
+
+    let pages = vec![
+        (32u32, 32u32, make_gradient_page()),
+        (16u32, 16u32, make_solid_page(230, 56, 44, 255)),
+        (16u32, 16u32, make_solid_page(42, 92, 236, 255)),
+        (16u32, 16u32, make_solid_page(48, 198, 92, 255)),
+        (16u32, 16u32, make_solid_page(255, 165, 42, 255)),
+    ];
+    let textures = pages
+        .iter()
+        .enumerate()
+        .map(|(i, &(w, h, _))| Texture { width: w, height: h, kind: TextureKind::External, data: vec![], uri: format!("std_{i}.png") })
+        .collect();
+
+    // Deformers:
+    //  0: WarpOuter (0.001 step-switch, unclamped plain opacity 1.4)
+    //  1: RotHero (child of WarpOuter, driven by ParamRepeat + ParamPhysOutA)
+    //  2: WarpCollapse (collapses to zero area at ParamCollapse=1.0)
+    //  3: RotUnderCollapsed (child of WarpCollapse)
+    //  4: RotSeamA (driven by ParamMove)
+    //  5: RotSeamB (driven by ParamPhysOutY)
+    let deformers = vec![
+        Deformer {
+            id: "WarpOuter".into(), parent: None, part: None, visible: true, enabled: true,
+            opacity: 1.4, multiply: [0.95, 0.9, 0.92], screen: [0.02, 0.04, 0.03], channels: vec![],
+            kind: DeformerKind::Warp {
+                columns: 1, rows: 1, bilinear: false,
+                lattice: Some(Grid::new(
+                    vec![Axis { parameter: 0, keys: vec![-1.0, 0.499, 0.500, 1.0] }],
+                    vec![
+                        (vec![0], vec![4.0, 4.0, 92.0, 4.0, 4.0, 88.0, 92.0, 88.0]),
+                        (vec![1], vec![8.0, 8.0, 96.0, 8.0, 8.0, 92.0, 96.0, 92.0]),
+                        (vec![2], vec![14.0, 12.0, 102.0, 12.0, 14.0, 96.0, 102.0, 96.0]),
+                        (vec![3], vec![18.0, 14.0, 106.0, 14.0, 18.0, 98.0, 106.0, 98.0]),
+                    ],
+                ).unwrap()),
+                shapes: vec![],
+            },
+        },
+        Deformer {
+            id: "RotHero".into(), parent: Some(0), part: None, visible: true, enabled: true,
+            opacity: 0.65, multiply: [0.92, 0.96, 0.88], screen: [0.0; 3], channels: vec![],
+            kind: DeformerKind::Rotation {
+                base_angle: 10.0,
+                pivot: Some(Grid::new(
+                    vec![Axis { parameter: 1, keys: vec![0.0, 5.0, 10.0] }, Axis { parameter: 7, keys: vec![-30.0, 0.0, 30.0] }],
+                    vec![
+                        (vec![0, 0], Pivot { x: 0.45, y: 0.45, angle: -16.0, scale: 0.96 }),
+                        (vec![0, 1], Pivot { x: 0.50, y: 0.50, angle: 0.0, scale: 1.0 }),
+                        (vec![0, 2], Pivot { x: 0.55, y: 0.50, angle: 16.0, scale: 1.04 }),
+                        (vec![1, 0], Pivot { x: 0.48, y: 0.48, angle: 10.0, scale: 1.02 }),
+                        (vec![1, 1], Pivot { x: 0.52, y: 0.52, angle: 22.0, scale: 1.05 }),
+                        (vec![1, 2], Pivot { x: 0.56, y: 0.54, angle: 34.0, scale: 1.08 }),
+                        (vec![2, 0], Pivot { x: 0.45, y: 0.45, angle: -16.0, scale: 0.96 }),
+                        (vec![2, 1], Pivot { x: 0.50, y: 0.50, angle: 0.0, scale: 1.0 }),
+                        (vec![2, 2], Pivot { x: 0.55, y: 0.50, angle: 16.0, scale: 1.04 }),
+                    ],
+                ).unwrap()),
+                flip_x: false, flip_y: false, shapes: vec![],
+            },
+        },
+        Deformer {
+            id: "WarpCollapse".into(), parent: None, part: None, visible: true, enabled: true,
+            opacity: 1.0, multiply: [1.0; 3], screen: [0.0; 3], channels: vec![],
+            kind: DeformerKind::Warp {
+                columns: 1, rows: 1, bilinear: true,
+                lattice: Some(Grid::new(
+                    vec![Axis { parameter: 4, keys: vec![0.0, 1.0] }],
+                    vec![
+                        (vec![0], vec![104.0, 8.0, 144.0, 8.0, 104.0, 48.0, 144.0, 48.0]),
+                        (vec![1], vec![124.0, 28.0, 124.0, 28.0, 124.0, 28.0, 124.0, 28.0]),
+                    ],
+                ).unwrap()),
+                shapes: vec![],
+            },
+        },
+        Deformer {
+            id: "RotUnderCollapsed".into(), parent: Some(2), part: None, visible: true, enabled: true,
+            opacity: 1.0, multiply: [1.0; 3], screen: [0.0; 3], channels: vec![],
+            kind: DeformerKind::Rotation {
+                base_angle: 0.0,
+                pivot: Some(Grid::new(
+                    vec![Axis { parameter: 0, keys: vec![-1.0, 1.0] }],
+                    vec![
+                        (vec![0], Pivot { x: 0.5, y: 0.5, angle: -10.0, scale: 1.0 }),
+                        (vec![1], Pivot { x: 0.5, y: 0.5, angle: 10.0, scale: 1.0 }),
+                    ],
+                ).unwrap()),
+                flip_x: false, flip_y: false, shapes: vec![],
+            },
+        },
+        Deformer {
+            id: "RotSeamA".into(), parent: None, part: None, visible: true, enabled: true,
+            opacity: 1.0, multiply: [1.0; 3], screen: [0.0; 3], channels: vec![],
+            kind: DeformerKind::Rotation {
+                base_angle: 0.0,
+                pivot: Some(Grid::new(
+                    vec![Axis { parameter: 0, keys: vec![-1.0, 1.0] }],
+                    vec![
+                        (vec![0], Pivot { x: 112.0, y: 80.0, angle: -14.0, scale: 1.0 }),
+                        (vec![1], Pivot { x: 116.0, y: 78.0, angle: 14.0, scale: 1.04 }),
+                    ],
+                ).unwrap()),
+                flip_x: false, flip_y: false, shapes: vec![],
+            },
+        },
+        Deformer {
+            id: "RotSeamB".into(), parent: None, part: None, visible: true, enabled: true,
+            opacity: 1.0, multiply: [1.0; 3], screen: [0.0; 3], channels: vec![],
+            kind: DeformerKind::Rotation {
+                base_angle: 0.0,
+                pivot: Some(Grid::new(
+                    vec![Axis { parameter: 6, keys: vec![-30.0, 30.0] }],
+                    vec![
+                        (vec![0], Pivot { x: 138.0, y: 80.0, angle: 18.0, scale: 1.0 }),
+                        (vec![1], Pivot { x: 134.0, y: 82.0, angle: -18.0, scale: 1.04 }),
+                    ],
+                ).unwrap()),
+                flip_x: false, flip_y: false, shapes: vec![],
+            },
+        },
+    ];
+
+    let mut meshes = Vec::new();
+    let mut parts = Vec::new();
+    let mut root_children = Vec::new();
+
+    // Shared mask + culled back-facing mask (PR #121 corner reuse)
+    let mask_idx = meshes.len();
+    let mut mask = base_mesh("std_mask", quad_geom(22.0, 22.0, 126.0, 108.0, 0.2, 0.2, 0.9, 0.9, false), 0, 100.0);
+    mask.visible = false;
+    meshes.push(mask);
+
+    let mask_cull_idx = meshes.len();
+    let mut mask_cull = base_mesh("std_mask_cull", quad_geom(18.0, 18.0, 134.0, 114.0, 0.2, 0.2, 0.9, 0.9, true), 1, 100.0);
+    mask_cull.visible = false;
+    mask_cull.culling = true;
+    meshes.push(mask_cull);
+
+    // First shared-mask mesh straddling corner of mask_corner viewport
+    let corner_idx = meshes.len();
+    let mut corner = base_mesh("std_masked_corner", quad_geom(14.0, 16.0, 28.0, 26.0, 0.0, 0.0, 1.0, 1.0, false), 1, 200.0);
+    corner.masked_by = vec![mask_idx, mask_cull_idx];
+    meshes.push(corner);
+    root_children.push(RenderNode::Mesh(corner_idx));
+
+    // Hero mesh inside WarpOuter -> RotHero, sharing the same mask set + 0.001 step-switch opacity
+    let hero_idx = meshes.len();
+    let mut hero = base_mesh("std_hero", quad_geom(-16.0, -16.0, 32.0, 32.0, 0.1, 0.1, 0.9, 0.9, false), 0, 210.0);
+    hero.parent = Some(1);
+    hero.masked_by = vec![mask_idx, mask_cull_idx];
+    hero.channels = vec![(
+        Channel::Opacity,
+        Grid::new(
+            vec![Axis { parameter: 0, keys: vec![-1.0, 0.499, 0.500, 1.0] }],
+            vec![
+                (vec![0], ChannelValue::Scalar(0.9)),
+                (vec![1], ChannelValue::Scalar(0.35)),
+                (vec![2], ChannelValue::Scalar(1.0)),
+                (vec![3], ChannelValue::Scalar(1.0)),
+            ],
+        ).unwrap(),
+    )];
+    meshes.push(hero);
+    root_children.push(RenderNode::Mesh(hero_idx));
+
+    // Collapsed warp child
+    let coll_idx = meshes.len();
+    let mut coll = base_mesh("std_collapsed", quad_geom(-10.0, -10.0, 20.0, 20.0, 0.0, 0.0, 1.0, 1.0, false), 3, 220.0);
+    coll.parent = Some(3);
+    meshes.push(coll);
+    root_children.push(RenderNode::Mesh(coll_idx));
+
+    // Glued & masked seam pair driven by opposing deformers (one driven by Physics Y!)
+    let seam_a_idx = meshes.len();
+    let mut seam_a = base_mesh("std_seam_a", quad_geom(-12.0, -12.0, 24.0, 24.0, 0.0, 0.0, 1.0, 1.0, false), 1, 230.0);
+    seam_a.parent = Some(4);
+    seam_a.masked_by = vec![mask_idx];
+    meshes.push(seam_a);
+    root_children.push(RenderNode::Mesh(seam_a_idx));
+
+    let seam_b_idx = meshes.len();
+    let mut seam_b = base_mesh("std_seam_b", quad_geom(-12.0, -12.0, 24.0, 24.0, 0.0, 0.0, 1.0, 1.0, false), 2, 232.0);
+    seam_b.parent = Some(5);
+    seam_b.blend = 2; // MultiplyPremultiplied
+    meshes.push(seam_b);
+    root_children.push(RenderNode::Mesh(seam_b_idx));
+
+    let glues = vec![Glue {
+        id: "SeamAB".into(),
+        mesh_a: seam_a_idx,
+        mesh_b: seam_b_idx,
+        pairs: vec![GluePair { a: 0, b: 0, weight_a: 0.5, weight_b: 0.5 }, GluePair { a: 1, b: 1, weight_a: 0.0, weight_b: 1.0 }],
+        intensity: 1.0,
+        channels: vec![(
+            Channel::GlueIntensity,
+            Grid::new(vec![Axis { parameter: 0, keys: vec![-1.0, 1.0] }], vec![(vec![0], ChannelValue::Scalar(0.3)), (vec![1], ChannelValue::Scalar(1.0))]).unwrap(),
+        )],
+    }];
+
+    // Premultiplied Cubism additive glow over alpha=0 transparent canvas
+    let glow_idx = meshes.len();
+    let mut glow = base_mesh("std_glow", quad_geom(196.0, 18.0, 28.0, 28.0, 0.0, 0.0, 1.0, 1.0, false), 4, 240.0);
+    glow.blend = 1; // AddPremultiplied
+    glow.opacity = 0.85;
+    meshes.push(glow);
+    root_children.push(RenderNode::Mesh(glow_idx));
+
+    // Fractional BlendShape drawOrder flip with duplicate Limit knots
+    let flip_red_idx = meshes.len();
+    meshes.push(base_mesh("std_flip_red", quad_geom(156.0, 56.0, 32.0, 32.0, 0.0, 0.0, 1.0, 1.0, false), 1, 400.0));
+    root_children.push(RenderNode::Mesh(flip_red_idx));
+
+    let flip_blue_idx = meshes.len();
+    let mut flip_blue = base_mesh("std_flip_blue", quad_geom(156.0, 56.0, 32.0, 32.0, 0.0, 0.0, 1.0, 1.0, false), 2, 390.6);
+    flip_blue.shapes = vec![Binding {
+        parameter: 2,
+        keys: vec![0.0, 1.0],
+        neutral: 0,
+        shapes: vec![None, Some(MeshShape { deltas: vec![0.0; 8], draw_order: 490.6, opacity: 1.0, multiply: [1.0; 3], screen: [0.0; 3] })],
+        limits: vec![Limit { parameter: 3, points: vec![(0.0, 0.0), (0.5, 0.5), (0.5, 0.5), (1.0, 1.0)] }],
+    }];
+    meshes.push(flip_blue);
+    root_children.push(RenderNode::Mesh(flip_blue_idx));
+
+    // Nested Cubism 5.3 Isolated offscreen group with zero-opacity culling at ParamMove = -1.0
+    let iso_child_idx = meshes.len();
+    meshes.push(base_mesh("std_iso_child", quad_geom(164.0, 104.0, 44.0, 40.0, 0.0, 0.0, 1.0, 1.0, false), 3, 500.0));
+    let iso_inner_idx = meshes.len();
+    let mut iso_inner = base_mesh("std_iso_inner", quad_geom(174.0, 114.0, 24.0, 24.0, 0.0, 0.0, 1.0, 1.0, false), 4, 505.0);
+    iso_inner.blend = 1;
+    meshes.push(iso_inner);
+
+    let comp_inner = Composite { blend: 1, alpha_blend: 0, masked_by: vec![], masked_by_parts: vec![], invert_mask: false, opacity: 0.8, multiply: [1.0; 3], screen: [0.0; 3] };
+    let part_inner = parts.len();
+    parts.push(Part { id: "StdIsoInner".into(), name: "StdIsoInner".into(), visible: true, sketch: false, group_mode: 2, draw_order: 508, children: vec![Child::Mesh(iso_inner_idx)], channels: vec![], composite: comp_inner.clone(), shapes: vec![] });
+
+    let iso_channels = vec![
+        (Channel::Opacity, Grid::new(vec![Axis { parameter: 0, keys: vec![-1.0, 0.0, 1.0] }], vec![(vec![0], ChannelValue::Scalar(0.0)), (vec![1], ChannelValue::Scalar(0.75)), (vec![2], ChannelValue::Scalar(1.0))]).unwrap()),
+        (Channel::DrawOrder, Grid::new(vec![Axis { parameter: 0, keys: vec![-1.0, 1.0] }], vec![(vec![0], ChannelValue::Scalar(460.0)), (vec![1], ChannelValue::Scalar(580.0))]).unwrap()),
+    ];
+    let comp_outer = Composite { blend: 2, alpha_blend: 0, masked_by: vec![], masked_by_parts: vec![], invert_mask: false, opacity: 0.85, multiply: [0.95, 0.86, 0.82], screen: [0.02, 0.04, 0.05] };
+    let part_outer = parts.len();
+    parts.push(Part { id: "StdIsoOuter".into(), name: "StdIsoOuter".into(), visible: true, sketch: false, group_mode: 2, draw_order: 515, children: vec![Child::Mesh(iso_child_idx), Child::Part(part_inner)], channels: iso_channels.clone(), composite: comp_outer.clone(), shapes: vec![] });
+
+    root_children.push(RenderNode::Group(RenderGroup {
+        part: Some(part_outer),
+        draw_order: 515,
+        channels: iso_channels,
+        composite: Some(comp_outer),
+        children: vec![
+            RenderNode::Mesh(iso_child_idx),
+            RenderNode::Group(RenderGroup { part: Some(part_inner), draw_order: 508, channels: vec![], composite: Some(comp_inner), children: vec![RenderNode::Mesh(iso_inner_idx)] }),
+        ],
+    }));
+
+    // Multi-writer X/Y/Angle physics directly driving deformers & glues
+    let norm = Normalization { position_min: -10.0, position_default: 0.0, position_max: 10.0, angle_min: -10.0, angle_default: 0.0, angle_max: 10.0 };
+    let physics = vec![
+        PhysicsGroup {
+            id: "PhysMain".into(), name: "PhysMain".into(),
+            inputs: vec![
+                PhysicsInput { parameter: 0, weight: 50.0, source: PhysicsSource::X, reflect: false },
+                PhysicsInput { parameter: 0, weight: 75.0, source: PhysicsSource::Y, reflect: true },
+                PhysicsInput { parameter: 1, weight: 100.0, source: PhysicsSource::Angle, reflect: false },
+            ],
+            outputs: vec![
+                PhysicsOutput { parameter: 5, vertex: 1, scale: 2.25, weight: 80.0, source: PhysicsSource::X, reflect: false },
+                PhysicsOutput { parameter: 6, vertex: 1, scale: 3.5, weight: 90.0, source: PhysicsSource::Y, reflect: true },
+                PhysicsOutput { parameter: 7, vertex: 1, scale: 4.5, weight: 100.0, source: PhysicsSource::Angle, reflect: false },
+            ],
+            segments: vec![PhysicsSegment { length: 10.0, mobility: 0.9, delay: 0.9, acceleration: 1.2 }],
+            normalization: norm,
+        },
+        PhysicsGroup {
+            id: "PhysSecondary".into(), name: "PhysSecondary".into(),
+            inputs: vec![PhysicsInput { parameter: 0, weight: 100.0, source: PhysicsSource::Angle, reflect: false }],
+            outputs: vec![PhysicsOutput { parameter: 7, vertex: 1, scale: 2.0, weight: 50.0, source: PhysicsSource::Angle, reflect: false }],
+            segments: vec![PhysicsSegment { length: 12.0, mobility: 0.85, delay: 0.9, acceleration: 1.1 }],
+            normalization: norm,
+        },
+    ];
+
+    let transform_order = Rig::compute_transform_order(&deformers, &[]).unwrap();
+    let rig = Rig {
+        canvas: Canvas { width: CANVAS_W as f32, height: CANVAS_H as f32, origin_x: 0.0, origin_y: 0.0, pixels_per_unit: Some(120.0) },
+        parameters, deformers, bones: vec![], parts, meshes, surface_slices: vec![], glues,
+        render: RenderGroup { part: None, draw_order: 500, channels: vec![], composite: None, children: root_children },
+        textures, physics_fps: 60.0, physics_gravity: [0.0, -1.0], physics_wind: [0.0, 0.0], physics,
+        clips: vec![], roles: vec![], gui: None, meta: vec![], extensions: Extensions::default(),
+        expressions: vec![], hit_areas: vec![], user_data: vec![], poses: vec![], pose_fade_in: 0.5, transform_order,
+    };
+
+    let mut handle = Handle::new(Arc::new(Model::new(rig)));
+    for (p, &(pw, ph, ref rgba)) in pages.iter().enumerate() {
+        assert!(unsafe { p2l_render_texture(&mut handle, p as u32, rgba.as_ptr(), pw, ph) });
+    }
+    let gpu = unsafe { p2l_gpu_create_software() };
+    assert!(!gpu.is_null());
+    let page_tex_ids: Vec<u32> = pages
+        .iter()
+        .map(|&(pw, ph, ref rgba)| unsafe { p2l_gpu_upload_texture(gpu, rgba.as_ptr(), pw, ph, PIXEL_RGBA8_STRAIGHT, false, FILTER_BILINEAR) })
+        .collect();
+    let target = unsafe { p2l_gpu_target_create(gpu) };
+    assert!(!target.is_null());
+
+    // Step 60 physics ticks with sinusoidal input so physics actively drives deformers & glues
+    unsafe { p2l_physics_reset(&mut handle) };
+    for step in 0..60u32 {
+        let t = (step as f32) / 60.0;
+        unsafe {
+            p2l_set_parameter(&mut handle, 0, (t * 7.5).sin());
+            p2l_set_parameter(&mut handle, 1, (t * 9.0) % 10.0);
+            p2l_update(&mut handle, 1.0 / 60.0);
+        }
+    }
+
+    let viewports: [(&str, u32, u32, f32, f32, f32); 4] = [
+        ("fit", CANVAS_W, CANVAS_H, 1.0, 0.0, 0.0),
+        ("zoom_tl", 140, 108, 1.5, -4.0, -4.0),
+        ("zoom_mid", 140, 108, 1.5, -60.0, -48.0),
+        ("mask_corner", 120, 96, 1.6, -42.0, -44.0),
+    ];
+    let poses: [(&str, [f32; 5]); 6] = [
+        ("rest", [0.0, 0.0, 0.0, 1.0, 0.0]),
+        ("zero_iso", [-1.0, 0.0, 0.0, 0.0, 0.0]),
+        ("repeat_wrap_pos", [0.499, 12.5, 0.6, 0.8, 0.0]),
+        ("step_switch_hi", [0.500, -3.5, 0.6, 0.8, 0.0]),
+        ("collapsed_warp", [0.25, 4.0, 0.5, 1.0, 1.0]),
+        ("extreme", [1.0, 8.5, 1.0, 1.0, 0.0]),
+    ];
+
+    for &(pose_name, vals) in &poses {
+        for (pi, &v) in vals.iter().enumerate() {
+            unsafe { p2l_set_parameter(&mut handle, pi as u32, v) };
+        }
+        unsafe { p2l_evaluate(&mut handle) };
+        for &(vp_name, w, h, scale, ox, oy) in &viewports {
+            let mut cpu = vec![0u8; (w * h * 4) as usize];
+            let xf = [scale, 0.0, 0.0, scale, ox, oy];
+            assert!(unsafe { p2l_render(&mut handle, cpu.as_mut_ptr(), w, h, xf.as_ptr(), 0) });
+            for aa_scale in [1u32, 2u32] {
+                if aa_scale == 2 && vp_name != "fit" && vp_name != "mask_corner" {
+                    continue;
+                }
+                let cpu_ref: Vec<u8> = if aa_scale == 1 {
+                    cpu.clone()
+                } else {
+                    let (sw, sh) = (w * aa_scale, h * aa_scale);
+                    let mut hi = vec![0u8; (sw * sh * 4) as usize];
+                    let sxf = [scale * aa_scale as f32, 0.0, 0.0, scale * aa_scale as f32, ox * aa_scale as f32, oy * aa_scale as f32];
+                    assert!(unsafe { p2l_render(&mut handle, hi.as_mut_ptr(), sw, sh, sxf.as_ptr(), 0) });
+                    let mut down = vec![0u8; (w * h * 4) as usize];
+                    let area = aa_scale * aa_scale;
+                    for y in 0..h {
+                        for x in 0..w {
+                            let mut sum = [0u32; 4];
+                            for sy in 0..aa_scale {
+                                for sx in 0..aa_scale {
+                                    let ho = (((y * aa_scale + sy) * sw + (x * aa_scale + sx)) * 4) as usize;
+                                    for c in 0..4 {
+                                        sum[c] += hi[ho + c] as u32;
+                                    }
+                                }
+                            }
+                            let lo = ((y * w + x) * 4) as usize;
+                            for c in 0..4 {
+                                down[lo + c] = ((sum[c] + area / 2) / area) as u8;
+                            }
+                        }
+                    }
+                    down
+                };
+                let (mut nt, mut cw, mut ch, mut fmt) = (0u64, 0u32, 0u32, 0i32);
+                assert!(unsafe { p2l_gpu_target_ensure(gpu, target, w, h, 0, aa_scale, &mut nt, &mut cw, &mut ch, &mut fmt) });
+                assert!(unsafe { p2l_gpu_draw_rig(gpu, target, &handle, page_tex_ids.as_ptr(), page_tex_ids.len() as u32, w, h, scale, ox, oy) });
+                let mut got = vec![0u8; (w * h * 4) as usize];
+                assert!(unsafe { p2l_gpu_target_read_pixels(gpu, target, w, h, got.as_mut_ptr()) });
+                let mut max_diff = 0u8;
+                let mut worst = (0u32, 0u32, [0u8; 4], [0u8; 4]);
+                for y in 0..h {
+                    for x in 0..w {
+                        let o = ((y * w + x) * 4) as usize;
+                        let c = [cpu_ref[o], cpu_ref[o + 1], cpu_ref[o + 2], cpu_ref[o + 3]];
+                        let g = [got[o], got[o + 1], got[o + 2], got[o + 3]];
+                        let d = c[0].abs_diff(g[0]).max(c[1].abs_diff(g[1])).max(c[2].abs_diff(g[2])).max(c[3].abs_diff(g[3]));
+                        if d > max_diff {
+                            max_diff = d;
+                            worst = (x, y, c, g);
+                        }
+                    }
+                }
+                assert!(
+                    max_diff <= 2,
+                    "Standard coupled GPU vs CPU mismatch pose={pose_name} vp={vp_name} aa={aa_scale}: max_diff={max_diff} at ({},{}) cpu={:?} gpu={:?}",
+                    worst.0, worst.1, worst.2, worst.3
+                );
+                if vp_name == "fit" && aa_scale == 1 {
+                    let go = ((32 * w + 210) * 4) as usize;
+                    assert_eq!(got[go + 3], 0, "AddPremultiplied over alpha=0 must keep alpha=0");
+                    assert!(got[go] > 80, "AddPremultiplied over alpha=0 must preserve premultiplied RGB glow");
+                    let fo = ((72 * w + 172) * 4) as usize;
+                    if pose_name == "rest" {
+                        assert!(got[fo] > 200 && got[fo + 2] < 80, "Rest must show RED on top");
+                    } else if pose_name == "extreme" {
+                        assert!(got[fo + 2] > 200 && got[fo] < 80, "Extreme must flip BLUE on top");
                     }
                 }
             }

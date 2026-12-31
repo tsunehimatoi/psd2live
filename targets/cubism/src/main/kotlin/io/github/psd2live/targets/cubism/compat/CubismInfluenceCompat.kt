@@ -855,17 +855,25 @@ internal class CubismInfluenceCompat : CubismInfluenceStrategy {
 
 		// Precompute which meshes have lower-order influences originating from other meshes (used to
 		// disambiguate singular static seams where wA + wB == 1).
+		// When a lower-order seam key has a reciprocal pair (u <-> v), any third mesh w with only a
+		// one-way entry under that key inherited u/v transitively through a higher-order seam and
+		// must NOT be treated as a direct lower-order participant of that key.
 		val lowerOrderPartnersByMesh = HashMap<Pair<SeamKey, String>, Set<String>>()
 		for (idx in sortedKeys.indices) {
 			val key = sortedKeys[idx]
 			val earlier = HashMap<String, HashSet<String>>()
 			for (j in 0 until idx) {
-				for ((mId, e) in resolvedByKey[sortedKeys[j]].orEmpty()) {
+				val entriesJ = resolvedByKey[sortedKeys[j]].orEmpty()
+				val directed = HashSet<Pair<String, String>>()
+				for ((mId, e) in entriesJ) {
 					val oMesh = (e.origin as? OriginRef.MeshVertex)?.meshId ?: continue
-					if (oMesh != mId) {
-						earlier.getOrPut(mId) { HashSet() }.add(oMesh)
-						earlier.getOrPut(oMesh) { HashSet() }.add(mId)
-					}
+					if (oMesh != mId) directed.add(mId to oMesh)
+				}
+				val reciprocal = directed.filter { (a, b) -> (b to a) in directed }
+				val directEdges = if (reciprocal.isNotEmpty()) reciprocal else directed.toList()
+				for ((a, b) in directEdges) {
+					earlier.getOrPut(a) { HashSet() }.add(b)
+					earlier.getOrPut(b) { HashSet() }.add(a)
 				}
 			}
 			for ((mId, set) in earlier) {
@@ -951,10 +959,10 @@ internal class CubismInfluenceCompat : CubismInfluenceStrategy {
 					hintWB[pair] = (hintWB[pair] ?: 0f) + e.weight
 				}
 			}
-			// Recover indirect pairs on dynamic seams where one side's vertex had already been
-			// replaced 100% by a lower-order seam (so its chId terms were tagged with the earlier
-			// seam's group/order rather than curKey).
-			if (partnerMeshId != null && chId >= 0) {
+			// Recover indirect pairs where one side's vertex had already been replaced 100% by a
+			// lower-order seam (so its terms were tagged with the earlier seam's group/order
+			// rather than curKey).
+			if (partnerMeshId != null) {
 				val pairedA = pairSet.mapTo(HashSet()) { it.first }
 				val pairedB = pairSet.mapTo(HashSet()) { it.second }
 				val originsToB = HashMap<OriginRef, ArrayList<Int>>()
@@ -971,50 +979,119 @@ internal class CubismInfluenceCompat : CubismInfluenceStrategy {
 						}
 					}
 				}
-				val indirectA = state.keys.filter { (mId, v) ->
-					mId == meshAId && v !in pairedA && maxChannelDegree(state[mId to v].orEmpty(), chId) >= 1
-				}
-				for ((_, vA) in indirectA) {
-					val exprA = state[meshAId to vA] ?: continue
-					val selfRefA = OriginRef.MeshVertex(meshAId, vA)
-					val candBs = LinkedHashSet<Int>()
-					for (term in exprA.keys) {
-						if (chId in term.channels && term.origin != selfRefA) {
-							originsToB[term.origin]?.let { candBs.addAll(it) }
+				if (chId >= 0) {
+					val indirectA = state.keys.filter { (mId, v) ->
+						mId == meshAId && v !in pairedA && maxChannelDegree(state[mId to v].orEmpty(), chId) >= 1
+					}
+					for ((_, vA) in indirectA) {
+						val exprA = state[meshAId to vA] ?: continue
+						val selfRefA = OriginRef.MeshVertex(meshAId, vA)
+						val candBs = LinkedHashSet<Int>()
+						for (term in exprA.keys) {
+							if (chId in term.channels && term.origin != selfRefA) {
+								originsToB[term.origin]?.let { candBs.addAll(it) }
+							}
+						}
+						val orderedBs = candBs.sortedBy { if (it in pairedB) 1 else 0 }
+						val matchedB = orderedBs.firstOrNull { vB ->
+							val exprB = exprOf(partnerMeshId, vB)
+							unwindDynamicPair(exprA, exprB, chId, 0f, 0f, false) != null
+						}
+						if (matchedB != null) {
+							pairSet.add(vA to matchedB)
+							pairedA.add(vA)
+							pairedB.add(matchedB)
 						}
 					}
-					val orderedBs = candBs.sortedBy { if (it in pairedB) 1 else 0 }
-					val matchedB = orderedBs.firstOrNull { vB ->
-						val exprB = exprOf(partnerMeshId, vB)
-						unwindDynamicPair(exprA, exprB, chId, 0f, 0f, false) != null
+					val indirectB = state.keys.filter { (mId, v) ->
+						mId == partnerMeshId && v !in pairedB && maxChannelDegree(state[mId to v].orEmpty(), chId) >= 1
 					}
-					if (matchedB != null) {
-						pairSet.add(vA to matchedB)
-						pairedA.add(vA)
-						pairedB.add(matchedB)
-					}
-				}
-				val indirectB = state.keys.filter { (mId, v) ->
-					mId == partnerMeshId && v !in pairedB && maxChannelDegree(state[mId to v].orEmpty(), chId) >= 1
-				}
-				for ((_, vB) in indirectB) {
-					val exprB = state[partnerMeshId to vB] ?: continue
-					val selfRefB = OriginRef.MeshVertex(partnerMeshId, vB)
-					val candAs = LinkedHashSet<Int>()
-					for (term in exprB.keys) {
-						if (chId in term.channels && term.origin != selfRefB) {
-							originsToA[term.origin]?.let { candAs.addAll(it) }
+					for ((_, vB) in indirectB) {
+						val exprB = state[partnerMeshId to vB] ?: continue
+						val selfRefB = OriginRef.MeshVertex(partnerMeshId, vB)
+						val candAs = LinkedHashSet<Int>()
+						for (term in exprB.keys) {
+							if (chId in term.channels && term.origin != selfRefB) {
+								originsToA[term.origin]?.let { candAs.addAll(it) }
+							}
+						}
+						val orderedAs = candAs.sortedBy { if (it in pairedA) 1 else 0 }
+						val matchedA = orderedAs.firstOrNull { vA ->
+							val exprA = exprOf(meshAId, vA)
+							unwindDynamicPair(exprA, exprB, chId, 0f, 0f, false) != null
+						}
+						if (matchedA != null) {
+							pairSet.add(matchedA to vB)
+							pairedA.add(matchedA)
+							pairedB.add(vB)
 						}
 					}
-					val orderedAs = candAs.sortedBy { if (it in pairedA) 1 else 0 }
-					val matchedA = orderedAs.firstOrNull { vA ->
-						val exprA = exprOf(meshAId, vA)
-						unwindDynamicPair(exprA, exprB, chId, 0f, 0f, false) != null
+				} else {
+					// Static seam (chId < 0): recover one-way indirect pairs where vertex A (or B)
+					// was pulled toward a partner vertex that had already been 100% replaced by a
+					// lower-order seam, leaving exprA == (1 - wA) * idA + wA * exprB with no direct
+					// reference to partnerMeshId.
+					fun matchesStaticOneWay(
+						exprTarget: Map<SymTerm, Float>,
+						selfRef: OriginRef,
+						exprPartner: Map<SymTerm, Float>,
+					): Boolean {
+						if (exprPartner.keys.any { it.origin == selfRef }) return false
+						val idSelf = mapOf(SymTerm(selfRef, emptyList()) to 1f)
+						val w = solveScalarRatio(subtractExpr(exprTarget, idSelf), subtractExpr(exprPartner, idSelf))
+							?: return false
+						if (!w.isFinite() || w <= WEIGHT_EPS || w > 1f + SOLVE_TOL) return false
+						val recon = applySymbolicSeamStep(idSelf, exprPartner, w, -1)
+						return maxExprError(recon, exprTarget) <= SOLVE_TOL
 					}
-					if (matchedA != null) {
-						pairSet.add(matchedA to vB)
-						pairedA.add(matchedA)
-						pairedB.add(vB)
+
+					val indirectA = state.keys.filter { (mId, v) ->
+						mId == meshAId && v !in pairedA && !isIdentityExpr(mId, v)
+					}
+					for ((_, vA) in indirectA) {
+						val exprA = state[meshAId to vA] ?: continue
+						if (exprA.keys.any { it.channels.isNotEmpty() }) continue
+						val selfRefA = OriginRef.MeshVertex(meshAId, vA)
+						val candBs = LinkedHashSet<Int>()
+						for (term in exprA.keys) {
+							if (term.origin != selfRefA) {
+								originsToB[term.origin]?.let { candBs.addAll(it) }
+							}
+						}
+						val orderedBs = candBs.sortedBy { if (it in pairedB) 1 else 0 }
+						val matchedB = orderedBs.firstOrNull { vB ->
+							val exprB = exprOf(partnerMeshId, vB)
+							!isIdentityExpr(partnerMeshId, vB) && matchesStaticOneWay(exprA, selfRefA, exprB)
+						}
+						if (matchedB != null) {
+							pairSet.add(vA to matchedB)
+							pairedA.add(vA)
+							pairedB.add(matchedB)
+						}
+					}
+					val indirectB = state.keys.filter { (mId, v) ->
+						mId == partnerMeshId && v !in pairedB && !isIdentityExpr(mId, v)
+					}
+					for ((_, vB) in indirectB) {
+						val exprB = state[partnerMeshId to vB] ?: continue
+						if (exprB.keys.any { it.channels.isNotEmpty() }) continue
+						val selfRefB = OriginRef.MeshVertex(partnerMeshId, vB)
+						val candAs = LinkedHashSet<Int>()
+						for (term in exprB.keys) {
+							if (term.origin != selfRefB) {
+								originsToA[term.origin]?.let { candAs.addAll(it) }
+							}
+						}
+						val orderedAs = candAs.sortedBy { if (it in pairedA) 1 else 0 }
+						val matchedA = orderedAs.firstOrNull { vA ->
+							val exprA = exprOf(meshAId, vA)
+							!isIdentityExpr(meshAId, vA) && matchesStaticOneWay(exprB, selfRefB, exprA)
+						}
+						if (matchedA != null) {
+							pairSet.add(matchedA to vB)
+							pairedA.add(matchedA)
+							pairedB.add(vB)
+						}
 					}
 				}
 			}

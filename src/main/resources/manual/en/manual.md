@@ -1351,7 +1351,7 @@ With **Repeat** on, a parameter's value runs on past its maximum from its minimu
 ## What it does
 - The preview and the runtimes wrap the value into the range. The maximum and the minimum are the same pose, so the shapes at both ends should match.
 - A motion may key the parameter past its range, up to 64 turns, for a continuous spin; see [[timeline-basic-operation-repeat]].
-- The `moc3` gets the parameter repeat flag (the format from Cubism 5.3), the `cmo3` its `isRepeat`.
+- The `moc3` gets the parameter repeat flag (section 54, Cubism 3.0+), the `cmo3` its `isRepeat`.
 - The value wraps as in Cubism: exactly whole turns past the maximum land on the minimum, and below the minimum on the maximum.
 - Physics inputs and motion fades take the wrapped value, so across the ends they work from the other end, which may differ from a continuous spin.
 - Exporting to a target without repeat, the downgrade report lists each motion curve keyed past the range.

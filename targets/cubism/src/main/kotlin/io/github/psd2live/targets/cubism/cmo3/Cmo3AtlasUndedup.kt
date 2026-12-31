@@ -13,6 +13,7 @@ import io.github.psd2live.targets.cubism.internal.packAtlas
 
 internal object Cmo3AtlasUndedup {
 	private const val PACK_GUTTER = 2
+	private const val BILINEAR_HALO = 1
 
 	internal class Result(
 		val ir: RigIR,
@@ -45,6 +46,8 @@ internal object Cmo3AtlasUndedup {
 		val sourcePageIndex: Int,
 		val sourceRect: IntArray,
 		val drawableIds: List<String>,
+		var patchOriginX: Int = sourceRect[0],
+		var patchOriginY: Int = sourceRect[1],
 	)
 
 	fun undeduplicate(
@@ -96,6 +99,7 @@ internal object Cmo3AtlasUndedup {
 			return Result(ir, pages, pageIndexByDrawableId, emptyList())
 		}
 
+		val pageCap = maxOf(1024, pages.maxOf { page -> maxOf(page.width, page.height) })
 		val decodedPages = HashMap<Int, RasterImage>()
 		val jobByKey = LinkedHashMap<String, DuplicationJob>()
 		val items =
@@ -103,11 +107,27 @@ internal object Cmo3AtlasUndedup {
 				val sourcePage = decodedPages.getOrPut(job.sourcePageIndex) { PngCodec.read(pages[job.sourcePageIndex].pngBytes) }
 				val key = job.drawableIds.first()
 				jobByKey[key] = job
-				val width = job.sourceRect[2] - job.sourceRect[0]
-				val height = job.sourceRect[3] - job.sourceRect[1]
-				AtlasPackItem(key, width, height, cutPatch(sourcePage, job.sourceRect), reserve = AtlasPackReserve(0, 0, width, height))
+				val baseWidth = job.sourceRect[2] - job.sourceRect[0]
+				val baseHeight = job.sourceRect[3] - job.sourceRect[1]
+				// Include a 1-texel bilinear halo from the source page (clamped at page edges to match
+				// CLAMP_TO_EDGE) so UVs that land within 0.5px of a patch boundary sample the exact same
+				// neighbor texels as on the original page instead of bleeding transparent gutter pixels.
+				val haloX = if (baseWidth + 2 * BILINEAR_HALO + 2 * PACK_GUTTER <= pageCap) BILINEAR_HALO else 0
+				val haloY = if (baseHeight + 2 * BILINEAR_HALO + 2 * PACK_GUTTER <= pageCap) BILINEAR_HALO else 0
+				val patchLeft = job.sourceRect[0] - haloX
+				val patchTop = job.sourceRect[1] - haloY
+				val width = baseWidth + 2 * haloX
+				val height = baseHeight + 2 * haloY
+				job.patchOriginX = patchLeft
+				job.patchOriginY = patchTop
+				AtlasPackItem(
+					key,
+					width,
+					height,
+					cutPatch(sourcePage, patchLeft, patchTop, width, height),
+					reserve = AtlasPackReserve(0, 0, width, height),
+				)
 			}
-		val pageCap = maxOf(1024, pages.maxOf { page -> maxOf(page.width, page.height) })
 		val packed =
 			packAtlas(
 				items,
@@ -132,8 +152,8 @@ internal object Cmo3AtlasUndedup {
 			val sourcePage = pages[job.sourcePageIndex]
 			val page = packed.pages[placement.pageIndex]
 			val pageIndex = pages.size + placement.pageIndex
-			val deltaX = (placement.pageX - job.sourceRect[0] - placement.trimLeft).toFloat()
-			val deltaY = (placement.pageY - job.sourceRect[1] - placement.trimTop).toFloat()
+			val deltaX = (placement.pageX - job.patchOriginX - placement.trimLeft).toFloat()
+			val deltaY = (placement.pageY - job.patchOriginY - placement.trimTop).toFloat()
 			for (drawableId in job.drawableIds) {
 				newPageIndexByDrawableId[drawableId] = pageIndex
 				remapByDrawableId[drawableId] =
@@ -170,13 +190,31 @@ internal object Cmo3AtlasUndedup {
 		)
 	}
 
-	private fun cutPatch(page: RasterImage, rect: IntArray): ByteArray {
-		val width = rect[2] - rect[0]
-		val height = rect[3] - rect[1]
+	private fun cutPatch(page: RasterImage, originX: Int, originY: Int, width: Int, height: Int): ByteArray {
 		val rgba = ByteArray(width * height * 4)
+		val maxX = page.width - 1
+		val maxY = page.height - 1
+		val fastInside = originX >= 0 && originY >= 0 && originX + width <= page.width && originY + height <= page.height
+		if (fastInside) {
+			for (rowIndex in 0 until height) {
+				val sourceOffset = ((originY + rowIndex) * page.width + originX) * 4
+				page.rgba.copyInto(rgba, rowIndex * width * 4, sourceOffset, sourceOffset + width * 4)
+			}
+			return rgba
+		}
 		for (rowIndex in 0 until height) {
-			val sourceOffset = ((rect[1] + rowIndex) * page.width + rect[0]) * 4
-			page.rgba.copyInto(rgba, rowIndex * width * 4, sourceOffset, sourceOffset + width * 4)
+			val sy = (originY + rowIndex).coerceIn(0, maxY)
+			val dstRow = rowIndex * width * 4
+			val srcRow = sy * page.width * 4
+			for (colIndex in 0 until width) {
+				val sx = (originX + colIndex).coerceIn(0, maxX)
+				val srcOff = srcRow + sx * 4
+				val dstOff = dstRow + colIndex * 4
+				rgba[dstOff] = page.rgba[srcOff]
+				rgba[dstOff + 1] = page.rgba[srcOff + 1]
+				rgba[dstOff + 2] = page.rgba[srcOff + 2]
+				rgba[dstOff + 3] = page.rgba[srcOff + 3]
+			}
 		}
 		return rgba
 	}

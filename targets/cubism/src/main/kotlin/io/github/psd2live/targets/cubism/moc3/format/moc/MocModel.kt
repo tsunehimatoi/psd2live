@@ -13,7 +13,7 @@ public data class CanvasInfo(
 
 /**
  * A model parameter (slider). [type] is null on MOC3 versions without `Parameter.Types` (< 4).
- * [repeats] is the Cubism 5.3+ "Parameter repeat flags" (section 54): true wraps the value into
+ * [repeats] is the Cubism 3.0+ "Parameter repeat flags" (section 54): true wraps the value into
  * `[minimumValue, maximumValue)` instead of clamping.
  */
 public data class MocParameter(
