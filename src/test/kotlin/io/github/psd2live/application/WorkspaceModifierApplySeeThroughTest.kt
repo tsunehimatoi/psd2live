@@ -1,5 +1,6 @@
 package io.github.psd2live.application
 
+import io.github.psd2live.application.atlas.WorkspaceTextureEdits
 import io.github.psd2live.core.RigIrCompiler
 import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.core.modifier.RigModifierStack
@@ -17,8 +18,10 @@ import io.github.psd2live.document.atlas.AtlasMode
 import io.github.psd2live.project.WorkspaceDocument
 import io.github.psd2live.scenario.Characters
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
@@ -87,14 +90,19 @@ class WorkspaceModifierApplySeeThroughTest {
 	fun applyingTheEyeCopiesKeepsLeftAndRightInTheirAtlasPlaces() =
 		copiesKeepLeftAndRightInTheirAtlasPlaces("eye", Characters.eyed().source, "ArtMeshEyelash")
 
-	private fun copiesKeepLeftAndRightInTheirAtlasPlaces(part: String, character: SourceArt, side: String) = runBlocking {
-		val builder = WorkspacePreviewBuilder()
+	/** [character] with only the modifiers its [part] copies need, so that a prefix through the copies can apply. */
+	private suspend fun withShortStack(builder: WorkspacePreviewBuilder, part: String, character: SourceArt): Pair<WorkspaceDocument, RigModifierStack> {
 		val imported = import(builder, namedWithMouth(character)).document
 		val types = setOf("rig.scaffold", "$part/fitted", "face", "body/legacy", "hair", "mouth/fitted", "$part.see-through", "mouth.outline", "body.bust")
 		val recommended = RigModifierStack.fromJson(requireNotNull(imported.rigEdits.modifierStack))
 		val stack = recommended.copy(instances = recommended.instances.filter { it.type in types }, organization = null)
 		assertEquals(types, stack.instances.map { it.type }.toSet())
-		val document = imported.copy(rigEdits = imported.rigEdits.copy(modifierStack = stack.toJson()))
+		return imported.copy(rigEdits = imported.rigEdits.copy(modifierStack = stack.toJson())) to stack
+	}
+
+	private fun copiesKeepLeftAndRightInTheirAtlasPlaces(part: String, character: SourceArt, side: String) = runBlocking {
+		val builder = WorkspacePreviewBuilder()
+		val (document, stack) = withShortStack(builder, part, character)
 		val model = builder.build(document)
 
 		// Both sides are equally large, and their images are named in the other order than their meshes.
@@ -114,6 +122,32 @@ class WorkspaceModifierApplySeeThroughTest {
 			val after = place(rebuilt, id)
 			assertTrue(after.meshIds.size > 1, "The applied copy of $id must share its island: ${after.meshIds}")
 			assertEquals(listOf(before.page, before.x, before.y), listOf(after.page, after.x, after.y), id)
+		}
+	}
+
+	@Test
+	fun appliedBrowCopiesKeepTheLowerDensityOfTheirSource() = copiesKeepTheLowerDensityOfTheirSource("brow", Characters.browed().source, "brow_l")
+
+	@Test
+	fun appliedEyeCopiesKeepTheLowerDensityOfTheirSource() = copiesKeepTheLowerDensityOfTheirSource("eye", Characters.eyed().source, "lash_l")
+
+	private fun copiesKeepTheLowerDensityOfTheirSource(part: String, character: SourceArt, layer: String) = runBlocking {
+		val builder = WorkspacePreviewBuilder()
+		val (imported, stack) = withShortStack(builder, part, character)
+		val document = WorkspaceTextureEdits.apply(WorkspaceDocumentOperation("layer_set_pixel_density", buildJsonObject {
+			putJsonArray("layer_ids") { add(layer) }; put("density", 0.5)
+		}), imported, builder.build(imported))
+		val model = builder.build(document)
+		val source = document.scene.meshes.single { it.layerId == layer }.id
+
+		val applied = applyPrefix(document, model, stack.instances.single { it.type == "$part.see-through" }.id)
+		assertEquals(AtlasMode.AUTO, applied.atlas.mode)
+		// Freezing pins the layout, so the density shows only once the atlas is packed automatically again.
+		val frozen = WorkspaceModifierEdits.apply(WorkspaceDocumentOperation("modifier_freeze_ir", buildJsonObject {}), document, model)
+		for ((name, result) in mapOf("applied" to applied, "frozen" to frozen.copy(atlas = frozen.atlas.copy(mode = AtlasMode.AUTO, plan = null)))) {
+			val island = requireNotNull(builder.build(result).atlas.plan?.placementForMesh(source))
+			assertTrue(island.meshIds.size > 1, "$name: the copy of $source must share its island: ${island.meshIds}")
+			assertEquals(0.5f, island.scaleX, name)
 		}
 	}
 }

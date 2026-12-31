@@ -588,7 +588,8 @@ internal object WorkspaceModifierEdits {
         } else {
             WorkspaceModifierConversion.preserveAtlasState(ingested, model, bakedScene, enrichedAssets)
         }
-        val candidate = ingested.copy(source = updatedSource, assets = enrichedAssets, rigEdits = overlay, scene = bakedScene, atlas = effectiveAtlas)
+        val candidate = ingested.copy(source = updatedSource, assets = enrichedAssets, rigEdits = overlay, scene = bakedScene,
+            atlas = WorkspaceModifierConversion.withCopySettings(effectiveAtlas, ingested.scene, authored.rig))
         work.checkpoint()
         work.progress(.7f, "Verifying applied modifier content")
         val rebuilt = PSD2LivePipeline().buildPreview(
