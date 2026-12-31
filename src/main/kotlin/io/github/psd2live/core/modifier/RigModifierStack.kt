@@ -53,6 +53,10 @@ internal data class RigModifierStack(
     val retryRevisions: Map<String, Long> = emptyMap(),
     /** Materialized ordinary stages stay at their original evaluation positions. */
     val appliedNodes: Map<String, AppliedModifierNode> = emptyMap(),
+    /** Rest bounds that ordinary meshes had before applied modifiers moved them. The remaining modifiers still measure against them. */
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val appliedSourceBounds: Map<String, ModifierSourceBounds> = emptyMap(),
     /** Authored weights changed; retain saved bakes and enabled state until an explicit Bake. */
     @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
@@ -244,6 +248,10 @@ internal data class RigModifierStack(
             pendingWeightEdits = if (meshes.isEmpty()) pendingWeightEdits else pendingWeightEdits.mapValues { (_, list) ->
                 list.map { item -> meshes[item.mesh]?.let { item.copy(mesh = it) } ?: item }
             },
+            // The pieces of a split mesh have no rest bounds of their own from before the apply.
+            appliedSourceBounds = appliedSourceBounds.entries.mapNotNull { (id, bounds) ->
+                if (ModifierTarget("mesh", id) in replacements) meshes[id]?.let { it to bounds } else id to bounds
+            }.toMap(),
         )
     }
 

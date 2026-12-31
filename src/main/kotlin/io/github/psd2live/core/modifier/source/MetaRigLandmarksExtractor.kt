@@ -579,7 +579,7 @@ internal object MetaRigLandmarksExtractor {
 		return newMin + t * (newMax - newMin)
 	}
 
-	private fun sameRect(a: LandmarkRect, b: LandmarkRect): Boolean =
+	fun sameRect(a: LandmarkRect, b: LandmarkRect): Boolean =
 		abs(a.left - b.left) <= EPS &&
 			abs(a.top - b.top) <= EPS &&
 			abs(a.right - b.right) <= EPS &&

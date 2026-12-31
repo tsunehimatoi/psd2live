@@ -2,7 +2,9 @@ package io.github.psd2live.application
 
 import io.github.psd2live.core.RigIrCompiler
 import io.github.psd2live.core.RigPreviewModel
+import io.github.psd2live.core.modifier.ModifierSourceBounds
 import io.github.psd2live.core.modifier.ModifierStatus
+import io.github.psd2live.core.modifier.ModifierTarget
 import io.github.psd2live.core.modifier.RigModifierStack
 import io.github.psd2live.document.PipelineConfig
 import io.github.psd2live.document.WorkspaceSourceArt
@@ -101,5 +103,31 @@ class WorkspaceModifierApplySplitBaseTest {
 		assertTrue(project.types.containsAll(listOf("eye/fitted", "eye.smile", "eye.wide", "mouth.cheek-lid")), project.types.toString())
 		// The lid modules still find the base when it was applied earlier than the prefix.
 		project.applyThrough("eye/fitted").applyThrough("hair")
+	}
+
+	// These prefixes consume `eye.highlight`, which the gloom reacts to on its own, so the stacks leave the gloom out.
+	@Test
+	fun applyingTheMouthBaseKeepsTheModulesThatFollowIt() {
+		val project = import(left = setOf("expression.gloom"))
+		assertTrue(project.types.containsAll(listOf("mouth/fitted", "mouth.outline", "mouth.vowel", "mouth.capture", "mouth.jaw", "mouth.spring")),
+			project.types.toString())
+		project.applyThrough("mouth/fitted").applyThrough("eye.aftershock")
+	}
+
+	@Test
+	fun theModulesOfAnAppliedMouthBaseCanBeAppliedOneAfterAnother() {
+		listOf("mouth/fitted", "mouth.vowel", "mouth.jaw", "mouth.spring")
+			.fold(import(left = setOf("mouth.outline", "expression.gloom"))) { project, type -> project.applyThrough(type) }
+	}
+
+	@Test
+	fun boundsFromBeforeAnApplyFollowARenamedMeshAndEndWithASplitOne() {
+		assertTrue("appliedSourceBounds" !in RigModifierStack().toJson())
+		val bounds = ModifierSourceBounds(1f, 2f, 3f, 4f)
+		val stack = RigModifierStack(appliedSourceBounds = mapOf("mouth" to bounds, "eye" to bounds))
+		assertEquals(stack, RigModifierStack.fromJson(stack.toJson()))
+		fun replaced(vararg meshes: String) = stack.retarget(mapOf(ModifierTarget("mesh", "mouth") to meshes.map { ModifierTarget("mesh", it) }))
+		assertEquals(mapOf("lips" to bounds, "eye" to bounds), replaced("lips").appliedSourceBounds)
+		assertEquals(mapOf("eye" to bounds), replaced("left", "right").appliedSourceBounds)
 	}
 }
