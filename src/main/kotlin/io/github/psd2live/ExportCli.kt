@@ -1,6 +1,7 @@
 package io.github.psd2live
 
 import io.github.psd2live.core.ExportService
+import io.github.psd2live.core.scene.SceneBezierEdits
 import io.github.psd2live.document.PipelineConfig
 import io.github.psd2live.format.compile.TargetSetting
 import kotlinx.coroutines.runBlocking
@@ -87,7 +88,10 @@ Exit codes: 0 success, 1 export failure, 2 usage error."""
 			val source = input!!.toAbsolutePath()
 			val preview = runBlocking { io.github.psd2live.application.WorkspaceModelLoader.load(source) }
 			try {
-				val target = ExportService.registry(preview.config)[targetId!!]
+				val target = ExportService.registry(
+					preview.config,
+					SceneBezierEdits.divisionsMap(preview.rig.puppet),
+				)[targetId!!]
 				val baseName = name ?: source.fileName.toString().substringBeforeLast('.').ifBlank { "model" }
 				val directory = output ?: source.parent.resolve("${baseName}-${target.id}")
 				val report = ExportService.export(

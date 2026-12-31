@@ -690,44 +690,56 @@ internal class ProjectRepository(
 		snapshotUpgrader: (JsonObject) -> JsonObject = { it },
 	): OpenedProject = saves.withLock {
 		val normalized = path.toAbsolutePath().normalize()
-		val probe: Triple<Int, ZipFile, JsonObject>? = withContext(Dispatchers.IO) {
-			if (!Files.isRegularFile(normalized)) return@withContext null
+		val (version, zip, manifest) = withContext(Dispatchers.IO) {
+			if (!Files.exists(normalized)) {
+				throw java.nio.file.NoSuchFileException(normalized.toString())
+			}
+			if (!Files.isRegularFile(normalized)) {
+				throw IllegalArgumentException("Project path is not a regular file: $normalized")
+			}
 			ProjectFormatV3.recoverInterruptedAppendIfNeeded(normalized)
-			val zip = runCatching { ZipFile(normalized.toFile()) }.getOrNull() ?: return@withContext null
-			val parsed = runCatching {
-				val entry = zip.getEntry(ProjectArchive.MANIFEST) ?: return@runCatching null
-				val manifest = zip.getInputStream(entry).use {
-					json.parseToJsonElement(it.readBytes().decodeToString()).jsonObject
+			val zip = ZipFile(normalized.toFile())
+			try {
+				val entry = zip.getEntry(ProjectArchive.MANIFEST)
+					?: throw IllegalArgumentException("Not a PSD2Live project archive (missing ${ProjectArchive.MANIFEST}): $normalized")
+				val manifest = try {
+					zip.getInputStream(entry).use {
+						json.parseToJsonElement(it.readBytes().decodeToString()).jsonObject
+					}
+				} catch (failure: Exception) {
+					throw IllegalArgumentException("Invalid PSD2Live project manifest in $normalized: ${failure.message}", failure)
 				}
-				if (manifest["format"]?.jsonPrimitive?.contentOrNull != ProjectManifestV3.FORMAT_NAME) return@runCatching null
-				val version = manifest["containerVersion"]?.jsonPrimitive?.intOrNull
+				val format = manifest["format"]?.jsonPrimitive?.contentOrNull
+				require(format == ProjectManifestV3.FORMAT_NAME) {
+					"Not a PSD2Live project archive (unexpected format: ${format ?: "<missing>"}): $normalized"
+				}
+				val containerVersion = manifest["containerVersion"]?.jsonPrimitive?.intOrNull
 					?: manifest["version"]?.jsonPrimitive?.intOrNull
-					?: return@runCatching null
-				version to manifest
-			}.getOrNull()
-			if (parsed == null) {
+					?: throw IllegalArgumentException("Invalid PSD2Live project manifest (missing container version): $normalized")
+				require(containerVersion >= 1) {
+					"Invalid PSD2Live project container version $containerVersion: $normalized"
+				}
+				Triple(containerVersion, zip, manifest)
+			} catch (failure: Throwable) {
 				runCatching { zip.close() }
-				null
-			} else {
-				Triple(parsed.first, zip, parsed.second)
+				throw failure
 			}
 		}
-		if (probe != null && probe.first >= ProjectFormatV3.VERSION) {
+		if (version >= ProjectFormatV3.VERSION) {
 			return@withLock openV3(
 				path = normalized,
 				progress = progress,
-				preopenedZip = probe.second,
-				preopenedManifestJson = probe.third,
+				preopenedZip = zip,
+				preopenedManifestJson = manifest,
 				requireExplicitConversion = migrationPolicy is LegacyMigrationPolicy.REQUIRE_EXPLICIT_CONVERSION,
 				snapshotUpgrader = snapshotUpgrader,
 			)
 		}
-		val legacyVersion = probe?.first ?: 0
-		probe?.second?.let { runCatching { it.close() } }
+		runCatching { zip.close() }
 		throw LegacyProjectConversionRequiredException(
 			archivePath = normalized,
-			containerVersion = legacyVersion,
-			reasons = listOf("container_v$legacyVersion"),
+			containerVersion = version,
+			reasons = listOf("container_v$version"),
 		)
 	}
 

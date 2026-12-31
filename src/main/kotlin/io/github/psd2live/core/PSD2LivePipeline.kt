@@ -677,12 +677,12 @@ class PSD2LivePipeline {
 			}
 			skeletalRig.copy(seeThrough = candidates)
 		} else skeletalRig
-		val hasLegacyGenerators = rigEdits.modifierStack == null && atlas.mode != AtlasMode.EXTERNAL &&
-			(rigEdits.swingEdits.isNotEmpty() || rigEdits.simEdits.isNotEmpty() || rigEdits.interiorEffects.isNotEmpty() ||
-				rigEdits.generatorOverrides.isNotEmpty())
+		val pendingLegacyOverlay = if (rigEdits.modifierStack == null && atlas.mode != AtlasMode.EXTERNAL) {
+			pendingLegacyGeneratorsOverlay(rigWithSeeThroughCandidates.puppet, rigEdits)
+		} else null
 		val builtRig = when {
-			hasLegacyGenerators -> rigWithSeeThroughCandidates.withRigEdits(
-				rigEdits,
+			pendingLegacyOverlay != null -> rigWithSeeThroughCandidates.withRigEdits(
+				pendingLegacyOverlay,
 				effectiveConfig.layerVisibility,
 				effectiveConfig.drawOrderOverrides,
 				seeThroughSettings,
@@ -707,6 +707,154 @@ class PSD2LivePipeline {
 		progress.update("Scene preview ready", 1.0)
 		val preview = RigPreviewModel(analysis, packedAtlas, builtRig, effectiveConfig, runtimeBundle, PreviewRigSources.of(rigWithSeeThroughCandidates))
 		return preview to atlasOutput
+	}
+
+	/**
+	 * Filters [rigEdits] to only those legacy generators whose outputs are not already baked into [puppet],
+	 * preventing Path A solidified scenes from double-applying non-idempotent generators (such as
+	 * `NativeInteriorEffect` blendShapes or normal-mode / static `SimGenerator` deltas) on reopen.
+	 * Returns null when nothing needs to be re-applied.
+	 */
+	private fun pendingLegacyGeneratorsOverlay(puppet: PuppetModel, rigEdits: RigEditOverlay): RigEditOverlay? {
+		if (rigEdits.swingEdits.isEmpty() && rigEdits.simEdits.isEmpty() &&
+			rigEdits.interiorEffects.isEmpty() && rigEdits.generatorOverrides.isEmpty()
+		) return null
+		val pendingSwings = rigEdits.swingEdits.filterNot { isSwingEditAlreadyBaked(puppet, it) }
+		val pendingSims = rigEdits.simEdits.filterNot { isSimEditAlreadyBaked(puppet, it) }
+		val pendingInteriors = rigEdits.interiorEffects.filterNot { isInteriorEffectAlreadyBaked(puppet, it) }
+		val pendingGeneratorIds = buildSet {
+			pendingSwings.forEach { add(DocumentGenerators.swingId(it)) }
+			pendingSims.forEach { add(DocumentGenerators.simulationId(it)) }
+			pendingInteriors.forEach { add("interiorEffect:${it.id}") }
+		}
+		val hasPendingGenerators = pendingGeneratorIds.isNotEmpty()
+		val pendingOverrides = rigEdits.generatorOverrides.filter { cmd ->
+			val mode = (cmd["merge_mode"] as? kotlinx.serialization.json.JsonPrimitive)?.content ?: "absolute"
+			if (mode == "delta") {
+				val gen = (cmd["generator"] as? kotlinx.serialization.json.JsonPrimitive)?.content.orEmpty()
+				gen in pendingGeneratorIds
+			} else {
+				hasPendingGenerators || !isAbsoluteOverrideAlreadySatisfied(puppet, cmd)
+			}
+		}
+		if (!hasPendingGenerators && pendingOverrides.isEmpty()) return null
+		return rigEdits.copy(
+			swingEdits = pendingSwings,
+			simEdits = pendingSims,
+			interiorEffects = pendingInteriors,
+			generatorOverrides = pendingOverrides,
+		)
+	}
+
+	private fun isSwingEditAlreadyBaked(
+		puppet: PuppetModel,
+		swing: io.github.psd2live.algorithms.swing.RigSwingEdit,
+	): Boolean {
+		if (swing.baked) return true
+		if (swing.targets.isEmpty() || swing.parameterIds.isEmpty()) return false
+		var checkedAny = false
+		for (targetId in swing.targets) {
+			val warp = puppet.deformers.firstOrNull { it.id.raw == targetId } as? io.github.psd2live.rig.model.Deformer.Warp
+				?: continue
+			val axes = warp.geometryGrid?.axes ?: return false
+			checkedAny = true
+			if (swing.parameterIds.any { pid -> axes.none { it.parameterId.raw == pid } }) return false
+		}
+		return checkedAny
+	}
+
+	private fun isSimEditAlreadyBaked(
+		puppet: PuppetModel,
+		sim: io.github.psd2live.algorithms.simulation.RigSimEdit,
+	): Boolean {
+		val bake = sim.bake?.takeIf { sim.enabled } ?: return true
+		if (bake.modes.isEmpty() && bake.statics.isEmpty()) return true
+		var checkedAny = false
+		if (bake.modes.isNotEmpty()) {
+			for (mode in bake.modes) {
+				val paramId = sim.outputId(mode.axis.parameter)
+				for ((meshId, expectedCount) in bake.vertexCounts) {
+					if (meshId !in mode.axis.offsets) continue
+					val drawable = puppet.drawables.firstOrNull { it.id.raw == meshId } ?: continue
+					if (drawable.mesh?.vertexCount != expectedCount) continue
+					checkedAny = true
+					val hasAxis = drawable.geometryGrid?.axes?.any { it.parameterId.raw == paramId } == true
+					val hasBlend = drawable.blendShapes.any { it.parameterId.raw == paramId }
+					if (!hasAxis && !hasBlend) return false
+				}
+			}
+			return checkedAny
+		}
+		for (axis in bake.statics) {
+			for ((meshId, expectedCount) in bake.vertexCounts) {
+				if (meshId !in axis.offsets) continue
+				val drawable = puppet.drawables.firstOrNull { it.id.raw == meshId } ?: continue
+				if (drawable.mesh?.vertexCount != expectedCount) continue
+				checkedAny = true
+				val gridAxis = drawable.geometryGrid?.axes?.firstOrNull { it.parameterId.raw == axis.parameter }
+					?: return false
+				if (axis.keys.any { wanted -> gridAxis.keys.none { kotlin.math.abs(it - wanted) <= io.github.psd2live.rig.model.EPS_KEY } }) {
+					return false
+				}
+			}
+		}
+		return checkedAny
+	}
+
+	private fun isInteriorEffectAlreadyBaked(
+		puppet: PuppetModel,
+		effect: io.github.psd2live.document.interior.NativeInteriorEffect,
+	): Boolean {
+		if (!effect.enabled) {
+			return effect.definitions.all { def -> puppet.parameters.any { it.id.raw == def.id } }
+		}
+		if (effect.bindings.isEmpty()) return true
+		val drawable = puppet.drawables.singleOrNull { it.id.raw == effect.target } ?: return false
+		if (drawable.blendShapes.isEmpty()) return false
+		return effect.bindings.all { expected ->
+			val expectedKeys = expected.keys.shared()
+			drawable.blendShapes.any { actual ->
+				actual.parameterId.raw == expected.parameter &&
+					actual.keys.size == expectedKeys.size &&
+					actual.keys.indices.all { i -> kotlin.math.abs(actual.keys[i] - expectedKeys[i]) <= io.github.psd2live.rig.model.EPS_KEY }
+			}
+		}
+	}
+
+	private fun isAbsoluteOverrideAlreadySatisfied(
+		puppet: PuppetModel,
+		command: kotlinx.serialization.json.JsonObject,
+	): Boolean {
+		if (command["channel"] != null || command["blend_parameter"] != null) return false
+		val target = (command["target"] as? kotlinx.serialization.json.JsonPrimitive)?.content ?: return false
+		val kind = target.substringBefore(':', "")
+		val id = target.substringAfter(':', "")
+		val keyObj = command["key"] as? kotlinx.serialization.json.JsonObject ?: return false
+		val pointsArr = command["points"] as? kotlinx.serialization.json.JsonArray ?: return false
+		val key = keyObj.mapValues { (it.value as? kotlinx.serialization.json.JsonPrimitive)?.content?.toFloatOrNull() ?: return false }
+		val points = FloatArray(pointsArr.size) { i ->
+			(pointsArr[i] as? kotlinx.serialization.json.JsonPrimitive)?.content?.toFloatOrNull() ?: return false
+		}
+		val grid = when (kind) {
+			"warp" -> (puppet.deformers.firstOrNull { it.id.raw == id } as? io.github.psd2live.rig.model.Deformer.Warp)?.geometryGrid
+			"mesh" -> puppet.drawables.firstOrNull { it.id.raw == id }?.geometryGrid
+			else -> return false
+		} ?: return false
+		val defaults = puppet.parameters.associate { it.id.raw to it.default }
+		val coord = IntArray(grid.axes.size) { axisIdx ->
+			val axis = grid.axes[axisIdx]
+			val wanted = key[axis.parameterId.raw] ?: defaults[axis.parameterId.raw] ?: 0f
+			axis.keys.indexOfFirst { kotlin.math.abs(it - wanted) <= io.github.psd2live.rig.model.EPS_KEY }
+				.takeIf { it >= 0 } ?: return false
+		}
+		val cell = grid.cells.firstOrNull { it.coordinate.contentEquals(coord) } ?: return false
+		val current = when (val form = cell.form) {
+			is io.github.psd2live.rig.model.WarpLatticeForm -> form.controlPoints
+			is io.github.psd2live.rig.model.MeshDeltaForm -> form.positionDeltas
+			else -> return false
+		}
+		if (current.size != points.size) return false
+		return current.indices.all { i -> kotlin.math.abs(current[i] - points[i]) <= 1e-4f }
 	}
 
 	private fun applySceneLayerVisibility(scene: SceneState, layerVisibility: Map<String, Boolean>): SceneState {

@@ -137,7 +137,9 @@ class ExplicitLegacyConversionTest {
 				else -> 255.toByte()
 			}
 		}
-		val modTileArt = TileArt(firstTile.id.raw, modW, modH, Bytes.wrap(modRgba))
+		// Use a dedicated modifier tile ID so beforeRgba (rendered from unmodified basePreview) stays visually comparable
+		// while still verifying checkpoint modifier_rasters ingestion into AssetPool as MODIFIER_DERIVED.
+		val modTileArt = TileArt("mod_synthetic_tile", modW, modH, Bytes.wrap(modRgba))
 		val rigWithModRaster = basePreview.rig.copy(modifierRasterAssets = listOf(modTileArt))
 		val encodedRig = MaterializedRigCodec.encode(
 			authored = AuthoredRig(rigWithModRaster, basePreview.authored.visibilityTargets),

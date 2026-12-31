@@ -748,15 +748,38 @@ internal object LegacyProjectConverter {
 					progress(frac.toFloat().coerceIn(0f, 1f) * 0.6f)
 				},
 			)
-			var puppet = preview.rig.puppet
-			if (path != ProjectMigrationPath.RECOMPUTE_MODERN) {
-				puppet = applyLegacyRigEdits(puppet, rawRig)
-				puppet = replayJournalCommands(puppet, rawJournal, startIndex = 0, checkCancelled = checkCancelled)
+			try {
+				val hasReplayableJournal = rawJournal.any { entry ->
+					val op = entry["op"]?.jsonPrimitive?.contentOrNull
+					op != null && op != "rig_checkpoint" && SceneCommandApplier.isSupportedOp(op)
+				}
+				val builtRig = if (path != ProjectMigrationPath.RECOMPUTE_MODERN && (hasLegacyPuppetEdits(rawRig) || hasReplayableJournal)) {
+					if (evalRigEdits.modifierStack == null && (hasLegacyGenerators || hasStandaloneGeneratorOverrides)) {
+						var basePuppet = preview.baseRig.puppet
+						basePuppet = applyLegacyRigEdits(basePuppet, rawRig)
+						basePuppet = replayJournalCommands(basePuppet, rawJournal, startIndex = 0, checkCancelled = checkCancelled)
+						io.github.psd2live.core.AuthoredRig(preview.baseRig.copy(puppet = basePuppet), emptyList()).finished(
+							overlay = evalRigEdits,
+							layerVisibility = evalConfig.layerVisibility,
+							drawOrderOverrides = evalConfig.drawOrderOverrides,
+							seeThrough = SeeThroughLayers.Settings.of(evalConfig),
+						)
+					} else {
+						var puppet = preview.rig.puppet
+						puppet = applyLegacyRigEdits(puppet, rawRig)
+						puppet = replayJournalCommands(puppet, rawJournal, startIndex = 0, checkCancelled = checkCancelled)
+						preview.rig.copy(puppet = puppet)
+					}
+				} else {
+					preview.rig
+				}
+				builtRig.modifierRasterAssets.forEach { modifierTileArt.putIfAbsent(it.tile, it) }
+				evaluatedRig = builtRig
+				evaluatedAtlas = preview.atlas
+				evaluatedPhysics = PhysicsCatalog.active(preview.copy(rig = builtRig))
+			} finally {
+				runCatching { preview.modifierBuildOwner?.close() }
 			}
-			preview.rig.modifierRasterAssets.forEach { modifierTileArt.putIfAbsent(it.tile, it) }
-			evaluatedRig = preview.rig.copy(puppet = puppet)
-			evaluatedAtlas = preview.atlas
-			evaluatedPhysics = PhysicsCatalog.active(preview)
 		}
 
 		val tileNameById = evaluatedRig?.puppet?.atlas?.tiles?.associate { it.id.raw to it.name }.orEmpty()
@@ -790,14 +813,27 @@ internal object LegacyProjectConverter {
 			val sourceLayerIds = finalSource.layers.mapTo(HashSet()) { it.id.raw }
 			val remappedMeshes = baseScene.meshes.map { mesh ->
 				val modAssetId = tileIdByDrawable[mesh.id]?.let(tileToAssetId::get)
-				if (modAssetId != null && finalPool.asset(mesh.assetId) == null) {
-					val remappedUvs = if (mesh.layerId !in sourceLayerIds && evaluatedAtlas == null) {
-						projectPositionsToAssetBox(
+				if (modAssetId != null && (finalPool.asset(mesh.assetId) == null ||
+					finalPool.asset(modAssetId)?.origin == AssetOrigin.MODIFIER_DERIVED)) {
+					val modAsset = finalPool.asset(modAssetId)
+					val oldAsset = finalPool.asset(mesh.assetId)
+					val remappedUvs = when {
+						mesh.layerId !in sourceLayerIds && evaluatedAtlas == null -> projectPositionsToAssetBox(
 							restPositions = mesh.restPositions,
 							bounds = evaluatedRig.sourceBoundsByDrawableId[mesh.id],
-							asset = finalPool.asset(modAssetId),
+							asset = modAsset,
 						)
-					} else mesh.assetUvs
+						oldAsset != null && modAsset != null &&
+							(oldAsset.width != modAsset.width || oldAsset.height != modAsset.height) &&
+							oldAsset.width > 0 && oldAsset.height > 0 -> {
+							val sx = modAsset.width.toFloat() / oldAsset.width.toFloat()
+							val sy = modAsset.height.toFloat() / oldAsset.height.toFloat()
+							FloatArray(mesh.assetUvs.size) { idx ->
+								if (idx % 2 == 0) mesh.assetUvs[idx] * sx else mesh.assetUvs[idx] * sy
+							}
+						}
+						else -> mesh.assetUvs
+					}
 					mesh.copy(assetId = modAssetId, assetUvs = remappedUvs)
 				} else mesh
 			}
@@ -916,28 +952,149 @@ internal object LegacyProjectConverter {
 			.sortedBy { it.page }
 			.map { it.assetId }
 		val pageDimensions = extPlan.pages.map { it.width to it.height }
-		val mergedPhysics = if (cleanRigBase.physicsEdits.isNotEmpty()) cleanRigBase.physicsEdits else lazyImport.physics
+		var mergedPhysics = if (cleanRigBase.physicsEdits.isNotEmpty()) cleanRigBase.physicsEdits else lazyImport.physics
 		val hasLegacyRigEdits = hasLegacyPuppetEdits(rawRig)
+		val upgradedModifierStack = upgradeBuiltinPluginReferences(cleanRigBase.modifierStack)
+		val hasActiveUpgradedModifiers = (upgradedModifierStack?.get("instances") as? JsonArray)?.isNotEmpty() == true
 
-		val finalScene = if (path != ProjectMigrationPath.RECOMPUTE_MODERN && (cpIdx >= 0 || rawJournal.isNotEmpty() || hasLegacyRigEdits)) {
+		val rawLayerVisibility = (raw["layerVisibility"] as? JsonObject).orEmpty()
+			.mapNotNull { (k, v) -> v.jsonPrimitive.booleanOrNull?.let { k to it } }
+			.toMap()
+		val importedLayerIds = (rawRig["importedLayerIds"] as? JsonObject).orEmpty()
+			.mapNotNull { (k, v) -> v.jsonPrimitive.contentOrNull?.let { k to it } }
+			.toMap()
+		val rawSourceVisible = (raw["layers"] as? JsonArray).orEmpty().mapNotNull { el ->
+			val obj = el as? JsonObject ?: return@mapNotNull null
+			val id = obj["id"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+			obj["visible"]?.jsonPrimitive?.booleanOrNull?.let { id to it }
+		}.toMap()
+
+		fun resolveCmo3Visibility(meshId: String): Boolean? {
+			rawLayerVisibility[meshId]?.let { return it }
+			val legacyLayerId = importedLayerIds[meshId] ?: return null
+			return rawLayerVisibility[legacyLayerId] ?: rawSourceVisible[legacyLayerId]
+		}
+
+		fun applyVisibilityToScene(scene: io.github.psd2live.document.scene.SceneState): io.github.psd2live.document.scene.SceneState {
+			if (rawLayerVisibility.isEmpty() && rawSourceVisible.isEmpty()) return scene
+			var changed = false
+			val nextMeshes = scene.meshes.map { mesh ->
+				val vis = resolveCmo3Visibility(mesh.id) ?: return@map mesh
+				if (vis == mesh.visible) mesh else {
+					changed = true
+					mesh.copy(visible = vis)
+				}
+			}
+			return if (changed) scene.copy(meshes = nextMeshes) else scene
+		}
+
+		val decodedMaterializedRig = if (path != ProjectMigrationPath.RECOMPUTE_MODERN && cpIdx < 0) {
+			reader.readHeadMaterializedRigIndex()?.let { matIndex -> decodeLegacyCheckpoint(matIndex, reader) }
+		} else null
+		val shouldEvaluateCmo3ModifierStack = path != ProjectMigrationPath.RECOMPUTE_MODERN &&
+			path != ProjectMigrationPath.IMPORT_PURE_IR &&
+			cpIdx < 0 &&
+			decodedMaterializedRig == null &&
+			hasActiveUpgradedModifiers
+
+		val finalScene = if (path != ProjectMigrationPath.RECOMPUTE_MODERN &&
+			(cpIdx >= 0 || decodedMaterializedRig != null || shouldEvaluateCmo3ModifierStack || rawJournal.isNotEmpty() || hasLegacyRigEdits)
+		) {
 			val modifierTileArt = LinkedHashMap<String, TileArt>()
 			var pageIndexByDrawable = lazyImport.scene.meshes.associate { mesh ->
 				mesh.id to (extPlan.placementForMesh(mesh.id)?.page ?: 0)
 			}
-			var puppet: PuppetModel = if (cpIdx >= 0) {
-				val authoredIdx = rawJournal[cpIdx]["authored"]?.jsonObject
-					?: throw IllegalStateException("Legacy CMO3 rig_checkpoint at journal #$cpIdx is missing 'authored' index")
-				val decoded = decodeLegacyCheckpoint(authoredIdx, reader)
-					?: throw IllegalStateException("Failed to decode legacy CMO3 rig_checkpoint at journal #$cpIdx")
-				decoded.authored.rig.modifierRasterAssets.forEach { modifierTileArt.putIfAbsent(it.tile, it) }
-				if (decoded.authored.rig.pageByDrawableId.isNotEmpty()) {
-					pageIndexByDrawable = decoded.authored.rig.pageByDrawableId
+			val puppet: PuppetModel = when {
+				cpIdx >= 0 -> {
+					val authoredIdx = rawJournal[cpIdx]["authored"]?.jsonObject
+						?: throw IllegalStateException("Legacy CMO3 rig_checkpoint at journal #$cpIdx is missing 'authored' index")
+					val decoded = decodeLegacyCheckpoint(authoredIdx, reader)
+						?: throw IllegalStateException("Failed to decode legacy CMO3 rig_checkpoint at journal #$cpIdx")
+					decoded.authored.rig.modifierRasterAssets.forEach { modifierTileArt.putIfAbsent(it.tile, it) }
+					if (decoded.authored.rig.pageByDrawableId.isNotEmpty()) {
+						pageIndexByDrawable = decoded.authored.rig.pageByDrawableId
+					}
+					replayJournalCommands(decoded.authored.rig.puppet, rawJournal, startIndex = cpIdx + 1, checkCancelled = checkCancelled)
 				}
-				replayJournalCommands(decoded.authored.rig.puppet, rawJournal, startIndex = cpIdx + 1, checkCancelled = checkCancelled)
-			} else {
-				var basePuppet = SceneStateMapper.toPuppetModel(lazyImport.scene, extPlan, baseConfig.runtimeTarget)
-				basePuppet = applyLegacyRigEdits(basePuppet, rawRig)
-				replayJournalCommands(basePuppet, rawJournal, startIndex = 0, checkCancelled = checkCancelled)
+				decodedMaterializedRig != null -> {
+					decodedMaterializedRig.authored.rig.modifierRasterAssets.forEach { modifierTileArt.putIfAbsent(it.tile, it) }
+					if (decodedMaterializedRig.authored.rig.pageByDrawableId.isNotEmpty()) {
+						pageIndexByDrawable = decodedMaterializedRig.authored.rig.pageByDrawableId
+					}
+					decodedMaterializedRig.authored.rig.puppet
+				}
+				shouldEvaluateCmo3ModifierStack -> {
+					val rawBaseCmo3Scene = applyVisibilityToScene(
+						if (rawJournal.isNotEmpty() || hasLegacyRigEdits) {
+							var basePuppet = SceneStateMapper.toPuppetModel(lazyImport.scene, extPlan, baseConfig.runtimeTarget)
+							basePuppet = applyLegacyRigEdits(basePuppet, rawRig)
+							basePuppet = replayJournalCommands(basePuppet, rawJournal, startIndex = 0, checkCancelled = checkCancelled)
+							SceneStateMapper.fromExternalPuppet(
+								puppet = basePuppet,
+								pageAssetIds = pageAssetIds,
+								pageIndexByDrawableId = pageIndexByDrawable,
+								pageDimensions = pageDimensions,
+								physics = mergedPhysics,
+								layers = lazyImport.source.records,
+							)
+						} else lazyImport.scene,
+					)
+					val cmo3PartIds = rawBaseCmo3Scene.parts.mapTo(HashSet()) { it.id }
+					val baseCmo3Scene = rawBaseCmo3Scene.copy(
+						rootPartId = rawBaseCmo3Scene.rootPartId?.takeIf { it in cmo3PartIds },
+						deformers = rawBaseCmo3Scene.deformers.map { d ->
+							when (d) {
+								is io.github.psd2live.document.scene.WarpDeformerNode ->
+									if (d.partId != null && d.partId !in cmo3PartIds) d.copy(partId = null) else d
+								is io.github.psd2live.document.scene.RotationDeformerNode ->
+									if (d.partId != null && d.partId !in cmo3PartIds) d.copy(partId = null) else d
+							}
+						},
+					)
+					val evalLayerVisibility = buildMap {
+						for (mesh in baseCmo3Scene.meshes) {
+							resolveCmo3Visibility(mesh.id)?.let { put(mesh.id, it) }
+						}
+					}
+					val evalConfig = baseConfig.copy(
+						rigEdits = cleanRigBase.copy(
+							modifierStack = upgradedModifierStack,
+							swingEdits = emptyList(),
+							simEdits = emptyList(),
+							interiorEffects = emptyList(),
+						),
+						layerVisibility = evalLayerVisibility,
+						atlas = lazyImport.atlas,
+					)
+					val evalPipeline = PSD2LivePipeline().apply { deferRuntimeBundles = true }
+					val evaluated = evalPipeline.buildPreview(
+						source = lazyImport.source.withAssets(mergedPool),
+						config = evalConfig,
+						progress = ProgressListener { _, frac ->
+							checkCancelled()
+							progress(frac.toFloat().coerceIn(0f, 1f) * 0.6f)
+						},
+						scene = baseCmo3Scene,
+						assets = mergedPool,
+						atlasState = lazyImport.atlas,
+					)
+					try {
+						evaluated.rig.modifierRasterAssets.forEach { modifierTileArt.putIfAbsent(it.tile, it) }
+						if (evaluated.rig.pageByDrawableId.isNotEmpty()) {
+							pageIndexByDrawable = evaluated.rig.pageByDrawableId
+						}
+						val activePhysics = PhysicsCatalog.active(evaluated)
+						if (activePhysics.isNotEmpty()) mergedPhysics = activePhysics
+						evaluated.rig.puppet
+					} finally {
+						runCatching { evaluated.modifierBuildOwner?.close() }
+					}
+				}
+				else -> {
+					var basePuppet = SceneStateMapper.toPuppetModel(lazyImport.scene, extPlan, baseConfig.runtimeTarget)
+					basePuppet = applyLegacyRigEdits(basePuppet, rawRig)
+					replayJournalCommands(basePuppet, rawJournal, startIndex = 0, checkCancelled = checkCancelled)
+				}
 			}
 			val tileNameById = puppet.atlas.tiles.associate { it.id.raw to it.name }
 			val (poolWithModifiers, tileToAssetId) = RigModifierRasterAssets.ingestIntoAssetPool(
@@ -961,17 +1118,21 @@ internal object LegacyProjectConverter {
 				val modAssetId = tileIdByDrawable[mesh.id]?.let(tileToAssetId::get)
 				if (modAssetId != null) mesh.copy(assetId = modAssetId) else mesh
 			}
-			mapped.copy(
-				meshes = remappedMeshes,
-				physics = mergedPhysics,
-				motions = cleanRigBase.motionClips,
-				hitAreas = cleanRigBase.hitAreas,
+			applyVisibilityToScene(
+				mapped.copy(
+					meshes = remappedMeshes,
+					physics = mergedPhysics,
+					motions = cleanRigBase.motionClips,
+					hitAreas = cleanRigBase.hitAreas,
+				),
 			)
 		} else {
-			lazyImport.scene.copy(
-				physics = mergedPhysics,
-				motions = cleanRigBase.motionClips,
-				hitAreas = cleanRigBase.hitAreas,
+			applyVisibilityToScene(
+				lazyImport.scene.copy(
+					physics = mergedPhysics,
+					motions = cleanRigBase.motionClips,
+					hitAreas = cleanRigBase.hitAreas,
+				),
 			)
 		}
 
@@ -979,7 +1140,8 @@ internal object LegacyProjectConverter {
 		val meshesByPage = LinkedHashMap<Int, ArrayList<String>>()
 		val pageIdxByAssetId = pageAssetIds.withIndex().associate { (idx, id) -> id to idx }
 		for (mesh in finalScene.meshes) {
-			val pageIdx = pageIdxByAssetId[mesh.assetId] ?: 0
+			val pageIdx = pageIdxByAssetId[mesh.assetId]
+				?: if (mergedPool.asset(mesh.assetId)?.origin == AssetOrigin.MODIFIER_DERIVED) continue else 0
 			meshesByPage.getOrPut(pageIdx) { ArrayList() }.add(mesh.id)
 		}
 		val updatedPlacements = extPlan.placements.mapValues { (_, p) ->
@@ -999,10 +1161,22 @@ internal object LegacyProjectConverter {
 			)
 		}
 		val finalSource = lazyImport.source.withAssets(mergedPool)
+		val validVisibilityIds = finalSource.records.mapTo(HashSet()) { it.id.raw } +
+			finalScene.meshes.map { it.id } +
+			finalScene.meshes.mapNotNull { it.layerId }
+		val preservedLayerVisibility = buildMap {
+			for ((k, v) in rawLayerVisibility) {
+				if (k in validVisibilityIds) put(k, v)
+			}
+			for (mesh in finalScene.meshes) {
+				val legacyLayerId = importedLayerIds[mesh.id] ?: continue
+				rawLayerVisibility[legacyLayerId]?.let { putIfAbsent(mesh.id, it) }
+			}
+		}
 		val preserveNullCmo3Stack = path == ProjectMigrationPath.IMPORT_PURE_IR ||
 			(path != ProjectMigrationPath.RECOMPUTE_MODERN && cleanRigBase.modifierStack == null)
 		val cleanOverlay = cleanRigOverlay(
-			source = cleanRigBase.copy(modifierStack = upgradeBuiltinPluginReferences(cleanRigBase.modifierStack)),
+			source = cleanRigBase.copy(modifierStack = upgradedModifierStack),
 			physics = mergedPhysics,
 			meshOnly = baseConfig.meshOnly,
 			stripModifierStack = preserveNullCmo3Stack,
@@ -1011,7 +1185,7 @@ internal object LegacyProjectConverter {
 		progress(1f)
 		return WorkspaceDocument(
 			source = finalSource,
-			layerVisibility = emptyMap(),
+			layerVisibility = preservedLayerVisibility,
 			layerOverrides = emptyMap(),
 			parentOverrides = emptyMap(),
 			rigEdits = cleanOverlay,
