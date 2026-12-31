@@ -21,8 +21,118 @@ import kotlinx.serialization.json.*
 import io.github.psd2live.rig.model.EPS_SPAN
 import io.github.psd2live.rig.model.*
 import kotlin.math.abs
+import kotlin.math.floor
+import kotlin.math.ln
+import kotlin.math.log10
+import kotlin.math.pow
+import kotlin.math.round
 
-private val PresetSteps = listOf(1f, 5f, 15f, 30f)
+internal data class ParameterStepPreset(val value: Float, val label: String)
+
+internal fun parseParameterStepInput(text: String): Float? {
+    val trimmed = text.trim()
+    if (trimmed.isEmpty()) return null
+    val slash = trimmed.indexOf('/')
+    val parsed = if (slash > 0 && slash == trimmed.lastIndexOf('/') && slash < trimmed.lastIndex) {
+        val num = trimmed.substring(0, slash).trim().toFloatOrNull()
+        val den = trimmed.substring(slash + 1).trim().toFloatOrNull()
+        if (num != null && den != null && den > 0f) num / den else null
+    } else {
+        trimmed.toFloatOrNull()
+    }
+    return parsed?.takeIf { it.isFinite() && it > 0f }
+}
+
+/**
+ * Picks up to 4 practical snap-step presets tailored to `[min, max]`:
+ * binary fractions (`1/8`, `1/4`, `1/2`, ...) for unit-scale ranges like `[-1, 1]` and `[0, 1]`,
+ * clean angular divisors for `30°`/`60°`/`90°`/`180°`/`360°` spans, and a decimal ladder otherwise.
+ */
+internal fun adaptiveParameterStepPresets(min: Float, max: Float): List<ParameterStepPreset> {
+    if (!min.isFinite() || !max.isFinite() || max <= min) {
+        return listOf(
+            ParameterStepPreset(0.125f, "1/8"),
+            ParameterStepPreset(0.25f, "1/4"),
+            ParameterStepPreset(0.5f, "1/2"),
+            ParameterStepPreset(1f, "1"),
+        )
+    }
+    val span = (max - min).toDouble()
+    val halfSpan = span * 0.5
+    fun approxInt(x: Double): Boolean = abs(x - round(x)) < 1e-4
+    fun divides(total: Double, step: Double): Boolean = step > 0.0 && approxInt(total / step)
+    fun decimal(value: Double): ParameterStepPreset = ParameterStepPreset(value.toFloat(), formatAxisValue(value.toFloat()))
+
+    // Unit-scale ranges (e.g. [-1, 1], [0, 1], [0, 2], [0, 1.5]): 0.1 plus binary fractions 1/8, 1/4, 1/2 (, 1).
+    if (span > 0.5 + 1e-4 && span <= 2.5 + 1e-4) {
+        val unitPresets = listOf(
+            ParameterStepPreset(0.1f, "0.1"),
+            ParameterStepPreset(0.125f, "1/8"),
+            ParameterStepPreset(0.25f, "1/4"),
+            ParameterStepPreset(0.5f, "1/2"),
+            ParameterStepPreset(1f, "1"),
+        ).filter { it.value <= halfSpan + 1e-5 }
+        if (unitPresets.isNotEmpty()) return unitPresets
+    }
+
+    // Angular / sexagesimal ranges (multiples of 30 such as [-30, 30], [-45, 45], [-90, 90], [0, 360], [-180, 180]).
+    if (span >= 30.0 - 1e-4 && divides(span, 30.0)) {
+        val exactAngular = when {
+            abs(span - 30.0) < 1e-4 -> listOf(1.0, 5.0, 10.0, 15.0)
+            abs(span - 60.0) < 1e-4 -> listOf(1.0, 5.0, 15.0, 30.0)
+            abs(span - 90.0) < 1e-4 -> listOf(5.0, 15.0, 30.0, 45.0)
+            abs(span - 180.0) < 1e-4 -> listOf(5.0, 15.0, 45.0, 90.0)
+            abs(span - 360.0) < 1e-4 -> listOf(15.0, 30.0, 45.0, 90.0)
+            else -> null
+        }
+        if (exactAngular != null) return exactAngular.map(::decimal)
+    }
+
+    // General decimal ladder for any other range ([-10, 10], [0, 100], [0, 5], [0, 0.5], custom ranges, etc.).
+    val decade = 10.0.pow(floor(log10(span)))
+    val mantissas = doubleArrayOf(1.0, 2.0, 2.5, 5.0)
+    val rawCandidates = mutableListOf<Double>()
+    for (scale in doubleArrayOf(decade * 0.01, decade * 0.1, decade)) {
+        for (m in mantissas) {
+            val s = m * scale
+            if (s <= halfSpan + 1e-6 && s >= span / 40.0 - 1e-6 && (span < 0.002 || s >= 0.001 - 1e-6)) {
+                rawCandidates += s
+            }
+        }
+    }
+    if (halfSpan >= 0.001 - 1e-6 && approxInt(halfSpan * 100.0)) {
+        val cleanHalf = round(halfSpan * 100.0) / 100.0
+        if (abs(cleanHalf - halfSpan) < 1e-5 && rawCandidates.none { abs(it - cleanHalf) < 1e-5 }) {
+            rawCandidates += cleanHalf
+        }
+    }
+    val candidates = rawCandidates
+        .sorted()
+        .fold(mutableListOf<Double>()) { acc, v ->
+            if (acc.isEmpty() || abs(acc.last() - v) > 1e-6) acc.add(v)
+            acc
+        }
+    if (candidates.size <= 4) {
+        return (if (candidates.isNotEmpty()) candidates else listOf(halfSpan)).map(::decimal)
+    }
+
+    val targets = doubleArrayOf(span / 2.0, span / 4.0, span / 10.0, span / 20.0)
+    val chosen = linkedSetOf<Double>()
+    for (target in targets) {
+        val spaced = candidates.filter { cand ->
+            cand !in chosen && chosen.all { prev -> maxOf(prev / cand, cand / prev) >= 1.5 - 1e-4 }
+        }
+        val pool = spaced.ifEmpty { candidates.filter { it !in chosen } }
+        val best = pool.minByOrNull { cand ->
+            val logDist = abs(ln(cand / target))
+            val divSpanBonus = if (divides(span, cand)) -0.18 else 0.0
+            val divEndBonus = if (divides(min.toDouble(), cand) && divides(max.toDouble(), cand)) -0.12 else 0.0
+            logDist + divSpanBonus + divEndBonus
+        }
+        if (best != null) chosen += best
+    }
+    return chosen.sorted().map(::decimal)
+}
 
 /** Parameter stops. Shapes are captured later, by deforming a component at one of these values. */
 @Composable
@@ -42,13 +152,23 @@ internal fun ParameterKeysEditor(
         if (parameter.kind == ParameterKind.BLEND_SHAPE) marks?.blendKeys.orEmpty() else marks?.gridKeys.orEmpty()
     }
     var selected by remember(parameter.id) { mutableStateOf<Float?>(null) }
-    var snapStep by remember { mutableStateOf<Float?>(null) }
-    var stepDraft by remember { mutableStateOf("") }
+    var snapStep by remember(parameter.id) { mutableStateOf<Float?>(null) }
+    var stepDraft by remember(parameter.id) { mutableStateOf("") }
+    val presetSteps = remember(parameter.min, parameter.max) {
+        adaptiveParameterStepPresets(parameter.min, parameter.max)
+    }
     val colors = LocalToolColors.current
     val typography = LocalToolTypography.current
     val writable = enabled
     LaunchedEffect(keys) {
         if (selected !in keys) selected = keys.minByOrNull { abs(it - (selected ?: parameter.default)) }
+    }
+    LaunchedEffect(parameter.min, parameter.max) {
+        val current = snapStep
+        if (current != null && parameter.max > parameter.min && current >= (parameter.max - parameter.min) - EPS_SPAN) {
+            snapStep = null
+            stepDraft = ""
+        }
     }
     fun edit(action: String, values: List<Float>, from: Float? = null): Boolean = onEdit(buildJsonObject {
         put("op", "parameter_keys")
@@ -63,8 +183,7 @@ internal fun ParameterKeysEditor(
         stepDraft = snapStep?.let(::formatAxisValue).orEmpty()
     }
     fun commitStepDraft() {
-        val parsed = stepDraft.trim().toFloatOrNull()
-        applyStep(parsed)
+        applyStep(parseParameterStepInput(stepDraft))
     }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -80,12 +199,13 @@ internal fun ParameterKeysEditor(
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(tr("parameters.step"), style = typography.caption, color = colors.textMuted)
-            for (step in PresetSteps) {
+            for (preset in presetSteps) {
+                val active = snapStep != null && abs(snapStep!! - preset.value) < 1e-5f
                 CompactButton(
-                    formatAxisValue(step),
-                    { applyStep(if (snapStep == step) null else step) },
+                    preset.label,
+                    { applyStep(if (active) null else preset.value) },
                     enabled = writable,
-                    isPrimary = snapStep == step,
+                    isPrimary = active,
                     height = 18.dp,
                 )
             }

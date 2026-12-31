@@ -6,10 +6,12 @@ import io.github.psd2live.ui.components.SliderKeyMark
 import io.github.psd2live.ui.components.SliderKeyShape
 import io.github.psd2live.ui.views.DirectRingSkiaResources
 import io.github.psd2live.ui.views.PreparedTrackAxisMark
+import io.github.psd2live.ui.views.adaptiveParameterStepPresets
 import io.github.psd2live.ui.views.mapParameterTrackPosition
 import io.github.psd2live.ui.views.parameterRingAngle
 import io.github.psd2live.ui.views.parameterRingKeysMatch
 import io.github.psd2live.ui.views.parameterRingValueFromOffset
+import io.github.psd2live.ui.views.parseParameterStepInput
 import io.github.psd2live.ui.views.wrapParameterInputValue
 import org.jetbrains.skia.Surface
 import kotlin.test.Test
@@ -300,5 +302,52 @@ class ParameterPanelUiContractTest {
 				"Theme '${theme.id}' must define 3 distinct parameter colors (relatedKey, thumb, repeatThumb)",
 			)
 		}
+	}
+
+	@Test
+	fun adaptiveParameterStepPresetsMatchRangeScale() {
+		// [-1, 1] unit symmetric range -> 0.1, 1/8, 1/4, 1/2, 1
+		val unitSym = adaptiveParameterStepPresets(-1f, 1f)
+		assertEquals(listOf("0.1", "1/8", "1/4", "1/2", "1"), unitSym.map { it.label })
+		assertEquals(listOf(0.1f, 0.125f, 0.25f, 0.5f, 1f), unitSym.map { it.value })
+
+		// [0, 1] unit range -> 0.1, 1/8, 1/4, 1/2
+		val unit01 = adaptiveParameterStepPresets(0f, 1f)
+		assertEquals(listOf("0.1", "1/8", "1/4", "1/2"), unit01.map { it.label })
+		assertEquals(listOf(0.1f, 0.125f, 0.25f, 0.5f), unit01.map { it.value })
+
+		// [-30, 30] angle range -> 1, 5, 15, 30
+		val angle30 = adaptiveParameterStepPresets(-30f, 30f)
+		assertEquals(listOf("1", "5", "15", "30"), angle30.map { it.label })
+
+		// [-10, 10] body angle range -> 1, 2, 5, 10
+		val body10 = adaptiveParameterStepPresets(-10f, 10f)
+		assertEquals(listOf("1", "2", "5", "10"), body10.map { it.label })
+
+		// [0, 360] & [-180, 180] full-turn ranges -> 15, 30, 45, 90
+		assertEquals(listOf("15", "30", "45", "90"), adaptiveParameterStepPresets(0f, 360f).map { it.label })
+		assertEquals(listOf("15", "30", "45", "90"), adaptiveParameterStepPresets(-180f, 180f).map { it.label })
+
+		// [0, 100] percentage range -> 5, 10, 25, 50
+		assertEquals(listOf("5", "10", "25", "50"), adaptiveParameterStepPresets(0f, 100f).map { it.label })
+
+		// Invariant across diverse custom ranges: strictly positive, sorted, <= span / 2
+		for ((lo, hi) in listOf(-5f to 5f, 0f to 5f, 0f to 3f, 0f to 0.5f, 0f to 1.2f, -100f to 100f, 0f to 7f)) {
+			val presets = adaptiveParameterStepPresets(lo, hi)
+			assertTrue(presets.isNotEmpty() && presets.size <= 4, "Range [$lo, $hi] should yield 1..4 presets")
+			val span = hi - lo
+			for (i in presets.indices) {
+				assertTrue(presets[i].value > 0f && presets[i].value <= span * 0.5f + 1e-4f)
+				if (i > 0) assertTrue(presets[i].value > presets[i - 1].value)
+			}
+		}
+
+		// Custom step parser supports both decimals and simple fractions
+		assertEquals(0.125f, parseParameterStepInput("1/8")!!, 1e-6f)
+		assertEquals(0.25f, parseParameterStepInput(" 1 / 4 ")!!, 1e-6f)
+		assertEquals(0.5f, parseParameterStepInput("0.5")!!, 1e-6f)
+		assertNull(parseParameterStepInput("1/0"))
+		assertNull(parseParameterStepInput("-0.5"))
+		assertNull(parseParameterStepInput(""))
 	}
 }
