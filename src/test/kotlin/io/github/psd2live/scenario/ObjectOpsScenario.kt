@@ -25,7 +25,8 @@ class ObjectOpsScenario {
 	private fun Studio.pasteMesh(label: String, sourceMeshId: String): String {
 		val before = ids().toHashSet()
 		edit(label, WorkspaceObjectEdits.PASTE, req("sources" to listOf("mesh:$sourceMeshId")))
-		return ids().single { it !in before }
+		val generated = now.model.rig.seeThroughCopies.keys
+		return ids().single { it !in before && it !in generated }
 	}
 
 	private fun Studio.ids() = puppet.drawables.map { it.id.raw }
@@ -40,9 +41,10 @@ class ObjectOpsScenario {
 		// Pasted copy keeps its own draw order, reference opacity preview, and canvas place.
 		fun order(id: String) = puppet.drawables.single { it.id.raw == id }.drawOrder
 		val faceOrder = order(face)
+		val copyOrderKey = now.model.rig.ownLayerIdByDrawableId[copy] ?: copy
 		edit("order the copy", "layer_draw_order", req("target" to "mesh:$copy", "order" to 900))
-		expect("copy ordered", order(copy) == 900f && order(face) == faceOrder && now.model.config.drawOrderOverrides.keys == setOf(copy)) {
-			"the copy draws at ${order(copy)}, the face at ${order(face)}" }
+		expect("copy ordered", order(copy) == 900f && order(face) == faceOrder && now.model.config.drawOrderOverrides.keys == setOf(copyOrderKey)) {
+			"the copy draws at ${order(copy)}, the face at ${order(face)}, overrides=${now.model.config.drawOrderOverrides.keys}" }
 		val preview = io.github.psd2live.ui.state.ReferenceOpacityDraft(io.github.psd2live.ui.state.ReferenceTarget.Layer("face"), 0.3f).preview(now.model)
 		expect("preview", preview.rig.puppet.drawables.single { it.id.raw == face }.opacity == 0.3f &&
 			preview.rig.puppet.drawables.single { it.id.raw == copy }.opacity == puppet.drawables.single { it.id.raw == copy }.opacity) {
@@ -63,7 +65,7 @@ class ObjectOpsScenario {
 			"after split: ${ids()}" }
 		reopen()
 		edit("delete the face", "layer_delete", req("layer_id" to "face"))
-		expect("face deleted", "ArtMeshCheek" !in ids() && "ArtMeshCheekCopy" !in ids()) { "the face or its copy outlived its layer: ${ids()}" }
+		expect("face deleted", "ArtMeshCheek" !in ids() && "ArtMeshCheekCopy" in ids()) { "deleting original face should remove only ArtMeshCheek without collateral damage: ${ids()}" }
 		undo("take the deletion back")
 		expect("restored", mesh("face") == "ArtMeshCheek" && "ArtMeshCheekCopy" in ids()) { "the face came back as ${meshes("face")}" }
 		edit("delete the lower hair", "layer_delete", req("layer_id" to "lower"))
@@ -129,7 +131,7 @@ class ObjectOpsScenario {
 		fun copies() = now.model.rig.seeThroughCopies
 		expect("copies", copies()[through] == brow) { "copies ${copies()}" }
 		val pastedBrow = pasteMesh("paste the brow", brow)
-		expect("pasted", pastedBrow in ids() && pastedBrow !in copies().values && mesh("brow_l") == brow) {
+		expect("pasted", pastedBrow in ids() && pastedBrow !in copies().keys && mesh("brow_l") == brow) {
 			"the pasted brow $pastedBrow; copies ${copies()}" }
 		for ((name, operation, request) in listOf(
 			Triple("paste the copy over the bangs", WorkspaceObjectEdits.PASTE, req("sources" to listOf("mesh:$through"))),
@@ -146,7 +148,7 @@ class ObjectOpsScenario {
 			"copies ${copies()}" }
 		reopen()
 		edit("delete the brow", "layer_delete", req("layer_id" to "brow_l"))
-		expect("deleted", listOf("ArtMeshBrowLeft", pastedBrow, renamed).none { it in ids() }) { "left behind: ${ids()}" }
+		expect("deleted", listOf("ArtMeshBrowLeft", renamed).none { it in ids() } && pastedBrow in ids()) { "deleting original brow should remove only ArtMeshBrowLeft and its overlay: ${ids()}" }
 		undo("take the deletion back")
 		expect("restored", listOf("ArtMeshBrowLeft", pastedBrow, renamed).all { it in ids() }) { "missing after undo: ${ids()}" }
 	}

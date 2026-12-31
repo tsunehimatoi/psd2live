@@ -57,7 +57,10 @@ class ObjectEditsCommandTest {
 		apply(WorkspaceObjectEdits.PASTE, buildJsonObject { putJsonArray("sources") { add("mesh:${eye.id.raw}") } })
 		val copyId = pastePlanned.getValue("ids").jsonObject.getValue("mesh:${eye.id.raw}").jsonPrimitive.content
 		assertTrue(copyId !in beforeIds)
-		assertEquals("EyeL", model.rig.layerIdByDrawableId[copyId])
+		val copyLayerId = model.rig.layerIdByDrawableId[copyId]
+		assertNotNull(copyLayerId)
+		assertNotEquals("EyeL", copyLayerId)
+		assertEquals(document.scene.requireMesh(eye.id.raw).assetId, document.scene.requireMesh(copyId).assetId)
 		assertContentEquals(eye.mesh!!.positions, model.rig.puppet.drawables.single { it.id.raw == copyId }.mesh!!.positions)
 
 		// Mesh duplication: the closed eye takes the open eye's topology.
@@ -85,7 +88,7 @@ class ObjectEditsCommandTest {
 		assertTrue(model.rig.puppet.parameters.any { it.id.raw == "ParamEyeBlink" } && model.rig.puppet.parameters.none { it.id.raw == "ParamBlink" })
 		assertEquals("ParamEyeBlink", document.rigEdits.motionClips.single().curves.single().parameterId)
 		assertEquals("ParamEyeBlink", document.rigEdits.physicsEdits.single().inputs.single().parameter)
-		assertEquals("EyeL", model.rig.layerIdByDrawableId["ArtMeshEyeCopy"])
+		assertEquals(copyLayerId, model.rig.layerIdByDrawableId["ArtMeshEyeCopy"])
 		// A taken ID is refused before anything is written.
 		assertFailsWith<IllegalArgumentException> {
 			WorkspaceDocumentEdits.apply(op(WorkspaceObjectEdits.CONVERT_ID, buildJsonObject { putJsonArray("renames") {

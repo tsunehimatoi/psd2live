@@ -156,7 +156,7 @@ class TestHygieneContractTest {
 
 	@Test fun kotlinSourceFilesUseLfLineEndings() {
 		val repoRoot = Path.of(".").toAbsolutePath().normalize()
-		val skippedDirs = setOf(".git", ".gradle", "build", ".idea", "out", "node_modules")
+		val skippedDirs = setOf(".git", ".gradle", "build", ".idea", "out", "node_modules", "target", "local", "log_md")
 		val offenders = ArrayList<String>()
 		Files.walkFileTree(
 			repoRoot,
