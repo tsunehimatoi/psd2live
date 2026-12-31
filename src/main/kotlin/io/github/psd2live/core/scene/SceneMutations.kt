@@ -17,7 +17,9 @@ import io.github.psd2live.document.scene.SceneState
 import io.github.psd2live.document.scene.WarpDeformerNode
 import io.github.psd2live.document.transform
 import io.github.psd2live.format.compile.RigIrBinary
+import io.github.psd2live.rig.edit.MeshTopologyEdit
 import io.github.psd2live.rig.edit.VertexSource
+import io.github.psd2live.rig.edit.withMeshTopologyEdit
 import io.github.psd2live.rig.model.Deformer
 import io.github.psd2live.rig.model.DrawableId
 import io.github.psd2live.rig.model.DrawableMesh
@@ -422,7 +424,22 @@ internal object SceneMutations {
 		}
 	}
 
-	/** Projects keyform deltas, vertex groups, and deform paths from [old] topology onto [updated] topology. */
+	/**
+	 * The rig extensions of [scene] with the blend shapes and influences of [old] projected onto [updated]. Entries that
+	 * no longer fit [old] stay behind, as they do whenever a rig is built from the scene.
+	 */
+	private fun rebindExtensions(scene: SceneState, old: ArtMeshNode, updated: ArtMeshNode, sources: List<VertexSource>): List<String> {
+		val entries = scene.authoredVirtualBones
+		val (extensions, virtualBones) = SceneStateMapper.decodeRigExtensions(entries) ?: return entries
+		val id = DrawableId(old.id)
+		val held = extensions.drawables.firstOrNull { it.id == id }
+		if (held == null || held.blendShapes.isEmpty() && held.influences.isEmpty()) return entries
+		val edit = MeshTopologyEdit(DrawableMesh(updated.restPositions, updated.assetUvs, updated.indices), sources)
+		val rebound = SceneStateMapper.toPuppetModel(scene.putMesh(old)).withMeshTopologyEdit(id, edit)
+		return SceneStateMapper.encodeRigExtensions(rebound, virtualBones)
+	}
+
+	/** Projects keyform deltas, vertex groups, deform paths, glues and rig extensions from [old] topology onto [updated] topology. */
 	private fun rebindMeshDependents(scene: SceneState, old: ArtMeshNode, updated: ArtMeshNode): SceneState {
 		if (old.vertexCount == 0 || old.indices.size < 3 || updated.vertexCount == 0 || updated.indices.size < 3) {
 			return scene
@@ -540,6 +557,12 @@ internal object SceneMutations {
 				},
 			)
 		}
-		return scene.copy(keyforms = nextKeyforms, vertexGroups = nextGroups, deformPaths = nextPaths, glues = nextGlues)
+		return scene.copy(
+			keyforms = nextKeyforms,
+			vertexGroups = nextGroups,
+			deformPaths = nextPaths,
+			glues = nextGlues,
+			authoredVirtualBones = rebindExtensions(scene, old, updated, sources),
+		)
 	}
 }
