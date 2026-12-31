@@ -1433,7 +1433,7 @@ internal fun MeshGuideControls(
                     raster = focusedLayer.raster,
                     selected = true,
                     hovered = false,
-                    modifier = Modifier.size(20.dp),
+                    size = 20.dp,
                 )
             }
             Text(

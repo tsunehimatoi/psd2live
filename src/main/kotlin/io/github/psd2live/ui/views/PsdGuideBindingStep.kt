@@ -135,7 +135,8 @@ import kotlin.math.roundToInt
 
 private enum class BindingFilterTab { TODO, AUTO, ALL }
 
-private const val MAX_FINDING_THUMBNAILS = 3
+/** Panel width below which a finding shows one thumbnail, so that its title stays readable. */
+private val CompactFindingWidth = 360.dp
 
 /** Exact source-to-canvas viewport mapping shared between canvas drawing and pointer hit-testing. */
 private data class BindingCanvasViewport(
@@ -614,6 +615,7 @@ internal fun BindingGuideControls(state: PsdGuideState) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val boundedHeight = constraints.hasBoundedHeight
         val rootModifier = if (boundedHeight) Modifier.fillMaxSize() else Modifier.fillMaxWidth()
+        val findingThumbnails = if (maxWidth < CompactFindingWidth) 1 else 3
         val inspectorMaxHeight = if (boundedHeight) maxOf(128.dp, maxHeight * 0.44f) else Dp.Unspecified
 
         Column(
@@ -704,6 +706,7 @@ internal fun BindingGuideControls(state: PsdGuideState) {
                     filteredFindings = filteredFindings,
                     autoEntries = autoEntries,
                     filteredLayers = filteredLayers,
+                    findingThumbnails = findingThumbnails,
                     onSelectMissing = { tag ->
                         missingPromptTag = tag
                         query = ""
@@ -748,6 +751,7 @@ private fun BindingListRegion(
     filteredFindings: List<PsdGuideBindings.Finding>,
     autoEntries: List<Triple<String, LayerClassificationOverride, ClassifiedLayer>>,
     filteredLayers: List<ClassifiedLayer>,
+    findingThumbnails: Int,
     onSelectMissing: (SemanticTag) -> Unit,
     onFocusLayers: (List<String>) -> Unit,
 ) {
@@ -840,7 +844,7 @@ private fun BindingListRegion(
                                         else onFocusLayers(finding.layers)
                                     },
                                 ) {
-                                    BindingFindingThumbnails(finding.layers.mapNotNull(layersById::get), selected)
+                                    BindingFindingThumbnails(finding.layers.mapNotNull(layersById::get), selected, findingThumbnails)
                                     GuideBadge(
                                         text = tr("psdGuide.binding.kind.${finding.kind.name.lowercase()}"),
                                         color = badgeColor,
@@ -1003,21 +1007,21 @@ private fun BindingListRegion(
     }
 }
 
-/** Thumbnails of a finding's layers: duplicates share a name, so their artwork is what tells them apart. */
+/** Up to [limit] thumbnails of a finding's layers: duplicates share a name, so their artwork is what tells them apart. */
 @Composable
-private fun BindingFindingThumbnails(layers: List<ClassifiedLayer>, selected: Boolean) {
+private fun BindingFindingThumbnails(layers: List<ClassifiedLayer>, selected: Boolean, limit: Int) {
     if (layers.isEmpty()) return
     val colors = LocalToolColors.current
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        layers.take(MAX_FINDING_THUMBNAILS).forEach { layer ->
+        layers.take(limit).forEach { layer ->
             GuideLayerThumbnail(layer.source.textureLayer.raster, selected)
         }
-        if (layers.size > MAX_FINDING_THUMBNAILS) {
+        if (layers.size > limit) {
             Text(
-                text = "+${layers.size - MAX_FINDING_THUMBNAILS}",
+                text = "+${layers.size - limit}",
                 style = LocalToolTypography.current.captionSmall,
                 color = if (selected) colors.selectionText.copy(alpha = 0.85f) else colors.textMuted,
                 maxLines = 1,
