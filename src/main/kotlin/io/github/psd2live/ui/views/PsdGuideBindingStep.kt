@@ -281,8 +281,9 @@ private fun effectiveClassification(
 
 /**
  * Interactive PSD layer preview for the Binding step: supports full/focused zoom, direct
- * click-to-pick on canvas bounds, focused layers drawn over their dimmed or hidden surroundings,
- * focus bounding boxes with clamped name pills, and status bar.
+ * click-to-pick on canvas bounds (a click beside every layer clears the focus), focused layers
+ * drawn over their dimmed or hidden surroundings, focus bounding boxes with clamped name pills,
+ * and status bar.
  */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
@@ -364,9 +365,9 @@ internal fun BindingGuidePreview(state: PsdGuideState, source: WorkspacePsdGuide
                             focusedLayers = currentFocusedLayers,
                             zoomToFocus = currentEffectiveZoom,
                         )
-                        val hit = hitTestLayer(down.position, vp, currentReport) ?: return@awaitEachGesture
+                        val hit = hitTestLayer(down.position, vp, currentReport)
                         down.consume()
-                        state.bindingFocus = listOf(hit.source.id.raw)
+                        state.bindingFocus = listOfNotNull(hit?.source?.id?.raw)
                     }
                 },
         ) {
@@ -705,7 +706,7 @@ internal fun BindingGuideControls(state: PsdGuideState) {
                     },
                     onFocusLayers = { ids ->
                         missingPromptTag = null
-                        state.bindingFocus = ids
+                        state.toggleBindingFocus(ids)
                     },
                 )
             }
@@ -877,7 +878,7 @@ private fun BindingListRegion(
                                 BindingListRow(
                                     selected = selected,
                                     enabled = enabled,
-                                    onClick = { state.bindingFocus = listOf(id) },
+                                    onClick = { state.toggleBindingFocus(listOf(id)) },
                                 ) {
                                     GuideLayerThumbnail(layer.source.textureLayer.raster, selected)
                                     Text(
@@ -928,7 +929,7 @@ private fun BindingListRegion(
                                 BindingListRow(
                                     selected = selected,
                                     enabled = enabled,
-                                    onClick = { state.bindingFocus = listOf(id) },
+                                    onClick = { state.toggleBindingFocus(listOf(id)) },
                                 ) {
                                     GuideLayerThumbnail(layer.source.textureLayer.raster, selected)
                                     Column(

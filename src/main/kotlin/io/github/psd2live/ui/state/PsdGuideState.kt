@@ -337,6 +337,11 @@ internal class PsdGuideState(private val scope: CoroutineScope) {
         }
     }
 
+    /** Focuses [layers] in the Binding step, or clears the focus when they already have it. */
+    fun toggleBindingFocus(layers: List<String>) {
+        bindingFocus = if (bindingFocus == layers) emptyList() else layers
+    }
+
     fun selectMeshLayer(layerId: String?) {
         if (layerId == null) {
             meshFocus = null

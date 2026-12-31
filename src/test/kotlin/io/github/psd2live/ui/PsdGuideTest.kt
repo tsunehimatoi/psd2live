@@ -591,6 +591,29 @@ class PsdGuideTest {
 		}
 	}
 
+	@Test fun bindingFocusClearsBesideTheLayersAndOnASecondClickInTheList() = editor { vm, _ ->
+		vm.openExternalFile(Characters.figurePsd(temp).toString())
+		val guide = vm.psdGuide
+		settled(guide)
+		val source = assertNotNull(guide.source)
+		SceneProbe(420, 420, currentCoroutineContext()) { BindingGuidePreview(guide, source) }.use { probe ->
+			probe.pixels()
+			probe.click(Offset(210f, 270f))
+			assertEquals(listOf(guide.layer("skirt").source.id.raw), guide.bindingFocus)
+			probe.pixels()
+			probe.click(Offset(60f, 270f))
+			assertEquals(emptyList(), guide.bindingFocus)
+		}
+		SceneProbe(420, 1200, currentCoroutineContext()) { BindingGuideControls(guide) }.use { probe ->
+			probe.click("back_hair")
+			assertEquals(listOf(guide.layer("back_hair").source.id.raw), guide.bindingFocus)
+			probe.click("front_hair")
+			assertEquals(listOf(guide.layer("front_hair").source.id.raw), guide.bindingFocus)
+			probe.click("front_hair")
+			assertEquals(emptyList(), guide.bindingFocus)
+		}
+	}
+
 	@Test fun everyTabOfTheBindingStepShowsLayerThumbnails() = editor { vm, _ ->
 		// The two eye whites get their sides by themselves; the hair, legs and closed eyes are left to review.
 		val eyed = Characters.eyed().source
