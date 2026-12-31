@@ -1,6 +1,7 @@
 package io.github.psd2live.ui
 
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -10,7 +11,11 @@ import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
 import io.github.psd2live.application.PsdGuideBindings
 import io.github.psd2live.application.WorkspaceInitialModifiers
@@ -18,6 +23,7 @@ import io.github.psd2live.application.WorkspacePartitionEdits
 import io.github.psd2live.application.WorkspacePsdGuide
 import io.github.psd2live.codec.psd.PsdReader
 import io.github.psd2live.codec.psd.PsdWriter
+import io.github.psd2live.core.ClassifiedLayer
 import io.github.psd2live.core.MeshComponentSplit
 import io.github.psd2live.core.NativePreview
 import io.github.psd2live.core.StandardParameters
@@ -57,9 +63,12 @@ import io.github.psd2live.ui.state.WorkspacePreset
 import io.github.psd2live.ui.state.taskProgress
 import io.github.psd2live.ui.theme.CompactToolTheme
 import io.github.psd2live.ui.theme.ToolColors
+import io.github.psd2live.ui.views.BindingGuideControls
 import io.github.psd2live.ui.views.BindingGuidePreview
+import io.github.psd2live.ui.views.GUIDE_DIMMED_ALPHA
 import io.github.psd2live.ui.views.GuideRigCanvas
 import io.github.psd2live.ui.views.GuideRigRenderers
+import io.github.psd2live.ui.views.MaterialThumbnails
 import io.github.psd2live.ui.views.MeshBudgetCodec
 import io.github.psd2live.ui.views.MeshGuideLayerGeometry
 import io.github.psd2live.ui.views.MeshGuideViewport
@@ -73,6 +82,7 @@ import io.github.psd2live.ui.views.hitTestMeshLayers
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -84,6 +94,7 @@ import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
+import kotlin.coroutines.CoroutineContext
 import kotlin.io.path.extension
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -92,6 +103,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.test.fail
 
 @Tag("integration")
 class PsdGuideTest {
@@ -544,64 +556,70 @@ class PsdGuideTest {
 		}
 	}
 
-	@OptIn(ExperimentalComposeUiApi::class)
 	@Test fun bindingStepShowsTheFocusedLayerItself() = editor { vm, _ ->
 		vm.openExternalFile(Characters.figurePsd(temp).toString())
 		val guide = vm.psdGuide
 		settled(guide)
 		val source = assertNotNull(guide.source)
-		val report = assertNotNull(guide.bindings)
-		fun layer(name: String) = report.layers.single { it.source.name == name }
+		fun focus(vararg names: String) { guide.bindingFocus = names.map { guide.layer(it).source.id.raw } }
 
 		// The scene has the PSD's size, so its pixels are the canvas's.
-		val scene = ImageComposeScene(420, 420, density = Density(1f), coroutineContext = currentCoroutineContext()) {
-			CompactToolTheme { BindingGuidePreview(guide, source) }
-		}
-		try {
-			var time = 0L
-			fun pixels(vararg points: Pair<Int, Int>): List<Int> {
-				Snapshot.sendApplyNotifications()
-				time += 1_000_000_000
-				return scene.render(time).use { image ->
-					Bitmap().use { bmp ->
-						bmp.allocN32Pixels(image.width, image.height)
-						image.readPixels(bmp, 0, 0)
-						points.map { (x, y) -> bmp.getColor(x, y) }
-					}
-				}
-			}
-			fun art(name: String, x: Int, y: Int): Int = layer(name).source.textureLayer.let { texture ->
-				val o = ((y - texture.bounds.top) * texture.raster.width + x - texture.bounds.left) * 4
-				fun channel(i: Int) = texture.raster.rgba[o + i].toInt() and 0xff
-				(channel(3) shl 24) or (channel(0) shl 16) or (channel(1) shl 8) or channel(2)
-			}
+		SceneProbe(420, 420, currentCoroutineContext()) { BindingGuidePreview(guide, source) }.use { probe ->
 			val covered = 210 to 100 // The face lies over the back hair here.
 			val aside = 210 to 270 // Only the skirt.
-			val empty = 60 to 270
-			val face = art("face", covered.first, covered.second)
-			val hair = art("back_hair", covered.first, covered.second)
-			val skirt = art("skirt", aside.first, aside.second)
-			assertEquals(listOf(face, skirt), pixels(covered, aside))
+			val face = guide.layer("face").pixel(covered)
+			val hair = guide.layer("back_hair").pixel(covered)
+			val skirt = guide.layer("skirt").pixel(aside)
+			assertEquals(listOf(face, skirt), probe.pixels(covered, aside))
 
-			guide.bindingFocus = listOf(layer("back_hair").source.id.raw)
-			val (dimHair, dimSkirt, checker) = pixels(covered, aside, empty)
-			assertEquals(hair, dimHair, "The focused layer must show through the layers above it")
-			assertTrue(dimSkirt != skirt && dimSkirt != checker, "The other layers must stay visible but dimmed")
-
+			focus("back_hair")
+			assertEquals(hair, probe.pixels(covered).single(), "The focused layer must show through the layers above it")
+			val dimmed = probe.pixels(aside).single()
 			guide.bindingOtherLayersMode = GuideOtherLayersMode.HIDE
-			val (aloneHair, noSkirt) = pixels(covered, aside)
-			assertEquals(hair, aloneHair)
-			assertTrue(noSkirt in setOf(ToolColors.Dark.checkerLight.toArgb(), ToolColors.Dark.checkerDark.toArgb()), "The other layers must be gone")
+			val (alone, background) = probe.pixels(covered, aside)
+			assertEquals(hair, alone)
+			assertTrue(background in setOf(ToolColors.Dark.checkerLight.toArgb(), ToolColors.Dark.checkerDark.toArgb()), "The other layers must be gone")
+			assertMix(skirt, background, GUIDE_DIMMED_ALPHA, dimmed)
 
 			// Several focused layers, as a duplicate finding selects them, keep the PSD's stacking.
-			guide.bindingFocus = listOf("face", "back_hair", "skirt").map { layer(it).source.id.raw }
-			assertEquals(listOf(face, skirt), pixels(covered, aside))
+			focus("face", "back_hair", "skirt")
+			assertEquals(listOf(face, skirt), probe.pixels(covered, aside))
 
-			guide.bindingFocus = listOf(layer("back_hair").source.id.raw)
+			focus("back_hair")
 			guide.bindingOtherLayersMode = GuideOtherLayersMode.SHOW
-			assertEquals(skirt, pixels(aside).single())
-		} finally {
-			scene.close()
+			assertEquals(skirt, probe.pixels(aside).single())
+		}
+	}
+
+	@Test fun everyTabOfTheBindingStepShowsLayerThumbnails() = editor { vm, _ ->
+		// The two eye whites get their sides by themselves; the hair, legs and closed eyes are left to review.
+		val eyed = Characters.eyed().source
+		val layers = eyed.layers.map { layer ->
+			if (layer.name in setOf("white_r", "white_l")) object : SourceLayer by layer { override val name = "eyewhite" } else layer
+		}
+		vm.openExternalFile(Files.write(temp.resolve("tabs.psd"), PsdWriter.write(eyed.widthPx, eyed.heightPx, layers, eyed.groups)).toString())
+		val guide = vm.psdGuide
+		settled(guide)
+		val report = assertNotNull(guide.bindings)
+		val review = report.findings.flatMap { it.layers }.toSet()
+		assertTrue(review.isNotEmpty() && report.automatic.size == 2)
+
+		MaterialThumbnails.clear()
+		// Tall enough for every row to be composed.
+		SceneProbe(420, 1200, currentCoroutineContext()) { BindingGuideControls(guide) }.use { probe ->
+			suspend fun assertThumbnails(tab: String, ids: Set<String>) {
+				val rasters = report.layers.filter { it.source.id.raw in ids }.associate { it.source.name to it.source.textureLayer.raster }
+				probe.until("Layers without a thumbnail in $tab: ${rasters.keys}") { rasters.values.all { MaterialThumbnails.cached(it, 24) != null } }
+			}
+			assertThumbnails("Review", review)
+			for ((tab, ids) in listOf(
+				tr("psdGuide.binding.tab.auto", report.automatic.size) to report.automatic.keys,
+				tr("psdGuide.binding.tab.all", report.layers.size) to report.layers.map { it.source.id.raw }.toSet(),
+			)) {
+				MaterialThumbnails.clear()
+				probe.click(tab)
+				assertThumbnails(tab, ids)
+			}
 		}
 	}
 
@@ -739,6 +757,71 @@ class PsdGuideTest {
 				scene.close()
 			}
 		}
+	}
+
+	private fun PsdGuideState.layer(name: String): ClassifiedLayer = assertNotNull(bindings).layers.single { it.source.name == name }
+
+	/** The layer's own colour at a canvas point, as Compose packs it. */
+	private fun ClassifiedLayer.pixel(point: Pair<Int, Int>): Int = source.textureLayer.let { texture ->
+		val o = ((point.second - texture.bounds.top) * texture.raster.width + point.first - texture.bounds.left) * 4
+		fun channel(i: Int) = texture.raster.rgba[o + i].toInt() and 0xff
+		(channel(3) shl 24) or (channel(0) shl 16) or (channel(1) shl 8) or channel(2)
+	}
+
+	/** [actual] is [top] drawn with [alpha] over [bottom], give or take the rounding. */
+	private fun assertMix(top: Int, bottom: Int, alpha: Float, actual: Int) {
+		for (shift in listOf(16, 8, 0)) {
+			fun channel(color: Int) = color shr shift and 0xff
+			val expected = channel(top) * alpha + channel(bottom) * (1 - alpha)
+			assertEquals(expected, channel(actual).toFloat(), 2f, "%08x with %.2f over %08x, but got %08x".format(top, alpha, bottom, actual))
+		}
+	}
+
+	/** Guide views rendered headless: reads pixels, and finds what to click by its text. */
+	@OptIn(ExperimentalComposeUiApi::class)
+	private class SceneProbe(width: Int, height: Int, context: CoroutineContext, content: @Composable () -> Unit) : AutoCloseable {
+		private val scene = ImageComposeScene(width, height, density = Density(1f), coroutineContext = context) {
+			CompactToolTheme { content() }
+		}
+		private var time = 0L
+
+		fun pixels(vararg points: Pair<Int, Int>): List<Int> {
+			Snapshot.sendApplyNotifications()
+			time += 1_000_000_000 // Every animation ends between two frames.
+			return scene.render(time).use { image ->
+				Bitmap().use { bmp ->
+					bmp.allocN32Pixels(image.width, image.height)
+					image.readPixels(bmp, 0, 0)
+					points.map { (x, y) -> bmp.getColor(x, y) }
+				}
+			}
+		}
+
+		/** Renders until [done], as work in the background reaches the scene between frames. */
+		suspend fun until(failure: String, done: () -> Boolean) {
+			repeat(500) {
+				pixels()
+				if (done()) return
+				delay(10)
+			}
+			fail(failure)
+		}
+
+		fun click(point: Offset) {
+			scene.sendPointerEvent(PointerEventType.Move, point)
+			scene.sendPointerEvent(PointerEventType.Press, point, button = PointerButton.Primary)
+			scene.sendPointerEvent(PointerEventType.Release, point, button = PointerButton.Primary)
+		}
+
+		fun click(text: String) {
+			fun find(node: SemanticsNode): SemanticsNode? =
+				if (node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == text }) node
+				else node.children.firstNotNullOfOrNull(::find)
+			pixels()
+			click(assertNotNull(scene.semanticsOwners.firstNotNullOfOrNull { find(it.rootSemanticsNode) }, "No '$text' to click").boundsInRoot.center)
+		}
+
+		override fun close() = scene.close()
 	}
 
 	private fun eyeWhitePsd(source: SourceArt, names: Set<String>, fileName: String): Path {
