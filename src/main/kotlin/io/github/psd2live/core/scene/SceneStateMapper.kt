@@ -1092,6 +1092,8 @@ internal object SceneStateMapper {
 		source: SourceArt,
 		assets: AssetPool,
 		atlas: PackedAtlas,
+		plan: AtlasLayoutPlan? = atlas.plan,
+		assetIdByTileId: Map<String, AssetId> = emptyMap(),
 	): ArtMeshNode? {
 		val mesh = drawable.mesh ?: return null
 		val backed = source as? AssetBackedSourceArt
@@ -1101,17 +1103,32 @@ internal object SceneStateMapper {
 				?: (layersById[lid] as? io.github.psd2live.document.asset.AssetBackedSourceLayer)?.assetId
 				?: assets.asset(lid)?.id
 		val layerId = rig.layerIdByDrawableId[drawable.id.raw]
-		val assetId = layerId?.let { lid ->
-			backed?.assetIdOf(lid)
-				?: (layersById[lid] as? io.github.psd2live.document.asset.AssetBackedSourceLayer)?.assetId
-				?: assets.asset(lid)?.id
-		} ?: AssetId(layerId ?: drawable.id.raw)
+		val textureSourceLayerId = drawable.textureSourceId?.raw?.let { rig.layerIdByDrawableId[it] }
+		val tileKey = drawable.atlasTileId?.raw
+		val planAssetId = (
+			plan?.placementForMesh(drawable.id.raw)
+				?: drawable.textureSourceId?.raw?.let { plan?.placementForMesh(it) }
+			)?.takeIf { it.kind == io.github.psd2live.document.atlas.AtlasIslandKind.NORMAL }
+			?.assetId
+			?.takeIf { assets.asset(it) != null }
+		val assetId = layerId?.let(::resolveAssetIdForLayer)
+			?: textureSourceLayerId?.let(::resolveAssetIdForLayer)
+			?: tileKey?.let(assetIdByTileId::get)
+			?: layerId?.let(assetIdByTileId::get)
+			?: tileKey?.let { tk -> assets.asset(tk)?.id }
+			?: planAssetId
+			?: assets.asset(drawable.id.raw)?.id
+			?: AssetId(layerId ?: tileKey ?: drawable.id.raw)
+		val canvasPositions = resolveCanvasPositions(drawable, mesh.positions, rig.puppet)
 		val assetUvs = computeAssetUvs(
 			drawable = drawable,
-			canvasPositions = mesh.positions,
-			layerId = layerId,
+			canvasPositions = canvasPositions,
+			layerId = layerId ?: textureSourceLayerId,
 			layersById = layersById,
 			atlas = atlas,
+			plan = plan,
+			assetRaster = assets.asset(assetId)?.raster,
+			puppetAtlas = rig.puppet.atlas,
 		)
 		return ArtMeshNode(
 			id = drawable.id.raw,
@@ -1132,6 +1149,37 @@ internal object SceneStateMapper {
 			locked = !drawable.isSelectable,
 			userData = drawable.userData,
 		)
+	}
+
+	private fun resolveCanvasPositions(
+		drawable: Drawable,
+		localPositions: FloatArray,
+		puppet: PuppetModel,
+	): FloatArray {
+		val parentId = drawable.parentDeformerId ?: return localPositions
+		if (puppet.bones.isEmpty()) {
+			val defaults = puppet.parameters.associate { it.id to it.default }
+			val defaultValue: (ParameterId) -> Float = { defaults[it] ?: 0f }
+			val parentWorld = io.github.psd2live.rig.model.buildRigDeformerWorlds(
+				deformers = puppet.deformers,
+				paramValue = defaultValue,
+				defaultValue = defaultValue,
+			)[parentId]
+			if (parentWorld != null) {
+				val out = FloatArray(localPositions.size)
+				var i = 0
+				while (i + 1 < localPositions.size) {
+					parentWorld.apply(localPositions[i], localPositions[i + 1], out, i)
+					i += 2
+				}
+				return out
+			}
+		}
+		return restMeshesToCanvasSpaceRig(puppet).drawables
+			.firstOrNull { it.id == drawable.id }
+			?.mesh
+			?.positions
+			?: localPositions
 	}
 
 	/**
@@ -1484,6 +1532,52 @@ internal object SceneStateMapper {
 				i += 2
 			}
 			return out
+		}
+		if (islandPlacement != null &&
+			islandPage != null &&
+			islandPage.width > 0 &&
+			islandPage.height > 0 &&
+			islandPlacement.kind == io.github.psd2live.document.atlas.AtlasIslandKind.SOLID_COLLAPSED &&
+			mesh.uvs.size == canvasPositions.size
+		) {
+			val layer = layerId?.let(layersById::get)
+			val rw = (assetRaster?.width ?: layer?.raster?.width ?: islandPlacement.sourceWidth).coerceAtLeast(1).toFloat()
+			val rh = (assetRaster?.height ?: layer?.raster?.height ?: islandPlacement.sourceHeight).coerceAtLeast(1).toFloat()
+			val insetX = minOf(1f, islandPlacement.width * 0.25f)
+			val insetY = minOf(1f, islandPlacement.height * 0.25f)
+			val innerW = (islandPlacement.width - 2f * insetX).coerceAtLeast(0.5f)
+			val innerH = (islandPlacement.height - 2f * insetY).coerceAtLeast(0.5f)
+			val posX = islandPlacement.x + (islandPlacement.width - innerW) * 0.5f
+			val posY = islandPlacement.y + (islandPlacement.height - innerH) * 0.5f
+			val sx = innerW / rw
+			val sy = innerH / rh
+			val hasSpread = mesh.uvs.size >= 4 && (2 until mesh.uvs.size step 2).any {
+				mesh.uvs[it] != mesh.uvs[0] || mesh.uvs[it + 1] != mesh.uvs[1]
+			}
+			if (hasSpread && sx > 0f && sy > 0f) {
+				fun invertExact(targetUv: Float, pos: Float, scale: Float, pageSize: Int): Float {
+					fun fwd(c: Float): Float = ((pos.toDouble() + c.toDouble() * scale.toDouble()) / pageSize.toDouble()).toFloat()
+					val approx = ((targetUv.toDouble() * pageSize - pos.toDouble()) / scale.toDouble()).toFloat()
+					if (fwd(approx) == targetUv) return approx
+					val halfStep = (Math.ulp(pos + approx * scale) / scale) * 0.5f
+					for (k in intArrayOf(1, -1, 2, -2, 3, -3, 4, -4)) {
+						val cand = approx + k * halfStep
+						if (fwd(cand) == targetUv) return cand
+					}
+					for (cand in floatArrayOf(Math.nextUp(approx), Math.nextDown(approx))) {
+						if (fwd(cand) == targetUv) return cand
+					}
+					return approx
+				}
+				val out = FloatArray(mesh.uvs.size)
+				var i = 0
+				while (i + 1 < mesh.uvs.size) {
+					out[i] = invertExact(mesh.uvs[i], posX, sx, islandPage.width)
+					out[i + 1] = invertExact(mesh.uvs[i + 1], posY, sy, islandPage.height)
+					i += 2
+				}
+				return out
+			}
 		}
 		val placement = layerId?.let(atlas.placementByLayerId::get)
 		val page = placement?.let { atlas.pages.getOrNull(it.page) }

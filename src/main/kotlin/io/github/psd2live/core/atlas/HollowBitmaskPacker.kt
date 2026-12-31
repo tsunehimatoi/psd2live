@@ -248,12 +248,7 @@ internal object HollowBitmaskPacker {
 			for (lp in mask.localPockets) {
 				pockets += PagePocket(prev.page, placeCx + lp.x0, placeCy + lp.y0, placeCx + lp.x1, placeCy + lp.y1, lp.freeCells)
 			}
-			outPlacements[island.id] = prev.copy(
-				meshIds = island.meshIds,
-				sourceX = island.sourceX,
-				sourceY = island.sourceY,
-				shaped = island.shaped,
-			)
+			outPlacements[island.id] = prev.copy(assetId = island.assetId, meshIds = island.meshIds, sourceX = island.sourceX, sourceY = island.sourceY, shaped = island.shaped)
 		}
 
 		// 2. Place ONLY new / explicitly repacked islands into remaining free space or hollow pockets.
@@ -262,63 +257,40 @@ internal object HollowBitmaskPacker {
 				val isRectFull = island.localIndices.isEmpty() || island.kind != AtlasIslandKind.NORMAL
 				island.id to AngleCandidateSelector.candidatesFor(config.rotationMode, island.hullPoints, island.sourceWidth, island.sourceHeight, isRectFull)
 			}
-			val sortedMoving = sortIslands(movingIslands, PackOrder.HOLLOW_FIRST_AREA_DESC)
-			for (island in sortedMoving) {
+			for (island in sortIslands(movingIslands, PackOrder.HOLLOW_FIRST_AREA_DESC)) {
 				checkAtlasCancelled(checkCancelled)
 				val effScale = effectiveScale(island, commonFit.toDouble()).toFloat()
-				val variants = anglesByIsland.getValue(island.id).map { ang ->
-					IslandMaskBuilder.buildMask(island, ang, effScale, effScale, config)
-				}
+				val bases = anglesByIsland.getValue(island.id).map { IslandMaskBuilder.buildBaseCore(island, it, effScale, config) }
+				val (variants, appliedScale) = buildBoundedVariants(bases, effScale, config, gridDim)
 				val placed = placeIntoPages(island, variants, pages, pockets, gridDim, cell, maxPages = Int.MAX_VALUE, allowNewPage = true, scratchBox = scratchBox)
 					?: error("Unreachable: unbounded page placement failed for ${island.id}")
 				outPlacements[island.id] = placed.placement
+				if (island.locked && appliedScale < effScale * 0.99f) {
+					conflicts += AtlasLockConflict(island.id, "Locked island exceeded page size ${config.pageSize}px and was clamped")
+				}
 			}
 		}
 
-		if (pages.size > config.maxPages) {
-			notices += "Manual layout uses ${pages.size} page(s), exceeding budget of ${config.maxPages}."
-		}
-		if (conflicts.isNotEmpty()) {
-			notices += "${conflicts.size} locked island(s) overlap a neighbor in manual layout."
-		}
-
+		if (pages.size > config.maxPages) notices += "Manual layout uses ${pages.size} page(s), exceeding budget of ${config.maxPages}."
+		if (conflicts.isNotEmpty()) notices += "${conflicts.size} locked island(s) overlap a neighbor in manual layout."
 		val pageSpecs = pages.indices.map { idx -> AtlasPageSpec(idx, config.pageSize, config.pageSize) }
-		return AtlasLayoutPlan(
-			mode = AtlasMode.MANUAL,
-			config = config,
-			fit = commonFit.coerceIn(1f / FIT_STEPS, 1f),
-			pages = pageSpecs,
-			placements = outPlacements,
-			notices = notices,
-			lockedConflicts = conflicts,
-		)
+		return AtlasLayoutPlan(AtlasMode.MANUAL, config, commonFit.coerceIn(1f / FIT_STEPS, 1f), pageSpecs, outPlacements, notices, conflicts)
 	}
 
 	private fun packFallbackUnbounded(
-		islands: List<UvIsland>,
-		baseCoresByIsland: Map<String, List<BaseIslandCore>>,
-		config: AtlasPackConfig,
-		mode: AtlasMode,
-		checkCancelled: () -> Unit,
+		islands: List<UvIsland>, baseCoresByIsland: Map<String, List<BaseIslandCore>>,
+		config: AtlasPackConfig, mode: AtlasMode, checkCancelled: () -> Unit,
 	): AtlasLayoutPlan {
 		val cell = config.cellSizePx
 		val gridDim = (config.pageSize / cell).coerceAtLeast(1)
-		val pages = ArrayList<PageBitmaskGrid>()
-		val pockets = ArrayList<PagePocket>()
-		val placements = LinkedHashMap<String, AtlasIslandPlacement>()
-		val conflicts = ArrayList<AtlasLockConflict>()
+		val pages = ArrayList<PageBitmaskGrid>(); val pockets = ArrayList<PagePocket>()
+		val placements = LinkedHashMap<String, AtlasIslandPlacement>(); val conflicts = ArrayList<AtlasLockConflict>()
 		val scratchBox = IntArray(4)
-		val sorted = sortIslands(islands, PackOrder.HOLLOW_FIRST_AREA_DESC)
-		for (island in sorted) {
+		for (island in sortIslands(islands, PackOrder.HOLLOW_FIRST_AREA_DESC)) {
 			checkAtlasCancelled(checkCancelled)
-			val maxCorePx = (config.pageSize - 2 * config.safetyMarginPx).coerceAtLeast(1)
 			val baseScale = effectiveScale(island, 1.0).toFloat()
-			val clampScale = min(baseScale, maxCorePx.toFloat() / max(island.sourceWidth, island.sourceHeight).coerceAtLeast(1))
-			val variants = baseCoresByIsland.getValue(island.id).map { base ->
-				IslandMaskBuilder.buildScaledMaskFromBase(base, clampScale, config)
-			}
-			val placed = placeIntoPages(island, variants, pages, pockets, gridDim, cell, Int.MAX_VALUE, allowNewPage = true, scratchBox = scratchBox)!!
-			placements[island.id] = placed.placement
+			val (variants, clampScale) = buildBoundedVariants(baseCoresByIsland.getValue(island.id), baseScale, config, gridDim)
+			placements[island.id] = placeIntoPages(island, variants, pages, pockets, gridDim, cell, Int.MAX_VALUE, allowNewPage = true, scratchBox = scratchBox)!!.placement
 			if (island.locked && clampScale < baseScale * 0.99f) {
 				conflicts += AtlasLockConflict(island.id, "Locked island exceeded page size ${config.pageSize}px and was clamped")
 			}
@@ -326,6 +298,39 @@ internal object HollowBitmaskPacker {
 		val pageSpecs = pages.indices.map { AtlasPageSpec(it, config.pageSize, config.pageSize) }
 		val notices = listOf("Textures require ${pages.size} page(s), exceeding budget of ${config.maxPages}.")
 		return AtlasLayoutPlan(mode, config, 1f, pageSpecs, placements, notices, conflicts)
+	}
+
+	/** Builds dilated masks fitting `[0..gridDim)` & `[0..pageSize)` for rotated spans; clamps scale only if none fit. */
+	private fun buildBoundedVariants(
+		bases: List<BaseIslandCore>, targetScale: Float, config: AtlasPackConfig, gridDim: Int,
+	): Pair<List<IslandMask>, Float> {
+		val cell = config.cellSizePx
+		val marginCells = IslandMaskBuilder.ceilDiv(config.safetyMarginPx, cell)
+		val maxCorePx = min((gridDim - 2 * marginCells).coerceAtLeast(1) * cell, (config.pageSize - 2 * marginCells * cell).coerceAtLeast(1))
+		fun fittingAt(scale: Float): List<IslandMask> = bases.mapNotNull { base ->
+			IslandMaskBuilder.buildScaledMaskFromBase(base, scale, config).takeIf { m ->
+				m.maskCellsW <= gridDim && m.maskCellsH <= gridDim &&
+					m.marginCells * cell + m.corePixelW <= config.pageSize &&
+					m.marginCells * cell + m.corePixelH <= config.pageSize
+			}
+		}
+		fittingAt(targetScale).takeIf { it.isNotEmpty() }?.let { return it to targetScale }
+
+		var clampScale = bases.maxOf { base ->
+			val maxSpan = max(base.baseSpanX, base.baseSpanY).coerceAtLeast(1f)
+			if (base.baseScale > 1e-6f) base.baseScale * (maxCorePx.toFloat() / maxSpan) else targetScale
+		}
+		clampScale = min(targetScale, clampScale).coerceAtLeast(1e-6f)
+		var clamped = fittingAt(clampScale)
+		var tries = 0
+		while (clamped.isEmpty() && tries++ < 16 && clampScale > 1e-6f) {
+			clampScale *= 0.99f
+			clamped = fittingAt(clampScale)
+		}
+		if (clamped.isNotEmpty()) return clamped to clampScale
+		val smallest = bases.map { IslandMaskBuilder.buildScaledMaskFromBase(it, clampScale, config) }
+			.minBy { it.maskCellsW.toLong() * it.maskCellsH.toLong() }
+		return listOf(smallest) to clampScale
 	}
 
 	private fun buildPageSpecs(solved: SolvedAttempt, config: AtlasPackConfig): List<AtlasPageSpec> =
@@ -526,10 +531,12 @@ internal object HollowBitmaskPacker {
 
 		// 3. Allocate a new page if within budget.
 		if (!allowNewPage || pages.size >= maxPages) return null
+		val fitting = variants.filter { it.maskCellsW <= gridDim && it.maskCellsH <= gridDim }
+		if (fitting.isEmpty()) return null
 		val newPageIdx = pages.size
 		val newGrid = PageBitmaskGrid(gridDim, gridDim)
 		pages += newGrid
-		val chosen = variants.minWith(
+		val chosen = fitting.minWith(
 			compareBy<IslandMask> { it.maskCellsW.toLong() * it.maskCellsH.toLong() }
 				.thenBy { it.maskCellsH }
 				.thenBy { if (it.rotationDeg == 0f) 0 else 1 },
@@ -538,15 +545,8 @@ internal object HollowBitmaskPacker {
 	}
 
 	private fun commitPlacement(
-		island: UvIsland,
-		mask: IslandMask,
-		pageIdx: Int,
-		cx: Int,
-		cy: Int,
-		grid: PageBitmaskGrid,
-		pockets: ArrayList<PagePocket>,
-		cell: Int,
-		scratchBox: IntArray,
+		island: UvIsland, mask: IslandMask, pageIdx: Int, cx: Int, cy: Int,
+		grid: PageBitmaskGrid, pockets: ArrayList<PagePocket>, cell: Int, scratchBox: IntArray,
 	): PlacedChoice {
 		grid.stamp(mask, cx, cy)
 		grid.prunePockets(pockets, pageIdx, cx, cy, cx + mask.maskCellsW, cy + mask.maskCellsH, scratchBox)

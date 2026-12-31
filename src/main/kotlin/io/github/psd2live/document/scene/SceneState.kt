@@ -550,6 +550,45 @@ data class SceneState(
 	}
 
 	/**
+	 * Translates [ArtMeshNode.assetUvs] on every mesh referencing [assetId] by `(+dx, +dy)` and, when
+	 * [clampWidth]/[clampHeight] are provided (asset shrink), clamps resulting UVs into `[0..clampWidth, 0..clampHeight]`
+	 * so surviving pixels stay visually aligned while cropped vertices remain in bounds.
+	 */
+	fun remapAssetUvs(
+		assetId: AssetId,
+		dx: Float,
+		dy: Float,
+		clampWidth: Float? = null,
+		clampHeight: Float? = null,
+	): SceneState {
+		if (dx == 0f && dy == 0f && clampWidth == null && clampHeight == null) return this
+		var changed = false
+		val nextMeshes = meshes.map { mesh ->
+			if (mesh.assetId != assetId) mesh else {
+				val src = mesh.assetUvs
+				val dst = FloatArray(src.size)
+				var meshChanged = false
+				var i = 0
+				while (i + 1 < src.size) {
+					var u = src[i] + dx
+					var v = src[i + 1] + dy
+					if (clampWidth != null) u = u.coerceIn(0f, clampWidth)
+					if (clampHeight != null) v = v.coerceIn(0f, clampHeight)
+					dst[i] = u
+					dst[i + 1] = v
+					if (u != src[i] || v != src[i + 1]) meshChanged = true
+					i += 2
+				}
+				if (meshChanged) {
+					changed = true
+					mesh.copy(assetUvs = dst)
+				} else mesh
+			}
+		}
+		return if (changed) copy(meshes = nextMeshes) else this
+	}
+
+	/**
 	 * Updates [SceneReferenceNode.rect] for every reference overlay displaying [assetId] when the asset's
 	 * pixel grid expands by `(padLeft, padTop, padRight, padBottom)` from `(oldWidth, oldHeight)`, preserving
 	 * exact canvas alignment of existing pixels even when the reference overlay is rotated.
@@ -704,8 +743,8 @@ data class SceneState(
 		): LayerCanvasRect {
 			val ux = oldRect.width / oldWidth.toFloat()
 			val uy = oldRect.height / oldHeight.toFloat()
-			val newW = (oldWidth + padLeft + padRight) * ux
-			val newH = (oldHeight + padTop + padBottom) * uy
+			val newW = (oldWidth + padLeft + padRight).coerceAtLeast(1) * ux
+			val newH = (oldHeight + padTop + padBottom).coerceAtLeast(1) * uy
 			if (rotationDeg == 0f) {
 				return LayerCanvasRect(
 					left = oldRect.left - padLeft * ux,

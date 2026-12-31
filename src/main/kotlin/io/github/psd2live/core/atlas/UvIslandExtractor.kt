@@ -198,16 +198,20 @@ internal object UvIslandExtractor {
 				val o = i * 4
 				rgbaBytes[o] = r; rgbaBytes[o + 1] = g; rgbaBytes[o + 2] = b; rgbaBytes[o + 3] = a
 			}
+			val islandId = "collapsed:solid:%08x".format(rgbaInt)
 			val s = swatchSide.toFloat()
-			val isShaped = group.all { overrides[it.id]?.shaped ?: overrides[it.layerId]?.shaped ?: true }
+			val isShaped = group.all { overrides[it.id]?.shaped ?: overrides[it.layerId]?.shaped ?: overrides[islandId]?.shaped ?: true }
+			val isLocked = group.any {
+				overrides[it.id]?.locked == true || (it.layerId != null && overrides[it.layerId]?.locked == true)
+			} || overrides[islandId]?.locked == true
 			out += UvIsland(
-				id = "collapsed:solid:%08x".format(rgbaInt), assetId = group.first().assetId,
+				id = islandId, assetId = group.first().assetId,
 				meshIds = group.map { it.id }.sorted(), raster = LayerRaster(swatchSide, swatchSide, rgbaBytes),
 				sourceX = 0, sourceY = 0, sourceWidth = swatchSide, sourceHeight = swatchSide,
 				localUvs = FloatArray(0), localIndices = IntArray(0),
 				hullPoints = floatArrayOf(0f, 0f, s, 0f, s, s, 0f, s),
 				kind = AtlasIslandKind.SOLID_COLLAPSED, collapsedRgba = rgbaInt,
-				locked = group.any { overrides[it.id]?.locked == true },
+				locked = isLocked,
 				shaped = isShaped,
 			)
 		}
@@ -300,8 +304,10 @@ internal object UvIslandExtractor {
 						vOffset += vc
 					}
 				}
-				val maxDensity = cluster.maxOf { overrides[it.id]?.density ?: overrides[islandId]?.density ?: 1f }
-				val locked = cluster.any { overrides[it.id]?.locked == true || overrides[islandId]?.locked == true }
+				val maxDensity = cluster.maxOf { overrides[it.id]?.density ?: it.layerId?.let { lid -> overrides[lid]?.density } ?: overrides[islandId]?.density ?: 1f }
+				val locked = cluster.any {
+					overrides[it.id]?.locked == true || (it.layerId != null && overrides[it.layerId]?.locked == true) || overrides[islandId]?.locked == true
+				}
 				val hasHole = isShaped && config.allowHollowNesting && localIndices.size >= 18 &&
 					UvIslandGeometry.detectHollowInTriangles(localUvs, localIndices, sw, sh, config.cellSizePx)
 				out += UvIsland(

@@ -271,11 +271,11 @@ internal object AssetPaintEngine {
 		val touchedMask: BitMask
 
 		if (fullReplace) {
-			val effPadLeft = padLeft.coerceAtLeast(0)
-			val effPadTop = padTop.coerceAtLeast(0)
-			val effPadRight = (replacement.width - beforeRaster.width - effPadLeft).coerceAtLeast(0)
-			val effPadBottom = (replacement.height - beforeRaster.height - effPadTop).coerceAtLeast(0)
-			val expanded = !preserveCanvasRect && (effPadLeft > 0 || effPadTop > 0 || effPadRight > 0 || effPadBottom > 0 ||
+			val effPadLeft = padLeft
+			val effPadTop = padTop
+			val effPadRight = replacement.width - beforeRaster.width - effPadLeft
+			val effPadBottom = replacement.height - beforeRaster.height - effPadTop
+			val expanded = !preserveCanvasRect && (effPadLeft != 0 || effPadTop != 0 || effPadRight != 0 || effPadBottom != 0 ||
 				replacement.width != beforeRaster.width || replacement.height != beforeRaster.height)
 			expansion = if (expanded) {
 				PaintAssetExpansion(effPadLeft, effPadTop, effPadRight, effPadBottom, replacement.width, replacement.height)
@@ -420,10 +420,17 @@ internal object AssetPaintEngine {
 		}
 		val nextSource = source.withAssets(nextAssets).withRecords(nextRecords)
 
-		// Shift assetUvs on EVERY ArtMeshNode AND shift every SceneReferenceNode referencing this asset when expanded.
+		// Remap assetUvs on EVERY ArtMeshNode AND update every SceneReferenceNode referencing this asset when resized.
+		val shrank = padLeft < 0 || padTop < 0 || padRight < 0 || padBottom < 0
 		val nextScene = if (!expanded) scene else {
 			scene
-				.shiftAssetUvs(assetId, padLeft.toFloat(), padTop.toFloat())
+				.remapAssetUvs(
+					assetId = assetId,
+					dx = padLeft.toFloat(),
+					dy = padTop.toFloat(),
+					clampWidth = if (shrank) nextRaster.width.toFloat() else null,
+					clampHeight = if (shrank) nextRaster.height.toFloat() else null,
+				)
 				.shiftReferenceRects(assetId, beforeRaster.width, beforeRaster.height, padLeft, padTop, padRight, padBottom)
 				.let { s ->
 					if (s.layers.isEmpty()) s
@@ -552,7 +559,8 @@ internal object AssetPaintEngine {
 	): PaintOverflowBounds? {
 		val node = SceneStateMapper.meshNodeOf(drawable, rig, source, assets, atlas) ?: return null
 		if (node.indices.size < 3) return null
-		val layer = node.layerId?.let { lid -> source.layers.firstOrNull { it.id.raw == lid } }
+		val effectiveLayerId = node.layerId ?: drawable.textureSourceId?.raw?.let { rig.layerIdByDrawableId[it] }
+		val layer = effectiveLayerId?.let { lid -> source.layers.firstOrNull { it.id.raw == lid } }
 		val raster = assets.asset(node.assetId)?.raster ?: layer?.textureLayer?.raster ?: return null
 		if (raster.width <= 0 || raster.height <= 0) return null
 		val covered = rasterizeMeshCoverage(node.assetUvs, node.indices, raster.width, raster.height)

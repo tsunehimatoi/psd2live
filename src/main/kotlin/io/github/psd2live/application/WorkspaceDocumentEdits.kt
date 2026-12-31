@@ -176,7 +176,12 @@ internal object WorkspaceDocumentEdits {
     /** Document-only view of [WorkspaceSettingsIntent]; draft commands also apply its authored-pose releases. */
     fun settings(document: WorkspaceDocument, model: RigPreviewModel, changes: JsonObject): WorkspaceDocument {
         val intent = WorkspaceSettingsIntent.parse(document, model, changes)
-        return applyRecipeSettings(document.copy(settings = intent.settings), changes)
+        val decodedAtlasConfig = WorkspaceSettingsCodec.atlasPackConfig(intent.settings)
+        val nextAtlasConfig = if (decodedAtlasConfig.cellSizePx == document.atlas.config.cellSizePx) decodedAtlasConfig
+            else decodedAtlasConfig.copy(cellSizePx = document.atlas.config.cellSizePx)
+        val nextAtlas = if (document.atlas.config == nextAtlasConfig) document.atlas
+            else document.atlas.copy(config = nextAtlasConfig)
+        return applyRecipeSettings(document.copy(settings = intent.settings, atlas = nextAtlas), changes)
     }
 
     /**

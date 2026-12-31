@@ -578,7 +578,7 @@ internal object WorkspaceTextureEdits {
             }
             val replaced = apply(document, model, edit.copy(image = WorkspaceTextureImage.Raster(raster), rebuildMesh = false), checkCancelled)
             val rebound = if (edit.fit == WorkspaceImageFit.STRETCH) replaced.rebindLayerAsset(edit.layerId, asset.id) else replaced
-            return if (edit.rebuildMesh) rebuildLayerMeshAfterAssetUpdate(rebound, model, edit.layerId) else rebound
+            return if (edit.rebuildMesh) rebuildLayerMeshAfterAssetUpdate(rebound, model, edit.layerId, checkCancelled) else rebound
         }
         if (edit is WorkspaceTextureEdit.ReplaceImage && edit.image is WorkspaceTextureImage.Vector) {
             val layer = sourceLayer(document, edit.layerId)
@@ -603,20 +603,20 @@ internal object WorkspaceTextureEdits {
             val assetId = assetIds.single()
             val next = withItem.rebindLayerAsset(edit.layerId, assetId)
             val generated = WorkspaceGenerationEdits.replacedGenerated(next, edit.layerId)
-            return if (edit.rebuildMesh) rebuildLayerMeshAfterAssetUpdate(generated, model, edit.layerId) else generated
+            return if (edit.rebuildMesh) rebuildLayerMeshAfterAssetUpdate(generated, model, edit.layerId, checkCancelled) else generated
         }
         val edited = when (edit) {
-            is WorkspaceTextureEdit.SetCanvasRect -> canvasRect(document, model, edit)
+            is WorkspaceTextureEdit.SetCanvasRect -> canvasRect(document, model, edit, checkCancelled)
             is WorkspaceTextureEdit.ReplaceImage -> replace(document, model, edit, checkCancelled)
-            is WorkspaceTextureEdit.SetPixelDensity -> density(document, model, edit)
-            is WorkspaceTextureEdit.SetTile -> tile(document, model, edit)
-            is WorkspaceTextureEdit.SetBudget -> budget(document, model, edit)
-            is WorkspaceTextureEdit.Pack -> pack(document, model, edit)
-            is WorkspaceTextureEdit.TakeOver -> takeOver(document, model, edit)
+            is WorkspaceTextureEdit.SetPixelDensity -> density(document, model, edit, checkCancelled)
+            is WorkspaceTextureEdit.SetTile -> tile(document, model, edit, checkCancelled)
+            is WorkspaceTextureEdit.SetBudget -> budget(document, model, edit, checkCancelled)
+            is WorkspaceTextureEdit.Pack -> pack(document, model, edit, checkCancelled)
+            is WorkspaceTextureEdit.TakeOver -> takeOver(document, model, edit, checkCancelled)
         }
         return if (edit is WorkspaceTextureEdit.ReplaceImage && (edited !== document || edit.rebuildMesh)) {
             val generated = WorkspaceGenerationEdits.replacedGenerated(edited, edit.layerId)
-            if (edit.rebuildMesh) rebuildLayerMeshAfterAssetUpdate(generated, model, edit.layerId) else generated
+            if (edit.rebuildMesh) rebuildLayerMeshAfterAssetUpdate(generated, model, edit.layerId, checkCancelled) else generated
         } else edited
     }
 
@@ -707,7 +707,13 @@ internal object WorkspaceTextureEdits {
         }
     }
 
-    private fun canvasRect(document: WorkspaceDocument, model: RigPreviewModel, edit: WorkspaceTextureEdit.SetCanvasRect): WorkspaceDocument {
+    private fun canvasRect(
+        document: WorkspaceDocument,
+        model: RigPreviewModel,
+        edit: WorkspaceTextureEdit.SetCanvasRect,
+        checkCancelled: () -> Unit = {},
+    ): WorkspaceDocument {
+        checkCancelled()
         val layer = sourceLayer(document, edit.layerId)
         val rect = edit.rect
         require(rect.width > 0f && rect.height > 0f) { "Canvas rectangle needs a positive width and height" }
@@ -727,7 +733,13 @@ internal object WorkspaceTextureEdits {
         )
     }
 
-    internal fun rebuildLayerMeshAfterAssetUpdate(document: WorkspaceDocument, model: RigPreviewModel, layerId: String): WorkspaceDocument {
+    internal fun rebuildLayerMeshAfterAssetUpdate(
+        document: WorkspaceDocument,
+        model: RigPreviewModel,
+        layerId: String,
+        checkCancelled: () -> Unit = {},
+    ): WorkspaceDocument {
+        checkCancelled()
         val layer = document.source.layers.firstOrNull { it.id.raw == layerId } ?: return document
         if (document.scene.meshes.isEmpty()) return document
         val targetMeshes = document.scene.meshes.filter { it.layerId == layerId || it.id == layerId }
@@ -739,6 +751,7 @@ internal object WorkspaceTextureEdits {
         val boundAssetId = document.assetIdOfLayer(layerId)
         var nextScene = document.scene
         for (mesh in targetMeshes) {
+            checkCancelled()
             if (boundAssetId != null && mesh.assetId != boundAssetId && document.assets.asset(boundAssetId) != null) {
                 nextScene = nextScene.updateMesh(mesh.id) { it.copy(assetId = boundAssetId) }
             }
@@ -841,15 +854,19 @@ internal object WorkspaceTextureEdits {
         return if (meshIds.isNotEmpty()) meshIds else listOf(layerId)
     }
 
-    private fun islandIdsForLayers(document: WorkspaceDocument, layerIds: Collection<String>): Set<String> {
-        val plan = document.atlas.plan ?: return emptySet()
+    private fun islandIdsForLayers(
+        document: WorkspaceDocument,
+        layerIds: Collection<String>,
+        plan: AtlasLayoutPlan? = document.atlas.plan,
+    ): Set<String> {
+        val resolvedPlan = plan ?: return emptySet()
         val targetKeys = LinkedHashSet<String>()
         for (lid in layerIds) {
             targetKeys += lid
             targetKeys += overrideKeysForLayer(document, lid)
         }
         val out = LinkedHashSet<String>()
-        for (placement in plan.placements.values) {
+        for (placement in resolvedPlan.placements.values) {
             if (placement.islandId in targetKeys || placement.meshIds.any { it in targetKeys }) {
                 out += placement.islandId
             }
@@ -857,7 +874,13 @@ internal object WorkspaceTextureEdits {
         return out
     }
 
-    private fun density(document: WorkspaceDocument, model: RigPreviewModel, edit: WorkspaceTextureEdit.SetPixelDensity): WorkspaceDocument {
+    private fun density(
+        document: WorkspaceDocument,
+        model: RigPreviewModel,
+        edit: WorkspaceTextureEdit.SetPixelDensity,
+        checkCancelled: () -> Unit = {},
+    ): WorkspaceDocument {
+        checkCancelled()
         require(edit.layerIds.size in 1..128 && edit.layerIds.distinct().size == edit.layerIds.size) { "Give 1..128 unique layer ids" }
         edit.density?.let { require(it.isFinite() && it in MIN_DENSITY..MAX_DENSITY) { "Density must lie in $MIN_DENSITY..$MAX_DENSITY" } }
         edit.layerIds.forEach { requireTextureLayer(document, model, it) }
@@ -890,11 +913,13 @@ internal object WorkspaceTextureEdits {
                         config = config,
                         overrides = overrides,
                         existingPlacements = basePlan.placements,
+                        checkCancelled = checkCancelled,
                     )
                 } else emptyList()
                 val islandById = islands.associateBy { it.id }
                 val resizedIslandIds = LinkedHashSet<String>()
                 val updatedPlacements = basePlan.placements.mapValues { (islandId, placement) ->
+                    checkCancelled()
                     val targeted = islandId in targetKeys || placement.meshIds.any { it in targetKeys }
                     if (!targeted || placement.kind != AtlasIslandKind.NORMAL) {
                         placement
@@ -931,7 +956,7 @@ internal object WorkspaceTextureEdits {
                     placements = updatedPlacements,
                     lockedConflicts = emptyList(),
                 )
-                val validatedPlan = validateManualPlanConflicts(candidatePlan, islands, config, resizedIslandIds)
+                val validatedPlan = validateManualPlanConflicts(candidatePlan, islands, config, resizedIslandIds, checkCancelled)
                 return document.withAtlas(AtlasState(mode = AtlasMode.MANUAL, config = config, overrides = overrides, plan = validatedPlan))
             }
         }
@@ -942,11 +967,18 @@ internal object WorkspaceTextureEdits {
             overrides = overrides,
             keepExistingPlan = false,
             repackOnlyIds = null,
+            checkCancelled = checkCancelled,
         )
         return document.withAtlas(nextAtlas)
     }
 
-    private fun tile(document: WorkspaceDocument, model: RigPreviewModel, edit: WorkspaceTextureEdit.SetTile): WorkspaceDocument {
+    private fun tile(
+        document: WorkspaceDocument,
+        model: RigPreviewModel,
+        edit: WorkspaceTextureEdit.SetTile,
+        checkCancelled: () -> Unit = {},
+    ): WorkspaceDocument {
+        checkCancelled()
         requireTextureLayer(document, model, edit.layerId)
         val config = document.atlas.config
         val pin = edit.pin
@@ -974,8 +1006,9 @@ internal object WorkspaceTextureEdits {
                     config = config,
                     overrides = overrides,
                     existingPlacements = currentPlan.placements,
+                    checkCancelled = checkCancelled,
                 )
-                validateManualPlanConflicts(currentPlan, islands, config, emptySet())
+                validateManualPlanConflicts(currentPlan, islands, config, emptySet(), checkCancelled)
             } else currentPlan
             return document.withAtlas(AtlasState(mode = document.atlas.mode, config = config, overrides = overrides, plan = nextPlan))
         }
@@ -988,6 +1021,7 @@ internal object WorkspaceTextureEdits {
                     config = config,
                     mode = if (document.atlas.mode == AtlasMode.EXTERNAL) AtlasMode.AUTO else document.atlas.mode,
                     overrides = document.atlas.overrides,
+                    checkCancelled = checkCancelled,
                 ).first
             } else null
         requireNotNull(basePlan) { "Layer ${edit.layerId} has no atlas plan to pin" }
@@ -998,12 +1032,14 @@ internal object WorkspaceTextureEdits {
                 config = config,
                 overrides = overrides,
                 existingPlacements = basePlan.placements,
+                checkCancelled = checkCancelled,
             )
         } else emptyList()
         val islandById = islands.associateBy { it.id }
         val targetRot = AtlasIslandPlacement.normalizeAngleDeg(pin.rotation)
         val movedIslandIds = LinkedHashSet<String>()
         val updatedPlacements = basePlan.placements.mapValues { (islandId, placement) ->
+            checkCancelled()
             if (keys.any { it in placement.meshIds } || placement.islandId == edit.layerId) {
                 movedIslandIds += islandId
                 val (nextW, nextH, nextRotOffX, nextRotOffY) = recomputePlacementGeometry(
@@ -1038,7 +1074,7 @@ internal object WorkspaceTextureEdits {
             placements = updatedPlacements,
             lockedConflicts = emptyList(),
         )
-        val validatedPlan = validateManualPlanConflicts(candidatePlan, islands, config, movedIslandIds)
+        val validatedPlan = validateManualPlanConflicts(candidatePlan, islands, config, movedIslandIds, checkCancelled)
         val nextAtlas = AtlasState(mode = AtlasMode.MANUAL, config = config, overrides = overrides, plan = validatedPlan)
         return document.withAtlas(nextAtlas)
     }
@@ -1105,6 +1141,7 @@ internal object WorkspaceTextureEdits {
         islands: List<UvIsland>,
         config: AtlasPackConfig,
         prioritizedIds: Set<String>,
+        checkCancelled: () -> Unit = {},
     ): AtlasLayoutPlan {
         val islandById = islands.associateBy { it.id }
         val orderedPlacements = ArrayList<AtlasIslandPlacement>(plan.placements.size)
@@ -1119,6 +1156,7 @@ internal object WorkspaceTextureEdits {
         val conflictIds = LinkedHashSet<String>()
 
         for (p in orderedPlacements) {
+            checkCancelled()
             val pageSpec = plan.pages.getOrNull(p.page)
             val outOfBounds = p.page !in 0 until config.maxPages ||
                 pageSpec == null ||
@@ -1170,7 +1208,13 @@ internal object WorkspaceTextureEdits {
         return plan.copy(lockedConflicts = conflicts)
     }
 
-    private fun budget(document: WorkspaceDocument, model: RigPreviewModel, edit: WorkspaceTextureEdit.SetBudget): WorkspaceDocument {
+    private fun budget(
+        document: WorkspaceDocument,
+        model: RigPreviewModel,
+        edit: WorkspaceTextureEdit.SetBudget,
+        checkCancelled: () -> Unit = {},
+    ): WorkspaceDocument {
+        checkCancelled()
         require(
             edit.pageSize != null || edit.maxPages != null || edit.padding != null || edit.auto != null ||
                 edit.bleedEdgeColors != null || edit.rotationMode != null || edit.compressUniformRegions != null ||
@@ -1180,7 +1224,7 @@ internal object WorkspaceTextureEdits {
         edit.maxPages?.let { require(it in 1..64) { "max_pages must lie in 1..64" } }
         edit.padding?.let { require(it in 0..32) { "padding must lie in 0..32" } }
         val current = document.atlas.config
-        val nextConfig = AtlasPackConfig(
+        val nextConfig = current.copy(
             pageSize = edit.pageSize ?: current.pageSize,
             maxPages = edit.maxPages ?: current.maxPages,
             safetyMarginPx = edit.padding ?: current.safetyMarginPx,
@@ -1201,7 +1245,14 @@ internal object WorkspaceTextureEdits {
             return budgeted.withAtlas(budgeted.atlas.copy(config = nextConfig))
         }
         val keepExisting = nextMode == AtlasMode.MANUAL && document.atlas.mode != AtlasMode.EXTERNAL
-        val nextAtlas = resolveAtlasState(budgeted, nextConfig, nextMode, budgeted.atlas.overrides, keepExistingPlan = keepExisting)
+        val nextAtlas = resolveAtlasState(
+            document = budgeted,
+            config = nextConfig,
+            mode = nextMode,
+            overrides = budgeted.atlas.overrides,
+            keepExistingPlan = keepExisting,
+            checkCancelled = checkCancelled,
+        )
         if (edit.auto == false && document.atlas.mode == AtlasMode.EXTERNAL) {
             val plan = nextAtlas.plan
             if (plan != null && (plan.pages.size > nextConfig.maxPages || plan.lockedConflicts.isNotEmpty())) {
@@ -1213,7 +1264,13 @@ internal object WorkspaceTextureEdits {
         return budgeted.withAtlas(nextAtlas)
     }
 
-    private fun pack(document: WorkspaceDocument, model: RigPreviewModel, edit: WorkspaceTextureEdit.Pack): WorkspaceDocument {
+    private fun pack(
+        document: WorkspaceDocument,
+        model: RigPreviewModel,
+        edit: WorkspaceTextureEdit.Pack,
+        checkCancelled: () -> Unit = {},
+    ): WorkspaceDocument {
+        checkCancelled()
         edit.layerIds?.let { ids ->
             require(ids.isNotEmpty() && ids.distinct().size == ids.size) { "Give unique layer ids to arrange" }
             ids.forEach {
@@ -1223,6 +1280,21 @@ internal object WorkspaceTextureEdits {
             }
         }
         val config = document.atlas.config
+        val keepExisting = edit.layerIds != null && document.atlas.mode != AtlasMode.EXTERNAL
+        val baselinePlan = if (keepExisting) {
+            document.atlas.plan?.takeIf { it.placements.isNotEmpty() }
+                ?: model.atlas.plan?.takeIf { it.placements.isNotEmpty() }
+                ?: if (document.scene.meshes.isNotEmpty()) {
+                    AtlasEngine.solve(
+                        assets = document.assets,
+                        meshes = document.scene.meshes,
+                        config = config,
+                        mode = document.atlas.mode,
+                        overrides = document.atlas.overrides,
+                        checkCancelled = checkCancelled,
+                    ).first
+                } else null
+        } else null
         val overrides = document.atlas.overrides.toMutableMap()
         val targetKeys: List<String> = if (edit.layerIds != null) {
             edit.layerIds.flatMap { overrideKeysForLayer(document, it) }.distinct()
@@ -1234,14 +1306,16 @@ internal object WorkspaceTextureEdits {
             val updated = cur.copy(shaped = edit.byMesh)
             if (updated.isDefault) overrides.remove(key) else overrides[key] = updated
         }
-        val repackIds = edit.layerIds?.let { islandIdsForLayers(document, it) }
+        val repackIds = edit.layerIds?.let { islandIdsForLayers(document, it, baselinePlan) }
         val nextAtlas = resolveAtlasState(
             document = document,
             config = config,
             mode = AtlasMode.MANUAL,
             overrides = overrides,
-            keepExistingPlan = edit.layerIds != null && document.atlas.mode != AtlasMode.EXTERNAL,
+            keepExistingPlan = keepExisting,
             repackOnlyIds = repackIds,
+            existingPlanOverride = baselinePlan,
+            checkCancelled = checkCancelled,
         )
         val plan = nextAtlas.plan
         if (plan != null && (plan.pages.size > config.maxPages || plan.lockedConflicts.isNotEmpty())) {
@@ -1252,7 +1326,13 @@ internal object WorkspaceTextureEdits {
         return document.withAtlas(nextAtlas)
     }
 
-    private fun takeOver(document: WorkspaceDocument, model: RigPreviewModel, edit: WorkspaceTextureEdit.TakeOver): WorkspaceDocument {
+    private fun takeOver(
+        document: WorkspaceDocument,
+        model: RigPreviewModel,
+        edit: WorkspaceTextureEdit.TakeOver,
+        checkCancelled: () -> Unit = {},
+    ): WorkspaceDocument {
+        checkCancelled()
         val config = document.atlas.config
         val nextSettings = if (WorkspaceSettingsCodec.ATLAS in document.settings) document.settings
             else JsonObject(document.settings + (WorkspaceSettingsCodec.ATLAS to WorkspaceSettingsCodec.encodeAtlasConfig(config)))
@@ -1265,7 +1345,14 @@ internal object WorkspaceTextureEdits {
             if (updated.isDefault) overrides.remove(key) else overrides[key] = updated
         }
         val budgeted = document.copy(settings = nextSettings)
-        val nextAtlas = resolveAtlasState(budgeted, config, nextMode, overrides, keepExistingPlan = false)
+        val nextAtlas = resolveAtlasState(
+            document = budgeted,
+            config = config,
+            mode = nextMode,
+            overrides = overrides,
+            keepExistingPlan = false,
+            checkCancelled = checkCancelled,
+        )
         return budgeted.withAtlas(nextAtlas)
     }
 
@@ -1276,11 +1363,14 @@ internal object WorkspaceTextureEdits {
         overrides: Map<String, AtlasIslandOverride>,
         keepExistingPlan: Boolean,
         repackOnlyIds: Set<String>? = null,
+        existingPlanOverride: AtlasLayoutPlan? = null,
+        checkCancelled: () -> Unit = {},
     ): AtlasState {
+        checkCancelled()
         if (document.scene.meshes.isEmpty()) {
             return AtlasState(mode = mode, config = config, overrides = overrides, plan = document.atlas.plan?.copy(mode = mode, config = config))
         }
-        val existingPlan = if (keepExistingPlan) document.atlas.plan else null
+        val existingPlan = if (keepExistingPlan) existingPlanOverride ?: document.atlas.plan else null
         val solved = AtlasEngine.solve(
             assets = document.assets,
             meshes = document.scene.meshes,
@@ -1289,6 +1379,7 @@ internal object WorkspaceTextureEdits {
             overrides = overrides,
             existingPlan = existingPlan,
             repackOnlyIds = repackOnlyIds,
+            checkCancelled = checkCancelled,
         ).first
         return AtlasState(mode = mode, config = config, overrides = overrides, plan = solved)
     }
