@@ -784,6 +784,64 @@ class P2lrtFullFeaturePipelineTest {
 		}
 	}
 
+	/**
+	 * A mesh resting in canvas pixels under a large warp, as rigs imported from `.cmo3` do, with a shape and a glued
+	 * mesh, beside meshes whose unmoved keys the file leaves out: both evaluators put every vertex in the same place.
+	 */
+	@Test
+	fun canvasPixelRestAndOmittedKeysPoseAlike() {
+		val runtime = loadRuntime()
+		val rest = FloatArray(18) { if (it % 2 == 0) 2000.37f + 13.71f * (it / 2) else 4500.61f - 27.33f * (it / 2) }
+		fun offsets(seed: Int) = Floats.wrap(FloatArray(rest.size) { k -> (0.1373f * (seed + 1) * (k + 3) + 0.0719f * k) % 1f - rest[k] })
+		fun geometry(positions: FloatArray) = MeshGeometry(Floats.of(positions), Floats.wrap(FloatArray(positions.size)), Ints.values(0, 1, 2))
+		fun shape(target: Floats) = BlendBinding("Shape", Floats.values(0f, 1f), 0, listOf(null, MeshShape(target, 500f, 1f, Rgb.White, Rgb.Black)))
+		val turn = KeyAxis("Turn", Floats.values(-1f, 0f, 1f))
+		val still = Floats.wrap(FloatArray(rest.size))
+		val moved = Floats.wrap(FloatArray(rest.size) { 210.5f - 31.25f * it })
+		val warp = Deformer.Warp(
+			"W", "W", parent = null, part = null, rows = 1, columns = 1, bilinear = true,
+			lattice = KeyGrid.single(LatticePoints(Floats.values(500f, 1200f, 3100f, 1200f, 500f, 4200f, 3100f, 4200f))),
+		)
+		val ir = RigIR(
+			canvas = Canvas(5000f, 6000f),
+			parameters = listOf(Parameter("Turn", "Turn", -1f, 1f, 0.37f), Parameter("Lift", "Lift", 0f, 1f, 0f), Parameter("Shape", "Shape", 0f, 1f, 0f, blend = true)),
+			deformers = listOf(warp),
+			meshes = listOf(
+				Mesh(
+					"Pixels", "Pixels", parent = "W", geometry = geometry(rest),
+					offsets = KeyGrid(listOf(turn, KeyAxis("Lift", Floats.values(0f, 1f))), List(6) { KeyCell(Ints.values(it % 3, it / 3), MeshOffsets(offsets(it))) }),
+					shapes = listOf(shape(offsets(40))),
+				),
+				Mesh("Glued", "Glued", parent = null, geometry = geometry(FloatArray(rest.size) { 100f }), offsets = null),
+				Mesh(
+					"OmittedKey", "OmittedKey", parent = null, geometry = geometry(rest),
+					offsets = KeyGrid(listOf(turn), listOf(moved, still, moved).mapIndexed { i, d -> KeyCell(Ints.values(i), MeshOffsets(d)) }), shapes = listOf(shape(moved)),
+				),
+				Mesh(
+					"NeverMoved", "NeverMoved", parent = null, geometry = geometry(rest),
+					offsets = KeyGrid(listOf(turn), List(3) { KeyCell(Ints.values(it), MeshOffsets(still)) }), shapes = listOf(shape(moved)),
+				),
+			),
+			glues = listOf(Glue("G", "Pixels", "Glued", List(rest.size / 2) { GluePair(it, it, 0f, 1f) }, intensity = 1f)),
+		).withDerivedRenderRoot()
+
+		runtime.load(P2lrt.write(ir, P2lrt.Options(version = 2, advanced = false))).use { rig ->
+			for (turnAt in listOf(-1f, -0.71f, -0.25f, 0f, 0.37f, 0.6f)) for ((lift, shaped) in listOf(0f to 0f, 0.3f to 0f, 0.3f to 0.8f, 1f to 1f)) {
+				val pose = mapOf("Turn" to turnAt, "Lift" to lift, "Shape" to shaped)
+				rig.set(pose)
+				rig.evaluate()
+				val kotlin = IrDeformationEvaluator.evaluate(ir, pose).worldPositions
+				for ((index, id) in rig.meshIds.withIndex()) {
+					val points = rig.vertices(index)
+					for (k in points.indices) {
+						val want = if (k % 2 == 0) kotlin.getValue(id)[k] else -kotlin.getValue(id)[k]
+						assertTrue(abs(points[k] - want) <= 0.005f, "$id at $pose: coordinate $k rust=${points[k]} kotlin=$want")
+					}
+				}
+			}
+		}
+	}
+
 	@Test
 	fun v1CompatibilityLossGuardsAndPruningContracts() {
 		val runtime = loadRuntime()

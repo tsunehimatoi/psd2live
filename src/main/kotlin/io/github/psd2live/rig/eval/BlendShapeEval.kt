@@ -2,8 +2,9 @@ package io.github.psd2live.rig.eval
 
 import io.github.psd2live.format.eval.evalBlendBracket
 import io.github.psd2live.format.eval.evalPiecewiseLimit
+import io.github.psd2live.rig.model.WeightedCell
 import io.github.psd2live.rig.model.colorAt
-import io.github.psd2live.rig.model.meshGridDefaultDeltas
+import io.github.psd2live.rig.model.gridCorners
 import io.github.psd2live.rig.model.rotationFormAt
 import io.github.psd2live.rig.model.scalarAt
 import io.github.psd2live.rig.model.warpControlPointsAt
@@ -86,12 +87,12 @@ class MeshBlendContribution(
 
 /**
  * A mesh drawable's resolved blend state at one pose: the active contributions plus the shared
- * delta reference (the grid form at the DEFAULT pose, as deltas vs the rest mesh - static per
- * drawable, null when the drawable is ungridded so the reference is zero).
+ * delta reference (the grid's corners at the DEFAULT pose - static per drawable, null when the drawable
+ * is ungridded or keyed elsewhere, so the reference is the rest mesh).
  */
 class MeshBlendState(
 	val contributions: List<MeshBlendContribution>,
-	val referenceDeltas: FloatArray?,
+	val referenceCorners: List<WeightedCell>?,
 	val referenceDrawOrder: Float,
 	val referenceOpacity: Float,
 	// Default to the channel identities: a drawable with no color tables has no reference to subtract,
@@ -133,7 +134,7 @@ fun meshBlendState(
 	// statics scalarAt falls back to everywhere else, so the evaluator's subtraction still cancels exactly.
 	return MeshBlendState(
 		contributions = contributions,
-		referenceDeltas = meshGridDefaultDeltas(drawable, defaultValue),
+		referenceCorners = drawable.geometryGrid?.let { gridCorners(it, defaultValue) },
 		referenceDrawOrder = drawable.channelGrids.scalarAt(FormChannel.DRAW_ORDER, drawable.drawOrder, defaultValue),
 		referenceOpacity = drawable.channelGrids.scalarAt(FormChannel.OPACITY, drawable.opacity, defaultValue),
 		referenceMultiplyColor =

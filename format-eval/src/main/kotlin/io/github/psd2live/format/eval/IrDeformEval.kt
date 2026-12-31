@@ -673,7 +673,7 @@ private class ResolvedIrInfluence(
 	val deformerWorld: IrDeformerWorld?,
 	val localCorners: List<WeightedCell>?,
 	val localBlendContributions: List<MeshBlendContribution>,
-	val localBlendRefDeltas: FloatArray?,
+	val localReferenceCorners: List<WeightedCell>?,
 )
 
 private fun trackScalarAt(grid: KeyGrid<ChannelValue>, fallback: Float, paramValue: (String) -> Float): Float {
@@ -726,31 +726,15 @@ private fun resolveIrInfluences(
 		val localOffsets = inf.localOffsets
 		val localCorners = localOffsets?.let { gridCorners(it, paramValue) }
 		val localBlends = ArrayList<MeshBlendContribution>()
-		var localRef: FloatArray? = null
-		if (inf.localShapes.isNotEmpty()) {
-			for (binding in inf.localShapes) {
-				val active = activeBlendKeys(binding, paramValue(binding.parameter), limitMultiplier(binding.limits, paramValue))
-				for (key in active) {
-					val form = binding.shapes[key.keyIndex] ?: continue
-					localBlends.add(MeshBlendContribution(form, key.weight))
-				}
-			}
-			if (localBlends.isNotEmpty() && localOffsets != null) {
-				val refCorners = gridCorners(localOffsets, defaultValue)
-				if (refCorners != null) {
-					val cells = cellsByLinearIndex(localOffsets)
-					val size = localBlends[0].form.deltas.size
-					val ref = FloatArray(size)
-					for (c in refCorners) {
-						val d = cells[c.linearIndex]?.form?.deltas ?: continue
-						val n = minOf(size, d.size)
-						for (k in 0 until n) ref[k] += c.weight * d[k]
-					}
-					localRef = ref
-				}
+		for (binding in inf.localShapes) {
+			val active = activeBlendKeys(binding, paramValue(binding.parameter), limitMultiplier(binding.limits, paramValue))
+			for (key in active) {
+				val form = binding.shapes[key.keyIndex] ?: continue
+				localBlends.add(MeshBlendContribution(form, key.weight))
 			}
 		}
-		resolved.add(ResolvedIrInfluence(inf, phi, boneSkin, deformerWorld, localCorners, localBlends, localRef))
+		val localReference = if (localBlends.isEmpty()) null else localOffsets?.let { gridCorners(it, defaultValue) }
+		resolved.add(ResolvedIrInfluence(inf, phi, boneSkin, deformerWorld, localCorners, localBlends, localReference))
 	}
 	return resolved
 }
@@ -783,6 +767,22 @@ public fun restInfluenceIntensity(ir: RigIR, influence: DeformInfluence): Float 
 	return phi
 }
 
+/** Where the source's own keys and shapes put the first [count] vertices of an influence, before its deformer moves them. */
+private fun influenceLocal(res: ResolvedIrInfluence, base: FloatArray, count: Int): FloatArray {
+	val inf = res.influence
+	val rest = inf.sourceRestPositions?.shared()
+	val sparse = inf.vertexIndices.shared()
+	val at = FloatArray(count * 2)
+	for (i in 0 until count) {
+		val vertex = if (sparse.isNotEmpty()) sparse[i] else i
+		val own = rest != null && i * 2 + 1 < rest.size
+		if (!own && (vertex < 0 || vertex * 2 + 1 >= base.size)) continue
+		at[i * 2] = if (own) rest[i * 2] else base[vertex * 2]
+		at[i * 2 + 1] = if (own) rest[i * 2 + 1] else base[vertex * 2 + 1]
+	}
+	return blendLocalFromCorners(inf.localOffsets, at, res.localCorners, res.localBlendContributions, res.localReferenceCorners)
+}
+
 private fun applyIrInfluencesPreFlip(base: FloatArray, world: FloatArray, influences: List<ResolvedIrInfluence>) {
 	if (influences.isEmpty()) return
 	val vertexCount = world.size / 2
@@ -808,12 +808,13 @@ private fun applyIrInfluencesPreFlip(base: FloatArray, world: FloatArray, influe
 		val isSparse = sparse.isNotEmpty()
 		val count = if (isSparse) sparse.size else vertexCount
 		val weights = inf.weights.shared()
-		val restOverride = inf.sourceRestPositions?.shared()
-		val localGrid = inf.localOffsets
-		val localCells = localGrid?.let(::cellsByLinearIndex)
-		val localCorners = res.localCorners
-		val localBlends = res.localBlendContributions
-		val localRef = res.localBlendRefDeltas
+		// Where the vertices are before the source's deformer moves them: at rest, by entry of the influence or by vertex of
+		// the mesh, unless the source has keys or shapes of its own.
+		val ownRest = inf.sourceRestPositions?.shared()
+		val keyed = inf.localOffsets != null || res.localBlendContributions.isNotEmpty()
+		val placed = inf.source is InfluenceSource.DeformerChain && (keyed || (if (ownRest != null) ownRest.size < count * 2 else base.size < world.size))
+		val from = if (placed) influenceLocal(res, base, count) else ownRest ?: base
+		val byEntry = placed || ownRest != null
 		val acc = deltaAccum ?: FloatArray(world.size).also { deltaAccum = it }
 		for (i in 0 until count) {
 			if (i >= weights.size) break
@@ -833,31 +834,9 @@ private fun applyIrInfluencesPreFlip(base: FloatArray, world: FloatArray, influe
 					fx = scratch[0]; fy = scratch[1]
 				}
 				is InfluenceSource.DeformerChain -> {
-					val srcIdx = if (restOverride != null) i * 2 else vx
-					var lx = if (restOverride != null && srcIdx + 1 < restOverride.size) restOverride[srcIdx] else base[vx]
-					var ly = if (restOverride != null && srcIdx + 1 < restOverride.size) restOverride[srcIdx + 1] else base[vx + 1]
-					if (localCells != null && localCorners != null) {
-						val deltaIdx = i * 2
-						for (corner in localCorners) {
-							val d = localCells[corner.linearIndex]?.form?.deltas ?: continue
-							if (deltaIdx + 1 < d.size) {
-								lx += corner.weight * d[deltaIdx]
-								ly += corner.weight * d[deltaIdx + 1]
-							}
-						}
-					}
-					if (localBlends.isNotEmpty()) {
-						val deltaIdx = i * 2
-						for (contrib in localBlends) {
-							val d = contrib.form.deltas
-							if (deltaIdx + 1 < d.size) {
-								val refX = if (localRef != null && deltaIdx < localRef.size) localRef[deltaIdx] else 0f
-								val refY = if (localRef != null && deltaIdx + 1 < localRef.size) localRef[deltaIdx + 1] else 0f
-								lx += contrib.weight * (d[deltaIdx] - refX)
-								ly += contrib.weight * (d[deltaIdx + 1] - refY)
-							}
-						}
-					}
+					val at = if (byEntry) i * 2 else vx
+					val lx = from[at]
+					val ly = from[at + 1]
 					val deformerWorld = res.deformerWorld
 					if (deformerWorld != null) {
 						deformerWorld.apply(lx, ly, scratch, 0)
@@ -1099,7 +1078,8 @@ private class MeshBlendContribution(val form: MeshShape, val weight: Float)
 
 private class MeshBlendState(
 	val contributions: List<MeshBlendContribution>,
-	val referenceDeltas: FloatArray?,
+	/** The corners of the mesh's grid at the default pose, null without a grid or outside its keys. */
+	val referenceCorners: List<WeightedCell>?,
 	val referenceDrawOrder: Float,
 	val referenceOpacity: Float,
 	val referenceMultiplyColor: Rgb = Rgb.White,
@@ -1118,7 +1098,7 @@ private fun meshBlendState(mesh: Mesh, paramValue: (String) -> Float, defaultVal
 	}
 	return MeshBlendState(
 		contributions = contributions,
-		referenceDeltas = meshGridDefaultDeltas(mesh, defaultValue),
+		referenceCorners = mesh.offsets?.let { gridCorners(it, defaultValue) },
 		referenceDrawOrder = mesh.channels.scalarAt(Channel.DRAW_ORDER, mesh.drawOrder, defaultValue),
 		referenceOpacity = mesh.channels.scalarAt(Channel.OPACITY, mesh.opacity, defaultValue),
 		referenceMultiplyColor = mesh.channels.colorAt(Channel.MULTIPLY_COLOR, mesh.multiply, defaultValue),
@@ -1145,16 +1125,33 @@ private fun partBlendDrawOrderDelta(part: Part, paramValue: (String) -> Float, d
 	return if (contributed) delta else null
 }
 
-private fun blendLocalFromCorners(grid: KeyGrid<MeshOffsets>?, base: FloatArray, corners: List<WeightedCell>): FloatArray {
-	val cells = if (grid != null) cellsByLinearIndex(grid) else emptyMap()
+/**
+ * [base] moved by [grid]'s offsets at [corners] and by the blend shapes in [contributions]. Shape offsets are targets:
+ * they replace the offsets the default pose has at [referenceCorners]. Without a grid, or outside its keys (null
+ * corners), the vertices are at rest.
+ */
+private fun blendLocalFromCorners(
+	grid: KeyGrid<MeshOffsets>?,
+	base: FloatArray,
+	corners: List<WeightedCell>?,
+	contributions: List<MeshBlendContribution> = emptyList(),
+	referenceCorners: List<WeightedCell>? = null,
+): FloatArray {
+	val cells = grid?.let(::cellsByLinearIndex)
 	val out = base.copyOf()
-	for (corner in corners) {
-		val delta = cells[corner.linearIndex]?.form?.deltas ?: continue
-		val count = minOf(out.size, delta.size)
-		for (coordIndex in 0 until count) {
-			out[coordIndex] += corner.weight * delta[coordIndex]
-		}
+	val sum = OffsetSum().start(out)
+	fun addCorners(at: List<WeightedCell>?, share: Float) {
+		if (cells == null || at == null) sum.add(null, share)
+		else for (corner in at) sum.add(cells[corner.linearIndex]?.form?.deltas?.shared(), corner.weight * share)
 	}
+	addCorners(corners, 1f)
+	var shaped = 0f
+	for (contribution in contributions) {
+		sum.add(contribution.form.deltas.shared(), contribution.weight)
+		shaped += contribution.weight
+	}
+	if (shaped != 0f) addCorners(referenceCorners, -shaped)
+	sum.finish()
 	return out
 }
 
@@ -1171,17 +1168,7 @@ private fun deformMeshWorldFromCorners(
 	blend: MeshBlendState? = null,
 	influences: List<ResolvedIrInfluence> = emptyList(),
 ): FloatArray {
-	val local = blendLocalFromCorners(grid, base, corners)
-	if (blend != null) {
-		for (contribution in blend.contributions) {
-			val deltas = contribution.form.deltas
-			val count = minOf(local.size, deltas.size)
-			for (componentIndex in 0 until count) {
-				val reference = blend.referenceDeltas?.get(componentIndex) ?: 0f
-				local[componentIndex] += contribution.weight * (deltas[componentIndex] - reference)
-			}
-		}
-	}
+	val local = blendLocalFromCorners(grid, base, corners, blend?.contributions.orEmpty(), blend?.referenceCorners)
 	val world = FloatArray(local.size)
 	val vertexCount = local.size / 2
 	for (vertexIndex in 0 until vertexCount) {

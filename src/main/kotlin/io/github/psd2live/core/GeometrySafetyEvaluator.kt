@@ -1,9 +1,6 @@
 package io.github.psd2live.core
 
 import kotlinx.serialization.json.*
-import io.github.psd2live.rig.model.meshBlendStateRig
-import io.github.psd2live.rig.model.cellsByLinearIndex
-import io.github.psd2live.rig.model.gridCorners
 import io.github.psd2live.rig.model.*
 import kotlin.math.abs
 
@@ -373,8 +370,7 @@ internal object GeometrySafetyEvaluator {
 
     /**
      * [RigGeometryTools.geometry]`(model, kind, id, pose).points`, or null where that throws. Meshes, which
-     * dominate the sampling, skip its selector domain and rebuild nothing per coordinate: the same pose check,
-     * grid interpolation and blend-shape sum, in the same float operation order, so the points are identical.
+     * dominate the sampling, skip its selector domain and rebuild nothing per coordinate.
      */
     private class Sampler(private val model: PuppetModel) {
         private val parameters by lazy { model.parameters.associateBy { it.id.raw } }
@@ -391,28 +387,7 @@ internal object GeometrySafetyEvaluator {
             val base = requireNotNull(drawable.mesh).positions
             // RigGeometryTools.bounds, which the selector domain needs, rejects these.
             require(base.size >= 2 && base.size % 2 == 0 && base.all(Float::isFinite))
-            val points = base.copyOf()
-            drawable.geometryGrid?.let { grid ->
-                val cells = cellsByLinearIndex(grid)
-                val corners = requireNotNull(gridCorners(grid) { parameters[it.raw]?.let { p -> pose[it.raw] ?: p.default } ?: 0f })
-                for (corner in corners) {
-                    val form = requireNotNull(cells[corner.linearIndex]).form.positionDeltas
-                    require(form.size == points.size)
-                    for (i in points.indices) points[i] += corner.weight * form[i]
-                }
-            }
-            val blend = meshBlendStateRig(drawable, { pose[it.raw] ?: defaults[it] ?: 0f }, { defaults[it] ?: 0f })
-            if (blend != null) {
-                for (contribution in blend.contributions) {
-                    val deltas = contribution.form.positionDeltas
-                    for (i in points.indices) {
-                        val reference = blend.referenceDeltas?.getOrElse(i) { 0f } ?: 0f
-                        val component = deltas.getOrElse(i) { 0f }
-                        points[i] += contribution.weight * (component - reference)
-                    }
-                }
-            }
-            return points
+            return RigGeometryTools.meshPoints(drawable, { pose[it.raw] ?: defaults[it] ?: 0f }, { defaults[it] ?: 0f })
         }
     }
 

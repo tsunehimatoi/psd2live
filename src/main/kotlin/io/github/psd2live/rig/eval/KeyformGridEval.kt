@@ -1,5 +1,6 @@
 package io.github.psd2live.rig.eval
 
+import io.github.psd2live.format.eval.OffsetSum
 import io.github.psd2live.rig.model.WeightedCell
 import io.github.psd2live.rig.model.cellsByLinearIndex
 import io.github.psd2live.rig.model.gridCorners
@@ -37,29 +38,46 @@ internal fun sampleMeshLocal(
 }
 
 /**
- * Blends a mesh's local positions from precomputed corners: `base + Σ wᵢ·Δᵢ`. Splitting corner selection
- * out of [sampleMeshLocal] lets `preparePose` compute the weights once - backend-neutrally - and feed both
- * the CPU apply path and (later) the GPU shader the same corner set.
+ * Blends a mesh's local positions from precomputed corners: `base + Σ wᵢ·Δᵢ`, summed by [OffsetSum]. Splitting
+ * corner selection out of [sampleMeshLocal] lets `preparePose` compute the weights once - backend-neutrally - and
+ * feed both the CPU apply path and (later) the GPU shader the same corner set.
  *
  * A null [grid] is an UNKEYED drawable, not an error: it contributes no deltas, so the result is the rest
  * mesh.  An unkeyed drawable is a normal state - a freshly created one, or one whose last keyform axis was
  * just removed - and it has to render, or the rigger cannot see the thing they are about to key.
  *
- * @param KeyformGrid?       grid    The mesh's keyform grid, or null when the drawable is unkeyed.
- * @param FloatArray         base    The mesh's rest-pose positions (interleaved x,y).
- * @param List<WeightedCell> corners The active keyform corners + weights (from [gridCorners]).
+ * Blend shapes add to the grid blend before the parent transform. Their deltas are targets, so each takes back the
+ * ones the grid has at the default pose.
+ *
+ * @param KeyformGrid?        grid             The mesh's keyform grid, or null when the drawable is unkeyed.
+ * @param FloatArray          base             The mesh's rest-pose positions (interleaved x,y).
+ * @param List<WeightedCell>? corners          The active keyform corners + weights (from [gridCorners]), null for the rest mesh.
+ * @param List                contributions    The active blend shapes.
+ * @param List<WeightedCell>? referenceCorners The grid's corners at the default pose, null when it has none there.
  * @return FloatArray The blended local positions (interleaved x,y).
  */
-internal fun blendLocalFromCorners(grid: KeyformGrid<MeshDeltaForm>?, base: FloatArray, corners: List<WeightedCell>): FloatArray {
-	val cells = if (grid != null) cellsByLinearIndex(grid) else emptyMap()
+internal fun blendLocalFromCorners(
+	grid: KeyformGrid<MeshDeltaForm>?,
+	base: FloatArray,
+	corners: List<WeightedCell>?,
+	contributions: List<MeshBlendContribution> = emptyList(),
+	referenceCorners: List<WeightedCell>? = null,
+): FloatArray {
+	val cells = grid?.let(::cellsByLinearIndex)
 	val out = base.copyOf()
-	for (corner in corners) {
-		val delta = cells[corner.linearIndex]?.form?.positionDeltas ?: continue
-		val count = minOf(out.size, delta.size)
-		for (coordIndex in 0 until count) {
-			out[coordIndex] += corner.weight * delta[coordIndex]
-		}
+	val sum = OffsetSum().start(out)
+	fun addCorners(at: List<WeightedCell>?, share: Float) {
+		if (cells == null || at == null) sum.add(null, share)
+		else for (corner in at) sum.add(cells[corner.linearIndex]?.form?.positionDeltas, corner.weight * share)
 	}
+	addCorners(corners, 1f)
+	var shaped = 0f
+	for (contribution in contributions) {
+		sum.add(contribution.form.positionDeltas, contribution.weight)
+		shaped += contribution.weight
+	}
+	if (shaped != 0f) addCorners(referenceCorners, -shaped)
+	sum.finish()
 	return out
 }
 

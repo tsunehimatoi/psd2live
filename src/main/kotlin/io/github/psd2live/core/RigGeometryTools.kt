@@ -1,6 +1,7 @@
 package io.github.psd2live.core
 
 import kotlinx.serialization.json.*
+import io.github.psd2live.rig.eval.blendLocalFromCorners
 import io.github.psd2live.rig.model.meshBlendStateRig
 import io.github.psd2live.rig.model.rotationBlendDeltasRig
 import io.github.psd2live.rig.model.warpBlendDeltasRig
@@ -96,6 +97,19 @@ internal object RigGeometryTools {
         }
     }
 
+    /** [drawable]'s vertices in its parent's space, as the evaluator blends them. Throws where its grid has no geometry. */
+    internal fun meshPoints(drawable: Drawable, paramValue: (ParameterId) -> Float, defaultValue: (ParameterId) -> Float): FloatArray {
+        val base = requireNotNull(drawable.mesh).positions
+        val grid = drawable.geometryGrid
+        val corners = grid?.let { requireNotNull(gridCorners(it, paramValue)) { "No geometry at pose" } }
+        corners?.forEach { corner ->
+            val form = requireNotNull(cellsByLinearIndex(grid)[corner.linearIndex]).form
+            require(form.positionDeltas.size == base.size) { "Malformed geometry" }
+        }
+        val blend = meshBlendStateRig(drawable, paramValue, defaultValue)
+        return blendLocalFromCorners(grid, base, corners, blend?.contributions.orEmpty(), blend?.referenceCorners)
+    }
+
     fun geometry(model: PuppetModel, kind: String, id: String, pose: Map<String, Float>): Geometry {
         val pIndex = paramIndex(model)
         val params = pIndex.paramsByRawId
@@ -164,22 +178,7 @@ internal object RigGeometryTools {
                 val d = drawableById(model, id) ?: error("Mesh not found: $id")
                 val base = requireNotNull(d.mesh).positions
                 val domain = normalizedDomain(base)
-                val points = sample(d.geometryGrid, base) { it.positionDeltas }
-                if (d.blendShapes.isNotEmpty()) {
-                    val blend = meshBlendStateRig(d, paramValue, defaultValue)
-                    if (blend != null) {
-                        val refDeltas = blend.referenceDeltas
-                        for (contribution in blend.contributions) {
-                            val deltas = contribution.form.positionDeltas
-                            val w = contribution.weight
-                            for (i in points.indices) {
-                                val reference = if (refDeltas != null && i < refDeltas.size) refDeltas[i] else 0f
-                                val component = if (i < deltas.size) deltas[i] else 0f
-                                points[i] += w * (component - reference)
-                            }
-                        }
-                    }
-                }
+                val points = meshPoints(d, paramValue, defaultValue)
                 Geometry(points, base, domain, null, null,
                     d.geometryGrid?.axes.orEmpty(), d.geometryGrid?.cells?.size ?: 0, d.name, d.parentDeformerId?.raw)
             }
@@ -244,21 +243,9 @@ internal object RigGeometryTools {
             }
             "mesh" -> {
                 val drawable = drawableById(model, id) ?: error("Mesh not found: $id")
-                val count = drawable.mesh?.positions?.size ?: 0
-                val offset = FloatArray(count)
-                if (drawable.blendShapes.isEmpty()) return offset
-                val blend = meshBlendStateRig(drawable, paramValue, defaultValue) ?: return offset
-                val refDeltas = blend.referenceDeltas
-                for (contribution in blend.contributions) {
-                    val deltas = contribution.form.positionDeltas
-                    val w = contribution.weight
-                    for (i in offset.indices) {
-                        val reference = if (refDeltas != null && i < refDeltas.size) refDeltas[i] else 0f
-                        val component = if (i < deltas.size) deltas[i] else 0f
-                        offset[i] += w * (component - reference)
-                    }
-                }
-                offset
+                val still = FloatArray(drawable.mesh?.positions?.size ?: 0)
+                val blend = meshBlendStateRig(drawable, paramValue, defaultValue) ?: return still
+                blendLocalFromCorners(drawable.geometryGrid, still, null, blend.contributions, blend.referenceCorners)
             }
             else -> FloatArray(0)
         }

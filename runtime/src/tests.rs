@@ -825,3 +825,236 @@ fn evaluator_handles_rig_swap_invalidate_and_external_pose_channel_mutations() {
     let pa_back = ev.evaluate(&r_a, &[0.75, 0.0]).clone();
     assert_pose_bit_exact(&pa_back, Evaluator::new().evaluate(&r_a, &[0.75, 0.0]), "r_a after swap back");
 }
+
+/// The weight of key [at] on an axis at [value], in double precision: 1 on the key, 0 at its neighbours and past them.
+fn key_weight(keys: &[f32], at: usize, value: f32) -> f64 {
+    let key = |i: usize| keys[i] as f64;
+    let value = (value as f64).clamp(key(0), key(keys.len() - 1));
+    if value < key(at) {
+        ((value - key(at - 1)) / (key(at) - key(at - 1))).max(0.0)
+    } else if value > key(at) {
+        ((key(at + 1) - value) / (key(at + 1) - key(at))).max(0.0)
+    } else {
+        1.0
+    }
+}
+
+/// What [grid] adds to coordinate [k] at [values], in double precision. A cell that is missing or empty adds nothing.
+fn exact_offset(grid: &Grid<Vec<f32>>, values: &[f32], k: usize) -> f64 {
+    grid.cells
+        .iter()
+        .filter_map(|(coordinate, offsets)| {
+            let weight: f64 = grid.axes.iter().zip(coordinate).map(|(axis, &at)| key_weight(&axis.keys, at as usize, values[axis.parameter])).product();
+            offsets.get(k).map(|offset| weight * *offset as f64)
+        })
+        .sum()
+}
+
+/// A grid over [axes] (parameter, keys) whose cells place [rest] inside the 0..1 of its parent, a different place per cell.
+fn grid_into_unit_square(rest: &[f32], axes: &[(usize, &[f32])]) -> Grid<Vec<f32>> {
+    let axes: Vec<Axis> = axes.iter().map(|(parameter, keys)| Axis { parameter: *parameter, keys: keys.to_vec() }).collect();
+    let count: usize = axes.iter().map(|a| a.keys.len()).product();
+    let cells = (0..count).map(|cell| {
+        let mut left = cell;
+        let coordinate = axes.iter().map(|a| { let at = left % a.keys.len(); left /= a.keys.len(); at as u16 }).collect();
+        (coordinate, unit_square_offsets(rest, cell))
+    }).collect();
+    Grid::new(axes, cells).unwrap()
+}
+
+/// Offsets taking [rest] to made-up places in 0..1; [seed] picks the places.
+fn unit_square_offsets(rest: &[f32], seed: usize) -> Vec<f32> {
+    rest.iter().enumerate().map(|(k, r)| (0.1373 * (seed + 1) as f32 * (k + 3) as f32 + 0.0719 * k as f32).fract() - r).collect()
+}
+
+/// Rest positions in the canvas pixels of a 5000 x 6000 canvas.
+fn canvas_rest(vertices: usize) -> Vec<f32> {
+    (0..vertices).flat_map(|v| [2000.37 + 13.71 * v as f32, 4500.61 - 27.33 * v as f32]).collect()
+}
+
+/// A lattice 2600 x 3000 px large, and where it puts a coordinate of its 0..1.
+const LARGE_WARP: [f32; 8] = [500.0, 1200.0, 3100.0, 1200.0, 500.0, 4200.0, 3100.0, 4200.0];
+fn in_large_warp(k: usize, coordinate: f64) -> f64 {
+    if k % 2 == 0 { 500.0 + 2600.0 * coordinate } else { 1200.0 + 3000.0 * coordinate }
+}
+
+fn within(got: &[f32], tolerance: f64, label: &str, want: impl Fn(usize) -> f64) {
+    for (k, g) in got.iter().enumerate() {
+        let error = (*g as f64 - want(k)).abs();
+        assert!(error <= tolerance, "{label}: coordinate {k} is {g}, {error} px from {}", want(k));
+    }
+}
+
+/// Rigs imported from `.cmo3` rest in canvas pixels under a warp, so each key takes away nearly all of the rest. Those
+/// pixels must not leave their rounding on the 0..1 coordinate the warp then scales up by its size.
+#[test]
+fn keys_that_cancel_a_rest_in_canvas_pixels_keep_their_precision() {
+    let rest = canvas_rest(9);
+    let keys: [(usize, &[f32]); 3] = [(0, &[-1.0, 0.0, 1.0]), (1, &[0.0, 1.0]), (2, &[-30.0, 0.0, 30.0])];
+    let poses = [[-0.93, 0.13, 4.7], [-0.4, 0.5, -21.3], [0.31, 0.86, 0.0], [0.77, 0.0, 12.9], [0.0, 1.0, -30.0], [0.0, 0.37, 0.0]];
+    // One, two and three axes: up to eight cells at a time.
+    for axes in 1..=3 {
+        let offsets = grid_into_unit_square(&rest, &keys[..axes]);
+        let mut m = mesh("M", Some(0), rest.clone());
+        m.offsets = Some(offsets.clone());
+        let r = rig(vec![parameter("A", -1.0, 1.0, 0.0), parameter("B", 0.0, 1.0, 0.0), parameter("C", -30.0, 30.0, 0.0)], vec![warp("W", None, LARGE_WARP.to_vec())], vec![m]);
+        let mut e = Evaluator::new();
+        for pose in poses {
+            within(&e.evaluate(&r, &pose).vertices[0], 0.01, &format!("{axes} axes at {pose:?}"), |k| in_large_warp(k, rest[k] as f64 + exact_offset(&offsets, &pose, k)));
+        }
+    }
+}
+
+/// The offsets a shape replaces are as large as its own when the mesh rests in canvas pixels, also at a default between keys.
+#[test]
+fn blend_shapes_over_a_rest_in_canvas_pixels_keep_their_precision() {
+    let rest = canvas_rest(9);
+    let default = [0.37f32, 0.0, 0.0];
+    let offsets = grid_into_unit_square(&rest, &[(0, &[-1.0, 0.0, 1.0])]);
+    let targets = [unit_square_offsets(&rest, 40), unit_square_offsets(&rest, 41)];
+    let mut m = mesh("M", Some(0), rest.clone());
+    m.offsets = Some(offsets.clone());
+    m.shapes = targets.iter().enumerate().map(|(i, target)| Binding {
+        parameter: 1 + i, keys: vec![0.0, 1.0], neutral: 0, limits: vec![],
+        shapes: vec![None, Some(MeshShape { deltas: target.clone(), draw_order: 500.0, opacity: 1.0, multiply: WHITE, screen: BLACK })],
+    }).collect();
+    let r = rig(vec![parameter("A", -1.0, 1.0, default[0]), blend_parameter("S", 0.0, 1.0), blend_parameter("T", 0.0, 1.0)], vec![warp("W", None, LARGE_WARP.to_vec())], vec![m]);
+    let mut e = Evaluator::new();
+    for pose in [[0.37, 1.0, 0.0], [0.0, 0.63, 0.29], [-0.71, 0.41, 0.9], [0.37, 0.0, 0.0]] {
+        within(&e.evaluate(&r, &pose).vertices[0], 0.01, &format!("{pose:?}"), |k| {
+            let moved: f64 = targets.iter().zip(&pose[1..]).map(|(target, w)| *w as f64 * (target[k] as f64 - exact_offset(&offsets, &default, k))).sum();
+            in_large_warp(k, rest[k] as f64 + exact_offset(&offsets, &pose, k) + moved)
+        });
+    }
+}
+
+/// A glued mesh follows the other one's keys and shapes through an influence of its own.
+#[test]
+fn glue_to_a_mesh_resting_in_canvas_pixels_keeps_its_precision() {
+    let rest = canvas_rest(9);
+    let offsets = grid_into_unit_square(&rest, &[(0, &[-1.0, 0.0, 1.0])]);
+    let target = unit_square_offsets(&rest, 40);
+    let mut m = mesh("M", Some(0), rest.clone());
+    m.offsets = Some(offsets.clone());
+    m.shapes = vec![Binding {
+        parameter: 1, keys: vec![0.0, 1.0], neutral: 0, limits: vec![],
+        shapes: vec![None, Some(MeshShape { deltas: target.clone(), draw_order: 500.0, opacity: 1.0, multiply: WHITE, screen: BLACK })],
+    }];
+    let follower = mesh("F", None, vec![100.0; rest.len()]);
+    let default = [0.37f32, 0.0];
+    let mut r = rig(vec![parameter("A", -1.0, 1.0, default[0]), blend_parameter("S", 0.0, 1.0)], vec![warp("W", None, LARGE_WARP.to_vec())], vec![m, follower]);
+    r.glues = vec![Glue {
+        id: "G".into(), mesh_a: 0, mesh_b: 1, intensity: 1.0, channels: vec![],
+        pairs: (0..rest.len() / 2).map(|v| GluePair { a: v, b: v, weight_a: 0.0, weight_b: 1.0 }).collect(),
+    }];
+    r.lift_legacy_glues().unwrap();
+    let mut e = Evaluator::new();
+    for pose in [[0.37, 0.0], [-0.71, 0.0], [0.52, 0.8]] {
+        within(&e.evaluate(&r, &pose).vertices[1], 0.01, &format!("{pose:?}"), |k| {
+            let moved = pose[1] as f64 * (target[k] as f64 - exact_offset(&offsets, &default, k));
+            in_large_warp(k, rest[k] as f64 + exact_offset(&offsets, &pose, k) + moved)
+        });
+    }
+}
+
+/// The exporter leaves out keys that move nothing, and writes a mesh no key moves as one key with an empty array. Either
+/// way the vertices stay at rest there: they must not take the offsets of the keys that are left, nor go to the origin.
+#[test]
+fn a_missing_or_empty_key_leaves_the_vertices_at_rest() {
+    let rest = canvas_rest(3);
+    let moved: Vec<f32> = (0..6).map(|k| 310.25 - 97.5 * k as f32).collect();
+    let axis = || vec![Axis { parameter: 0, keys: vec![-1.0, 0.0, 1.0] }];
+    let grids = [
+        ("missing", Grid::new(axis(), vec![(vec![0], moved.clone()), (vec![2], moved.iter().map(|d| -2.0 * d).collect())]).unwrap()),
+        ("empty", Grid::new(axis(), vec![(vec![0], moved.clone()), (vec![1], vec![]), (vec![2], moved.iter().map(|d| -2.0 * d).collect())]).unwrap()),
+        ("never moved", Grid::new(axis(), vec![(vec![0], vec![])]).unwrap()),
+    ];
+    let target: Vec<f32> = moved.iter().rev().map(|d| 0.5 * d).collect();
+    for (label, offsets) in grids {
+        let mut m = mesh("M", None, rest.clone());
+        m.offsets = Some(offsets.clone());
+        m.shapes = vec![Binding {
+            parameter: 1, keys: vec![0.0, 1.0], neutral: 0, limits: vec![],
+            shapes: vec![None, Some(MeshShape { deltas: target.clone(), draw_order: 500.0, opacity: 1.0, multiply: WHITE, screen: BLACK })],
+        }];
+        let mut shapeless = mesh("N", None, rest.clone());
+        shapeless.offsets = Some(offsets.clone());
+        let r = rig(vec![parameter("A", -1.0, 1.0, 0.0), blend_parameter("S", 0.0, 1.0)], vec![], vec![m, shapeless]);
+        let mut e = Evaluator::new();
+        assert_eq!(e.evaluate(&r, &[0.0, 0.0]).vertices, [rest.clone(), rest.clone()], "{label}: at rest on the key");
+        for pose in [[-1.0, 0.0], [-0.99, 0.0], [-0.25, 0.0], [0.6, 0.0], [1.0, 0.0], [0.0, 1.0], [0.6, 0.3], [-1.0, 0.7]] {
+            let vertices = &e.evaluate(&r, &pose).vertices;
+            let keyed = |k: usize| rest[k] as f64 + exact_offset(&offsets, &pose, k);
+            within(&vertices[0], 0.002, &format!("{label} at {pose:?}"), |k| keyed(k) + pose[1] as f64 * target[k] as f64);
+            within(&vertices[1], 0.002, &format!("{label} without shapes at {pose:?}"), keyed);
+        }
+    }
+}
+
+/// Outside its keys a mesh has no offsets. None are taken back for a shape when the default pose lies there, and a glued
+/// mesh finds the vertices it follows at rest.
+#[test]
+fn keys_out_of_reach_leave_the_vertices_at_rest() {
+    let rest = canvas_rest(3);
+    let moved: Vec<f32> = (0..6).map(|k| 310.25 - 97.5 * k as f32).collect();
+    let target: Vec<f32> = moved.iter().rev().map(|d| 0.5 * d).collect();
+    let offsets = Grid::new(
+        vec![Axis { parameter: 0, keys: vec![0.5, 1.0] }],
+        vec![(vec![0], moved.clone()), (vec![1], moved.iter().map(|d| -2.0 * d).collect())],
+    ).unwrap();
+    let mut m = mesh("M", None, rest.clone());
+    m.offsets = Some(offsets.clone());
+    m.shapes = vec![Binding {
+        parameter: 1, keys: vec![0.0, 1.0], neutral: 0, limits: vec![],
+        shapes: vec![None, Some(MeshShape { deltas: target.clone(), draw_order: 500.0, opacity: 1.0, multiply: WHITE, screen: BLACK })],
+    }];
+    let follower = mesh("F", None, vec![100.0; rest.len()]);
+    let mut r = rig(vec![parameter("A", 0.0, 1.0, 0.0), blend_parameter("S", 0.0, 1.0)], vec![], vec![m, follower]);
+    r.glues = vec![Glue {
+        id: "G".into(), mesh_a: 0, mesh_b: 1, intensity: 1.0, channels: vec![],
+        pairs: (0..rest.len() / 2).map(|v| GluePair { a: v, b: v, weight_a: 0.0, weight_b: 1.0 }).collect(),
+    }];
+    r.lift_legacy_glues().unwrap();
+    let mut e = Evaluator::new();
+    for pose in [[0.5, 0.0], [0.75, 0.6], [1.0, 1.0], [0.0, 0.0], [0.2, 0.7]] {
+        let reached = pose[0] >= 0.5;
+        let want = |k: usize| {
+            let keyed = if reached { exact_offset(&offsets, &pose, k) } else { 0.0 };
+            rest[k] as f64 + keyed + pose[1] as f64 * target[k] as f64
+        };
+        let vertices = &e.evaluate(&r, &pose).vertices;
+        // The mesh itself is hidden where its keys do not reach.
+        if reached {
+            within(&vertices[0], 0.002, &format!("mesh at {pose:?}"), want);
+        }
+        within(&vertices[1], 0.002, &format!("glued at {pose:?}"), want);
+    }
+}
+
+/// An influence without keys or shapes of its own moves the vertices from where they rest: from the place it has for
+/// them, or else from that of the mesh.
+#[test]
+fn an_influence_without_keys_takes_the_vertices_from_rest() {
+    let rest = vec![0.25, 0.5, 0.5, 0.25, 0.75, 0.75];
+    let own = vec![0.1, 0.2, 0.9, 0.3];
+    let cases = [
+        ("painted on the mesh", vec![], vec![0.0, 0.4, 1.0], None, vec![0.25, 0.5, 0.5, 0.25, 0.75, 0.75]),
+        ("some vertices of the mesh", vec![2u32, 0], vec![0.4, 1.0], None, vec![0.75, 0.75, 0.25, 0.5]),
+        ("vertices with places of their own", vec![2, 0], vec![0.4, 1.0], Some(own.clone()), own.clone()),
+        ("a place for the first one only", vec![2, 0], vec![0.4, 1.0], Some(own[..2].to_vec()), vec![0.1, 0.2, 0.25, 0.5]),
+    ];
+    for (label, indices, weights, own, from) in cases {
+        let mut m = mesh("M", None, rest.clone());
+        m.influences = vec![DeformInfluence {
+            source: InfluenceSource::DeformerChain(Some(0)), blend_mode: InfluenceBlendMode::WeightedSum, intensity: 1.0,
+            weights: weights.clone(), vertex_indices: indices.clone(), intensity_channels: vec![], intensity_modulators: vec![],
+            source_rest_positions: own, local_offsets: None, local_shapes: vec![],
+        }];
+        let r = rig(vec![], vec![warp("W", None, LARGE_WARP.to_vec())], vec![m]);
+        within(&Evaluator::new().evaluate(&r, &[]).vertices[0], 0.002, label, |k| {
+            let entry = if indices.is_empty() { Some(k / 2) } else { indices.iter().position(|v| *v as usize == k / 2) };
+            let at = rest[k] as f64;
+            entry.map_or(at, |i| at + weights[i] as f64 * (in_large_warp(k, from[i * 2 + k % 2] as f64) - at))
+        });
+    }
+}

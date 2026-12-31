@@ -1,5 +1,6 @@
 package io.github.psd2live.rig.live
 
+import io.github.psd2live.format.eval.OffsetSum
 import io.github.psd2live.format.model.BlendBinding
 import io.github.psd2live.format.model.Channel
 import io.github.psd2live.format.model.ChildRef
@@ -107,6 +108,9 @@ public class CompiledRig private constructor(
 	internal var hasEvaluated: Boolean = false
 	internal val colorScratch: FloatArray = FloatArray(3)
 	internal val probeScratch: FloatArray = FloatArray(2)
+	internal val offsetSum: OffsetSum = OffsetSum()
+	/** One mesh's vertices from index 0, where the JIT vectorizes the loops over them. */
+	internal val meshScratch: FloatArray = FloatArray((meshVertexCount.maxOrNull() ?: 0) * 2)
 	internal val blendKeyIndicesScratch: IntArray = IntArray(2)
 	internal val blendWeightsScratch: FloatArray = FloatArray(2)
 
@@ -292,7 +296,9 @@ public class CompiledRig private constructor(
 		val opacityChannel: CompiledScalarChannel?,
 		val multiplyChannel: CompiledColorChannel?,
 		val screenChannel: CompiledColorChannel?,
-		val refDeltas: FloatArray?,
+		/** The offsets cells of the default pose, -1 for a missing one; empty without a grid or outside its keys. */
+		val refCells: IntArray,
+		val refCellWeights: FloatArray,
 		val refDrawOrder: Float,
 		val refOpacity: Float,
 		val refMultiplyR: Float,
@@ -644,11 +650,9 @@ public class CompiledRig private constructor(
 				trackGrid(doCh?.header); trackGrid(opCh?.header); trackGrid(muCh?.header); trackGrid(scCh?.header)
 
 				val hasBlends = m.shapes.isNotEmpty()
-				val refDeltas = if (hasBlends && offsetsHeader != null && cellDeltas != null) {
-					computeDefaultMeshDeltas(offsetsHeader, cellDeltas, defaultValues, cornerIdxScratch, cornerWeightScratch)
-				} else {
-					null
-				}
+				val refCount = if (hasBlends) offsetsHeader?.resolveCorners(defaultValues, cornerIdxScratch, cornerWeightScratch) ?: 0 else 0
+				val refCells = IntArray(refCount) { offsetsHeader!!.lookupCellSlot(cornerIdxScratch[it]) }
+				val refCellWeights = cornerWeightScratch.copyOf(refCount)
 				val refDo = if (hasBlends) {
 					doCh?.sampleOrStatic(m.drawOrder, defaultValues, cornerIdxScratch, cornerWeightScratch) ?: m.drawOrder
 				} else m.drawOrder
@@ -677,7 +681,7 @@ public class CompiledRig private constructor(
 					staticMultiplyR = m.multiply.red, staticMultiplyG = m.multiply.green, staticMultiplyB = m.multiply.blue,
 					staticScreenR = m.screen.red, staticScreenG = m.screen.green, staticScreenB = m.screen.blue,
 					drawOrderChannel = doCh, opacityChannel = opCh, multiplyChannel = muCh, screenChannel = scCh,
-					refDeltas = refDeltas,
+					refCells = refCells, refCellWeights = refCellWeights,
 					refDrawOrder = refDo, refOpacity = refOp,
 					refMultiplyR = refMR, refMultiplyG = refMG, refMultiplyB = refMB,
 					refScreenR = refSR, refScreenG = refSG, refScreenB = refSB,
@@ -892,28 +896,6 @@ public class CompiledRig private constructor(
 				val w = cornerWeights[ci]
 				val lim = minOf(out.size, pts.size)
 				for (k in 0 until lim) out[k] += w * pts[k]
-			}
-			return out
-		}
-
-		private fun computeDefaultMeshDeltas(
-			header: CompiledKeyGridHeader,
-			cellDeltas: Array<FloatArray>,
-			defaultValues: FloatArray,
-			cornerIdx: IntArray,
-			cornerWeights: FloatArray,
-		): FloatArray? {
-			val cc = header.resolveCorners(defaultValues, cornerIdx, cornerWeights)
-			if (cc == 0) return null
-			val len = cellDeltas.firstOrNull()?.size ?: 0
-			val out = FloatArray(len)
-			for (ci in 0 until cc) {
-				val cs = header.lookupCellSlot(cornerIdx[ci])
-				if (cs < 0) continue
-				val d = cellDeltas[cs]
-				val w = cornerWeights[ci]
-				val lim = minOf(out.size, d.size)
-				for (k in 0 until lim) out[k] += w * d[k]
 			}
 			return out
 		}
