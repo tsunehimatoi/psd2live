@@ -1,47 +1,50 @@
 # CMake package configuration for P2lRuntime (MIT License)
 get_filename_component(_p2l_prefix "${CMAKE_CURRENT_LIST_DIR}/../../.." ABSOLUTE)
 
-if(NOT TARGET P2lRuntime::shared)
+if(WIN32)
+  set(_p2l_shared_lib "${_p2l_prefix}/lib/p2l_runtime.dll")
+  set(_p2l_implib "${_p2l_prefix}/lib/p2l_runtime.dll.lib")
+  set(_p2l_static_lib "${_p2l_prefix}/lib/p2l_runtime.lib")
+elseif(APPLE)
+  set(_p2l_shared_lib "${_p2l_prefix}/lib/libp2l_runtime.dylib")
+  set(_p2l_static_lib "${_p2l_prefix}/lib/libp2l_runtime.a")
+else()
+  set(_p2l_shared_lib "${_p2l_prefix}/lib/libp2l_runtime.so")
+  set(_p2l_static_lib "${_p2l_prefix}/lib/libp2l_runtime.a")
+endif()
+
+if(EXISTS "${_p2l_shared_lib}" AND NOT TARGET P2lRuntime::shared)
   add_library(P2lRuntime::shared SHARED IMPORTED)
   set_target_properties(P2lRuntime::shared PROPERTIES
     INTERFACE_INCLUDE_DIRECTORIES "${_p2l_prefix}/include"
+    IMPORTED_LOCATION "${_p2l_shared_lib}"
   )
-  if(WIN32)
+  if(WIN32 AND EXISTS "${_p2l_implib}")
     set_target_properties(P2lRuntime::shared PROPERTIES
-      IMPORTED_LOCATION "${_p2l_prefix}/lib/p2l_runtime.dll"
-      IMPORTED_IMPLIB "${_p2l_prefix}/lib/p2l_runtime.dll.lib"
-    )
-  elseif(APPLE)
-    set_target_properties(P2lRuntime::shared PROPERTIES
-      IMPORTED_LOCATION "${_p2l_prefix}/lib/libp2l_runtime.dylib"
-    )
-  else()
-    set_target_properties(P2lRuntime::shared PROPERTIES
-      IMPORTED_LOCATION "${_p2l_prefix}/lib/libp2l_runtime.so"
+      IMPORTED_IMPLIB "${_p2l_implib}"
     )
   endif()
 endif()
 
-if(NOT TARGET P2lRuntime::static)
+if(EXISTS "${_p2l_static_lib}" AND NOT TARGET P2lRuntime::static)
   add_library(P2lRuntime::static STATIC IMPORTED)
   set_target_properties(P2lRuntime::static PROPERTIES
     INTERFACE_INCLUDE_DIRECTORIES "${_p2l_prefix}/include"
+    IMPORTED_LOCATION "${_p2l_static_lib}"
   )
-  if(WIN32)
-    set_target_properties(P2lRuntime::static PROPERTIES
-      IMPORTED_LOCATION "${_p2l_prefix}/lib/p2l_runtime.lib"
-    )
-  else()
-    set_target_properties(P2lRuntime::static PROPERTIES
-      IMPORTED_LOCATION "${_p2l_prefix}/lib/libp2l_runtime.a"
-    )
-  endif()
 endif()
 
 if(NOT TARGET P2lRuntime::P2lRuntime)
-  add_library(P2lRuntime::P2lRuntime ALIAS P2lRuntime::shared)
+  if(TARGET P2lRuntime::shared)
+    add_library(P2lRuntime::P2lRuntime ALIAS P2lRuntime::shared)
+  elseif(TARGET P2lRuntime::static)
+    add_library(P2lRuntime::P2lRuntime ALIAS P2lRuntime::static)
+  endif()
 endif()
 
 set(P2lRuntime_VERSION "@VERSION@")
 set(P2lRuntime_FOUND TRUE)
 unset(_p2l_prefix)
+unset(_p2l_shared_lib)
+unset(_p2l_implib)
+unset(_p2l_static_lib)

@@ -1,8 +1,9 @@
-# Publishes the Rust runtime library (runtime/) for Linux as Release assets, so a source build without Rust
-# (./gradlew run, see fetchPrebuiltRuntime in build.gradle.kts) downloads it instead of compiling with cargo.
+# Publishes the Rust runtime library (runtime/) for Windows, Linux, and macOS (x86_64 & aarch64) as Release assets,
+# so a source build without Rust (./gradlew run, see fetchPrebuiltRuntime in build.gradle.kts) downloads it instead
+# of compiling with cargo.
 # Assets live on the rolling "runtime-prebuilt" release, named after a hash of the runtime sources:
-#   p2l_runtime-<hash>-linux-<x86_64|aarch64>.so and a .sha256 beside it.
-# Built on Ubuntu 22.04 so the library loads on distributions with an older glibc.
+#   p2l_runtime-<hash>-<os>-<x86_64|aarch64>.<dll|so|dylib> and a .sha256 beside it.
+# Linux builds run on Ubuntu 22.04 so the library loads on distributions with an older glibc.
 name: Runtime prebuilt
 
 on:
@@ -25,19 +26,47 @@ concurrency:
 
 jobs:
   publish:
-    name: Publish (${{ matrix.arch }})
+    name: Publish (${{ matrix.label }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
         include:
-          - runner: ubuntu-22.04
-            arch: x86_64
-          - runner: ubuntu-22.04-arm
-            arch: aarch64
+          - label: linux-x86_64
+            runner: ubuntu-22.04
+            os: linux
+            ext: so
+            lib_name: libp2l_runtime.so
+            targets: "x86_64:x86_64-unknown-linux-gnu"
+            rust_targets: "x86_64-unknown-linux-gnu"
+            test_target: "x86_64-unknown-linux-gnu"
+          - label: linux-aarch64
+            runner: ubuntu-22.04-arm
+            os: linux
+            ext: so
+            lib_name: libp2l_runtime.so
+            targets: "aarch64:aarch64-unknown-linux-gnu"
+            rust_targets: "aarch64-unknown-linux-gnu"
+            test_target: "aarch64-unknown-linux-gnu"
+          - label: windows-x64+arm64
+            runner: windows-latest
+            os: windows
+            ext: dll
+            lib_name: p2l_runtime.dll
+            targets: "x86_64:x86_64-pc-windows-msvc aarch64:aarch64-pc-windows-msvc"
+            rust_targets: "x86_64-pc-windows-msvc,aarch64-pc-windows-msvc"
+            test_target: "x86_64-pc-windows-msvc"
+          - label: macos-arm64+x86_64
+            runner: macos-latest
+            os: macos
+            ext: dylib
+            lib_name: libp2l_runtime.dylib
+            targets: "aarch64:aarch64-apple-darwin x86_64:x86_64-apple-darwin"
+            rust_targets: "aarch64-apple-darwin,x86_64-apple-darwin"
+            test_target: "aarch64-apple-darwin"
     env:
-      GH_TOKEN: ${{ github.token }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       TAG: runtime-prebuilt
     steps:
       - name: Checkout
@@ -54,46 +83,84 @@ jobs:
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_targets }}
 
       - name: Cache Rust runtime build
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: runtime -> target
+          key: prebuilt-${{ matrix.label }}
 
       # The same hash the build computes, from the same script.
-      - name: Name the asset
-        id: asset
+      - name: Compute runtime source hash
+        id: hash
+        shell: bash
         run: |
-          HASH=$(./gradlew -q printRuntimeHash --no-daemon)
-          echo "name=p2l_runtime-${HASH}-linux-${{ matrix.arch }}.so" >> "$GITHUB_OUTPUT"
+          HASH=$(./gradlew -q printRuntimeHash --no-daemon | tr -d '\r')
+          echo "hash=$HASH" >> "$GITHUB_OUTPUT"
+          echo "Runtime source hash: $HASH"
 
       - name: Create the release if missing
+        shell: bash
         run: |
           gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" \
             --title "Prebuilt runtime" --prerelease --latest=false \
-            --notes "Rust runtime libraries built from runtime/, downloaded by source builds without cargo. Not a product release." \
+            --notes "Rust runtime libraries built from runtime/ (Windows, Linux, macOS x86_64 & aarch64), downloaded by source builds without cargo. Not a product release." \
             || gh release view "$TAG" >/dev/null
 
-      - name: Check whether it is published
-        id: exists
-        env:
-          ASSET_NAME: ${{ steps.asset.outputs.name }}
-        run: |
-          if gh release view "$TAG" --json assets --jq '.assets[].name' | grep -qxF "${ASSET_NAME}.sha256"; then
-            echo "published=true" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Build and upload
-        if: steps.exists.outputs.published != 'true'
+      - name: Build and upload missing targets
+        shell: bash
         working-directory: runtime
         env:
-          NAME: ${{ steps.asset.outputs.name }}
+          HASH: ${{ steps.hash.outputs.hash }}
+          OS_NAME: ${{ matrix.os }}
+          EXT: ${{ matrix.ext }}
+          LIB_NAME: ${{ matrix.lib_name }}
+          TARGETS: ${{ matrix.targets }}
+          TEST_TARGET: ${{ matrix.test_target }}
         run: |
-          cargo test --release
-          cargo test --release --features cubism-host,desktop-host
-          cargo build --release --lib --features cubism-host,desktop-host
-          cp target/release/libp2l_runtime.so "$NAME"
-          sha256sum "$NAME" > "$NAME.sha256"
-          # The library first: the checksum marks the pair as complete.
-          gh release upload "$TAG" "$NAME" --clobber
-          gh release upload "$TAG" "$NAME.sha256" --clobber
+          set -euo pipefail
+          EXISTING=$(gh release view "$TAG" --json assets --jq '.assets[].name' || true)
+
+          MISSING=()
+          for entry in $TARGETS; do
+            ARCH="${entry%%:*}"
+            NAME="p2l_runtime-${HASH}-${OS_NAME}-${ARCH}.${EXT}"
+            if ! grep -qxF "${NAME}.sha256" <<< "$EXISTING"; then
+              MISSING+=("$entry")
+            else
+              echo "Already published: $NAME"
+            fi
+          done
+
+          if [[ ${#MISSING[@]} -eq 0 ]]; then
+            echo "All targets for ${OS_NAME} already published for hash ${HASH}."
+            exit 0
+          fi
+
+          TEST_EXTRA=()
+          if [[ "$OS_NAME" == "windows" ]]; then
+            TEST_EXTRA=(-- --test-threads=1)
+          fi
+          cargo test --locked --release --target "$TEST_TARGET" ${TEST_EXTRA[@]+"${TEST_EXTRA[@]}"}
+          cargo test --locked --release --target "$TEST_TARGET" --features cubism-host,desktop-host ${TEST_EXTRA[@]+"${TEST_EXTRA[@]}"}
+
+          for entry in "${MISSING[@]}"; do
+            ARCH="${entry%%:*}"
+            TARGET="${entry#*:}"
+            NAME="p2l_runtime-${HASH}-${OS_NAME}-${ARCH}.${EXT}"
+            cargo build --locked --release --lib --target "$TARGET" --features cubism-host,desktop-host
+            cp "target/${TARGET}/release/${LIB_NAME}" "$NAME"
+            if [[ "$OS_NAME" == "macos" ]]; then
+              install_name_tool -id "@rpath/libp2l_runtime.dylib" "$NAME"
+            fi
+            if command -v sha256sum >/dev/null 2>&1; then
+              sha256sum "$NAME" > "$NAME.sha256"
+            else
+              shasum -a 256 "$NAME" > "$NAME.sha256"
+            fi
+            # The library first: the checksum marks the pair as complete.
+            gh release upload "$TAG" "$NAME" --clobber
+            gh release upload "$TAG" "$NAME.sha256" --clobber
+          done

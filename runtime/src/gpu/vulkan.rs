@@ -59,7 +59,10 @@ extern "system" {
 
 #[cfg(unix)]
 #[cfg_attr(
-    any(target_os = "linux", target_os = "android", target_env = "ohos"),
+    all(
+        any(target_os = "linux", target_os = "android", target_env = "ohos"),
+        not(target_env = "musl")
+    ),
     link(name = "dl")
 )]
 extern "C" {

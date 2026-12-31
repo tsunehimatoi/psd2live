@@ -78,28 +78,36 @@ jobs:
             os: windows
             arch: x86_64
             target: x86_64-pc-windows-msvc
+            rust_targets: x86_64-pc-windows-msvc
+            musl_target: ""
           - platform: windows-arm64
             runner: windows-latest
             os: windows
             arch: arm64
             target: aarch64-pc-windows-msvc
+            rust_targets: aarch64-pc-windows-msvc
+            musl_target: ""
           - platform: linux-x86_64
             runner: ubuntu-22.04
             os: linux
             arch: x86_64
             target: x86_64-unknown-linux-gnu
+            rust_targets: x86_64-unknown-linux-gnu,x86_64-unknown-linux-musl
+            musl_target: x86_64-unknown-linux-musl
           - platform: linux-aarch64
             runner: ubuntu-22.04-arm
             os: linux
             arch: arm64
             target: aarch64-unknown-linux-gnu
+            rust_targets: aarch64-unknown-linux-gnu,aarch64-unknown-linux-musl
+            musl_target: aarch64-unknown-linux-musl
     steps:
       - uses: actions/checkout@v7
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.target }}
+          targets: ${{ matrix.rust_targets }}
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -113,6 +121,7 @@ jobs:
           ARCH_NAME: ${{ matrix.arch }}
           TARGET: ${{ matrix.target }}
           PLATFORM: ${{ matrix.platform }}
+          MUSL_TARGET: ${{ matrix.musl_target }}
         run: |
           set -euo pipefail
           mkdir -p dist/archives
@@ -156,6 +165,19 @@ jobs:
               cp "target/$TARGET/release/libp2l_runtime.so" "dist/unity/${variant}/libp2l_runtime.so"
               cp "godot/target/$TARGET/release/libp2l_godot.so" "dist/godot/${variant}/libp2l_godot.so"
               tar -czf "dist/archives/p2lrt-sdk-v${VERSION}-${PLATFORM}${suffix}.tar.gz" -C dist "p2lrt-sdk-v${VERSION}-${PLATFORM}${suffix}"
+
+              if [[ -n "${MUSL_TARGET:-}" ]]; then
+                MUSL_STAGE="dist/p2lrt-sdk-v${VERSION}-${PLATFORM}-musl${suffix}"
+                rm -rf "$MUSL_STAGE"
+                mkdir -p "$MUSL_STAGE/include" "$MUSL_STAGE/lib/cmake/P2lRuntime" "$MUSL_STAGE/lib/pkgconfig"
+                cp include/p2l_runtime.h "$MUSL_STAGE/include/"
+                cp LICENSE THIRD_PARTY_NOTICES.md "$MUSL_STAGE/"
+                sed "s/@VERSION@/${VERSION}/g" cmake/P2lRuntimeConfig.cmake.in > "$MUSL_STAGE/lib/cmake/P2lRuntime/P2lRuntimeConfig.cmake"
+                sed "s/@VERSION@/${VERSION}/g" pkg-config/p2l_runtime.pc.in > "$MUSL_STAGE/lib/pkgconfig/p2l_runtime.pc"
+                cargo rustc --locked --release --lib --target "$MUSL_TARGET" --crate-type staticlib ${extra[@]+"${extra[@]}"}
+                cp "target/$MUSL_TARGET/release/libp2l_runtime.a" "$MUSL_STAGE/lib/"
+                tar -czf "dist/archives/p2lrt-sdk-v${VERSION}-${PLATFORM}-musl${suffix}.tar.gz" -C dist "p2lrt-sdk-v${VERSION}-${PLATFORM}-musl${suffix}"
+              fi
             fi
           done
 
@@ -181,7 +203,7 @@ jobs:
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-apple-darwin,x86_64-apple-darwin,aarch64-apple-ios,aarch64-apple-ios-sim
+          targets: aarch64-apple-darwin,x86_64-apple-darwin,aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -236,21 +258,27 @@ jobs:
             install_name_tool -id "@rpath/libp2l_godot.dylib" "dist/godot/${variant}/libp2l_godot.dylib"
             tar -czf "dist/archives/p2lrt-sdk-v${VERSION}-macos-universal${suffix}.tar.gz" -C dist "p2lrt-sdk-v${VERSION}-macos-universal${suffix}"
 
-            # 2. iOS XCFramework (device + simulator)
+            # 2. iOS XCFramework (arm64 device + universal arm64/x86_64 simulator)
             cargo build --locked --release --lib --target aarch64-apple-ios ${extra[@]+"${extra[@]}"}
             cargo build --locked --release --lib --target aarch64-apple-ios-sim ${extra[@]+"${extra[@]}"}
+            cargo build --locked --release --lib --target x86_64-apple-ios ${extra[@]+"${extra[@]}"}
 
             IOS_STAGE="dist/p2lrt-ios-v${VERSION}${suffix}"
+            IOS_SIM="dist/ios-sim-${variant}"
             HEADERS="dist/ios-headers-${variant}"
-            rm -rf "$IOS_STAGE" "$HEADERS"
-            mkdir -p "$IOS_STAGE" "$HEADERS"
+            rm -rf "$IOS_STAGE" "$IOS_SIM" "$HEADERS"
+            mkdir -p "$IOS_STAGE" "$IOS_SIM" "$HEADERS"
             cp include/p2l_runtime.h "$HEADERS/"
             cp LICENSE THIRD_PARTY_NOTICES.md "$IOS_STAGE/"
             cp target/aarch64-apple-ios/release/libp2l_runtime.a "dist/unity-ios/${variant}/libp2l_runtime.a"
+            lipo -create \
+              target/aarch64-apple-ios-sim/release/libp2l_runtime.a \
+              target/x86_64-apple-ios/release/libp2l_runtime.a \
+              -output "$IOS_SIM/libp2l_runtime.a"
 
             xcodebuild -create-xcframework \
               -library target/aarch64-apple-ios/release/libp2l_runtime.a -headers "$HEADERS" \
-              -library target/aarch64-apple-ios-sim/release/libp2l_runtime.a -headers "$HEADERS" \
+              -library "$IOS_SIM/libp2l_runtime.a" -headers "$HEADERS" \
               -output "$IOS_STAGE/P2lRuntime.xcframework"
             tar -czf "dist/archives/p2lrt-ios-v${VERSION}${suffix}.tar.gz" -C dist "p2lrt-ios-v${VERSION}${suffix}"
           done
@@ -270,7 +298,7 @@ jobs:
     name: Build Android & Web / WASM
     needs: prepare
     runs-on: ubuntu-22.04
-    timeout-minutes: 35
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v7
 
@@ -292,7 +320,9 @@ jobs:
           export ANDROID_NDK_HOME="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-}}"
           mkdir -p dist/archives dist/web
 
-          # 1. Android (arm64-v8a / armeabi-v7a / x86_64)
+          # 1. Android (arm64-v8a / armeabi-v7a / x86_64) — runtime + Godot 4 GDExtension
+          NDK_HOST="$(ls "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt" | head -1)"
+          NDK_BIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/$NDK_HOST/bin"
           for variant in p2lrt cubism-host; do
             suffix=""; extra=()
             if [[ "$variant" == "cubism-host" ]]; then
@@ -310,6 +340,19 @@ jobs:
             cp -r target/android/* "$STAGE/libs/"
             cp -r target/android/* "dist/unity-android/${variant}/"
             tar -czf "dist/archives/p2lrt-android-v${VERSION}${suffix}.tar.gz" -C dist "p2lrt-android-v${VERSION}${suffix}"
+
+            for spec in \
+              "aarch64-linux-android arm64-v8a aarch64-linux-android" \
+              "armv7-linux-androideabi armeabi-v7a armv7a-linux-androideabi" \
+              "x86_64-linux-android x86_64 x86_64-linux-android"; do
+              read -r gtarget gabi gtriple <<< "$spec"
+              gclang="$NDK_BIN/${gtriple}21-clang"
+              gvar="CARGO_TARGET_$(echo "$gtarget" | tr 'a-z-' 'A-Z_')_LINKER"
+              (cd godot && env "$gvar=$gclang" "CC_${gtarget//-/_}=$gclang" \
+                cargo build --release --target "$gtarget" ${extra[@]+"${extra[@]}"})
+              mkdir -p "dist/godot-android/${variant}/${gabi}"
+              cp "godot/target/${gtarget}/release/libp2l_godot.so" "dist/godot-android/${variant}/${gabi}/libp2l_godot.so"
+            done
           done
 
           # 2. Web / WASM
@@ -330,6 +373,7 @@ jobs:
             dist/archives/*
             dist/web/**
             dist/unity-android/**
+            dist/godot-android/**
           if-no-files-found: error
 
   publish:
@@ -364,11 +408,14 @@ jobs:
           # 1. Copy C/Mobile/Web SDK archives
           find "$ARTIFACTS_DIR" -path '*/archives/*' -type f -exec cp {} "$RELEASE_DIR/" \;
 
-          # 2. Package Godot 4 Addon zips (standard + cubism-host)
+          # 2. Package Godot 4 Addon zips (standard + cubism-host, Desktop + Android)
           for variant in p2lrt cubism-host; do
             suffix=""; [[ "$variant" == "cubism-host" ]] && suffix="-cubism-host"
             gdir="$STAGE_DIR/godot-${variant}/addons/p2l_character"
-            mkdir -p "$gdir/bin/windows/x86_64" "$gdir/bin/windows/arm64" "$gdir/bin/linux/x86_64" "$gdir/bin/linux/arm64" "$gdir/bin/macos"
+            mkdir -p "$gdir/bin/windows/x86_64" "$gdir/bin/windows/arm64" \
+                     "$gdir/bin/linux/x86_64" "$gdir/bin/linux/arm64" \
+                     "$gdir/bin/macos" \
+                     "$gdir/bin/android/arm64-v8a" "$gdir/bin/android/armeabi-v7a" "$gdir/bin/android/x86_64"
             cp godot/p2l.gdextension "$gdir/"
             cp LICENSE THIRD_PARTY_NOTICES.md "$gdir/"
             cp "$ARTIFACTS_DIR/native-windows-x64/godot/${variant}/p2l_godot.dll" "$gdir/bin/windows/x86_64/"
@@ -376,6 +423,9 @@ jobs:
             cp "$ARTIFACTS_DIR/native-linux-x86_64/godot/${variant}/libp2l_godot.so" "$gdir/bin/linux/x86_64/"
             cp "$ARTIFACTS_DIR/native-linux-aarch64/godot/${variant}/libp2l_godot.so" "$gdir/bin/linux/arm64/"
             cp "$ARTIFACTS_DIR/apple-all/godot/${variant}/libp2l_godot.dylib" "$gdir/bin/macos/"
+            cp "$ARTIFACTS_DIR/mobile-web/godot-android/${variant}/arm64-v8a/libp2l_godot.so" "$gdir/bin/android/arm64-v8a/"
+            cp "$ARTIFACTS_DIR/mobile-web/godot-android/${variant}/armeabi-v7a/libp2l_godot.so" "$gdir/bin/android/armeabi-v7a/"
+            cp "$ARTIFACTS_DIR/mobile-web/godot-android/${variant}/x86_64/libp2l_godot.so" "$gdir/bin/android/x86_64/"
             (cd "$STAGE_DIR/godot-${variant}" && zip -rq "$RELEASE_DIR/p2lrt-godot-v${VERSION}${suffix}.zip" addons)
           done
 
@@ -455,10 +505,10 @@ jobs:
           NOTES="PSD2Live runtime \`${TAG}\` (MIT License, C ABI 1.8 — native Direct3D 12 / Direct3D 11 / Metal / OpenGL 3.3 & ES 3.0 / Vulkan 1.1+ / Software renderers).
 
           Includes both **standard pure \`.p2lrt\`** and optional **\`-cubism-host\`** (dynamic-loading hooks only; no Cubism SDK binaries bundled) packages for:
-          - C/C++ SDKs (Windows x64/arm64, macOS universal2, Linux x86_64/aarch64)
+          - C/C++ SDKs (Windows x64/arm64, macOS universal2, Linux glibc x86_64/aarch64, Linux musl static x86_64/aarch64)
           - Android NDK libraries (\`arm64-v8a\`, \`armeabi-v7a\`, \`x86_64\`)
-          - iOS \`P2lRuntime.xcframework\` (device + simulator, native Metal support)
-          - Godot 4.3+ GDExtension Addon
+          - iOS \`P2lRuntime.xcframework\` (\`arm64\` device + universal \`arm64/x86_64\` simulator, native Metal support)
+          - Godot 4.3+ GDExtension Addon (Windows/Linux/macOS + Android \`arm64-v8a\`/\`armeabi-v7a\`/\`x86_64\`)
           - Unity UPM (\`com.psd2live.runtime\`, incl. Desktop + Android + iOS, also available via \`#upm\` / \`#upm-v${VERSION}\`)
           - WebAssembly + WebGL player (\`p2lrt-web-v${VERSION}.tar.gz\`)"
 

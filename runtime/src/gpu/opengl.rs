@@ -1890,16 +1890,25 @@ impl OpenGlBackend {
             type GlxOrEglGetProcFn = unsafe extern "C" fn(*const c_char) -> *const c_void;
             type CurrentCtxFn = unsafe extern "C" fn() -> *mut c_void;
             const RTLD_LAZY: i32 = 1;
-            #[cfg(any(target_os = "linux", target_os = "android", target_env = "ohos"))]
+            #[cfg(all(
+                any(target_os = "linux", target_os = "android", target_env = "ohos"),
+                not(target_env = "musl")
+            ))]
             const RTLD_NOLOAD: i32 = 4;
-            #[cfg(not(any(target_os = "linux", target_os = "android", target_env = "ohos")))]
+            #[cfg(not(all(
+                any(target_os = "linux", target_os = "android", target_env = "ohos"),
+                not(target_env = "musl")
+            )))]
             const RTLD_NOLOAD: i32 = 0;
             #[cfg(all(target_os = "android", target_pointer_width = "32"))]
             const RTLD_DEFAULT: *mut c_void = (-1isize) as *mut c_void;
             #[cfg(not(all(target_os = "android", target_pointer_width = "32")))]
             const RTLD_DEFAULT: *mut c_void = ptr::null_mut();
             #[cfg_attr(
-                any(target_os = "linux", target_os = "android", target_env = "ohos"),
+                all(
+                    any(target_os = "linux", target_os = "android", target_env = "ohos"),
+                    not(target_env = "musl")
+                ),
                 link(name = "dl")
             )]
             extern "C" {

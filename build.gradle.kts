@@ -491,11 +491,12 @@ val buildRuntime = tasks.register<Exec>("buildRuntime") {
 	outputs.file(runtimeLibrary)
 }
 
-// Without a usable cargo (none, or a rustc older than the runtime needs) a Linux build downloads the library CI
+// Without a usable cargo (none, or a rustc older than the runtime needs) a source build downloads the library CI
 // built from the same runtime sources instead (.github/workflows/runtime-prebuilt.yml), so `run` and packages
-// still get the Rust runtime without a Rust toolchain. The asset is named after a hash of those sources; a build
-// whose sources have no published library, or no network, falls back to the editor's evaluator as before.
-// Opt out with -Ppsd2live.prebuiltRuntime=false. `printRuntimeHash` is what CI names the asset with.
+// still get the Rust runtime without a Rust toolchain across Windows, Linux, and macOS (x86_64 & aarch64).
+// The asset is named after a hash of those sources; a build whose sources have no published library, or no network,
+// falls back to the editor's evaluator as before. Opt out with -Ppsd2live.prebuiltRuntime=false.
+// `printRuntimeHash` is what CI names the asset with.
 val runtimeStamp = file("runtime/target/release/p2l_runtime.source-hash")
 tasks.register("printRuntimeHash") {
 	group = "help"
@@ -518,7 +519,7 @@ tasks.register("printRuntimeHash") {
 }
 val fetchPrebuiltRuntime = tasks.register("fetchPrebuiltRuntime") {
 	group = "build"
-	description = "Downloads the prebuilt Rust runtime library when cargo cannot build it (Linux only)."
+	description = "Downloads the prebuilt Rust runtime library when cargo cannot build it (Windows, Linux, macOS)."
 	val prebuiltOptOut = findProperty("psd2live.prebuiltRuntime")?.toString() == "false"
 	val withCubismHost = cubismHost
 	val os = hostOs
@@ -528,7 +529,8 @@ val fetchPrebuiltRuntime = tasks.register("fetchPrebuiltRuntime") {
 	val libFile = runtimeLibrary
 	val stampFile = runtimeStamp
 	onlyIf {
-		if (prebuiltOptOut || !withCubismHost || os != "linux") return@onlyIf false
+		if (prebuiltOptOut || !withCubismHost) return@onlyIf false
+		if (os != "linux" && os != "windows" && os != "macos") return@onlyIf false
 		val cargoOk = runCatching { ProcessBuilder("cargo", "--version").start().waitFor() == 0 }.getOrDefault(false)
 		if (!cargoOk) return@onlyIf true
 		val have = runCatching {
@@ -560,7 +562,7 @@ val fetchPrebuiltRuntime = tasks.register("fetchPrebuiltRuntime") {
 		val hash = digest.digest().joinToString("") { "%02x".format(it) }.take(16)
 		// A library with no stamp was built here with cargo; one stamped with other sources is out of date.
 		if (libFile.isFile && (!stampFile.isFile || stampFile.readText().trim() == hash)) return@doLast
-		val name = "p2l_runtime-$hash-linux-${if (arm) "aarch64" else "x86_64"}.${libFile.extension}"
+		val name = "p2l_runtime-$hash-$os-${if (arm) "aarch64" else "x86_64"}.${libFile.extension}"
 		val base = "https://github.com/tsunehimatoi/psd2live/releases/download/runtime-prebuilt/"
 		val client = HttpClient.newBuilder()
 			.followRedirects(HttpClient.Redirect.NORMAL)
