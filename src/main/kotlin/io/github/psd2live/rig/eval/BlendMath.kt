@@ -23,7 +23,7 @@ import kotlin.math.sqrt
  * Conjoint) are unconfirmed against the editor.
  *
  * Everything operates on PREMULTIPLIED RGBA (the renderer's framebuffer convention).  The fixed-function
- * premultiplied path replicates the equations of GlFrameEncoder.applyBlend EXACTLY (pinned by a
+ * premultiplied path replicates the equations of the native GPU fixed-function blend path EXACTLY (pinned by a
  * shader==fixed-function GL test) and is taken by legacy Normal under Over alpha, plus
  * AdditivePremultiplied / MultiplyPremultiplied under ANY alpha mode - the "(Before 5.3)" Add and
  * Multiply ignore the Alpha blend setting per the Cubism editor.  Every other combination takes the

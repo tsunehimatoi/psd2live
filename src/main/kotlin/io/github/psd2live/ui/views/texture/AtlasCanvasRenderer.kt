@@ -21,7 +21,6 @@ import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.toArgb
@@ -86,8 +85,6 @@ internal fun AtlasCanvasSurface(
 	tileImages: Map<String, ImageBitmap>,
 	rawPageRaster: LayerRaster?,
 	rawPageBitmap: ImageBitmap?,
-	masks: Map<String, Path>,
-	maskCells: Map<String, FloatArray>,
 	meshes: AtlasMeshes?,
 	hitGrip: (Offset) -> Pair<WorkspaceAtlasTile, BoundingHandle>?,
 ) {
@@ -150,19 +147,16 @@ internal fun AtlasCanvasSurface(
 				.let { Rect(it[0], it[1], it[2], it[3]) }
 
 		val filter = if (transform.scale >= 2f) FilterQuality.None else FilterQuality.Low
-		fun DrawScope.tilePixels(tile: WorkspaceAtlasTile, frame: TileFrame, alpha: Float, mask: Path?) {
+		fun DrawScope.tilePixels(tile: WorkspaceAtlasTile, frame: TileFrame, alpha: Float) {
 			val image = tileImages[tile.layerId] ?: return
-			val draw: DrawScope.() -> Unit = {
-				withTransform({
-					translate(frame.centre.x, frame.centre.y)
-					if (frame.rotation != 0f) rotate(frame.rotation, Offset.Zero)
-					scale(frame.width / tile.width, frame.height / tile.height, Offset.Zero)
-					translate(-tile.width / 2f, -tile.height / 2f)
-				}) {
-					drawImage(image, dstSize = IntSize(tile.width, tile.height), alpha = alpha, filterQuality = filter)
-				}
+			withTransform({
+				translate(frame.centre.x, frame.centre.y)
+				if (frame.rotation != 0f) rotate(frame.rotation, Offset.Zero)
+				scale(frame.width / tile.width, frame.height / tile.height, Offset.Zero)
+				translate(-tile.width / 2f, -tile.height / 2f)
+			}) {
+				drawImage(image, dstSize = IntSize(tile.width, tile.height), alpha = alpha, filterQuality = filter)
 			}
-			if (mask != null) clipPath(mask) { draw() } else draw()
 		}
 
 		drawRect(colors.windowBackground)
@@ -178,14 +172,14 @@ internal fun AtlasCanvasSurface(
 				CanvasGpu.draw(awtWindow, renderKey, listOf(snapshot, page, w, h, viewport, texture.showPage, texture.heatmap, texture.showMeshes, meshes,
 					selected, liftedKey, tiles, colors.accent, colors.textPrimary, rawPageRaster)) {
 					live.overlayCache.scene(AtlasSceneInput(snapshot, tiles, w, h, viewport, texture.showPage, texture.heatmap,
-						meshes?.takeIf { texture.showMeshes }, maskCells, selected,
+						meshes?.takeIf { texture.showMeshes }, selected,
 						colors.textPrimary.copy(alpha = 0.35f).toArgb(), colors.accent.copy(alpha = 0.9f).toArgb(), rawPageRaster), ::moved)
 						.also { if (liftedKey.isNotEmpty()) AtlasPageProbe.liftedGpuFrames.incrementAndGet() }
 				}?.let { drawGpuFrame(it) }
 			} else withTransform({ translate(transform.left, transform.top); scale(transform.scale, transform.scale, Offset.Zero) }) {
 				if (texture.showPage) {
 					if (tiles.isEmpty()) rawPageBitmap?.let { drawImage(it, dstSize = IntSize(pageWidth, pageHeight), alpha = art, filterQuality = filter) }
-					else for (tile in tiles) if (moved(tile) == null) tilePixels(tile, TileFrame.of(tile), art, masks[tile.layerId])
+					else for (tile in tiles) if (moved(tile) == null) tilePixels(tile, TileFrame.of(tile), art)
 				}
 			}
 			drawRect(colors.border, pageRect.topLeft, pageRect.size, style = Stroke(1f))
@@ -263,7 +257,7 @@ internal fun AtlasCanvasSurface(
 			for (tile in tiles) {
 				val at = moved(tile) ?: continue
 				if (texture.showPage && !gpuReady) withTransform({ translate(transform.left, transform.top); scale(transform.scale, transform.scale, Offset.Zero) }) {
-					tilePixels(tile, at, 1f, null)
+					tilePixels(tile, at, 1f)
 				}
 				val path = outline(at)
 				val color = if (refused(tile)) colors.error else colors.accent

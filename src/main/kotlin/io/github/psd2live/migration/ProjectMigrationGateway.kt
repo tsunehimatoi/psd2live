@@ -154,10 +154,6 @@ internal object ProjectMigrationGateway {
 		checkCancelled: () -> Unit = {},
 	): WorkspaceDocument = LegacySolidifier.applyDocumentPath(document, model, path, checkCancelled)
 
-	/** Ensures `landmarks` and `modifierStack` are solidified on [document.rigEdits]. */
-	fun solidifyBaseFoundation(document: WorkspaceDocument, model: RigPreviewModel): WorkspaceDocument =
-		LegacySolidifier.solidifyBaseFoundation(document, model)
-
 	/** Convenience archive conversion entrypoint compatible with open-time migration flows. */
 	suspend fun prepareArchive(
 		source: Path,

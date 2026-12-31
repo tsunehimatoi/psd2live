@@ -712,7 +712,7 @@ class GpuResources internal constructor(private val gpu: WindowGpu) {
 		val hasGl33 = caps == null || caps.OpenGL33
 		cleanDefaultVertexArray(coreProfile, caps)
 		GL20.glUseProgram(0)
-		// Clear texture units 0..7 (covering GlFrameEncoder units 0..6 and Skia's sampler objects).
+		// Clear texture units 0..7 (covering native GPU renderer units 0..6 and Skia's sampler objects).
 		for (unit in 0 until 8) {
 			GL13.glActiveTexture(GL13.GL_TEXTURE0 + unit)
 			if (hasGl33) GL33.glBindSampler(unit, 0)

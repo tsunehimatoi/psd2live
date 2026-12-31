@@ -142,6 +142,33 @@ class RenderP1RegressionTest {
 	}
 
 	@Test
+	fun gpuThumbKeyEmptyAndNonEmptyContentKeyRespectEqualsHashCodeAndTransitivity() {
+		val keyedA = GpuThumbKey(pageIdentity = 123, pageContentKey = "recipe-1", drawableId = "d0", meshFingerprint = 7L, deformerChainSignature = 3)
+		val keyedSameContentDiffId = GpuThumbKey(pageIdentity = 456, pageContentKey = "recipe-1", drawableId = "d0", meshFingerprint = 7L, deformerChainSignature = 3)
+		val emptyKeySameId = GpuThumbKey(pageIdentity = 123, pageContentKey = "", drawableId = "d0", meshFingerprint = 7L, deformerChainSignature = 3)
+		val emptyKeySameId2 = GpuThumbKey(pageIdentity = 123, pageContentKey = "", drawableId = "d0", meshFingerprint = 7L, deformerChainSignature = 3)
+		val emptyKeyDiffId = GpuThumbKey(pageIdentity = 456, pageContentKey = "", drawableId = "d0", meshFingerprint = 7L, deformerChainSignature = 3)
+
+		assertEquals(keyedA, keyedSameContentDiffId)
+		assertEquals(keyedA.hashCode(), keyedSameContentDiffId.hashCode())
+		assertEquals(emptyKeySameId, emptyKeySameId2)
+		assertEquals(emptyKeySameId.hashCode(), emptyKeySameId2.hashCode())
+
+		// Empty vs non-empty pageContentKey must never compare equal even when pageIdentity matches.
+		assertFalse(keyedA == emptyKeySameId)
+		assertFalse(emptyKeySameId == keyedA)
+		assertFalse(keyedSameContentDiffId == emptyKeyDiffId)
+		assertFalse(emptyKeySameId == emptyKeyDiffId)
+
+		val map = ConcurrentHashMap<GpuThumbKey, String>()
+		map[keyedA] = "keyed"
+		map[emptyKeySameId] = "identity"
+		assertEquals("keyed", map[keyedSameContentDiffId])
+		assertEquals("identity", map[emptyKeySameId2])
+		assertEquals(2, map.size)
+	}
+
+	@Test
 	fun gpuThumbnailAtlasDeadContextRetainsSurfacesAndImagesAcrossAllBackends() {
 		fun verifyDeadContextRetention(gpu: WindowGpu, label: String) {
 			val published = ConcurrentHashMap<GpuThumbKey, GpuThumbSlot>()

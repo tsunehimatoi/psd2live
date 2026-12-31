@@ -44,15 +44,16 @@ data class GpuThumbKey(
 			meshFingerprint != other.meshFingerprint ||
 			deformerChainSignature != other.deformerChainSignature
 		) return false
-		if (pageContentKey.isNotEmpty() && other.pageContentKey.isNotEmpty()) {
-			return pageContentKey == other.pageContentKey
-		}
-		return pageIdentity == other.pageIdentity
+		val hasKey = pageContentKey.isNotEmpty()
+		val otherHasKey = other.pageContentKey.isNotEmpty()
+		if (hasKey != otherHasKey) return false
+		return if (hasKey) pageContentKey == other.pageContentKey else pageIdentity == other.pageIdentity
 	}
 
 	override fun hashCode(): Int {
-		val pk = if (pageContentKey.isNotEmpty()) pageContentKey.hashCode() else pageIdentity
-		var h = pk
+		val hasKey = pageContentKey.isNotEmpty()
+		var h = if (hasKey) 1 else 0
+		h = 31 * h + if (hasKey) pageContentKey.hashCode() else pageIdentity
 		h = 31 * h + drawableId.hashCode()
 		h = 31 * h + meshFingerprint.hashCode()
 		h = 31 * h + deformerChainSignature
@@ -284,7 +285,7 @@ object GpuThumbnailService {
 			val scale = INNER_PX.toFloat() / maxOf(spanX, spanY)
 			val outW = (spanX * scale).roundToInt().coerceIn(1, INNER_PX)
 			val outH = (spanY * scale).roundToInt().coerceIn(1, INNER_PX)
-			// NativeCanvasRenderer / GlCanvasRenderer maps world (x, y) -> (offsetX + x*scale, offsetY - y*scale).
+			// NativeCanvasRenderer maps world (x, y) -> (offsetX + x*scale, offsetY - y*scale).
 			val scaleD = scale.toDouble()
 			val viewport = CanvasViewport(
 				scale = scaleD,

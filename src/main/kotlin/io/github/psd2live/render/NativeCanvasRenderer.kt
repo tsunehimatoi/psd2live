@@ -14,8 +14,6 @@ import java.util.IdentityHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
 internal object NativePageTextures {
-	private const val PARALLEL_PREMULTIPLY_THRESHOLD = 262_144
-
 	fun TextureFiltering.toNativeFilter(mipmaps: Boolean): Int {
 		if (!mipmaps || !this.mipmaps) return P2lRuntime.GPU_FILTER_BILINEAR
 		return when (this.anisotropy) {

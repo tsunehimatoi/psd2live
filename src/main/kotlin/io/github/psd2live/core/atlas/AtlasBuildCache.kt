@@ -13,7 +13,6 @@ import io.github.psd2live.document.atlas.AtlasMode
 import io.github.psd2live.document.atlas.AtlasPackConfig
 import io.github.psd2live.document.scene.ArtMeshNode
 import java.util.Collections
-import java.util.WeakHashMap
 
 /**
  * Lightweight structural fingerprint of all inputs that affect atlas extraction, packing, and page baking.
@@ -199,9 +198,6 @@ internal class AtlasBuildCache {
 		},
 	)
 
-	/** Weak identity cache for `SceneStateMapper.decodeRigExtensions` avoiding duplicate Base64 decodes. */
-	private val rigExtensionCache: MutableMap<List<String>, Any> = Collections.synchronizedMap(WeakHashMap())
-
 	private class KeyedValue(val key: Any, val value: Any)
 	@Volatile
 	private var lastSeeThrough: KeyedValue? = null
@@ -331,7 +327,6 @@ internal class AtlasBuildCache {
 		externalPagesByAsset.clear()
 		uniformityCache.clear()
 		classifiedCache.clear()
-		rigExtensionCache.clear()
 		lastSeeThrough = null
 		lastSemantics = null
 	}

@@ -177,7 +177,6 @@ internal class ProjectRepository(
 					}
 
 					val treeBySnapshotHash = LinkedHashMap<String, String>()
-					val newRigObjectHashes = LinkedHashSet<String>()
 					val commitRecords = ArrayList<ProjectFormatV3.CommitRecord>(effectiveHistory.selections.size)
 
 					effectiveHistory.selections.forEachIndexed { idx, selection ->
@@ -197,7 +196,7 @@ internal class ProjectRepository(
 					val keptRevisionIds = commitRecords.mapTo(HashSet()) { it.revisionId }
 					val pluginRefs = LinkedHashSet(MerkleTreeV3.collectPluginReferences(keptTreeHashes, overlayStore))
 					val (reachableRasters, checkpointRigObjects) = MerkleTreeV3.collectReachableExternalBlobs(keptTreeHashes, overlayStore)
-					val reachableRigObjects = LinkedHashSet(checkpointRigObjects).apply { addAll(newRigObjectHashes) }
+					val reachableRigObjects = LinkedHashSet(checkpointRigObjects)
 					staged(1)
 
 					// Auxiliary data, spatial metadata, tasks
@@ -374,7 +373,6 @@ internal class ProjectRepository(
 							}
 						}
 					}
-					val reusedRigObjectHashes = HashSet<String>()
 					if (canReuseSession) {
 						for (revEntry in existingSession!!.listEntriesWithPrefix(rigRevisionsPrefix)) {
 							val fileName = revEntry.removePrefix(rigRevisionsPrefix)
@@ -389,7 +387,6 @@ internal class ProjectRepository(
 								val hash = fileName.removeSuffix(".bin")
 								if (hash in reachableRigObjects) {
 									addEntry(ProjectFormatV3.ArchiveSourceEntry.ZipCopy(rigEntry, existingSession.zipFile, rigEntry, existingSession))
-									reusedRigObjectHashes.add(hash)
 								} else {
 									droppedExistingEntries = true
 								}
@@ -397,13 +394,6 @@ internal class ProjectRepository(
 								addEntry(ProjectFormatV3.ArchiveSourceEntry.ZipCopy(rigEntry, existingSession.zipFile, rigEntry, existingSession))
 							}
 						}
-					}
-					if (newRigObjectHashes.isNotEmpty()) {
-						RigObjects.writeTo(
-							root.resolve(ProjectArchive.RIG_OBJECTS),
-							newRigObjectHashes.filter { it in reachableRigObjects },
-							reusedRigObjectHashes,
-						)
 					}
 					val rigDir = root.resolve(MaterializedRigStore.FOLDER)
 					if (Files.isDirectory(rigDir)) {

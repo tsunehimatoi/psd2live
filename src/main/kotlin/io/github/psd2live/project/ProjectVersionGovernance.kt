@@ -362,7 +362,6 @@ internal data class MerkleTreeDiff(
 internal sealed interface LegacyMigrationPolicy {
 	data object COMPATIBILITY_ONLY : LegacyMigrationPolicy
 	data object REQUIRE_EXPLICIT_CONVERSION : LegacyMigrationPolicy
-	data class MIGRATE_TO_V3(val keepBackup: Boolean = true) : LegacyMigrationPolicy
 }
 
 /**
@@ -376,17 +375,3 @@ internal class LegacyProjectConversionRequiredException(
 	val reasons: List<String>,
 	message: String = "Project archive requires explicit legacy conversion (container v$containerVersion: ${reasons.joinToString(", ")})",
 ) : IllegalStateException(message)
-
-internal data class LegacyMigrationOptions(
-	val keepBackup: Boolean = true,
-)
-
-internal data class LegacyMigrationResult(
-	val sourceVersion: Int,
-	val targetFile: Path,
-	val backupFile: Path?,
-	val headNodeId: String,
-	val migratedRevisionCount: Int,
-	val oldSizeBytes: Long,
-	val newSizeBytes: Long,
-)

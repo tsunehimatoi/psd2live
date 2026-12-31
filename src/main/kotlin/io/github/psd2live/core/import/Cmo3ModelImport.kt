@@ -8,35 +8,24 @@ import io.github.psd2live.algorithms.physics.PhysicsSourceType
 import io.github.psd2live.algorithms.physics.RigPhysicsEdit
 import io.github.psd2live.codec.image.PngCodec
 import io.github.psd2live.core.AtlasPage
-import io.github.psd2live.core.CharacterAnalyzer
-import io.github.psd2live.core.DeformPathTools
 import io.github.psd2live.core.PackedAtlas
-import io.github.psd2live.core.PipelineAnalysis
-import io.github.psd2live.core.PreviewRenderer
-import io.github.psd2live.core.RigAnchors
 import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.core.scene.TextureCoordinates
 import io.github.psd2live.document.Bounds
 import io.github.psd2live.document.PipelineConfig
 import io.github.psd2live.document.RigEditOverlay
 import io.github.psd2live.document.SkeletonSpec
-import io.github.psd2live.document.WorkspaceSourceLayer
 import io.github.psd2live.document.art.ChannelMask
 import io.github.psd2live.document.art.LayerBlend
 import io.github.psd2live.document.art.LayerBounds
 import io.github.psd2live.document.art.LayerId
 import io.github.psd2live.document.art.LayerRaster
-import io.github.psd2live.document.art.SourceArt
 import io.github.psd2live.document.art.SourceLayer
 import io.github.psd2live.document.art.SourceLayerKind
 import io.github.psd2live.document.atlas.AtlasMode
 import io.github.psd2live.rig.model.Drawable
-import io.github.psd2live.rig.model.DrawableMesh
-import io.github.psd2live.rig.model.OrgChild
-import io.github.psd2live.rig.model.ParameterNode
 import io.github.psd2live.rig.model.PuppetModel
 import io.github.psd2live.rig.model.RigIrMapper
-import io.github.psd2live.rig.model.withDerivedRenderRoot
 import io.github.psd2live.targets.cubism.cmo3.Cmo3AtlasIngest
 import io.github.psd2live.targets.cubism.cmo3.Cmo3Import
 import io.github.psd2live.targets.cubism.cmo3.cmo3AtlasIngest
@@ -86,72 +75,6 @@ internal object Cmo3ModelImport {
     data class Document(val puppet: PuppetModel, val atlas: PackedAtlas, val pages: Map<String, Int>,
                         val physics: List<RigPhysicsEdit>, val fps: Int?,
                         val densityByDrawableId: Map<String, Pair<Float, Float>> = emptyMap())
-    private class CachedDoc(
-        val keyRef: java.lang.ref.WeakReference<String>,
-        val length: Int,
-        val headSample: Int,
-        val tailSample: Int,
-        val docRef: java.lang.ref.SoftReference<Document>,
-    )
-
-    private const val MAX_DECODE_CACHE = 16
-    private val decodeCache = ArrayDeque<CachedDoc>()
-
-    private fun sampleHead(s: String): Int {
-        val n = minOf(s.length, 64)
-        var h = 0
-        for (i in 0 until n) h = 31 * h + s[i].code
-        return h
-    }
-
-    private fun sampleTail(s: String): Int {
-        val start = maxOf(0, s.length - 64)
-        var h = 0
-        for (i in start until s.length) h = 31 * h + s[i].code
-        return h
-    }
-
-    private fun cacheDecoded(encoded: String, doc: Document) {
-        val entry = CachedDoc(
-            java.lang.ref.WeakReference(encoded),
-            encoded.length,
-            sampleHead(encoded),
-            sampleTail(encoded),
-            java.lang.ref.SoftReference(doc),
-        )
-        synchronized(decodeCache) {
-            val it = decodeCache.iterator()
-            while (it.hasNext()) {
-                val cur = it.next()
-                val k = cur.keyRef.get()
-                if (k == null || cur.docRef.get() == null || k === encoded) it.remove()
-            }
-            decodeCache.addFirst(entry)
-            while (decodeCache.size > MAX_DECODE_CACHE) decodeCache.removeLast()
-        }
-    }
-
-    fun decode(encoded: String): Document {
-        val len = encoded.length
-        val hs = sampleHead(encoded)
-        val ts = sampleTail(encoded)
-        synchronized(decodeCache) {
-            val it = decodeCache.iterator()
-            while (it.hasNext()) {
-                val entry = it.next()
-                val k = entry.keyRef.get()
-                val d = entry.docRef.get()
-                if (k == null || d == null) {
-                    it.remove()
-                    continue
-                }
-                if (k === encoded || (entry.length == len && entry.headSample == hs && entry.tailSample == ts && k == encoded)) {
-                    return d
-                }
-            }
-        }
-        return read(Base64.getDecoder().decode(encoded)).also { cacheDecoded(encoded, it) }
-    }
 
     fun read(bytes: ByteArray): Document {
         val model = Cmo3.read(bytes)
@@ -432,80 +355,11 @@ internal object Cmo3ModelImport {
         config = config,
     )
 
-    internal fun <T, K> mergeById(old: List<T>, incoming: List<T>, id: (T) -> K): List<T> {
-        val replacements = incoming.associateBy(id)
-        val oldIds = old.mapTo(HashSet(), id)
-        return old.map { replacements[id(it)] ?: it } + incoming.filter { id(it) !in oldIds }
-    }
-
-    internal fun merge(old: PuppetModel, incoming: PuppetModel): PuppetModel {
-        val incomingChildren = (incoming.rootChildren + incoming.parts.flatMap { it.children }).toSet()
-        val incomingPartIds = incoming.parts.mapTo(HashSet()) { it.id }
-        val oldParts = old.parts.map { p ->
-            p.copy(children = p.children.filter { it !in incomingChildren })
-        }
-        // A replaced folder retains children absent from the import, while imported children move to their authored parent.
-        val parts = mergeById(oldParts, incoming.parts.map { p ->
-            p.copy(children = p.children + oldParts.firstOrNull { it.id == p.id }?.children.orEmpty())
-        }) { it.id }
-        val parameterIds = incoming.parameters.mapTo(HashSet()) { it.id }
-        fun groups(tree: List<ParameterNode>): List<ParameterNode.Group> = tree.filterIsInstance<ParameterNode.Group>()
-            .flatMap { listOf(it) + groups(it.children) }
-        val oldGroups = groups(old.parameterTree).associateBy { it.id }
-        val replacedGroups = groups(incoming.parameterTree).mapTo(HashSet()) { it.id }
-        fun retainedNodes(tree: List<ParameterNode>): List<ParameterNode> = tree.mapNotNull { node -> when (node) {
-            is ParameterNode.Param -> node.takeIf { it.id !in parameterIds }
-            is ParameterNode.Group -> node.takeIf { it.id !in replacedGroups }?.copy(children = retainedNodes(node.children))
-        } }
-        fun importedNodes(tree: List<ParameterNode>): List<ParameterNode> = tree.map { node -> when (node) {
-            is ParameterNode.Param -> node
-            is ParameterNode.Group -> node.copy(children = importedNodes(node.children) + retainedNodes(oldGroups[node.id]?.children.orEmpty()))
-        } }
-        val oldTree = old.parameterTree.ifEmpty { old.parameters.map { ParameterNode.Param(it.id) } }
-        val newTree = incoming.parameterTree.ifEmpty { incoming.parameters.map { ParameterNode.Param(it.id) } }
-        return incoming.copy(
-            parameters = mergeById(old.parameters, incoming.parameters) { it.id },
-            parts = parts, deformers = mergeById(old.deformers, incoming.deformers) { it.id },
-            drawables = mergeById(old.drawables, incoming.drawables) { it.id },
-            rootChildren = incoming.rootChildren + old.rootChildren.filter { child ->
-                child !in incomingChildren && !(child is OrgChild.Part && child.id in incomingPartIds)
-            },
-            glues = mergeById(old.glues, incoming.glues) { it.id?.let { id -> "id:$id" } ?: "pair:${it.meshA.raw}|${it.meshB.raw}" },
-            parameterLinks = old.parameterLinks.filter { it.horizontal !in parameterIds && it.vertical !in parameterIds } + incoming.parameterLinks,
-            parameterTree = importedNodes(newTree) + retainedNodes(oldTree),
-            deformPaths = mergeById(old.deformPaths, incoming.deformPaths) { it.id },
-            vertexGroups = old.vertexGroups,
-        ).withDerivedRenderRoot()
-    }
-
-    fun analysis(source: SourceArt, config: PipelineConfig): PipelineAnalysis {
-        val layers = source.layers.map { CharacterAnalyzer.classify(it, config) }
-        val box = Bounds(0f, 0f, source.widthPx.toFloat(), source.heightPx.toFloat())
-        val anchors = if (layers.any { it.opaquePixels > 0 }) CharacterAnalyzer.anchorsFor(layers)
-            else RigAnchors(box, box, box, box.centerX, box.centerY, box.centerX, box.bottom, box.centerY, box.bottom)
-        return PipelineAnalysis.lazyPreview(source, layers, anchors, source.warnings) { PreviewRenderer.composite(source) }
-    }
-
     /** Maps a drawable's mesh UVs back to canvas coordinates through its atlas tile placement. */
     fun textureCanvas(preview: RigPreviewModel, drawable: Drawable, puppet: PuppetModel = preview.rig.puppet): FloatArray {
         val mesh = requireNotNull(drawable.mesh)
         return TextureCoordinates(puppet, drawable).toCanvas(mesh.uvs)
     }
-
-    /** Projects [mesh]'s UVs onto canvas positions through the original imported [original] mesh. */
-    internal fun canvasFromImportedMesh(mesh: DrawableMesh, original: DrawableMesh): FloatArray {
-        if (mesh.uvs.contentEquals(original.uvs)) return original.positions.copyOf()
-        if (original.indices.size < 3 || original.uvs.size < 6) return mesh.positions.copyOf()
-        return FloatArray(mesh.uvs.size).also { canvas ->
-            for (vertex in 0 until mesh.vertexCount) {
-                val bound = DeformPathTools.bind(original.uvs, original.indices, mesh.uvs[vertex * 2], mesh.uvs[vertex * 2 + 1])
-                for (axis in 0..1) canvas[vertex * 2 + axis] = original.positions[bound.a * 2 + axis] * bound.wa +
-                    original.positions[bound.b * 2 + axis] * bound.wb + original.positions[bound.c * 2 + axis] * bound.wc
-            }
-        }
-    }
-
-    const val PAINT_SOURCE_ID = "cmo3-painted-art"
 
     private fun bounds(points: FloatArray): Bounds {
         var minX = Float.POSITIVE_INFINITY

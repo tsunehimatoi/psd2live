@@ -19,7 +19,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInWindow
@@ -105,8 +104,6 @@ private fun AtlasPageCanvas(state: PSD2LiveState, vm: PSD2LiveViewModel, snapsho
 	val rawPageBitmap = remember(rawPageRaster, gpuReady) {
 		if (gpuReady || rawPageRaster == null) null else rgbaImageBitmap(rawPageRaster.width, rawPageRaster.height, rawPageRaster.rgba)
 	}
-	val masks: Map<String, Path> = emptyMap()
-	val maskCells: Map<String, FloatArray> = emptyMap()
 
 	val selection = remember(state.selectedLayerIds, state.selectedLayerId, snapshot) { textureSelection(state, snapshot) }
 	val selected = remember(selection) { selection.toSet() }
@@ -180,8 +177,6 @@ private fun AtlasPageCanvas(state: PSD2LiveState, vm: PSD2LiveViewModel, snapsho
 			tileImages = tileImages,
 			rawPageRaster = rawPageRaster,
 			rawPageBitmap = rawPageBitmap,
-			masks = masks,
-			maskCells = maskCells,
 			meshes = meshes,
 			hitGrip = gestures::hitGrip,
 		)

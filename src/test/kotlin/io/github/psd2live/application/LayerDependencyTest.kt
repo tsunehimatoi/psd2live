@@ -84,9 +84,7 @@ class LayerDependencyTest {
 			from == to || (seen.add(from) && edges[from].orEmpty().any { reachable(it, to, seen) })
 		val cycles = layers.map { from -> layers.filter { to -> reachable(from, to) && reachable(to, from) }.toSet() }
 			.filter { it.size > 1 }.toSet()
-		// Keep existing edges in the graph: removing them would hide a new layer joining their cycle.
-		// The companion test freezes every individual reference inside this existing component.
-		assertTrue((cycles - setOf(setOf("core", "project", "render"))).isEmpty(), "New package cycle: $cycles")
+		assertTrue(cycles.isEmpty(), "Package cycle detected: $cycles")
 	}
 
 	@Test fun headlessLayersNameNoUi() {

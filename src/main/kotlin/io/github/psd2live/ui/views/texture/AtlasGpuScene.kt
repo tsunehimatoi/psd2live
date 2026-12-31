@@ -1,15 +1,13 @@
 package io.github.psd2live.ui.views.texture
 
-import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.toArgb
 import io.github.psd2live.application.atlas.WorkspaceAtlasTile
 import io.github.psd2live.core.TileTurn
-import androidx.compose.ui.geometry.Offset
 import io.github.psd2live.document.CanvasViewport
 import io.github.psd2live.render.AtlasScene
 import io.github.psd2live.render.FillBatch
-import io.github.psd2live.render.ImageTexture
 import io.github.psd2live.render.LineBatch
 import io.github.psd2live.render.OverlayItem
 import io.github.psd2live.render.OverlayScene
@@ -17,7 +15,6 @@ import io.github.psd2live.render.RasterTexture
 import io.github.psd2live.render.TextureQuad
 import io.github.psd2live.ui.state.TextureDensity
 import io.github.psd2live.ui.state.TextureSnapshot
-import java.awt.image.BufferedImage
 
 /*
  * The atlas page on the GPU renderer: what the page shows of its tiles - their pixels, the density heatmap and the
@@ -43,7 +40,6 @@ internal class AtlasSceneInput(
 	val showPage: Boolean,
 	val heatmap: Boolean,
 	val meshes: AtlasMeshes?,
-	val masks: Map<String, FloatArray>,
 	val selected: Set<String>,
 	val wireColor: Int,
 	val accentColor: Int,
@@ -88,7 +84,6 @@ internal class AtlasOverlaySceneCache {
 		val showPage: Boolean,
 		val heatmap: Boolean,
 		val meshes: AtlasMeshes?,
-		val masks: Map<String, FloatArray>,
 		val selected: Set<String>,
 		val wireColor: Int,
 		val accentColor: Int,
@@ -120,7 +115,6 @@ internal class AtlasOverlaySceneCache {
 			showPage = input.showPage,
 			heatmap = input.heatmap,
 			meshes = input.meshes,
-			masks = input.masks,
 			selected = input.selected,
 			wireColor = input.wireColor,
 			accentColor = input.accentColor,
@@ -162,19 +156,6 @@ internal class AtlasOverlaySceneCache {
 	}
 }
 
-/**
- * The scene of [input] with [moved] giving where a gesture puts a tile (null where it stands): the tiles in place,
- * the heatmap over them, their wireframes, then the lifted tiles and theirs over everything.
- */
-internal fun atlasScene(input: AtlasSceneInput, moved: (WorkspaceAtlasTile) -> TileFrame?): AtlasScene {
-	val nearest = input.viewport.scale >= 2.0
-	val lifted = input.tiles.mapNotNull { tile -> moved(tile)?.let { tile to it } }
-	val liftedIds = if (lifted.isEmpty()) emptySet() else lifted.mapTo(HashSet()) { it.first.layerId }
-	val items = ArrayList<OverlayItem>(buildStandingAtlasItems(input, nearest, liftedIds))
-	appendLiftedAtlasItems(items, input, nearest, lifted)
-	return AtlasScene(input.width, input.height, input.viewport, OverlayScene(items))
-}
-
 private fun worldCorners(frame: TileFrame): FloatArray =
 	frame.corners().also { c -> for (i in 1 until 8 step 2) c[i] = -c[i] }
 
@@ -184,17 +165,13 @@ private fun tilePixelsItem(
 	tile: WorkspaceAtlasTile,
 	frame: TileFrame,
 	alpha: Float,
-	own: Boolean,
 ): OverlayItem? {
-	val clip = if (!own) null else input.masks[tile.layerId]?.let { cells ->
-		FloatArray(cells.size) { i -> if (i % 2 == 0) cells[i] else -cells[i] }
-	}
 	val corners = worldCorners(frame)
 	val raster = input.snapshot.tileRaster(tile.layerId) ?: return null
 	return TextureQuad(
 		RasterTexture(raster.width, raster.height, raster.rgba),
 		corners[0], corners[1], corners[4], corners[5],
-		alpha = alpha, nearest = nearest, clip = clip, corners = corners,
+		alpha = alpha, nearest = nearest, clip = null, corners = corners,
 	)
 }
 
@@ -234,7 +211,7 @@ private fun buildStandingAtlasItems(
 				alpha = art, nearest = nearest, clip = null, corners = corners,
 			)
 		} else {
-			for (tile in standing) tilePixelsItem(input, nearest, tile, TileFrame.of(tile), art, own = true)?.let(items::add)
+			for (tile in standing) tilePixelsItem(input, nearest, tile, TileFrame.of(tile), art)?.let(items::add)
 		}
 	}
 	if (input.heatmap) {
@@ -257,7 +234,7 @@ private fun appendLiftedAtlasItems(
 	lifted: List<Pair<WorkspaceAtlasTile, TileFrame>>,
 ) {
 	for ((tile, frame) in lifted) {
-		if (input.showPage) tilePixelsItem(input, nearest, tile, frame, 1f, own = false)?.let(items::add)
+		if (input.showPage) tilePixelsItem(input, nearest, tile, frame, 1f)?.let(items::add)
 		if (input.meshes != null) tileWiresItem(input, tile, frame, input.accentColor)?.let(items::add)
 	}
 }

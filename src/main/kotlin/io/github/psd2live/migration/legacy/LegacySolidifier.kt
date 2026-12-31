@@ -1,6 +1,5 @@
 package io.github.psd2live.migration.legacy
 
-import io.github.psd2live.core.PSD2LivePipeline
 import io.github.psd2live.core.PhysicsCatalog
 import io.github.psd2live.core.RigIrCompiler
 import io.github.psd2live.core.RigPreviewModel
