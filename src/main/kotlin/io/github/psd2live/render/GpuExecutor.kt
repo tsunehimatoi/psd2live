@@ -1,5 +1,7 @@
 package io.github.psd2live.render
 
+import io.github.psd2live.util.UiThreadDispatch
+
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -62,7 +64,7 @@ class PrimaryGpuExecutor : GpuExecutor {
 		// If the primary window is minimized, Skiko may not schedule a frame for queued shutdown tasks
 		// (e.g. Live2D_Shutdown); drain them directly on the EDT while the context is still alive.
 		val gpu = SkiaGpu.primary ?: return
-		javax.swing.SwingUtilities.invokeLater { gpu.drainForShutdown() }
+		UiThreadDispatch.post { gpu.drainForShutdown() }
 	}
 }
 

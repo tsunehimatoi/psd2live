@@ -16,6 +16,7 @@ import org.jetbrains.skia.Paint as SkiaPaint
 import org.jetbrains.skia.Rect as SkiaRect
 import org.jetbrains.skia.Surface
 import org.jetbrains.skia.SurfaceOrigin
+import io.github.psd2live.util.UiThreadDispatch
 import java.awt.image.BufferedImage
 import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
@@ -144,7 +145,7 @@ object GpuThumbnailService {
 				val atlas = resources.service(serviceKey) { GpuThumbnailAtlas(resources, state.slots) }
 				val rendered = atlas.drainBatch(state)
 				if (rendered > 0 && state.notifyPending.compareAndSet(false, true)) {
-					SwingUtilities.invokeLater {
+					UiThreadDispatch.post {
 						state.notifyPending.set(false)
 						state.onBatchReady?.invoke()
 					}

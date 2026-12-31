@@ -616,7 +616,7 @@ class CubismSdkPreviewSession internal constructor(
 				if (hasPrepared) {
 					scheduleLoad()
 				} else if (pendingUpload != null) {
-					if (yieldBeforeNextChunk) SwingUtilities.invokeLater { if (!closed) scheduleLoad() }
+					if (yieldBeforeNextChunk) io.github.psd2live.util.UiThreadDispatch.post { if (!closed) scheduleLoad() }
 					else scheduleLoad()
 				}
 			}
@@ -1239,7 +1239,7 @@ class CubismSdkPreviewSession internal constructor(
 
 	private fun postFrame(frameGeneration: Long, frame: PreviewFrame) {
 		latestDelivery.put(frame.viewId, QueuedDelivery(frameGeneration, frame))
-		if (deliveryScheduled.compareAndSet(false, true)) SwingUtilities.invokeLater(::deliverLatestFrame)
+		if (deliveryScheduled.compareAndSet(false, true)) io.github.psd2live.util.UiThreadDispatch.post(::deliverLatestFrame)
 	}
 
 	private fun deliverLatestFrame() {
@@ -1249,7 +1249,7 @@ class CubismSdkPreviewSession internal constructor(
 		} finally {
 			deliveryScheduled.set(false)
 			if (!closed && !latestDelivery.isEmpty() && deliveryScheduled.compareAndSet(false, true)) {
-				SwingUtilities.invokeLater(::deliverLatestFrame)
+				io.github.psd2live.util.UiThreadDispatch.post(::deliverLatestFrame)
 			}
 		}
 	}
@@ -1261,7 +1261,7 @@ class CubismSdkPreviewSession internal constructor(
 	}
 
 	private fun postStatus(status: String?) {
-		if (!closed) SwingUtilities.invokeLater { if (!closed) onStatus(status) }
+		if (!closed) io.github.psd2live.util.UiThreadDispatch.post { if (!closed) onStatus(status) }
 	}
 
 	/** Called by normal desktop quit while the primary window can still drain a render turn. */

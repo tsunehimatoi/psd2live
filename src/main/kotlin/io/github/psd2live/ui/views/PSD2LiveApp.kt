@@ -141,9 +141,22 @@ fun FrameWindowScope.PSD2LiveApp(
 	}
 }
 
+/**
+ * Host-agnostic entry point for non-AWT window hosts (such as [io.github.psd2live.ui.host.GlfwComposeHost])
+ * mounting the full editor inside a headless `CanvasLayersComposeScene` without `FrameWindowScope`.
+ */
+@Composable
+fun PSD2LiveHeadlessApp(
+	viewModel: PSD2LiveViewModel,
+	agentMcp: AgentMcpController? = null,
+	onCloseRequest: () -> Unit = { viewModel.close() },
+) {
+	PSD2LiveAppContent(viewModel, window = null, windowState = null, agentMcp = agentMcp, onCloseRequest = onCloseRequest)
+}
+
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
-private fun FrameWindowScope.PSD2LiveAppContent(
+private fun PSD2LiveAppContent(
 	viewModel: PSD2LiveViewModel,
 	window: ComposeWindow?,
 	windowState: WindowState?,

@@ -1,29 +1,27 @@
 package io.github.psd2live.ui.views
 
 import androidx.compose.ui.layout.LayoutCoordinates
-import io.github.psd2live.render.DeadContextRetainer
+import io.github.psd2live.render.SkiaShelfAtlas
+import io.github.psd2live.render.SkiaShelfAtlasRegistry
 import io.github.psd2live.render.WindowGpu
 import io.github.psd2live.rig.model.EPS_KEY
 import io.github.psd2live.ui.components.SliderKeyMark
 import io.github.psd2live.ui.components.SliderKeyShape
 import org.jetbrains.skia.Canvas as SkiaCanvas
-import org.jetbrains.skia.ColorAlphaType
-import org.jetbrains.skia.ColorSpace
-import org.jetbrains.skia.ColorType
 import org.jetbrains.skia.DirectContext
-import org.jetbrains.skia.Image as SkiaImage
-import org.jetbrains.skia.ImageInfo
 import org.jetbrains.skia.Paint as SkiaPaint
 import org.jetbrains.skia.PaintMode as SkiaPaintMode
 import org.jetbrains.skia.PaintStrokeCap as SkiaPaintStrokeCap
 import org.jetbrains.skia.PathEffect as SkiaPathEffect
-import org.jetbrains.skia.PixelGeometry
 import org.jetbrains.skia.RRect as SkiaRRect
 import org.jetbrains.skia.Rect as SkiaRect
-import org.jetbrains.skia.Surface as SkiaSurface
-import org.jetbrains.skia.SurfaceProps
+import org.jetbrains.skia.SamplingMode
 import kotlin.math.abs
 import kotlin.math.ceil
+
+private const val RESIZE_SETTLE_NS = 120_000_000L
+private const val PARAM_TRACK_ATLAS_NS = "param_tracks"
+private const val PARAM_PAD_ATLAS_NS = "param_pads"
 
 private fun mulArgbAlpha(argb: Int, factor: Float): Int {
 	if (factor >= 0.99f) return argb
@@ -88,10 +86,14 @@ internal class DirectTrackSkiaResources : AutoCloseable {
 	val layerPaint = SkiaPaint()
 	private var placedStarts = FloatArray(8)
 	private var placedEnds = FloatArray(8)
-	private var staticBgImage: SkiaImage? = null
-	private var staticBgContext: DirectContext? = null
+	private val atlasKey = Any()
+	private var boundAtlas: SkiaShelfAtlas? = null
+	private var lastObservedW = 0
+	private var lastObservedH = 0
+	private var lastSizeChangeNs = 0L
 	private var bgW = 0
 	private var bgH = 0
+	private var bgFillBg = false
 	private var bgDensityBits = 0
 	private var bgFontScaleBits = 0
 	private var bgStartBits = 0
@@ -112,15 +114,8 @@ internal class DirectTrackSkiaResources : AutoCloseable {
 	private var bgAccentHaloArgb = 0
 	private var bgTextMutedArgb = 0
 
-	private fun releaseStaticBg(currentContext: DirectContext?) {
-		val img = staticBgImage ?: return
-		if (currentContext != null && staticBgContext === currentContext) {
-			runCatching { img.close() }
-		} else {
-			DeadContextRetainer.retain(img)
-		}
-		staticBgImage = null
-		staticBgContext = null
+	private fun invalidateAtlasEntry() {
+		boundAtlas?.invalidate(atlasKey)
 	}
 
 	private fun ensureSpanCapacity(required: Int) {
@@ -354,13 +349,27 @@ internal class DirectTrackSkiaResources : AutoCloseable {
 		textMutedArgb: Int,
 		disabledArgb: Int,
 		gpu: WindowGpu? = null,
+		isResizing: Boolean = false,
 	) {
 		if (width <= 0f || height <= 0f) return
 		val needAlphaLayer = applyAlphaLayer && drawAlpha < 0.99f
-		val skia = if (fillBg) gpu?.activeSkiaContext else null
-		if (skia != null) {
-			val wPx = ceil(width).toInt().coerceAtLeast(1)
-			val hPx = ceil(height).toInt().coerceAtLeast(1)
+		val wPx = ceil(width).toInt().coerceAtLeast(1)
+		val hPx = ceil(height).toInt().coerceAtLeast(1)
+		val nowNs = System.nanoTime()
+		if (lastObservedW != 0 && (wPx != lastObservedW || hPx != lastObservedH)) {
+			lastSizeChangeNs = nowNs
+		}
+		lastObservedW = wPx
+		lastObservedH = hPx
+		val activeResize = isResizing || (lastSizeChangeNs != 0L && (nowNs - lastSizeChangeNs) < RESIZE_SETTLE_NS)
+		val skia = gpu?.activeSkiaContext
+		if (skia != null && !activeResize) {
+			val atlas = SkiaShelfAtlasRegistry.forWindow(gpu, PARAM_TRACK_ATLAS_NS)
+			atlas.beginFrame(skia, gpu.composedFrames.get())
+			if (boundAtlas !== atlas) {
+				boundAtlas?.invalidate(atlasKey)
+				boundAtlas = atlas
+			}
 			val dBits = density.toRawBits()
 			val fsBits = fontScale.toRawBits()
 			val sBits = valueStart.toRawBits()
@@ -370,11 +379,10 @@ internal class DirectTrackSkiaResources : AutoCloseable {
 			val krBits = keyRadiusDpValue.toRawBits()
 			val trBits = thumbRadiusDpValue.toRawBits()
 			val aBits = if (needAlphaLayer) drawAlpha.toRawBits() else 1f.toRawBits()
-			var img = staticBgImage
-			val valid = img != null &&
-				staticBgContext === skia &&
+			val validMeta =
 				bgW == wPx &&
 				bgH == hPx &&
+				bgFillBg == fillBg &&
 				bgDensityBits == dBits &&
 				bgFontScaleBits == fsBits &&
 				bgStartBits == sBits &&
@@ -394,70 +402,68 @@ internal class DirectTrackSkiaResources : AutoCloseable {
 				bgAccentArgb == accentArgb &&
 				bgAccentHaloArgb == accentHaloArgb &&
 				bgTextMutedArgb == textMutedArgb
-			if (!valid) {
-				releaseStaticBg(skia)
-				val info = ImageInfo(wPx, hPx, ColorType.RGBA_8888, ColorAlphaType.PREMUL, ColorSpace.sRGB)
-				val props = SurfaceProps(gpu?.pixelGeometry ?: PixelGeometry.UNKNOWN)
-				val surface = runCatching { SkiaSurface.makeRenderTarget(skia, false, info, 0, props) }.getOrNull()
-				if (surface != null) {
-					try {
-						drawStaticTrackBackdrop(
-							canvas = surface.canvas,
-							width = width,
-							height = height,
-							density = density,
-							fontScale = fontScale,
-							valueStart = valueStart,
-							span = span,
-							marks = marks,
-							markHighlighted = markHighlighted,
-							preparedMarks = preparedMarks,
-							hoverKey = hoverKey,
-							insetDpValue = insetDpValue,
-							keyRadiusDpValue = keyRadiusDpValue,
-							thumbRadiusDpValue = thumbRadiusDpValue,
-							fillBg = true,
-							holeBgArgb = holeBgArgb,
-							needAlphaLayer = needAlphaLayer,
-							drawAlpha = drawAlpha,
-							trackColorArgb = trackColorArgb,
-							keyStrokeArgb = keyStrokeArgb,
-							panelBgArgb = panelBgArgb,
-							accentArgb = accentArgb,
-							accentHaloArgb = accentHaloArgb,
-							textMutedArgb = textMutedArgb,
-						)
-						img = surface.makeImageSnapshot()
-						staticBgImage = img
-						staticBgContext = skia
-						bgW = wPx
-						bgH = hPx
-						bgDensityBits = dBits
-						bgFontScaleBits = fsBits
-						bgStartBits = sBits
-						bgEndBits = eBits
-						bgMarksRef = marks
-						bgMarkHiRef = markHighlighted
-						bgPreparedRef = preparedMarks
-						bgHoverBits = hBits
-						bgInsetBits = inBits
-						bgKeyRBits = krBits
-						bgThumbRBits = trBits
-						bgHoleBgArgb = holeBgArgb
-						bgAlphaBits = aBits
-						bgTrackArgb = trackColorArgb
-						bgKeyStrokeArgb = keyStrokeArgb
-						bgPanelBgArgb = panelBgArgb
-						bgAccentArgb = accentArgb
-						bgAccentHaloArgb = accentHaloArgb
-						bgTextMutedArgb = textMutedArgb
-					} finally {
-						surface.close()
-					}
-				}
+			if (!validMeta) {
+				atlas.invalidate(atlasKey)
 			}
-			if (img != null) {
-				canvas.drawImage(img, 0f, 0f)
+			val slice = atlas.getOrBake(skia, atlasKey, wPx, hPx) { bgCanvas ->
+				drawStaticTrackBackdrop(
+					canvas = bgCanvas,
+					width = width,
+					height = height,
+					density = density,
+					fontScale = fontScale,
+					valueStart = valueStart,
+					span = span,
+					marks = marks,
+					markHighlighted = markHighlighted,
+					preparedMarks = preparedMarks,
+					hoverKey = hoverKey,
+					insetDpValue = insetDpValue,
+					keyRadiusDpValue = keyRadiusDpValue,
+					thumbRadiusDpValue = thumbRadiusDpValue,
+					fillBg = fillBg,
+					holeBgArgb = holeBgArgb,
+					needAlphaLayer = needAlphaLayer,
+					drawAlpha = drawAlpha,
+					trackColorArgb = trackColorArgb,
+					keyStrokeArgb = keyStrokeArgb,
+					panelBgArgb = panelBgArgb,
+					accentArgb = accentArgb,
+					accentHaloArgb = accentHaloArgb,
+					textMutedArgb = textMutedArgb,
+				)
+			}
+			if (slice != null) {
+				bgW = wPx
+				bgH = hPx
+				bgFillBg = fillBg
+				bgDensityBits = dBits
+				bgFontScaleBits = fsBits
+				bgStartBits = sBits
+				bgEndBits = eBits
+				bgMarksRef = marks
+				bgMarkHiRef = markHighlighted
+				bgPreparedRef = preparedMarks
+				bgHoverBits = hBits
+				bgInsetBits = inBits
+				bgKeyRBits = krBits
+				bgThumbRBits = trBits
+				bgHoleBgArgb = holeBgArgb
+				bgAlphaBits = aBits
+				bgTrackArgb = trackColorArgb
+				bgKeyStrokeArgb = keyStrokeArgb
+				bgPanelBgArgb = panelBgArgb
+				bgAccentArgb = accentArgb
+				bgAccentHaloArgb = accentHaloArgb
+				bgTextMutedArgb = textMutedArgb
+				canvas.drawImageRect(
+					slice.image,
+					slice.srcRect,
+					SkiaRect.makeWH(wPx.toFloat(), hPx.toFloat()),
+					SamplingMode.DEFAULT,
+					null,
+					true,
+				)
 				drawTrackThumb(
 					canvas = canvas,
 					width = width,
@@ -527,7 +533,8 @@ internal class DirectTrackSkiaResources : AutoCloseable {
 	}
 
 	override fun close() {
-		releaseStaticBg(staticBgContext)
+		invalidateAtlasEntry()
+		boundAtlas = null
 		bgPaint.close()
 		fillPaint.close()
 		strokePaint.close()
@@ -552,10 +559,14 @@ internal class DirectPadSkiaResources : AutoCloseable {
 	val layerPaint = SkiaPaint()
 	private var dashEffect: SkiaPathEffect? = null
 	private var dashDensity = -1f
-	private var staticBgImage: SkiaImage? = null
-	private var staticBgContext: DirectContext? = null
+	private val atlasKey = Any()
+	private var boundAtlas: SkiaShelfAtlas? = null
+	private var lastObservedW = 0
+	private var lastObservedH = 0
+	private var lastSizeChangeNs = 0L
 	private var bgW = 0
 	private var bgH = 0
+	private var bgFillBg = false
 	private var bgDensityBits = 0
 	private var bgFontScaleBits = 0
 	private var bgHMinBits = 0
@@ -589,15 +600,8 @@ internal class DirectPadSkiaResources : AutoCloseable {
 	private var bgAccentHaloArgb = 0
 	private var bgTextMutedArgb = 0
 
-	private fun releaseStaticBg(currentContext: DirectContext?) {
-		val img = staticBgImage ?: return
-		if (currentContext != null && staticBgContext === currentContext) {
-			runCatching { img.close() }
-		} else {
-			DeadContextRetainer.retain(img)
-		}
-		staticBgImage = null
-		staticBgContext = null
+	private fun invalidateAtlasEntry() {
+		boundAtlas?.invalidate(atlasKey)
 	}
 
 	private fun prepareDashPaint(density: Float): SkiaPaint {
@@ -870,13 +874,27 @@ internal class DirectPadSkiaResources : AutoCloseable {
 		textMutedArgb: Int,
 		disabledArgb: Int,
 		gpu: WindowGpu? = null,
+		isResizing: Boolean = false,
 	) {
 		if (width <= 0f || height <= 0f) return
 		val needAlphaLayer = applyAlphaLayer && drawAlpha < 0.99f
-		val skia = if (fillBg) gpu?.activeSkiaContext else null
-		if (skia != null) {
-			val wPx = ceil(width).toInt().coerceAtLeast(1)
-			val hPx = ceil(height).toInt().coerceAtLeast(1)
+		val wPx = ceil(width).toInt().coerceAtLeast(1)
+		val hPx = ceil(height).toInt().coerceAtLeast(1)
+		val nowNs = System.nanoTime()
+		if (lastObservedW != 0 && (wPx != lastObservedW || hPx != lastObservedH)) {
+			lastSizeChangeNs = nowNs
+		}
+		lastObservedW = wPx
+		lastObservedH = hPx
+		val activeResize = isResizing || (lastSizeChangeNs != 0L && (nowNs - lastSizeChangeNs) < RESIZE_SETTLE_NS)
+		val skia = gpu?.activeSkiaContext
+		if (skia != null && !activeResize) {
+			val atlas = SkiaShelfAtlasRegistry.forWindow(gpu, PARAM_PAD_ATLAS_NS)
+			atlas.beginFrame(skia, gpu.composedFrames.get())
+			if (boundAtlas !== atlas) {
+				boundAtlas?.invalidate(atlasKey)
+				boundAtlas = atlas
+			}
 			val dBits = density.toRawBits()
 			val fsBits = fontScale.toRawBits()
 			val hMinB = hMin.toRawBits()
@@ -889,11 +907,10 @@ internal class DirectPadSkiaResources : AutoCloseable {
 			val inVB = insetVerticalDpValue.toRawBits()
 			val krB = keyRadiusDpValue.toRawBits()
 			val aBits = if (needAlphaLayer) drawAlpha.toRawBits() else 1f.toRawBits()
-			var img = staticBgImage
-			val valid = img != null &&
-				staticBgContext === skia &&
+			val validMeta =
 				bgW == wPx &&
 				bgH == hPx &&
+				bgFillBg == fillBg &&
 				bgDensityBits == dBits &&
 				bgFontScaleBits == fsBits &&
 				bgHMinBits == hMinB &&
@@ -926,96 +943,94 @@ internal class DirectPadSkiaResources : AutoCloseable {
 				bgAccentArgb == accentArgb &&
 				bgAccentHaloArgb == accentHaloArgb &&
 				bgTextMutedArgb == textMutedArgb
-			if (!valid) {
-				releaseStaticBg(skia)
-				val info = ImageInfo(wPx, hPx, ColorType.RGBA_8888, ColorAlphaType.PREMUL, ColorSpace.sRGB)
-				val props = SurfaceProps(gpu?.pixelGeometry ?: PixelGeometry.UNKNOWN)
-				val surface = runCatching { SkiaSurface.makeRenderTarget(skia, false, info, 0, props) }.getOrNull()
-				if (surface != null) {
-					try {
-						drawStaticPadBackdrop(
-							canvas = surface.canvas,
-							width = width,
-							height = height,
-							density = density,
-							fontScale = fontScale,
-							hMin = hMin,
-							hMax = hMax,
-							vMin = vMin,
-							vMax = vMax,
-							reverseY = reverseY,
-							xKeyArray = xKeyArray,
-							yKeyArray = yKeyArray,
-							xLabelTexts = xLabelTexts,
-							yLabelTexts = yLabelTexts,
-							xKeyBlendFlags = xKeyBlendFlags,
-							yKeyBlendFlags = yKeyBlendFlags,
-							xKeyMatches = xKeyMatches,
-							yKeyMatches = yKeyMatches,
-							hasHiX = hasHiX,
-							hasHiY = hasHiY,
-							neutralX = neutralX,
-							neutralY = neutralY,
-							hoveredPair = hoveredPair,
-							insetHorizontalDpValue = insetHorizontalDpValue,
-							insetVerticalDpValue = insetVerticalDpValue,
-							keyRadiusDpValue = keyRadiusDpValue,
-							fillBg = true,
-							holeBgArgb = holeBgArgb,
-							needAlphaLayer = needAlphaLayer,
-							drawAlpha = drawAlpha,
-							borderColorArgb = borderColorArgb,
-							gridColorArgb = gridColorArgb,
-							keyStrokeArgb = keyStrokeArgb,
-							panelBgArgb = panelBgArgb,
-							accentArgb = accentArgb,
-							accentHaloArgb = accentHaloArgb,
-							textMutedArgb = textMutedArgb,
-						)
-						img = surface.makeImageSnapshot()
-						staticBgImage = img
-						staticBgContext = skia
-						bgW = wPx
-						bgH = hPx
-						bgDensityBits = dBits
-						bgFontScaleBits = fsBits
-						bgHMinBits = hMinB
-						bgHMaxBits = hMaxB
-						bgVMinBits = vMinB
-						bgVMaxBits = vMaxB
-						bgReverseY = reverseY
-						bgXKeysRef = xKeyArray
-						bgYKeysRef = yKeyArray
-						bgXLabelsRef = xLabelTexts
-						bgYLabelsRef = yLabelTexts
-						bgXBlendRef = xKeyBlendFlags
-						bgYBlendRef = yKeyBlendFlags
-						bgXMatchRef = xKeyMatches
-						bgYMatchRef = yKeyMatches
-						bgHasHiX = hasHiX
-						bgHasHiY = hasHiY
-						bgNeutralXBits = nxB
-						bgNeutralYBits = nyB
-						bgHoveredPair = hoveredPair
-						bgInsetHBits = inHB
-						bgInsetVBits = inVB
-						bgKeyRBits = krB
-						bgHoleBgArgb = holeBgArgb
-						bgAlphaBits = aBits
-						bgBorderArgb = borderColorArgb
-						bgGridArgb = gridColorArgb
-						bgKeyStrokeArgb = keyStrokeArgb
-						bgPanelBgArgb = panelBgArgb
-						bgAccentArgb = accentArgb
-						bgAccentHaloArgb = accentHaloArgb
-						bgTextMutedArgb = textMutedArgb
-					} finally {
-						surface.close()
-					}
-				}
+			if (!validMeta) {
+				atlas.invalidate(atlasKey)
 			}
-			if (img != null) {
-				canvas.drawImage(img, 0f, 0f)
+			val slice = atlas.getOrBake(skia, atlasKey, wPx, hPx) { bgCanvas ->
+				drawStaticPadBackdrop(
+					canvas = bgCanvas,
+					width = width,
+					height = height,
+					density = density,
+					fontScale = fontScale,
+					hMin = hMin,
+					hMax = hMax,
+					vMin = vMin,
+					vMax = vMax,
+					reverseY = reverseY,
+					xKeyArray = xKeyArray,
+					yKeyArray = yKeyArray,
+					xLabelTexts = xLabelTexts,
+					yLabelTexts = yLabelTexts,
+					xKeyBlendFlags = xKeyBlendFlags,
+					yKeyBlendFlags = yKeyBlendFlags,
+					xKeyMatches = xKeyMatches,
+					yKeyMatches = yKeyMatches,
+					hasHiX = hasHiX,
+					hasHiY = hasHiY,
+					neutralX = neutralX,
+					neutralY = neutralY,
+					hoveredPair = hoveredPair,
+					insetHorizontalDpValue = insetHorizontalDpValue,
+					insetVerticalDpValue = insetVerticalDpValue,
+					keyRadiusDpValue = keyRadiusDpValue,
+					fillBg = fillBg,
+					holeBgArgb = holeBgArgb,
+					needAlphaLayer = needAlphaLayer,
+					drawAlpha = drawAlpha,
+					borderColorArgb = borderColorArgb,
+					gridColorArgb = gridColorArgb,
+					keyStrokeArgb = keyStrokeArgb,
+					panelBgArgb = panelBgArgb,
+					accentArgb = accentArgb,
+					accentHaloArgb = accentHaloArgb,
+					textMutedArgb = textMutedArgb,
+				)
+			}
+			if (slice != null) {
+				bgW = wPx
+				bgH = hPx
+				bgFillBg = fillBg
+				bgDensityBits = dBits
+				bgFontScaleBits = fsBits
+				bgHMinBits = hMinB
+				bgHMaxBits = hMaxB
+				bgVMinBits = vMinB
+				bgVMaxBits = vMaxB
+				bgReverseY = reverseY
+				bgXKeysRef = xKeyArray
+				bgYKeysRef = yKeyArray
+				bgXLabelsRef = xLabelTexts
+				bgYLabelsRef = yLabelTexts
+				bgXBlendRef = xKeyBlendFlags
+				bgYBlendRef = yKeyBlendFlags
+				bgXMatchRef = xKeyMatches
+				bgYMatchRef = yKeyMatches
+				bgHasHiX = hasHiX
+				bgHasHiY = hasHiY
+				bgNeutralXBits = nxB
+				bgNeutralYBits = nyB
+				bgHoveredPair = hoveredPair
+				bgInsetHBits = inHB
+				bgInsetVBits = inVB
+				bgKeyRBits = krB
+				bgHoleBgArgb = holeBgArgb
+				bgAlphaBits = aBits
+				bgBorderArgb = borderColorArgb
+				bgGridArgb = gridColorArgb
+				bgKeyStrokeArgb = keyStrokeArgb
+				bgPanelBgArgb = panelBgArgb
+				bgAccentArgb = accentArgb
+				bgAccentHaloArgb = accentHaloArgb
+				bgTextMutedArgb = textMutedArgb
+				canvas.drawImageRect(
+					slice.image,
+					slice.srcRect,
+					SkiaRect.makeWH(wPx.toFloat(), hPx.toFloat()),
+					SamplingMode.DEFAULT,
+					null,
+					true,
+				)
 				drawPadThumb(
 					canvas = canvas,
 					width = width,
@@ -1108,7 +1123,8 @@ internal class DirectPadSkiaResources : AutoCloseable {
 	}
 
 	override fun close() {
-		releaseStaticBg(staticBgContext)
+		invalidateAtlasEntry()
+		boundAtlas = null
 		dashPaint.pathEffect = null
 		dashEffect?.close()
 		dashEffect = null

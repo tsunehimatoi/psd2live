@@ -16,22 +16,31 @@ import io.github.psd2live.document.ParameterKind
  */
 internal class LivePoseChannel {
 	private class SlotState(
+		val generation: Int,
 		val table: ParameterSlotTable,
 		val bus: LiveParameterBus,
 		val livePresent: ByteArray,
 		val authoredPresent: ByteArray,
+		val defaults: FloatArray,
+		val lastEffective: FloatArray,
+		val slotVersions: IntArray,
 	) {
 		companion object {
 			val Empty = SlotState(
+				generation = 0,
 				table = ParameterSlotTable.Empty,
 				bus = LiveParameterBus.fromTable(ParameterSlotTable.Empty),
 				livePresent = ByteArray(0),
 				authoredPresent = ByteArray(0),
+				defaults = FloatArray(0),
+				lastEffective = FloatArray(0),
+				slotVersions = IntArray(0),
 			)
 		}
 	}
 
 	private val writeLock = Any()
+	private var generationCounter: Int = 0
 
 	@Volatile private var lastParamsRef: List<Parameter>? = null
 	@Volatile private var lastAuthoredRef: Map<ParameterId, Float>? = null
@@ -83,6 +92,7 @@ internal class LivePoseChannel {
 			val nextBus = LiveParameterBus.fromTable(table)
 			val nextLivePresent = ByteArray(table.count)
 			val nextAuthoredPresent = ByteArray(table.count)
+			val nextDefaults = FloatArray(table.count) { i -> irParams.getOrNull(i)?.default ?: 0f }
 
 			// Re-project any current authored/live/scrub state into the new slot layout.
 			for ((id, v) in fallbackAuthored) {
@@ -106,13 +116,59 @@ internal class LivePoseChannel {
 				}
 			}
 
+			val nextGen = ++generationCounter
+			val nextEffective = FloatArray(table.count) { i ->
+				computeEffective(nextBus, nextLivePresent, nextAuthoredPresent, nextDefaults, liveActive, i)
+			}
+			val nextVersions = IntArray(table.count) { 1 }
 			authoredSlotStamp = IntArray(table.count)
 			authoredWriteStamp = 0
 			liveSlotStamp = IntArray(table.count)
 			liveWriteStamp = 0
-			state = SlotState(table, nextBus, nextLivePresent, nextAuthoredPresent)
+			state = SlotState(
+				generation = nextGen,
+				table = table,
+				bus = nextBus,
+				livePresent = nextLivePresent,
+				authoredPresent = nextAuthoredPresent,
+				defaults = nextDefaults,
+				lastEffective = nextEffective,
+				slotVersions = nextVersions,
+			)
 			lastParamsRef = parameters
 		}
+	}
+
+	private fun computeEffective(
+		b: LiveParameterBus,
+		lp: ByteArray,
+		ap: ByteArray,
+		defaults: FloatArray,
+		active: Boolean,
+		slot: Int,
+	): Float {
+		if ((b.flags[slot] and LiveParameterBus.FLAG_OVERRIDDEN) != 0) return b.overrideValues[slot]
+		if (active && lp[slot] != 0.toByte()) return b.drivenValues[slot]
+		if (ap[slot] != 0.toByte()) return b.authoredValues[slot]
+		return defaults[slot]
+	}
+
+	private fun touchSlotVersion(current: SlotState, slot: Int) {
+		val next = computeEffective(current.bus, current.livePresent, current.authoredPresent, current.defaults, liveActive, slot)
+		val prev = current.lastEffective[slot]
+		val changed = if (next.isFinite() && prev.isFinite()) {
+			kotlin.math.abs(next - prev) > VALUE_CHANGE_EPS
+		} else {
+			next.toRawBits() != prev.toRawBits()
+		}
+		if (changed) {
+			current.lastEffective[slot] = next
+			current.slotVersions[slot] = current.slotVersions[slot] + 1
+		}
+	}
+
+	private fun refreshAllSlotVersions(current: SlotState) {
+		for (i in 0 until current.bus.count) touchSlotVersion(current, i)
 	}
 
 	private fun nextStamp(stamps: IntArray, current: Int): Int {
@@ -139,11 +195,13 @@ internal class LivePoseChannel {
 					b.authoredValues[slot] = v
 					ap[slot] = 1
 					authoredSlotStamp[slot] = stamp
+					touchSlotVersion(current, slot)
 				}
 			}
 			for (i in ap.indices) {
 				if (ap[i] != 0.toByte() && authoredSlotStamp[i] != stamp) {
 					ap[i] = 0
+					touchSlotVersion(current, i)
 				}
 			}
 			lastAuthoredRef = authored
@@ -159,11 +217,16 @@ internal class LivePoseChannel {
 				val wasActive = liveActive
 				liveActive = false
 				lp.fill(0)
-				if (wasActive) liveVersion++
+				if (wasActive) {
+					refreshAllSlotVersions(current)
+					liveVersion++
+				}
 				return
 			}
 			val table = current.table
 			val b = current.bus
+			val wasActive = liveActive
+			liveActive = true
 			val stamp = nextStamp(liveSlotStamp, liveWriteStamp)
 			liveWriteStamp = stamp
 			if (live is io.github.psd2live.rig.model.ParameterFloatMap) {
@@ -186,6 +249,7 @@ internal class LivePoseChannel {
 						driven[slot] = vals[i]
 						lp[slot] = 1
 						stamps[slot] = stamp
+						touchSlotVersion(current, slot)
 					}
 				}
 			} else {
@@ -195,15 +259,17 @@ internal class LivePoseChannel {
 						b.drivenValues[slot] = v
 						lp[slot] = 1
 						liveSlotStamp[slot] = stamp
+						touchSlotVersion(current, slot)
 					}
 				}
 			}
 			for (i in lp.indices) {
 				if (lp[i] != 0.toByte() && liveSlotStamp[i] != stamp) {
 					lp[i] = 0
+					touchSlotVersion(current, i)
 				}
 			}
-			liveActive = true
+			if (!wasActive) refreshAllSlotVersions(current)
 			liveVersion++
 		}
 	}
@@ -216,7 +282,10 @@ internal class LivePoseChannel {
 			val b = current.bus
 			for ((id, v) in changed) {
 				val slot = table.slotOf(id.raw)
-				if (slot >= 0) b.setOverride(slot, v)
+				if (slot >= 0) {
+					b.setOverride(slot, v)
+					touchSlotVersion(current, slot)
+				}
 			}
 			scrubVersion++
 		}
@@ -225,7 +294,9 @@ internal class LivePoseChannel {
 	fun clearScrubValues() {
 		synchronized(writeLock) {
 			fallbackScrub = emptyMap()
-			state.bus.clearAllOverrides()
+			val current = state
+			current.bus.clearAllOverrides()
+			refreshAllSlotVersions(current)
 			scrubVersion++
 		}
 	}
@@ -263,6 +334,7 @@ internal class LivePoseChannel {
 			}
 			fallbackScrub = emptyMap()
 			b.clearAllOverrides()
+			refreshAllSlotVersions(current)
 			scrubVersion++
 		}
 	}
@@ -276,6 +348,18 @@ internal class LivePoseChannel {
 	}
 
 	fun slotOf(id: ParameterId): Int = state.table.slotOf(id.raw)
+
+	/**
+	 * Monotonic per-slot value version packed with table generation (`(generation << 32) | slotVersion`).
+	 * Increments only when the parameter's effective value changes by more than [VALUE_CHANGE_EPS].
+	 */
+	fun slotVersionAt(slot: Int): Long {
+		val current = state
+		if (slot != INVALID_SLOT && slot in 0 until current.slotVersions.size) {
+			return (current.generation.toLong() shl 32) or (current.slotVersions[slot].toLong() and 0xFFFF_FFFFL)
+		}
+		return (liveVersion * 31L) xor scrubVersion
+	}
 
 	/** Hot-path O(1) array read with zero allocations: scrub > live > authored > [defaultValue]. */
 	fun readValueAtSlot(slot: Int, id: ParameterId, defaultValue: Float): Float {
@@ -302,4 +386,8 @@ internal class LivePoseChannel {
 
 	fun readValue(id: ParameterId, defaultValue: Float): Float =
 		readValueAtSlot(slotOf(id), id, defaultValue)
+
+	companion object {
+		private const val VALUE_CHANGE_EPS = 1e-6f
+	}
 }

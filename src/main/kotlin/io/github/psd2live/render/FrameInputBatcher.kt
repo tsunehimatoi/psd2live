@@ -1,5 +1,7 @@
 package io.github.psd2live.render
 
+import io.github.psd2live.util.UiThreadDispatch
+
 import javax.swing.SwingUtilities
 
 /**
@@ -161,7 +163,7 @@ internal object FrameInputBatcher {
 				}
 			}
 			if (postFallback) {
-				SwingUtilities.invokeLater { flushAll() }
+				UiThreadDispatch.post { flushAll() }
 			}
 		}
 	}

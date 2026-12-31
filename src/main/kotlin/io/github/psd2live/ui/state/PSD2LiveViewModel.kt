@@ -6715,6 +6715,8 @@ class PSD2LiveViewModel : AutoCloseable {
 
 	fun liveParameterSlotOf(id: ParameterId): Int = livePoseChannel.slotOf(id)
 
+	fun liveParameterSlotVersion(slot: Int): Long = livePoseChannel.slotVersionAt(slot)
+
 	fun liveParameterValueAtSlot(slot: Int, id: ParameterId, authoredFallback: Float): Float =
 		livePoseChannel.readValueAtSlot(slot, id, authoredFallback)
 

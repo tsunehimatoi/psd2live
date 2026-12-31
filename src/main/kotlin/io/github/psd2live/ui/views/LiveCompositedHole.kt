@@ -56,13 +56,15 @@ internal value class ParamSlot(val index: Int) {
 	inline val isValid: Boolean get() = index >= 0
 }
 
-/** Resolves the current AWT window's [WindowGpu] once per panel without per-row snapshot subscriptions. */
+/** Resolves the current window's [WindowGpu] once per panel without per-row snapshot subscriptions. */
 @Composable
 internal fun rememberWindowGpu(): WindowGpu? {
 	val awtWindow = LocalAwtWindow.current
 	val gpuPrimary by SkiaGpu.primaryFlow.collectAsState()
 	val gpuContextChanges by SkiaGpu.contextChanges.collectAsState()
-	return remember(gpuPrimary, gpuContextChanges, awtWindow) { SkiaGpu.of(awtWindow) }
+	return remember(gpuPrimary, gpuContextChanges, awtWindow) {
+		if (awtWindow != null) SkiaGpu.of(awtWindow) else gpuPrimary
+	}
 }
 
 /**
@@ -122,6 +124,7 @@ internal fun LiveCompositedHole(
 	layer: String? = null,
 	stale: (() -> Boolean)? = null,
 	skipClipWhenUnclipped: Boolean = false,
+	incrementalDirty: Boolean = false,
 	closeables: AutoCloseable? = null,
 	onFallbackDraw: DrawScope.() -> Unit,
 	onSkiaDraw: (canvas: Canvas, width: Float, height: Float, density: Float, fontScale: Float) -> Unit,
@@ -130,8 +133,21 @@ internal fun LiveCompositedHole(
 	val skiaDrawState = rememberUpdatedState(onSkiaDraw)
 	val enabledState = rememberUpdatedState(enabled)
 	val staleState = rememberUpdatedState(stale)
-	val holder = remember(gpu, viewId, order, clear, abovePicture, layer, skipClipWhenUnclipped) {
-		LiveHoleHolder(gpu, viewId, order, clear, abovePicture, enabledState, fallbackState, skiaDrawState, layer, staleState, skipClipWhenUnclipped)
+	val holder = remember(gpu, viewId, order, clear, abovePicture, layer, skipClipWhenUnclipped, incrementalDirty) {
+		LiveHoleHolder(
+			gpu = gpu,
+			viewId = viewId,
+			order = order,
+			clear = clear,
+			abovePicture = abovePicture,
+			enabled = enabledState,
+			onFallbackDraw = fallbackState,
+			onSkiaDraw = skiaDrawState,
+			layer = layer,
+			staleCheck = staleState,
+			skipClipWhenUnclipped = skipClipWhenUnclipped,
+			incrementalDirty = incrementalDirty,
+		)
 	}
 	DisposableEffect(closeables) {
 		onDispose { runCatching { closeables?.close() } }
@@ -159,6 +175,7 @@ internal class LiveHoleHolder(
 	private val layer: String? = null,
 	private val staleCheck: androidx.compose.runtime.State<(() -> Boolean)?>? = null,
 	private val skipClipWhenUnclipped: Boolean = false,
+	private val incrementalDirty: Boolean = false,
 ) {
 	private val staleCallback: () -> Boolean = { staleCheck?.value?.invoke() ?: true }
 	private var lastClipEnabled: Boolean = true
@@ -266,6 +283,7 @@ internal class LiveHoleHolder(
 						stale = staleCallback,
 						abovePicture = abovePicture,
 						clip = needsClip,
+						incrementalDirty = incrementalDirty,
 						paint = paintCallback,
 					)
 					cachedView = view
@@ -396,6 +414,7 @@ internal class LiveHoleHolder(
 						stale = staleCallback,
 						abovePicture = abovePicture,
 						clip = needsClip,
+						incrementalDirty = incrementalDirty,
 						paint = paintCallback,
 					)
 					cachedView = view
@@ -570,6 +589,20 @@ internal class SkiaMonoValuePainter(
 	private var asciiReady = false
 	private val glyphBuckets = arrayOfNulls<ShortArray>(24)
 	private val xposBuckets = arrayOfNulls<FloatArray>(24)
+
+	/** Computes the displayed quantized key for [value] so callers can skip redraws when formatted text is unchanged. */
+	fun quantizedKey(value: Float): Long {
+		if (!value.isFinite()) return Long.MIN_VALUE + 1L
+		return if (fixedDecimals < 0) {
+			val tenPlus = abs(value) >= 10f
+			val scale = if (tenPlus) 10.0 else 100.0
+			val q = (value.toDouble() * scale).roundToLong()
+			(if (tenPlus) 1L else 2L) or (q shl 2)
+		} else {
+			val q = (value.toDouble() * pow10(fixedDecimals)).roundToLong()
+			((10L + fixedDecimals) shl 56) xor q
+		}
+	}
 
 	fun draw(
 		canvas: Canvas,

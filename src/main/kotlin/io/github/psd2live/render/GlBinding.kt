@@ -184,6 +184,24 @@ internal sealed class GlBinding : WindowBackend {
 		}
 	}
 
+	/** Direct LWJGL/GLFW OpenGL 3.3 context owned by the GLFW main thread (no AWT/Swing or Skiko redrawer). */
+	class Glfw(
+		val windowHandle: Long,
+		private val ownerThread: Thread,
+	) : GlBinding() {
+		override val context: Long get() = windowHandle
+
+		override fun isCurrent(): Boolean =
+			Thread.currentThread() === ownerThread && org.lwjgl.glfw.GLFW.glfwGetCurrentContext() == windowHandle
+
+		override fun makeCurrent(): Boolean {
+			if (isCurrent()) return true
+			if (Thread.currentThread() !== ownerThread) return false
+			org.lwjgl.glfw.GLFW.glfwMakeContextCurrent(windowHandle)
+			return isCurrent()
+		}
+	}
+
 	companion object {
 		/** The binding of [redrawer], an OpenGL redrawer of [layer]; null for any other redrawer or before its context exists. */
 		fun of(layer: SkiaLayer, redrawer: Any): GlBinding? {

@@ -445,6 +445,30 @@ private fun runGui(
 		}, "psd2live-companion-lifecycle-monitor").apply { isDaemon = true }.start()
 	}
 
+	val useGlfwHost = System.getProperty("psd2live.host")?.equals("glfw", ignoreCase = true) == true ||
+		System.getenv("PSD2LIVE_HOST")?.equals("glfw", ignoreCase = true) == true
+	if (useGlfwHost && !companionMode) {
+		val quitByUser = AtomicBoolean(false)
+		try {
+			io.github.psd2live.ui.host.GlfwComposeHost.runEditor(
+				viewModel = viewModel,
+				agentMcp = agentMcp,
+				width = AppSettings.windowWidth.toInt().coerceAtLeast(800),
+				height = AppSettings.windowHeight.toInt().coerceAtLeast(600),
+				title = tr("app.title"),
+				vsync = AppSettings.graphics.vsync != io.github.psd2live.render.VsyncMode.OFF,
+			)
+			quitByUser.set(true)
+		} finally {
+			agentWorkspace.prepareClose(
+				if (viewModel.state.value.projectDirty) io.github.psd2live.application.WorkspaceCloseReason.DISCARDED
+				else io.github.psd2live.application.WorkspaceCloseReason.SAVED,
+			)
+			if (quitByUser.get()) runCatching { viewModel.close() }
+		}
+		return
+	}
+
 	useAppIconInDock()
 	var status = 0
 	// Set when the user quits through the save-or-discard prompt; any other end (a crash, a kill) keeps the

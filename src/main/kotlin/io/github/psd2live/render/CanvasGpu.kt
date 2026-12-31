@@ -1,5 +1,7 @@
 package io.github.psd2live.render
 
+import io.github.psd2live.util.UiThreadDispatch
+
 import java.awt.Window
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
@@ -61,7 +63,7 @@ internal object CanvasGpu {
 			// Never mutate Compose Snapshot state synchronously inside DrawScope.
 			val fatal = isFatalGpuFailure(failure)
 			if (fatal) {
-				javax.swing.SwingUtilities.invokeLater { _failed.value = true }
+				UiThreadDispatch.post { _failed.value = true }
 				// Canvases paint in software from now on: free what the failed view and every drawn one hold on the GPU,
 				// which a closed canvas would otherwise only free for views that once drew.
 				gpu.post { it.release(viewId) }

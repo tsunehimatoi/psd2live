@@ -52,6 +52,11 @@ class CompositedView(
 	val abovePicture: Boolean = false,
 	/** When false, skips `canvas.clipRect` when the caller guarantees its draws stay within the hole bounds (enables Skia D3D12 batching). */
 	val clip: Boolean = true,
+	/**
+	 * When true on a shared [layer], members may occupy distinct positions within the layer's bounding box and only
+	 * members whose [stale] returns true are repainted via dirty-rect clipping while unchanged members are copied 1:1.
+	 */
+	val incrementalDirty: Boolean = false,
 	/** Draws the view at the origin on [canvas] with [frame], the view's latest texture (null before its first). */
 	val paint: (canvas: Canvas, frame: GpuFrame?) -> Unit,
 )
@@ -74,7 +79,12 @@ class CompositedView(
  * Compose's internals are reached via [SkikoInternals]; when that fails, or the window's context is not the current
  * one, the window draws as it always did ([active] is false and canvases draw their frames themselves).
  */
-internal class WindowCompositor(private val gpu: WindowGpu, private val inner: SkikoRenderDelegate) : AutoCloseable {
+internal class WindowCompositor(
+	private val gpu: WindowGpu,
+	private val inner: SkikoRenderDelegate,
+	private val directHasInvalidations: (() -> Boolean)? = null,
+	private val directSceneObject: Any? = null,
+) : AutoCloseable {
 	private class ViewSlot(
 		override val key: String,
 		@Volatile override var value: CompositedView,
@@ -109,6 +119,8 @@ internal class WindowCompositor(private val gpu: WindowGpu, private val inner: S
 	private val dirtyTracker = SceneDirtyRegionTracker()
 	private val partialReplayFrames = AtomicLong(0L)
 	private val skippedCleanFrames = AtomicLong(0L)
+	private val incrementalLayerRepaints = AtomicLong(0L)
+	private val incrementalMemberPaints = AtomicLong(0L)
 	private val surfaces = arrayOfNulls<Surface>(RING_SLOTS)
 	private val images = arrayOfNulls<Image>(RING_SLOTS)
 	private var activeSlot = -1
@@ -130,11 +142,19 @@ internal class WindowCompositor(private val gpu: WindowGpu, private val inner: S
 	private val currentImage: Image?
 		get() = if (activeSlot in 0 until RING_SLOTS) images[activeSlot] else null
 
-	private class Layer(firstSurface: Surface, val width: Int, val height: Int) {
+	private class Layer(
+		firstSurface: Surface,
+		val width: Int,
+		val height: Int,
+		val samples: Int,
+	) {
 		val surfaces = arrayOfNulls<Surface>(RING_SLOTS).also { it[0] = firstSurface }
 		val images = arrayOfNulls<Image>(RING_SLOTS)
 		var activeSlot = 0
 		var memberKeys: List<String> = emptyList()
+		var unionLeft: Float = Float.NaN
+		var unionTop: Float = Float.NaN
+		var memberRects: FloatArray = FloatArray(0) // [left, top, width, height] per member relative to (unionLeft, unionTop)
 
 		val currentImage: Image?
 			get() = if (activeSlot in 0 until RING_SLOTS) images[activeSlot] else null
@@ -145,6 +165,9 @@ internal class WindowCompositor(private val gpu: WindowGpu, private val inner: S
 				images[i] = null
 			}
 			memberKeys = emptyList()
+			memberRects = FloatArray(0)
+			unionLeft = Float.NaN
+			unionTop = Float.NaN
 		}
 
 		fun close(releaseGpuResources: Boolean = true) {
@@ -197,6 +220,10 @@ internal class WindowCompositor(private val gpu: WindowGpu, private val inner: S
 
 	internal fun skippedCleanFramesForTest(): Long = skippedCleanFrames.get()
 
+	internal fun incrementalLayerRepaintsForTest(): Long = incrementalLayerRepaints.get()
+
+	internal fun incrementalMemberPaintsForTest(): Long = incrementalMemberPaints.get()
+
 	internal fun viewForTest(viewId: String): CompositedView? = views[viewId]
 
 	fun show(viewId: String, view: CompositedView) {
@@ -211,7 +238,8 @@ internal class WindowCompositor(private val gpu: WindowGpu, private val inner: S
 			prev.abovePicture != view.abovePicture ||
 			prev.order != view.order ||
 			prev.layer != view.layer ||
-			prev.clip != view.clip
+			prev.clip != view.clip ||
+			prev.incrementalDirty != view.incrementalDirty
 		val existingSlot = viewSlots[viewId]
 		if (existingSlot != null && !orderOrLayerChanged) {
 			existingSlot.value = view
@@ -294,6 +322,12 @@ internal class WindowCompositor(private val gpu: WindowGpu, private val inner: S
 		list.sortWith(viewComparator)
 		painted = list
 		list
+	}
+
+	/** Marks the cached Compose picture invalidated from a direct non-AWT scene callback (e.g. GLFW). */
+	fun markSceneInvalidated() {
+		invalidated.set(true)
+		onInvalidate?.invoke()
 	}
 
 	/** Draws the next frame of the picture across the entire window. */
@@ -471,6 +505,74 @@ internal class WindowCompositor(private val gpu: WindowGpu, private val inner: S
 				if (layer != null) {
 					while (end < shown.size && shown[end].value.abovePicture == above && shown[end].value.layer == layer) end++
 				}
+				val members = if (layer != null) shown.subList(i, end) else null
+				var isIncremental = false
+				if (members != null) {
+					for (k in members.indices) {
+						if (members[k].value.incrementalDirty) {
+							isIncremental = true
+							break
+						}
+					}
+				}
+				if (isIncremental && members != null) {
+					var minLeft = Float.POSITIVE_INFINITY
+					var minTop = Float.POSITIVE_INFINITY
+					var maxRight = Float.NEGATIVE_INFINITY
+					var maxBottom = Float.NEGATIVE_INFINITY
+					for (k in members.indices) {
+						val mv = members[k].value
+						if (mv.width <= 0f || mv.height <= 0f) continue
+						val l = dx + mv.left
+						val t = dy + mv.top
+						if (l < minLeft) minLeft = l
+						if (t < minTop) minTop = t
+						if (l + mv.width > maxRight) maxRight = l + mv.width
+						if (t + mv.height > maxBottom) maxBottom = t + mv.height
+					}
+					if (minLeft.isFinite() && maxRight > minLeft && maxBottom > minTop) {
+						val snappedLeft = kotlin.math.floor(minLeft)
+						val snappedTop = kotlin.math.floor(minTop)
+						val unionW = kotlin.math.ceil(maxRight - snappedLeft).toInt().coerceAtLeast(1)
+						val unionH = kotlin.math.ceil(maxBottom - snappedTop).toInt().coerceAtLeast(1)
+						canvas.save()
+						canvas.translate(snappedLeft, snappedTop)
+						try {
+							val paintedInc = paintIncrementalLayer(
+								name = layer!!,
+								members = members,
+								dx = dx,
+								dy = dy,
+								originLeft = snappedLeft,
+								originTop = snappedTop,
+								unionW = unionW,
+								unionH = unionH,
+								canvas = canvas,
+								skia = skia,
+							)
+							if (!paintedInc) {
+								for (k in members.indices) {
+									val entry = members[k]
+									val mv = entry.value
+									val rl = kotlin.math.round(dx + mv.left - snappedLeft)
+									val rt = kotlin.math.round(dy + mv.top - snappedTop)
+									canvas.save()
+									canvas.translate(rl, rt)
+									if (mv.clip) canvas.clipRect(Rect.makeWH(mv.width, mv.height))
+									try {
+										mv.paint(canvas, gpu.resources.frame(entry.key))
+									} finally {
+										canvas.restore()
+									}
+								}
+							}
+						} finally {
+							canvas.restore()
+						}
+					}
+					i = end
+					continue
+				}
 				// Snap view translation to physical device pixels so 1:1 textures (GpuFrame, cached overlay layers,
 				// checkerboard shaders) never resample across fractional HiDPI subpixel boundaries.
 				val rawLeft = dx + view.left
@@ -571,10 +673,10 @@ internal class WindowCompositor(private val gpu: WindowGpu, private val inner: S
 		val h = kotlin.math.ceil(first.height).toInt().coerceAtLeast(1)
 		var layer = layers[name]
 		var redraw = layer?.currentImage == null || anyChanged || !sameMemberKeys(layer.memberKeys, members)
-		if (layer == null || layer.width != w || layer.height != h) {
+		if (layer == null || layer.width != w || layer.height != h || layer.samples != layerSamples) {
 			layers.remove(name)?.close()
 			val surface = allocateRingSurface(skia, w, h, layerSamples, pixelGeometry) ?: return false
-			layer = Layer(surface, w, h).also { layers[name] = it }
+			layer = Layer(surface, w, h, layerSamples).also { layers[name] = it }
 			redraw = true
 		}
 		if (redraw) {
@@ -609,6 +711,227 @@ internal class WindowCompositor(private val gpu: WindowGpu, private val inner: S
 		}
 		layer.currentImage?.let { canvas.drawImage(it, 0f, 0f) }
 		return true
+	}
+
+	/**
+	 * Paints a multi-member [incrementalDirty] layer (e.g. a parameters panel's slider/value holes) backed by a
+	 * 3-slot 1x GPU surface ring. Stationary members are copied 1:1 via `ClipMode.DIFFERENCE` with zero draw calls,
+	 * and only members whose [CompositedView.stale] returns true are cleared and repainted inside their own rects.
+	 */
+	private fun paintIncrementalLayer(
+		name: String,
+		members: List<Map.Entry<String, CompositedView>>,
+		dx: Float,
+		dy: Float,
+		originLeft: Float,
+		originTop: Float,
+		unionW: Int,
+		unionH: Int,
+		canvas: Canvas,
+		skia: DirectContext,
+	): Boolean {
+		var hasNonEmpty = false
+		for (k in members.indices) {
+			if (!members[k].value.isEmpty()) {
+				hasNonEmpty = true
+				break
+			}
+		}
+		if (!hasNonEmpty) {
+			layers[name]?.invalidateImage()
+			return true
+		}
+
+		var layer = layers[name]
+		val count = members.size
+		val geomMatches = layer != null &&
+			layer.width == unionW &&
+			layer.height == unionH &&
+			layer.samples == 0 &&
+			layer.currentImage != null &&
+			layer.unionLeft == originLeft &&
+			layer.unionTop == originTop &&
+			sameMemberKeys(layer.memberKeys, members) &&
+			layer.memberRects.size == count * 4 &&
+			run {
+				val rects = layer.memberRects
+				var same = true
+				for (k in 0 until count) {
+					val mv = members[k].value
+					val base = k * 4
+					val rl = dx + mv.left - originLeft
+					val rt = dy + mv.top - originTop
+					if (rects[base] != rl || rects[base + 1] != rt || rects[base + 2] != mv.width || rects[base + 3] != mv.height) {
+						same = false
+						break
+					}
+				}
+				same
+			}
+
+		if (layer == null || layer.width != unionW || layer.height != unionH || layer.samples != 0) {
+			layers.remove(name)?.close()
+			val surface = allocateRingSurface(skia, unionW, unionH, 0, pixelGeometry) ?: return false
+			layer = Layer(surface, unionW, unionH, 0).also { layers[name] = it }
+		}
+
+		if (geomMatches) {
+			var dirtyMaskCount = 0
+			val dirtyIndices = IntArray(count)
+			for (k in 0 until count) {
+				val mv = members[k].value
+				val prep = mv.prepare
+				val dirty = if (prep != null) prep() else mv.stale()
+				if (dirty) {
+					dirtyIndices[dirtyMaskCount++] = k
+				}
+			}
+			if (dirtyMaskCount == 0) {
+				layer.currentImage?.let { canvas.drawImage(it, 0f, 0f) }
+				return true
+			}
+			val prevImage = layer.currentImage
+			val nextSlot = (layer.activeSlot + 1) % RING_SLOTS
+			layer.images[nextSlot]?.close()
+			layer.images[nextSlot] = null
+			var slotToDraw = nextSlot
+			var target = layer.surfaces[slotToDraw]
+			var fullFallback = false
+			if (target == null) {
+				target = allocateRingSurface(skia, unionW, unionH, 0, pixelGeometry)
+				if (target != null) {
+					layer.surfaces[slotToDraw] = target
+				} else {
+					slotToDraw = layer.activeSlot
+					layer.images[slotToDraw]?.close()
+					layer.images[slotToDraw] = null
+					target = layer.surfaces[slotToDraw] ?: return false
+					target.notifyContentWillChange(org.jetbrains.skia.ContentChangeMode.DISCARD)
+					fullFallback = true
+				}
+			}
+			val targetCanvas = target.canvas
+			if (!fullFallback && prevImage != null && dirtyMaskCount < count) {
+				val rects = layer.memberRects
+				val copySaved = targetCanvas.save()
+				try {
+					for (d in 0 until dirtyMaskCount) {
+						val base = dirtyIndices[d] * 4
+						val rl = kotlin.math.floor(rects[base])
+						val rt = kotlin.math.floor(rects[base + 1])
+						val rr = kotlin.math.ceil(rects[base] + rects[base + 2])
+						val rb = kotlin.math.ceil(rects[base + 1] + rects[base + 3])
+						targetCanvas.clipRect(Rect.makeLTRB(rl, rt, rr, rb), ClipMode.DIFFERENCE, false)
+					}
+					targetCanvas.drawImage(prevImage, 0f, 0f, copySrcPaint)
+				} finally {
+					targetCanvas.restoreToCount(copySaved)
+				}
+				for (d in 0 until dirtyMaskCount) {
+					val idx = dirtyIndices[d]
+					val entry = members[idx]
+					val mv = entry.value
+					if (mv.isEmpty()) continue
+					val base = idx * 4
+					val rawL = rects[base]
+					val rawT = rects[base + 1]
+					val rl = kotlin.math.floor(rawL)
+					val rt = kotlin.math.floor(rawT)
+					val rr = kotlin.math.ceil(rawL + rects[base + 2])
+					val rb = kotlin.math.ceil(rawT + rects[base + 3])
+					val s = targetCanvas.save()
+					try {
+						targetCanvas.clipRect(Rect.makeLTRB(rl, rt, rr, rb), ClipMode.INTERSECT, false)
+						targetCanvas.clear(0)
+						targetCanvas.translate(kotlin.math.round(rawL), kotlin.math.round(rawT))
+						if (mv.clip) targetCanvas.clipRect(Rect.makeWH(mv.width, mv.height))
+						mv.paint(targetCanvas, gpu.resources.frame(entry.key))
+					} finally {
+						targetCanvas.restoreToCount(s)
+					}
+				}
+				incrementalLayerRepaints.incrementAndGet()
+				incrementalMemberPaints.addAndGet(dirtyMaskCount.toLong())
+			} else {
+				// All members dirty or single-slot fallback: repaint whole layer cleanly.
+				paintAllIncrementalMembers(targetCanvas, members, dx, dy, originLeft, originTop)
+				incrementalLayerRepaints.incrementAndGet()
+				incrementalMemberPaints.addAndGet(count.toLong())
+			}
+			layer.images[slotToDraw] = target.makeImageSnapshot()
+			layer.activeSlot = slotToDraw
+			layer.currentImage?.let { canvas.drawImage(it, 0f, 0f) }
+			return true
+		}
+
+		// Full rebuild on first frame, membership change, or geometry shift (e.g. scroll/resize).
+		val nextSlot = if (layer.currentImage == null) layer.activeSlot else (layer.activeSlot + 1) % RING_SLOTS
+		layer.images[nextSlot]?.close()
+		layer.images[nextSlot] = null
+		var slotToDraw = nextSlot
+		var target = layer.surfaces[slotToDraw]
+		if (target == null) {
+			target = allocateRingSurface(skia, unionW, unionH, 0, pixelGeometry)
+			if (target != null) {
+				layer.surfaces[slotToDraw] = target
+			} else {
+				slotToDraw = layer.activeSlot
+				layer.images[slotToDraw]?.close()
+				layer.images[slotToDraw] = null
+				target = layer.surfaces[slotToDraw] ?: return false
+				target.notifyContentWillChange(org.jetbrains.skia.ContentChangeMode.DISCARD)
+			}
+		}
+		for (k in 0 until count) {
+			val mv = members[k].value
+			mv.prepare?.invoke() ?: mv.stale()
+		}
+		paintAllIncrementalMembers(target.canvas, members, dx, dy, originLeft, originTop)
+		val rects = if (layer.memberRects.size == count * 4) layer.memberRects else FloatArray(count * 4)
+		for (k in 0 until count) {
+			val mv = members[k].value
+			val base = k * 4
+			rects[base] = dx + mv.left - originLeft
+			rects[base + 1] = dy + mv.top - originTop
+			rects[base + 2] = mv.width
+			rects[base + 3] = mv.height
+		}
+		layer.memberRects = rects
+		layer.unionLeft = originLeft
+		layer.unionTop = originTop
+		layer.memberKeys = members.map { it.key }
+		layer.images[slotToDraw] = target.makeImageSnapshot()
+		layer.activeSlot = slotToDraw
+		incrementalLayerRepaints.incrementAndGet()
+		incrementalMemberPaints.addAndGet(count.toLong())
+		layer.currentImage?.let { canvas.drawImage(it, 0f, 0f) }
+		return true
+	}
+
+	private fun paintAllIncrementalMembers(
+		targetCanvas: Canvas,
+		members: List<Map.Entry<String, CompositedView>>,
+		dx: Float,
+		dy: Float,
+		originLeft: Float,
+		originTop: Float,
+	) {
+		targetCanvas.clear(0)
+		for (k in members.indices) {
+			val entry = members[k]
+			val mv = entry.value
+			if (mv.isEmpty() || mv.width <= 0f || mv.height <= 0f) continue
+			val rawL = dx + mv.left - originLeft
+			val rawT = dy + mv.top - originTop
+			val s = targetCanvas.save()
+			try {
+				targetCanvas.translate(kotlin.math.round(rawL), kotlin.math.round(rawT))
+				if (mv.clip) targetCanvas.clipRect(Rect.makeWH(mv.width, mv.height))
+				mv.paint(targetCanvas, gpu.resources.frame(entry.key))
+			} finally {
+				targetCanvas.restoreToCount(s)
+			}
+		}
 	}
 
 	companion object {
@@ -661,6 +984,10 @@ internal class WindowCompositor(private val gpu: WindowGpu, private val inner: S
 			return true
 		}
 		if (invalidated.get() || currentImage == null) return true
+		val direct = directHasInvalidations
+		if (direct != null) {
+			return direct() || invalidated.get()
+		}
 		val scene = hookedScene ?: return true
 		val hasInvalidations = sceneHasInvalidationsMethod ?: return true
 		val clock = frameClock ?: return true
@@ -676,6 +1003,17 @@ internal class WindowCompositor(private val gpu: WindowGpu, private val inner: S
 	 * stale; also finds how the mediator places the scene in the window. False when Compose is not as expected.
 	 */
 	private fun hook(): Boolean {
+		if (directHasInvalidations != null) {
+			if (hooked == true) return true
+			directSceneObject?.let { runCatching { dirtyTracker.attach(it) } }
+			offsetX = 0f
+			offsetY = 0f
+			sceneOffset = { 0f to 0f }
+			fullInvalidated.set(true)
+			invalidated.set(true)
+			hooked = true
+			return true
+		}
 		// A scene made again (another render API) has a tracker of its own.
 		if (hooked == true && sceneLazy?.value !== hookedScene) {
 			dirtyTracker.detach()

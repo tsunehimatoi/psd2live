@@ -931,6 +931,7 @@ internal fun ParametersListView(
 											holePrefix = holePrefix,
 											holeEnabled = holeEnabled,
 											rowParentBgArgb = folderBgArgb,
+											isResizing = dividerDrag != null,
 										)
 									}
 									is ParameterPanelRow.Linked -> {
@@ -988,6 +989,7 @@ internal fun ParametersListView(
 											holePrefix = holePrefix,
 											holeEnabled = holeEnabled,
 											rowParentBgArgb = folderBgArgb,
+											isResizing = dividerDrag != null,
 										)
 									}
 								}
@@ -1499,6 +1501,7 @@ private fun ParameterValueInput(
 	onValueChange: (Float) -> Unit,
 	holeGpu: WindowGpu? = null,
 	holeViewId: String? = null,
+	holeLayer: String? = null,
 	holeEnabled: Boolean = false,
 ) {
 	val enabled = param.id.raw !in LocalParameterPhysicsStatus.current.controlled
@@ -1517,6 +1520,13 @@ private fun ParameterValueInput(
 		val resources = remember { ParameterValueSkiaResources() }
 		val inputBgArgb = colors.inputBackground.toSkiaArgb()
 		val textColorArgb = (if (enabled) colors.textPrimary else colors.textDisabled).toSkiaArgb()
+		val dirtyState = remember {
+			object {
+				var lastQuantized = Long.MIN_VALUE
+				var lastBgArgb = 0
+				var lastTextArgb = 0
+			}
+		}
 		Box(
 			modifier = Modifier.width(44.dp).height(18.dp)
 				.semantics { contentDescription = param.name + " (" + param.id.raw + ")" }
@@ -1533,6 +1543,16 @@ private fun ParameterValueInput(
 				gpu = holeGpu,
 				viewId = holeViewId!!,
 				enabled = holeEnabled,
+				layer = holeLayer,
+				incrementalDirty = holeLayer != null,
+				stale = if (holeLayer != null) {
+					{
+						val q = resources.painter.quantizedKey(currentValue())
+						q != dirtyState.lastQuantized ||
+							inputBgArgb != dirtyState.lastBgArgb ||
+							textColorArgb != dirtyState.lastTextArgb
+					}
+				} else null,
 				skipClipWhenUnclipped = true,
 				closeables = resources,
 				onFallbackDraw = {
@@ -1550,11 +1570,15 @@ private fun ParameterValueInput(
 					}
 				},
 				onSkiaDraw = { canvas, w, h, d, fs ->
+					val v = currentValue()
+					dirtyState.lastQuantized = resources.painter.quantizedKey(v)
+					dirtyState.lastBgArgb = inputBgArgb
+					dirtyState.lastTextArgb = textColorArgb
 					resources.bgPaint.color = inputBgArgb
 					canvas.drawRect(SkiaRect.makeWH(w, h), resources.bgPaint)
 					resources.painter.draw(
 						canvas = canvas,
-						value = currentValue(),
+						value = v,
 						colorArgb = textColorArgb,
 						xPadPx = 4f * d,
 						widthPx = w,
@@ -1660,9 +1684,12 @@ internal fun ParameterTrack(
 	onGestureEnd: () -> Unit = {},
 	holeGpu: WindowGpu? = null,
 	holeViewId: String? = null,
+	holeLayer: String? = null,
 	holeEnabled: Boolean = false,
 	holeBgArgb: Int = 0,
 	drawAlpha: Float = 1f,
+	slotVersion: (() -> Long)? = null,
+	isResizing: Boolean = false,
 ) {
 	val colors = LocalToolColors.current
 	val changeValue by rememberUpdatedState(onValueChange)
@@ -1833,12 +1860,13 @@ internal fun ParameterTrack(
 			textMutedArgb = textMutedArgb,
 			disabledArgb = disabledArgb,
 			gpu = holeGpu,
+			isResizing = isResizing,
 		)
 	}
 
 	if (holeGpu != null && holeViewId != null && holeGpu.composited.value) {
-		LaunchedEffect(
-			holeGpu,
+		val slotVersionNow by rememberUpdatedState(slotVersion)
+		val visualStamp = remember(
 			marks,
 			highlightedKeys,
 			hoverKey,
@@ -1848,6 +1876,19 @@ internal fun ParameterTrack(
 			thumbShape,
 			holeBgArgb,
 			accentArgb,
+			panelBgArgb,
+			isResizing,
+		) { Any() }
+		val dirtyState = remember {
+			object {
+				var lastSlotVersion = Long.MIN_VALUE
+				var lastValueBits = Int.MIN_VALUE
+				var lastVisual: Any? = null
+			}
+		}
+		LaunchedEffect(
+			holeGpu,
+			visualStamp,
 		) {
 			holeGpu.requestRedraw()
 		}
@@ -1856,6 +1897,19 @@ internal fun ParameterTrack(
 			gpu = holeGpu,
 			viewId = holeViewId,
 			enabled = holeEnabled,
+			layer = holeLayer,
+			incrementalDirty = holeLayer != null,
+			stale = if (holeLayer != null) {
+				{
+					val verGetter = slotVersionNow
+					val valueChanged = if (verGetter != null) {
+						verGetter() != dirtyState.lastSlotVersion
+					} else {
+						valueNow().toRawBits() != dirtyState.lastValueBits
+					}
+					valueChanged || visualStamp !== dirtyState.lastVisual
+				}
+			} else null,
 			skipClipWhenUnclipped = true,
 			onFallbackDraw = {
 				drawIntoCanvas { canvas ->
@@ -1872,6 +1926,10 @@ internal fun ParameterTrack(
 				}
 			},
 			onSkiaDraw = { canvas, w, h, d, fs ->
+				val v = valueNow()
+				dirtyState.lastSlotVersion = slotVersionNow?.invoke() ?: Long.MIN_VALUE
+				dirtyState.lastValueBits = v.toRawBits()
+				dirtyState.lastVisual = visualStamp
 				paintTrack(
 					canvas = canvas,
 					width = w,
@@ -1880,7 +1938,7 @@ internal fun ParameterTrack(
 					fs = fs,
 					fillBg = true,
 					applyAlphaLayer = true,
-					currentVal = valueNow(),
+					currentVal = v,
 				)
 			},
 		)
@@ -2009,12 +2067,15 @@ private fun ParameterRowItem(
 	holePrefix: String,
 	holeEnabled: Boolean,
 	rowParentBgArgb: Int,
+	isResizing: Boolean = false,
 ) {
 	val colors = LocalToolColors.current
 	val isLocked = param.id in rowState.locked
 	val controlled = param.id.raw in LocalParameterPhysicsStatus.current.controlled
 	val useHole = holeGpu != null && holeGpu.composited.value
 	val slot = remember(param.id, viewModel, rowState.current.previewModel) { viewModel.liveParameterSlotOf(param.id) }
+	val slotVersion: () -> Long = remember(slot, viewModel) { { viewModel.liveParameterSlotVersion(slot) } }
+	val holeLayer = remember(holePrefix) { "$holePrefix:panel_holes" }
 	val currentValue: () -> Float = if (useHole) {
 		remember(param, slot, viewModel) { { viewModel.liveParameterValueAtSlot(slot, param.id, param.default) } }
 	} else {
@@ -2070,9 +2131,12 @@ private fun ParameterRowItem(
 			onGestureEnd = viewModel::endParameterScrub,
 			holeGpu = holeGpu,
 			holeViewId = "$holePrefix:track:${param.id.raw}",
+			holeLayer = holeLayer,
 			holeEnabled = holeEnabled,
 			holeBgArgb = rowBgArgb,
 			drawAlpha = if (controlled) 0.45f else 1f,
+			slotVersion = slotVersion,
+			isResizing = isResizing,
 		)
 		ParameterValueInput(
 			param = param,
@@ -2080,6 +2144,7 @@ private fun ParameterRowItem(
 			onValueChange = { viewModel.setParameterValueFromPanel(param.id, it) },
 			holeGpu = holeGpu,
 			holeViewId = "$holePrefix:val:${param.id.raw}",
+			holeLayer = holeLayer,
 			holeEnabled = holeEnabled,
 		)
 		Spacer(Modifier.width(ParamRowInputSpacer))
@@ -2118,6 +2183,7 @@ private fun LinkedParameterPad(
 	holePrefix: String,
 	holeEnabled: Boolean,
 	rowParentBgArgb: Int,
+	isResizing: Boolean = false,
 ) {
 	val colors = LocalToolColors.current
 	val xLocked = horizontal.id in rowState.locked
@@ -2127,6 +2193,9 @@ private fun LinkedParameterPad(
 	val useHole = holeGpu != null && holeGpu.composited.value
 	val xSlot = remember(horizontal.id, viewModel, rowState.current.previewModel) { viewModel.liveParameterSlotOf(horizontal.id) }
 	val ySlot = remember(vertical.id, viewModel, rowState.current.previewModel) { viewModel.liveParameterSlotOf(vertical.id) }
+	val xSlotVersion: () -> Long = remember(xSlot, viewModel) { { viewModel.liveParameterSlotVersion(xSlot) } }
+	val ySlotVersion: () -> Long = remember(ySlot, viewModel) { { viewModel.liveParameterSlotVersion(ySlot) } }
+	val holeLayer = remember(holePrefix) { "$holePrefix:panel_holes" }
 	val xValue: () -> Float = if (useHole) {
 		remember(horizontal, xSlot, viewModel) { { viewModel.liveParameterValueAtSlot(xSlot, horizontal.id, horizontal.default) } }
 	} else {
@@ -2209,9 +2278,13 @@ private fun LinkedParameterPad(
 				onGestureEnd = viewModel::endParameterScrub,
 				holeGpu = holeGpu,
 				holeViewId = "$holePrefix:pad:${horizontal.id.raw}:${vertical.id.raw}",
+				holeLayer = holeLayer,
 				holeEnabled = holeEnabled,
 				holeBgArgb = rowParentBgArgb,
 				drawAlpha = if (xControlled && yControlled) 0.45f else 1f,
+				xSlotVersion = xSlotVersion,
+				ySlotVersion = ySlotVersion,
+				isResizing = isResizing,
 			)
 			PadHeightHandle(padHeight, onPadHeightChange, onPadHeightChangeFinished)
 		}
@@ -2226,6 +2299,7 @@ private fun LinkedParameterPad(
 				onValueChange = { viewModel.setParameterValueFromPanel(horizontal.id, it) },
 				holeGpu = holeGpu,
 				holeViewId = "$holePrefix:lval:${horizontal.id.raw}",
+				holeLayer = holeLayer,
 				holeEnabled = holeEnabled,
 			)
 			ParameterValueInput(
@@ -2234,6 +2308,7 @@ private fun LinkedParameterPad(
 				onValueChange = { viewModel.setParameterValueFromPanel(vertical.id, it) },
 				holeGpu = holeGpu,
 				holeViewId = "$holePrefix:lval:${vertical.id.raw}",
+				holeLayer = holeLayer,
 				holeEnabled = holeEnabled,
 			)
 		}
@@ -2481,9 +2556,13 @@ internal fun ParameterPad2D(
     reverseY: Boolean = false,
 	holeGpu: WindowGpu? = null,
 	holeViewId: String? = null,
+	holeLayer: String? = null,
 	holeEnabled: Boolean = false,
 	holeBgArgb: Int = 0,
 	drawAlpha: Float = 1f,
+	xSlotVersion: (() -> Long)? = null,
+	ySlotVersion: (() -> Long)? = null,
+	isResizing: Boolean = false,
 ) {
 	val colors = LocalToolColors.current
     val reverseYNow by rememberUpdatedState(reverseY)
@@ -2708,12 +2787,14 @@ internal fun ParameterPad2D(
 			textMutedArgb = textMutedArgb,
 			disabledArgb = disabledArgb,
 			gpu = holeGpu,
+			isResizing = isResizing,
 		)
 	}
 
 	if (holeGpu != null && holeViewId != null && holeGpu.composited.value) {
-		LaunchedEffect(
-			holeGpu,
+		val xSlotVerNow by rememberUpdatedState(xSlotVersion)
+		val ySlotVerNow by rememberUpdatedState(ySlotVersion)
+		val visualStamp = remember(
 			xKeyList,
 			yKeyList,
 			highlightedX,
@@ -2725,6 +2806,21 @@ internal fun ParameterPad2D(
 			drawAlpha,
 			holeBgArgb,
 			accentArgb,
+			panelBgArgb,
+			isResizing,
+		) { Any() }
+		val dirtyState = remember {
+			object {
+				var lastXVer = Long.MIN_VALUE
+				var lastYVer = Long.MIN_VALUE
+				var lastXBits = Int.MIN_VALUE
+				var lastYBits = Int.MIN_VALUE
+				var lastVisual: Any? = null
+			}
+		}
+		LaunchedEffect(
+			holeGpu,
+			visualStamp,
 		) {
 			holeGpu.requestRedraw()
 		}
@@ -2733,6 +2829,20 @@ internal fun ParameterPad2D(
 			gpu = holeGpu,
 			viewId = holeViewId,
 			enabled = holeEnabled,
+			layer = holeLayer,
+			incrementalDirty = holeLayer != null,
+			stale = if (holeLayer != null) {
+				{
+					val xv = xSlotVerNow
+					val yv = ySlotVerNow
+					val changed = if (xv != null && yv != null) {
+						xv() != dirtyState.lastXVer || yv() != dirtyState.lastYVer
+					} else {
+						xValueNow().toRawBits() != dirtyState.lastXBits || yValueNow().toRawBits() != dirtyState.lastYBits
+					}
+					changed || visualStamp !== dirtyState.lastVisual
+				}
+			} else null,
 			skipClipWhenUnclipped = true,
 			onFallbackDraw = {
 				drawIntoCanvas { canvas ->
@@ -2750,6 +2860,13 @@ internal fun ParameterPad2D(
 				}
 			},
 			onSkiaDraw = { canvas, w, h, d, fs ->
+				val cx = xValueNow()
+				val cy = yValueNow()
+				dirtyState.lastXVer = xSlotVerNow?.invoke() ?: Long.MIN_VALUE
+				dirtyState.lastYVer = ySlotVerNow?.invoke() ?: Long.MIN_VALUE
+				dirtyState.lastXBits = cx.toRawBits()
+				dirtyState.lastYBits = cy.toRawBits()
+				dirtyState.lastVisual = visualStamp
 				paintPad(
 					canvas = canvas,
 					width = w,
@@ -2758,8 +2875,8 @@ internal fun ParameterPad2D(
 					fs = fs,
 					fillBg = true,
 					applyAlphaLayer = true,
-					curX = xValueNow(),
-					curY = yValueNow(),
+					curX = cx,
+					curY = cy,
 				)
 			},
 		)

@@ -1,6 +1,7 @@
 package io.github.psd2live.render
 
 import io.github.psd2live.format.eval.P2lRuntime
+import io.github.psd2live.util.UiThreadDispatch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -48,6 +49,7 @@ object SkiaGpu {
 	private val layoutSyncedLayers = WeakHashMap<SkiaLayer, Boolean>()
 	private val observedWindows = WeakHashMap<Window, Boolean>()
 	private var primaryWindow = WeakReference<Window>(null)
+	@Volatile private var externalPrimary: WindowGpu? = null
 	private val _contextChanges = MutableStateFlow(0L)
 	/** Invalidates per-window lookups when Skiko replaces a renderer, including floating windows. */
 	val contextChanges: StateFlow<Long> = _contextChanges.asStateFlow()
@@ -111,6 +113,37 @@ object SkiaGpu {
 		javax.swing.SwingUtilities.invokeLater { attempt(40) }
 	}
 
+	/** Registers a non-AWT host window GPU (e.g. LWJGL/GLFW headless ComposeScene) as the primary GPU. */
+	fun registerExternalPrimary(gpu: WindowGpu) {
+		externalPrimary = gpu
+		synchronized(windows) {
+			val list = activeGpus.filter { it !== gpu && it.valid() } + gpu
+			activeGpus = list.toTypedArray()
+		}
+		_primary.value = gpu
+		_status.value = if (gpu.gl33Supported) Status.Ready(gpu.description)
+		else Status.Unavailable(gpu.unsupportedReason ?: "GPU canvas unavailable (${gpu.description})")
+		_contextChanges.value += 1
+		while (true) {
+			val next = primaryWaiters.poll() ?: break
+			next(gpu)
+		}
+	}
+
+	/** Unregisters a previously registered non-AWT primary [WindowGpu] and disposes its resources. */
+	fun unregisterExternalPrimary(gpu: WindowGpu) {
+		if (externalPrimary === gpu) externalPrimary = null
+		synchronized(windows) {
+			activeGpus = activeGpus.filter { it !== gpu }.toTypedArray()
+		}
+		if (_primary.value === gpu) {
+			_primary.value = null
+			_status.value = Status.Starting
+		}
+		gpu.dispose()
+		_contextChanges.value += 1
+	}
+
 	/** After the runtime has drained on [window], queue new work for the next primary window. */
 	internal fun releasePrimary(window: Window) {
 		if (primaryWindow.get() !== window) return
@@ -121,7 +154,7 @@ object SkiaGpu {
 
 	/** [window]'s GPU, or null when it draws in software or its GPU device is not ready yet. */
 	fun of(window: Window?): WindowGpu? {
-		window ?: return null
+		if (window == null) return externalPrimary?.takeIf { it.valid() }
 		synchronized(windows) {
 			if (disposedWindows.containsKey(window)) return null
 			var carriedViews: Map<String, CompositedView>? = null
@@ -384,6 +417,20 @@ object SkiaGpu {
 }
 
 /**
+ * Host abstraction allowing [WindowGpu] to run directly on a native LWJGL/GLFW OpenGL window +
+ * headless `CanvasLayersComposeScene` without AWT, Swing, `SkiaLayer`, or `SkikoInternals` reflection.
+ */
+interface ExternalWindowHost {
+	fun isOpen(): Boolean
+	fun isFocused(): Boolean
+	fun contentScale(): Float
+	fun refreshRateHz(): Int
+	fun directContext(): DirectContext?
+	fun requestRedraw()
+	fun setAdaptiveVsync(enabled: Boolean) {}
+}
+
+/**
  * One window's Skia GPU context (Direct3D 12, Metal, or OpenGL 3.3+), as the GPU renderer uses it.
  *
  * GPU work runs only on the window's render thread while its context/device is active: inside a canvas's draw
@@ -391,11 +438,12 @@ object SkiaGpu {
  * that run when the window next renders, before Compose draws, or when a canvas of the window [drain]s them.
  */
 class WindowGpu internal constructor(
-	private val layer: SkiaLayer,
-	private val redrawer: Any,
+	private val layer: SkiaLayer?,
+	private val redrawer: Any?,
 	private val backend: WindowBackend,
-	private val handler: Any,
-	private val contextField: Field,
+	private val handler: Any?,
+	private val contextField: Field?,
+	private val externalHost: ExternalWindowHost? = null,
 ) {
 	internal constructor(
 		layer: SkiaLayer,
@@ -403,7 +451,23 @@ class WindowGpu internal constructor(
 		binding: GlBinding,
 		handler: Any,
 		contextField: Field,
-	) : this(layer, redrawer, binding as WindowBackend, handler, contextField)
+	) : this(layer, redrawer, binding as WindowBackend, handler, contextField, null)
+
+	companion object {
+		/** Creates a [WindowGpu] attached directly to a native GLFW OpenGL window context. */
+		fun createForGlfw(
+			windowHandle: Long,
+			ownerThread: Thread,
+			host: ExternalWindowHost,
+		): WindowGpu = WindowGpu(
+			layer = null,
+			redrawer = null,
+			backend = GlBinding.Glfw(windowHandle, ownerThread),
+			handler = null,
+			contextField = null,
+			externalHost = host,
+		)
+	}
 
 	/** Which native graphics API drives this window. */
 	internal val api: WindowBackend.GpuApi get() = backend.api
@@ -418,14 +482,16 @@ class WindowGpu internal constructor(
 	internal var nativeGpu: P2lRuntime.GpuDevice? = null
 		private set
 
-	private val presentation = WindowFramePresentation(
-		layer,
-		handler,
-		::directContext,
-		{ valid() && isCurrentContext() },
-		{ frame -> frame.presentation?.let { resources.frame(it.viewId) === frame } == true },
-		{ compositor?.presentationOffset() },
-	)
+	private val presentation: WindowFramePresentation? = if (layer != null && handler != null) {
+		WindowFramePresentation(
+			layer,
+			handler,
+			::directContext,
+			{ valid() && isCurrentContext() },
+			{ frame -> frame.presentation?.let { resources.frame(it.viewId) === frame } == true },
+			{ compositor?.presentationOffset() },
+		)
+	} else null
 	private val tasks = ConcurrentLinkedQueue<(GpuResources) -> Unit>()
 	private var installed: SkikoRenderDelegate? = null
 	internal var compositor: WindowCompositor? = null
@@ -457,8 +523,8 @@ class WindowGpu internal constructor(
 	/** Current window's Skia DirectContext during `WindowCompositor.render`; null outside render turns. */
 	@Volatile internal var activeSkiaContext: DirectContext? = null
 
-	internal val contentScale: Float get() = runCatching { layer.contentScale }.getOrDefault(1f)
-	internal val isDisplayable: Boolean get() = runCatching { layer.isDisplayable }.getOrDefault(false)
+	internal val contentScale: Float get() = externalHost?.contentScale() ?: runCatching { layer?.contentScale ?: 1f }.getOrDefault(1f)
+	internal val isDisplayable: Boolean get() = externalHost?.isOpen() ?: runCatching { layer?.isDisplayable == true }.getOrDefault(false)
 	private var capabilities: org.lwjgl.opengl.GLCapabilities? = null
 	@Volatile private var capabilitiesFailed = false
 	private var consecutiveNativeTurnFailures = 0
@@ -485,7 +551,9 @@ class WindowGpu internal constructor(
 	@Volatile var coreProfile: Boolean = false
 		private set
 
-	internal fun valid(): Boolean = !disposed && SkiaGpu.sameRedrawer(layer, redrawer)
+	internal fun valid(): Boolean = !disposed && (
+		externalHost?.isOpen() ?: (layer != null && redrawer != null && SkiaGpu.sameRedrawer(layer, redrawer))
+	)
 
 	internal fun rendererLost() {
 		dispose()
@@ -525,11 +593,11 @@ class WindowGpu internal constructor(
 	internal fun releaseGpuManaged(resource: AutoCloseable?) {
 		if (resource == null) return
 		withBackendLock {
-			val redrawerAlive = !disposed && !SkikoInternals.isRedrawerDisposed(redrawer)
+			val redrawerAlive = !disposed && (externalHost?.isOpen() ?: (redrawer != null && !SkikoInternals.isRedrawerDisposed(redrawer)))
 			val liveContext = if (redrawerAlive) directContext()?.takeIf { !it.isClosed } else null
-			val onEdt = javax.swing.SwingUtilities.isEventDispatchThread()
+			val onUi = UiThreadDispatch.isUiThread()
 			val canRelease = redrawerAlive && liveContext != null &&
-				(isCurrent() || (onEdt && isDisplayable && makeCurrent()))
+				(isCurrent() || (onUi && isDisplayable && makeCurrent()))
 			if (canRelease) {
 				runCatching { resource.close() }
 			} else {
@@ -548,13 +616,13 @@ class WindowGpu internal constructor(
 		}
 		updateCompositedState(false)
 		resumeFrameWaiters(System.nanoTime())
-		presentation.uninstall()
+		presentation?.uninstall()
 		withBackendLock {
-			val redrawerAlive = !SkikoInternals.isRedrawerDisposed(redrawer)
+			val redrawerAlive = externalHost?.isOpen() ?: (redrawer != null && !SkikoInternals.isRedrawerDisposed(redrawer))
 			val liveContext = if (redrawerAlive) directContext()?.takeIf { !it.isClosed } else null
-			val onEdt = javax.swing.SwingUtilities.isEventDispatchThread()
+			val onUi = UiThreadDispatch.isUiThread()
 			val canReleaseGpu = redrawerAlive && liveContext != null &&
-				(isCurrent() || (onEdt && isDisplayable && makeCurrent()))
+				(isCurrent() || (onUi && isDisplayable && makeCurrent()))
 			if (canReleaseGpu) {
 				if (isOpenGl) capabilities?.let { runCatching { GL.setCapabilities(it) } }
 				runCatching { liveContext.flush() }
@@ -604,11 +672,12 @@ class WindowGpu internal constructor(
 	 * closes that picture.
 	 */
 	private fun clearLayerPicture(releaseGpuResources: Boolean) {
+		val skiaLayer = layer ?: return
 		val pictureField = SkikoInternals.skiaLayerPictureField ?: return
-		val lock = runCatching { SkikoInternals.skiaLayerPictureLockField?.get(layer) }.getOrNull() ?: layer
+		val lock = runCatching { SkikoInternals.skiaLayerPictureLockField?.get(skiaLayer) }.getOrNull() ?: skiaLayer
 		val holder = synchronized(lock) {
-			val current = runCatching { pictureField.get(layer) }.getOrNull()
-			if (current != null) runCatching { pictureField.set(layer, null) }
+			val current = runCatching { pictureField.get(skiaLayer) }.getOrNull()
+			if (current != null) runCatching { pictureField.set(skiaLayer, null) }
 			current
 		} ?: return
 		val pic = SkikoInternals.pictureOf(holder) ?: return
@@ -621,13 +690,13 @@ class WindowGpu internal constructor(
 
 	private fun updateCompositedState(value: Boolean) {
 		if (_composited.value == value) return
-		javax.swing.SwingUtilities.invokeLater {
+		UiThreadDispatch.post {
 			if (_composited.value != value) _composited.value = value
 		}
 	}
 
 	/**
-	 * Attempts to drain queued GPU cleanup tasks directly on the EDT even when the window is minimized
+	 * Attempts to drain queued GPU cleanup tasks directly on the UI thread even when the window is minimized
 	 * and Skiko is not scheduling frames (used by Cubism shutdown before window disposal/replacement).
 	 */
 	internal fun drainForShutdown(): Boolean {
@@ -636,21 +705,26 @@ class WindowGpu internal constructor(
 			tasks.clear()
 			return true
 		}
-		if (!javax.swing.SwingUtilities.isEventDispatchThread()) return false
+		if (!UiThreadDispatch.isUiThread()) return false
 		if (!isCurrent() && !makeCurrent()) return false
 		drain()
 		return tasks.isEmpty()
 	}
 
 	/** The `DirectContext` that draws the window; null before its first frame. */
-	internal fun directContext(): DirectContext? = runCatching { contextField.get(handler) as? DirectContext }.getOrNull()
+	internal fun directContext(): DirectContext? =
+		externalHost?.directContext() ?: runCatching { contextField?.get(handler) as? DirectContext }.getOrNull()
 
 	internal fun isCurrentContext(): Boolean = isCurrent()
 	internal val pixelGeometry: org.jetbrains.skia.PixelGeometry?
 		get() {
-			val reported = runCatching { layer.pixelGeometry }.getOrNull()
+			if (externalHost != null) {
+				return if (!GraphicsSettings.isMac) org.jetbrains.skia.PixelGeometry.RGB_H else org.jetbrains.skia.PixelGeometry.UNKNOWN
+			}
+			val skiaLayer = layer ?: return org.jetbrains.skia.PixelGeometry.UNKNOWN
+			val reported = runCatching { skiaLayer.pixelGeometry }.getOrNull()
 			if (reported != null && reported != org.jetbrains.skia.PixelGeometry.UNKNOWN) return reported
-			val transparent = runCatching { layer.transparency }.getOrDefault(false)
+			val transparent = runCatching { skiaLayer.transparency }.getOrDefault(false)
 			return if (!transparent && !GraphicsSettings.isMac) org.jetbrains.skia.PixelGeometry.RGB_H
 			else org.jetbrains.skia.PixelGeometry.UNKNOWN
 		}
@@ -705,7 +779,7 @@ class WindowGpu internal constructor(
 						if (ctx != null) {
 							ctx.flush()
 							ctx.submit(true)
-							if (SkikoInternals.disposeContextHandlerCanvas(handler)) {
+							if (handler != null && SkikoInternals.disposeContextHandlerCanvas(handler)) {
 								ctx.flush()
 								ctx.submit(true)
 								runtime.enableSkikoD3d12Tearing(dxPtr, hwnd)
@@ -764,7 +838,7 @@ class WindowGpu internal constructor(
 	fun <T> turn(block: (GpuResources) -> T): T? {
 		if (!valid() || capabilitiesFailed || !gl33Supported) return null
 		// Installed before the context check: the installed delegate is what makes the context current (Linux).
-		if (javax.swing.SwingUtilities.isEventDispatchThread()) ensureInstalled()
+		if (UiThreadDispatch.isUiThread()) ensureInstalled()
 		if (!isCurrent()) return null
 		return withBackendLock {
 			val skia = directContext() ?: return@withBackendLock null
@@ -810,8 +884,8 @@ class WindowGpu internal constructor(
 	fun post(task: (GpuResources) -> Unit) {
 		if (disposed || capabilitiesFailed || !gl33Supported) return
 		tasks += task
-		javax.swing.SwingUtilities.invokeLater {
-			if (!valid()) return@invokeLater
+		UiThreadDispatch.post {
+			if (!valid()) return@post
 			ensureInstalled()
 			requestRedraw()
 		}
@@ -886,7 +960,7 @@ class WindowGpu internal constructor(
 			}
 		}
 		val active = windowActive()
-		if (pacing.shouldWaitForVsync(active)) {
+		if (pacing?.shouldWaitForVsync(active) == true) {
 			WindowsDwm.flushAsync()
 		}
 		val cap = GraphicsSettings.frameRateCap(active = active)
@@ -904,7 +978,7 @@ class WindowGpu internal constructor(
 			}
 			synchronized(frameWaiters) { frameWaiters += waiter }
 			waiter.invokeOnCancellation { synchronized(frameWaiters) { frameWaiters -= waiter } }
-			if (javax.swing.SwingUtilities.isEventDispatchThread()) {
+			if (UiThreadDispatch.isUiThread()) {
 				if (!valid() || !isDisplayable) {
 					resumeFrameWaiters(System.nanoTime())
 				} else {
@@ -912,7 +986,7 @@ class WindowGpu internal constructor(
 					requestRedraw()
 				}
 			} else {
-				javax.swing.SwingUtilities.invokeLater {
+				UiThreadDispatch.post {
 					if (!valid() || !isDisplayable) {
 						resumeFrameWaiters(System.nanoTime())
 					} else {
@@ -929,7 +1003,8 @@ class WindowGpu internal constructor(
 	/** When the last frame a preview waited for started ([System.nanoTime]). */
 	@Volatile private var lastWaitedFrame = 0L
 
-	private fun windowActive(): Boolean = runCatching { javax.swing.SwingUtilities.getWindowAncestor(layer)?.isActive }.getOrNull() ?: true
+	private fun windowActive(): Boolean =
+		externalHost?.isFocused() ?: runCatching { layer?.let { javax.swing.SwingUtilities.getWindowAncestor(it)?.isActive } }.getOrNull() ?: true
 
 	private var refreshPeriod = 0L
 	private var refreshCheckedAt = 0L
@@ -939,7 +1014,8 @@ class WindowGpu internal constructor(
 		val now = System.nanoTime()
 		if (now - refreshCheckedAt > 1_000_000_000L) {
 			refreshCheckedAt = now
-			val rate = runCatching { layer.graphicsConfiguration?.device?.displayMode?.refreshRate ?: 0 }.getOrDefault(0)
+			val rate = externalHost?.refreshRateHz()
+				?: runCatching { layer?.graphicsConfiguration?.device?.displayMode?.refreshRate ?: 0 }.getOrDefault(0)
 			refreshPeriod = if (rate > 0) 1_000_000_000L / rate else 0L
 		}
 		return refreshPeriod
@@ -957,12 +1033,95 @@ class WindowGpu internal constructor(
 	/** Makes the window's context current for work before Skiko's own draw does; true when it is. */
 	private fun makeCurrent(): Boolean = runCatching { backend.makeCurrent() }.getOrDefault(false)
 
+	/** Installs a direct [WindowCompositor] for a non-AWT host (GLFW + headless `CanvasLayersComposeScene`). */
+	fun installExternalCompositor(
+		renderDelegate: SkikoRenderDelegate,
+		hasInvalidations: () -> Boolean,
+		sceneObject: Any? = null,
+	) {
+		val previous = compositor
+		val composer = WindowCompositor(this, renderDelegate, directHasInvalidations = hasInvalidations, directSceneObject = sceneObject)
+		if (previous != null) {
+			composer.copyViewsFrom(previous)
+			retiredCompositors += previous
+		}
+		pendingCarriedViews?.let { carried ->
+			pendingCarriedViews = null
+			for ((id, v) in carried) composer.show(id, v)
+		}
+		compositor = composer
+	}
+
+	/** Notifies an external host's direct compositor that its `ComposeScene` invalidated. */
+	fun markExternalSceneInvalidated() {
+		compositor?.markSceneInvalidated()
+	}
+
+	/** Executes one complete GPU frame turn on an external host (GLFW main loop) with zero AWT/Swing overhead. */
+	fun renderExternalFrame(
+		canvas: org.jetbrains.skia.Canvas,
+		width: Int,
+		height: Int,
+		nanoTime: Long,
+		renderDelegate: SkikoRenderDelegate,
+	) {
+		if (!valid()) return
+		var canvasFrame = false
+		try {
+			val started = System.nanoTime()
+			resumeFrameWaiters(nanoTime)
+			FrameInputBatcher.flushAll()
+			val current = makeCurrent()
+			if (current) {
+				resources.beginCanvasFrame()
+				canvasFrame = true
+			}
+			val prevRenderWin = SkiaGpu.beginRenderTurn(this)
+			try {
+				drain()
+			} finally {
+				SkiaGpu.endRenderTurn(prevRenderWin)
+			}
+			if (current) directContext()?.let(cacheBudget::apply)
+			val liveSkia = if (current) directContext() else null
+			val composer = compositor
+			val skia = if (GraphicsSettings.compositing && composer != null) liveSkia else null
+			activeSkiaContext = liveSkia
+			val composited = try {
+				val ok = skia != null && composer != null && runCatching { composer.render(canvas, width, height, nanoTime, skia) }
+					.onFailure { System.err.println("GLFW window compositor failed: $it") }.getOrDefault(false)
+				if (!ok && !multisampled.render(canvas, width, height) { renderDelegate.onRender(it, width, height, nanoTime) }) {
+					renderDelegate.onRender(canvas, width, height, nanoTime)
+				}
+				ok
+			} finally {
+				activeSkiaContext = null
+			}
+			if (composited != _composited.value) {
+				updateCompositedState(composited)
+				composer?.invalidate()
+				requestRedraw()
+			}
+			frameStats.record(started, System.nanoTime())
+			if (GraphicsSettings.current.performanceOverlay) {
+				runCatching { PerformanceOverlay.draw(canvas, width, frameStats, contentScale, description) }
+			}
+		} finally {
+			if (canvasFrame) resources.endCanvasFrame { turn { it.finishPageHandoff() } }
+			if (retiredCompositors.isNotEmpty()) {
+				retiredCompositors.forEach { runCatching { it.close() } }
+				retiredCompositors.clear()
+			}
+		}
+	}
+
 	/** Runs posted tasks at the start of every frame the window renders, then draws it through the compositor. */
 	private fun ensureInstalled() {
-		if (!valid()) return
-		val current = layer.renderDelegate ?: return
+		if (!valid() || externalHost != null) return
+		val skiaLayer = layer ?: return
+		val current = skiaLayer.renderDelegate ?: return
 		if (current === installed) return
-		SkiaGpu.ensureExactLayerHiDpiSync(layer)
+		SkiaGpu.ensureExactLayerHiDpiSync(skiaLayer)
 		// Unwrap stale WindowRenderWrappers left by a disposed/replaced redrawer so `inner` stays directly on
 		// ComposeSceneMediator (`directMediator == true`) instead of building a dead wrapper chain.
 		var inner = current
@@ -1000,12 +1159,12 @@ class WindowGpu internal constructor(
 					return inner.onRender(canvas, width, height, nanoTime)
 				}
 				withBackendLock {
-					presentation.begin()
+					presentation?.begin()
 					var presented = false
 					var canvasFrame = false
 					try {
 						val started = System.nanoTime()
-						pacing.frame(started, active = windowActive())
+						pacing?.frame(started, active = windowActive())
 						resumeFrameWaiters(nanoTime)
 						FrameInputBatcher.flushAll()
 						// Compose records before Skiko makes the context current (on Linux another window's may be): the
@@ -1027,16 +1186,18 @@ class WindowGpu internal constructor(
 							return@withBackendLock
 						}
 						if (current) directContext()?.let(cacheBudget::apply)
-						val skia = if (GraphicsSettings.compositing && current) directContext() else null
-						activeSkiaContext = skia
+						val liveSkia = if (current) directContext() else null
+						val skia = if (GraphicsSettings.compositing) liveSkia else null
+						activeSkiaContext = liveSkia
 						val composited = try {
-							skia != null && runCatching { composer.render(canvas, width, height, nanoTime, skia) }
-								.onFailure { presentation.end(false); System.err.println("Window compositor failed: $it") }.getOrDefault(false)
+							val ok = skia != null && runCatching { composer.render(canvas, width, height, nanoTime, skia) }
+								.onFailure { presentation?.end(false); System.err.println("Window compositor failed: $it") }.getOrDefault(false)
+							if (!ok && !multisampled.render(canvas, width, height) { inner.onRender(it, width, height, nanoTime) })
+								inner.onRender(canvas, width, height, nanoTime)
+							ok
 						} finally {
 							activeSkiaContext = null
 						}
-						if (!composited && !multisampled.render(canvas, width, height) { inner.onRender(it, width, height, nanoTime) })
-							inner.onRender(canvas, width, height, nanoTime)
 						if (composited != _composited.value) {
 							updateCompositedState(composited)
 							composer.invalidate()
@@ -1052,13 +1213,13 @@ class WindowGpu internal constructor(
 								retiredCompositors.forEach { runCatching { it.close() } }
 								retiredCompositors.clear()
 							}
-						} finally { presentation.end(presented) }
+						} finally { presentation?.end(presented) }
 					}
 				}
 			}
 		}
 		installed = wrapper
-		layer.renderDelegate = wrapper
+		skiaLayer.renderDelegate = wrapper
 	}
 
 	private fun wrapsRenderDelegate(outer: SkikoRenderDelegate, target: SkikoRenderDelegate, depth: Int = 0): Boolean {
@@ -1082,10 +1243,15 @@ class WindowGpu internal constructor(
 
 	internal fun requestRedraw() {
 		if (!valid()) return
-		runCatching { layer.needRender() }
+		val ext = externalHost
+		if (ext != null) {
+			ext.requestRedraw()
+			return
+		}
+		runCatching { layer?.needRender() }
 	}
 
-	private val pacing = AdaptiveVsync(layer)
+	private val pacing: AdaptiveVsync? = layer?.let { AdaptiveVsync(it) }
 	private val multisampled = MultisampledWindow(this)
 	private val cacheBudget = CacheBudget()
 	private val frameStats = FrameStats()
