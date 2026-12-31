@@ -294,7 +294,8 @@ internal class RigModifierEvaluator(
         val saved = previous?.takeIf { it.context == context && sameAuthoredIr(it.authored, authored) &&
             it.stack.appliedCapabilities == stack.appliedCapabilities &&
             it.stack.appliedChannels == stack.appliedChannels &&
-            it.stack.appliedSourceBounds == stack.appliedSourceBounds }
+            it.stack.appliedSourceBounds == stack.appliedSourceBounds &&
+            it.stack.appliedLayers == stack.appliedLayers }
         val authorContexts = HashMap<String, ModifierAlgorithmContext>()
         val authorContextInputs = HashMap<String, RigIR>()
         fun capture(stageIr: RigIR, instance: RigModifierInstance): ModifierAlgorithmContext {
@@ -1007,6 +1008,8 @@ internal class RigModifierEvaluator(
             initializationFailures = stack.initializationFailures - consumed,
             retryRevisions = stack.retryRevisions - consumed,
             appliedSourceBounds = if (remainingInstances.isEmpty()) emptyMap() else appliedSourceBounds(authored, prefix.rig, stack),
+            appliedLayers = if (remainingInstances.isEmpty()) emptySet()
+                else stack.appliedLayers + (sourceLayers(prefix.rig) - sourceLayers(authored)),
             organization = if (remainingInstances.isEmpty()) null else stack.organization?.filter { it.name != null || it.id !in consumed },
             retiredIds = remainingRetiredIds,
             appliedCapabilities = remainingCapabilities,
@@ -1038,6 +1041,8 @@ internal class RigModifierEvaluator(
                 ?.let { id to it }
         }.toMap()
     }
+
+    private fun sourceLayers(rig: RigIR): Set<String> = rig.authoring.sources.flatMapTo(LinkedHashSet()) { file -> file.layers.map { it.key } }
 
     /** Retains only capabilities actually required or optionally consumed by [remainingInstances] or their overrides. */
     private fun pruneAppliedCapabilities(

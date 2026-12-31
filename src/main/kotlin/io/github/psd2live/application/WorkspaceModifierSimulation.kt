@@ -194,7 +194,8 @@ internal object WorkspaceModifierSimulation {
     fun unchangedPrefix(before: RigModifierStack, after: RigModifierStack): Int {
         if (before.appliedCapabilities != after.appliedCapabilities ||
             before.appliedChannels != after.appliedChannels ||
-            before.appliedSourceBounds != after.appliedSourceBounds) return 0
+            before.appliedSourceBounds != after.appliedSourceBounds ||
+            before.appliedLayers != after.appliedLayers) return 0
         return before.instances.zip(after.instances).takeWhile { (a, b) ->
             before.pendingWeightEdits[a.id] == after.pendingWeightEdits[b.id] &&
             a == b && before.overrides[a.id].orEmpty() == after.overrides[b.id].orEmpty() &&
@@ -213,7 +214,8 @@ internal object WorkspaceModifierSimulation {
         val next = RigModifierStack.fromJson(nextRaw)
         if (old.appliedCapabilities != next.appliedCapabilities ||
             old.appliedChannels != next.appliedChannels ||
-            old.appliedSourceBounds != next.appliedSourceBounds) return false
+            old.appliedSourceBounds != next.appliedSourceBounds ||
+            old.appliedLayers != next.appliedLayers) return false
         val lastSim = next.instances.indexOfLast { it.enabled && it.type == "simulation" && it.id !in next.appliedNodes }
         if (lastSim < 0) return true
         val prefix = unchangedPrefix(old, next)

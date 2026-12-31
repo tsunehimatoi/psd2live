@@ -231,8 +231,10 @@ internal object WorkspaceGenerationEdits {
         if (group == "none") return candidate
         val covered = (stack.instances.filter { it.type == RigSourceModifiers.SCAFFOLD }.flatMap { it.targets } +
             stack.appliedCapabilities.filter { it.type == RigSourceModifiers.SCAFFOLD }.flatMap { it.targets }).mapTo(HashSet()) { it.id }
+        // The artwork that applied modifiers generated already moves with them.
         val targets = built.rig.puppet.drawables.filter { it.mesh != null && it.id.raw !in covered &&
-            built.rig.ownLayerIdByDrawableId[it.id.raw]?.let { layer -> layer !in candidate.layout.referenceLayerIds } == true }
+            built.rig.ownLayerIdByDrawableId[it.id.raw]?.let { layer ->
+                layer !in candidate.layout.referenceLayerIds && layer !in stack.appliedLayers } == true }
         if (targets.isEmpty()) return candidate
         val skin = stack.instances.singleOrNull { it.type == SkeletonSkinModifier.TYPE && it.id !in stack.appliedNodes }
         val next = WorkspaceModifierPlan.plan(built, stack, buildJsonObject {

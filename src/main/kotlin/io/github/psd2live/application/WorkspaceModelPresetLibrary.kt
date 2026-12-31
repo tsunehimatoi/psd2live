@@ -37,7 +37,7 @@ internal class WorkspaceModelPresetLibrary(private val node: Preferences) {
     @Synchronized fun save(name: String, raw: JsonObject, model: RigPreviewModel): WorkspaceModelPresetEntry {
         val stack = RigModifierStack.fromJson(raw)
         require(stack.appliedCapabilities.isEmpty() && stack.appliedNodes.isEmpty() &&
-            stack.appliedChannels.isEmpty() && stack.appliedSourceBounds.isEmpty()) {
+            stack.appliedChannels.isEmpty() && stack.appliedSourceBounds.isEmpty() && stack.appliedLayers.isEmpty()) {
             "Save a preset before applying its modifiers; applied content belongs to the model"
         }
         val names = model.rig.puppet.drawables.associate { it.id.raw to it.name } +
@@ -47,7 +47,7 @@ internal class WorkspaceModelPresetLibrary(private val node: Preferences) {
         val clean = stack.copy(organization = RigModifierOrganization.nodes(stack), instances = stack.instances.map { entry ->
             entry.copy(inputFingerprint = null, config = if (entry.type == "simulation")
                 JsonObject(entry.config.filterKeys { it != "bake" } + ("auto_bake" to JsonPrimitive(true))) else entry.config)
-        }, appliedCapabilities = emptyList(), appliedChannels = emptyMap(), appliedSourceBounds = emptyMap())
+        }, appliedCapabilities = emptyList(), appliedChannels = emptyMap(), appliedSourceBounds = emptyMap(), appliedLayers = emptySet())
         val existing = snapshot().firstOrNull { it.nameKey == null && it.name == name.trim() }
         return store(WorkspaceModelPresetEntry(existing?.id ?: UUID.randomUUID().toString(), name.trim(),
             stack = clean.toJson(), targetNames = names.filterKeys { id -> stack.instances.any { item -> item.targets.any { it.id == id } } }))
@@ -77,7 +77,7 @@ internal class WorkspaceModelPresetLibrary(private val node: Preferences) {
         entry.stack?.let { raw ->
             val stack = RigModifierStack.fromJson(raw)
             require(stack.instances.size <= 128 && stack.appliedCapabilities.isEmpty() && stack.appliedNodes.isEmpty() &&
-                stack.appliedChannels.isEmpty() && stack.appliedSourceBounds.isEmpty()) {
+                stack.appliedChannels.isEmpty() && stack.appliedSourceBounds.isEmpty() && stack.appliedLayers.isEmpty()) {
                 "Presets contain at most 128 modifiers and no applied content"
             }
             stack.instances.forEach { RigModifierAlgorithms.registry.definition(it) }

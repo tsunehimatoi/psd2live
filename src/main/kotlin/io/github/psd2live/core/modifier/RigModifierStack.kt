@@ -58,6 +58,10 @@ internal data class RigModifierStack(
     @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
     val appliedSourceBounds: Map<String, ModifierSourceBounds> = emptyMap(),
+    /** Source layers that applied modifiers generated. The remaining modifiers do not read them as artwork. */
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val appliedLayers: Set<String> = emptySet(),
     /** Authored weights changed; retain saved bakes and enabled state until an explicit Bake. */
     @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)

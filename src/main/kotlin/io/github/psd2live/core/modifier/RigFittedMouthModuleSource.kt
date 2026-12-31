@@ -42,16 +42,19 @@ internal object RigFittedMouthModuleSource {
         }, moves = corrections.moves, eyeParts = corrections.eyeParts)
         return source.sourceConfig().copy(recipe = recipe, rigTuning = state.tuning,
             mouthOutlineEnabled = state.byType.containsKey(RigModules.MOUTH_OUTLINE.id) ||
-                (MouthLipLayers.needsOutline(source.analysis.layers) && source.stack.instances.any {
-                    it.enabled && (it.type == RigModules.MOUTH_OUTLINE.id ||
-                        (it.type == "mouth" && ModifierPartConfig.enabled(it.config, "outline")))
-                }),
+                (MouthLipLayers.needsOutline(source.analysis.layers) &&
+                    (source.stack.instances.any { it.enabled && outlines(it.type, it.config) } ||
+                        // An applied outline left the stack; only its capability still describes it.
+                        source.stack.appliedCapabilities.any { outlines(it.type, it.config) })),
             headTurnStrength = state.headStrength,
             bodyStrength = state.bodyStrength,
             featureDisplacementEnabled = scaffold.config["featureDisplacement"]?.jsonPrimitive?.boolean ?: false,
             hairSimulationFront = !(scaffold.config["frontHairSway"]?.jsonPrimitive?.boolean ?: true),
             hairSimulationBack = !(scaffold.config["backHairSway"]?.jsonPrimitive?.boolean ?: true))
     }
+
+    private fun outlines(type: String, config: JsonObject): Boolean = type == RigModules.MOUTH_OUTLINE.id ||
+        type == "mouth" && ModifierPartConfig.enabled(config, "outline")
 
     fun measure(source: RigModifierSource, native: PipelineConfig, context: RigBuilder.RigContext,
                 preceding: List<RigModifierInstance>, layers: Map<String, ClassifiedLayer>): ModifierAlgorithmContext {

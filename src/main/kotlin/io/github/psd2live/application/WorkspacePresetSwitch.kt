@@ -79,6 +79,7 @@ internal object WorkspacePresetSwitch {
                 appliedCapabilities = emptyList(),
                 appliedChannels = emptyMap(),
                 appliedSourceBounds = emptyMap(),
+                appliedLayers = emptySet(),
             )
         if (preset.baseline == "empty") {
             return document.copy(
@@ -88,7 +89,8 @@ internal object WorkspacePresetSwitch {
             )
         }
         require(previous.instances.isEmpty() ||
-            (previous.appliedCapabilities.isEmpty() && previous.appliedChannels.isEmpty() && previous.appliedSourceBounds.isEmpty())) {
+            (previous.appliedCapabilities.isEmpty() && previous.appliedChannels.isEmpty() &&
+                previous.appliedSourceBounds.isEmpty() && previous.appliedLayers.isEmpty())) {
             "Applied preset content already exists; switch presets before applying them"
         }
         if (preset.stack != null) {

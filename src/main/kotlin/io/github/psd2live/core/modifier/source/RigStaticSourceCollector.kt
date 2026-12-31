@@ -1153,7 +1153,9 @@ internal object RigStaticSourceCollector {
             )
             targets[targetId] = canonical
         }
-        val textureSpace = BustBindingInputs.TextureSpace(baseIr.textures, baseIr.authoring)
+        // Applied modifiers leave paths and vertex groups in the ordinary content; the chest reads only the artwork sources.
+        val textureSpace = BustBindingInputs.TextureSpace(baseIr.textures,
+            baseIr.authoring.copy(paths = emptyList(), vertexGroups = emptyList()))
         val available = setOf(
             "ParamBustY", "ParamBustX", "ParamBodyAngleY", "ParamAngleY", "ParamBreath", "ParamBodyAngleX", "ParamBodyAngleZ",
         )

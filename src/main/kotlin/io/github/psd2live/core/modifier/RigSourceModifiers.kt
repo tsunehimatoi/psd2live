@@ -1881,8 +1881,19 @@ internal class RigModifierSource(
     companion object {
         fun of(model: RigPreviewModel): RigModifierSource {
             val textures = model.modifierAuthorAnalysis ?: model.analysis
-            return RigModifierSource(textures, model.modifierAuthorAtlas ?: model.atlas,
-                model.config, model.authored.rig.layerIdByDrawableId, emptySet(), model.authored.rig.puppet)
+            val stack = model.config.rigEdits.modifierStack?.let(RigModifierStack::fromJson) ?: RigModifierStack()
+            return of(stack, textures, model.modifierAuthorAtlas ?: model.atlas, model.config, model.authored.rig)
+        }
+
+        /** What the modifiers of [stack] read: the [ordinary] content without the artwork that applied modifiers generated. */
+        fun of(stack: RigModifierStack, analysis: PipelineAnalysis, atlas: PackedAtlas, config: PipelineConfig, ordinary: BuiltRig,
+               meshCache: PreviewMeshCache = PreviewMeshCache(),
+               artwork: io.github.psd2live.document.art.SourceArt = analysis.source): RigModifierSource {
+            val drawn = analysis.layers.filterNot { it.source.id.raw in stack.appliedLayers }
+            val read = if (drawn.size == analysis.layers.size) analysis else analysis.copy(layers = drawn,
+                anchors = if (drawn.none { it.opaquePixels > 0 }) analysis.anchors else CharacterAnalyzer.anchorsFor(drawn))
+            return RigModifierSource(read, atlas, config, ordinary.layerIdByDrawableId.filterValues { it !in stack.appliedLayers },
+                emptySet(), ordinary.puppet, meshCache, artwork)
         }
     }
 }

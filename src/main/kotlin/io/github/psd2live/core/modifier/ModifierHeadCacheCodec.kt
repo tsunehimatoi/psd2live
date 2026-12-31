@@ -333,16 +333,7 @@ internal object ModifierHeadCacheCodec {
 			it.enabled && skin != null &&
 				decoded.entries.any { entry -> entry.instance.id == skin.id && entry.status == ModifierStatus.ACTIVE }
 		}?.let { skeleton ->
-			val source = RigModifierSource(
-				analysis,
-				baseAtlas,
-				config,
-				baseRigFinished.layerIdByDrawableId,
-				emptySet(),
-				baseRigFinished.puppet,
-				pipeline.meshCache,
-				artwork,
-			)
+			val source = RigModifierSource.of(stack, analysis, baseAtlas, config, baseRigFinished, pipeline.meshCache, artwork)
 			SkeletonSkinModifier.bindingInput(puppet, source, skeleton)
 		}
 
