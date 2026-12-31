@@ -1286,7 +1286,7 @@ private fun MeshGuideCanvas(
                                     image = hBmp,
                                     dstOffset = IntOffset(hTL.x.roundToInt(), hTL.y.roundToInt()),
                                     dstSize = IntSize(hW, hH),
-                                    alpha = 0.65f,
+                                    alpha = GUIDE_HOVERED_ALPHA,
                                     filterQuality = filterQuality,
                                 )
                             }

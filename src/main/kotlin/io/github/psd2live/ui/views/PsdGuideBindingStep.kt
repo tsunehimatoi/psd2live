@@ -233,7 +233,7 @@ private fun rememberLayerArt(source: SourceArt, layers: List<ClassifiedLayer>): 
     }
 
 /** Draws [art] exactly where the composite shows the same pixels in [viewport], and no further than it does. */
-private fun DrawScope.drawLayerArt(art: BindingLayerArt, viewport: BindingCanvasViewport) {
+private fun DrawScope.drawLayerArt(art: BindingLayerArt, viewport: BindingCanvasViewport, alpha: Float = 1f) {
     withTransform({
         clipRect(
             left = viewport.dstOffset.x.toFloat(),
@@ -245,7 +245,7 @@ private fun DrawScope.drawLayerArt(art: BindingLayerArt, viewport: BindingCanvas
         translate(origin.x, origin.y)
         scale(viewport.scaleX, viewport.scaleY, pivot = Offset.Zero)
     }) {
-        drawImage(image = art.image, dstOffset = art.origin, filterQuality = FilterQuality.High)
+        drawImage(image = art.image, dstOffset = art.origin, alpha = alpha, filterQuality = FilterQuality.High)
     }
 }
 
@@ -324,6 +324,10 @@ internal fun BindingGuidePreview(state: PsdGuideState, source: WorkspacePsdGuide
     val hoveredLayer = remember(hoveredLayerId, layers) {
         hoveredLayerId?.let { id -> layers.firstOrNull { it.source.id.raw == id } }
     }
+    val hoveredArt by rememberLayerArt(
+        source.model.analysis.source,
+        if (othersMode == GuideOtherLayersMode.SHOW) emptyList() else listOfNotNull(hoveredLayer?.takeIf { it !in focusedLayers }),
+    )
     val statusText = remember(hoveredLayer, focusedLayers, report) {
         fun describe(list: List<ClassifiedLayer>): String {
             val primary = list.first()
@@ -397,6 +401,7 @@ internal fun BindingGuidePreview(state: PsdGuideState, source: WorkspacePsdGuide
                     ?.takeIf { id -> focusedLayers.none { it.source.id.raw == id } }
                     ?.let { id -> layers.firstOrNull { it.source.id.raw == id } }
                 if (hovered != null) {
+                    hoveredArt?.takeIf { it.layers == listOf(hovered) }?.let { drawLayerArt(it, vp, GUIDE_HOVERED_ALPHA) }
                     val tl = vp.toCanvas(hovered.bounds.left, hovered.bounds.top)
                     val br = vp.toCanvas(hovered.bounds.right, hovered.bounds.bottom)
                     drawRect(

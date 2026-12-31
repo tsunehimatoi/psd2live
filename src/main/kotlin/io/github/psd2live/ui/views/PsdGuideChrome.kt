@@ -131,6 +131,9 @@ internal fun GuideBadge(
 /** Alpha of the whole artwork behind the focused layers in [GuideOtherLayersMode.DIM]. */
 internal const val GUIDE_DIMMED_ALPHA = 0.22f
 
+/** Alpha of a hovered layer drawn over dimmed or hidden surroundings. */
+internal const val GUIDE_HOVERED_ALPHA = 0.65f
+
 /** Chips of a canvas bar that choose how the layers around the focused ones are shown. */
 @Composable
 internal fun GuideOtherLayersChips(mode: GuideOtherLayersMode, onSelect: (GuideOtherLayersMode) -> Unit) {

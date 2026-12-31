@@ -66,6 +66,7 @@ import io.github.psd2live.ui.theme.ToolColors
 import io.github.psd2live.ui.views.BindingGuideControls
 import io.github.psd2live.ui.views.BindingGuidePreview
 import io.github.psd2live.ui.views.GUIDE_DIMMED_ALPHA
+import io.github.psd2live.ui.views.GUIDE_HOVERED_ALPHA
 import io.github.psd2live.ui.views.GuideRigCanvas
 import io.github.psd2live.ui.views.GuideRigRenderers
 import io.github.psd2live.ui.views.MaterialThumbnails
@@ -581,6 +582,14 @@ class PsdGuideTest {
 			assertTrue(background in setOf(ToolColors.Dark.checkerLight.toArgb(), ToolColors.Dark.checkerDark.toArgb()), "The other layers must be gone")
 			assertMix(skirt, background, GUIDE_DIMMED_ALPHA, dimmed)
 
+			// A hidden layer under the pointer shows itself, not an empty frame.
+			probe.move(Offset(60f, 270f)) // The first event only enters the canvas.
+			probe.move(Offset(aside.first.toFloat(), aside.second.toFloat()))
+			probe.until("The hovered layer must show") { probe.pixels(aside).single() != background }
+			assertMix(skirt, background, GUIDE_HOVERED_ALPHA, probe.pixels(aside).single())
+			probe.move(Offset(60f, 270f))
+			assertEquals(background, probe.pixels(aside).single())
+
 			// Several focused layers, as a duplicate finding selects them, keep the PSD's stacking.
 			focus("face", "back_hair", "skirt")
 			probe.until("All focused layers must show") { probe.pixels(covered, aside) == listOf(face, skirt) }
@@ -830,8 +839,10 @@ class PsdGuideTest {
 			fail(failure)
 		}
 
+		fun move(point: Offset) = scene.sendPointerEvent(PointerEventType.Move, point)
+
 		fun click(point: Offset) {
-			scene.sendPointerEvent(PointerEventType.Move, point)
+			move(point)
 			scene.sendPointerEvent(PointerEventType.Press, point, button = PointerButton.Primary)
 			scene.sendPointerEvent(PointerEventType.Release, point, button = PointerButton.Primary)
 		}
