@@ -4,7 +4,6 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -36,7 +35,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -67,7 +65,6 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.input.pointer.pointerHoverIcon
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -101,8 +98,8 @@ import io.github.psd2live.ui.components.Divider
 import io.github.psd2live.ui.components.IconClose
 import io.github.psd2live.ui.components.IconSearch
 import io.github.psd2live.ui.components.Text
+import io.github.psd2live.ui.state.GuideOtherLayersMode
 import io.github.psd2live.ui.state.Keymap
-import io.github.psd2live.ui.state.MeshOtherLayersMode
 import io.github.psd2live.ui.state.PsdGuideState
 import io.github.psd2live.ui.state.ShortcutAction
 import io.github.psd2live.ui.state.ShortcutScope
@@ -122,12 +119,10 @@ import io.github.psd2live.ui.views.texture.FloatingBar
 import io.github.psd2live.ui.views.texture.MenuGlide
 import io.github.psd2live.ui.views.texture.canvasChrome
 import io.github.psd2live.ui.views.texture.glideItem
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.awt.Cursor
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -562,60 +557,6 @@ internal fun MeshGuidePreview(
     }
 }
 
-@Composable
-private fun MeshLayerThumbnailIcon(
-    raster: LayerRaster?,
-    fallbackBitmap: ImageBitmap? = null,
-    selected: Boolean,
-    hovered: Boolean,
-    modifier: Modifier = Modifier,
-) {
-    val colors = LocalToolColors.current
-    val rendered by produceState(
-        initialValue = raster?.let { MaterialThumbnails.cached(it, 64) } ?: fallbackBitmap,
-        key1 = raster,
-        key2 = fallbackBitmap,
-    ) {
-        value = when {
-            raster != null && raster.width > 0 && raster.height > 0 ->
-                MaterialThumbnails.cached(raster, 64) ?: withContext(Dispatchers.Default) {
-                    MaterialThumbnails.make(raster, 64)
-                }
-            else -> fallbackBitmap
-        }
-    }
-    val shape = RoundedCornerShape(Corners.Control)
-    val borderColor = when {
-        selected -> colors.selectionText.copy(alpha = 0.78f)
-        hovered -> colors.accent.copy(alpha = 0.90f)
-        else -> colors.border.copy(alpha = 0.65f)
-    }
-    val borderWidth = if (selected || hovered) 1.dp else 0.5.dp
-    Box(
-        modifier = modifier
-            .size(24.dp)
-            .clip(shape)
-            .border(borderWidth, borderColor, shape),
-        contentAlignment = Alignment.Center,
-    ) {
-        Canvas(Modifier.fillMaxSize()) {
-            drawGuideChecker(
-                light = colors.checkerLight,
-                dark = colors.checkerDark,
-                cell = 4.dp.toPx(),
-            )
-        }
-        rendered?.let { bmp ->
-            Image(
-                bitmap = bmp,
-                contentDescription = null,
-                contentScale = ContentScale.Fit,
-                modifier = Modifier.fillMaxSize().padding(1.5.dp),
-            )
-        }
-    }
-}
-
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun MeshGuideLayerListPanel(
@@ -749,7 +690,7 @@ private fun MeshGuideLayerListPanel(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                MeshLayerThumbnailIcon(
+                GuideLayerThumbnail(
                     raster = null,
                     fallbackBitmap = previewBitmap,
                     selected = globalSelected,
@@ -819,7 +760,7 @@ private fun MeshGuideLayerListPanel(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                MeshLayerThumbnailIcon(
+                                GuideLayerThumbnail(
                                     raster = item.raster,
                                     selected = selected,
                                     hovered = hovered,
@@ -1234,7 +1175,7 @@ private fun MeshGuideCanvas(
                     )
                 } else {
                     when (state.meshOtherLayersMode) {
-                        MeshOtherLayersMode.SHOW -> {
+                        GuideOtherLayersMode.SHOW -> {
                             drawImage(
                                 image = image,
                                 dstOffset = IntOffset(imgTopLeft.x.roundToInt(), imgTopLeft.y.roundToInt()),
@@ -1242,12 +1183,12 @@ private fun MeshGuideCanvas(
                                 filterQuality = filterQuality,
                             )
                         }
-                        MeshOtherLayersMode.DIM -> {
+                        GuideOtherLayersMode.DIM -> {
                             drawImage(
                                 image = image,
                                 dstOffset = IntOffset(imgTopLeft.x.roundToInt(), imgTopLeft.y.roundToInt()),
                                 dstSize = IntSize(imgW, imgH),
-                                alpha = 0.22f,
+                                alpha = GUIDE_DIMMED_ALPHA,
                                 filterQuality = filterQuality,
                             )
                             val bmp = focusedLayerBitmap
@@ -1263,7 +1204,7 @@ private fun MeshGuideCanvas(
                                 )
                             }
                         }
-                        MeshOtherLayersMode.HIDE -> {
+                        GuideOtherLayersMode.HIDE -> {
                             val bmp = focusedLayerBitmap
                             if (bmp != null) {
                                 val layerTL = vp.toCanvas(focused.rasterLeft, focused.rasterTop)
@@ -1318,7 +1259,7 @@ private fun MeshGuideCanvas(
                         }
                     }
                 } else {
-                    if (state.meshShowAllWireframes && state.meshOtherLayersMode != MeshOtherLayersMode.HIDE) {
+                    if (state.meshShowAllWireframes && state.meshOtherLayersMode != GuideOtherLayersMode.HIDE) {
                         layers.forEach { other ->
                             if (!other.visible || other.layerId == focused.layerId) return@forEach
                             drawMeshWires(projectSegments(other.boundaryEdges, vp), MeshLook.Structure, width = 0.85f, alpha = 0.20f)
@@ -1336,7 +1277,7 @@ private fun MeshGuideCanvas(
                     }
                     // Hovering another layer (from the left list or canvas) highlights it softly on top so switching targets is instant and clear.
                     if (hoveredLayer != null && hoveredLayer.layerId != focused.layerId) {
-                        if (state.meshOtherLayersMode != MeshOtherLayersMode.SHOW) {
+                        if (state.meshOtherLayersMode != GuideOtherLayersMode.SHOW) {
                             hoveredLayerBitmap?.let { hBmp ->
                                 val hTL = vp.toCanvas(hoveredLayer.rasterLeft, hoveredLayer.rasterTop)
                                 val hW = (hoveredLayer.rasterWidth * vp.scale).roundToInt().coerceAtLeast(1)
@@ -1345,7 +1286,7 @@ private fun MeshGuideCanvas(
                                     image = hBmp,
                                     dstOffset = IntOffset(hTL.x.roundToInt(), hTL.y.roundToInt()),
                                     dstSize = IntSize(hW, hH),
-                                    alpha = 0.65f,
+                                    alpha = GUIDE_HOVERED_ALPHA,
                                     filterQuality = filterQuality,
                                 )
                             }
@@ -1381,21 +1322,7 @@ private fun MeshGuideCanvas(
             )
             if (focusedLayer != null) {
                 BarDivider()
-                BarChip(
-                    label = tr("psdGuide.mesh.others.dim"),
-                    selected = state.meshOtherLayersMode == MeshOtherLayersMode.DIM,
-                    onClick = { state.meshOtherLayersMode = MeshOtherLayersMode.DIM },
-                )
-                BarChip(
-                    label = tr("psdGuide.mesh.others.hide"),
-                    selected = state.meshOtherLayersMode == MeshOtherLayersMode.HIDE,
-                    onClick = { state.meshOtherLayersMode = MeshOtherLayersMode.HIDE },
-                )
-                BarChip(
-                    label = tr("psdGuide.mesh.others.show"),
-                    selected = state.meshOtherLayersMode == MeshOtherLayersMode.SHOW,
-                    onClick = { state.meshOtherLayersMode = MeshOtherLayersMode.SHOW },
-                )
+                GuideOtherLayersChips(state.meshOtherLayersMode) { state.meshOtherLayersMode = it }
                 BarDivider()
                 BarChip(
                     label = tr("psdGuide.mesh.allLayers"),
@@ -1502,11 +1429,11 @@ internal fun MeshGuideControls(
             horizontalArrangement = Arrangement.spacedBy(Spacing.Gap),
         ) {
             if (focusedLayer != null) {
-                MeshLayerThumbnailIcon(
+                GuideLayerThumbnail(
                     raster = focusedLayer.raster,
                     selected = true,
                     hovered = false,
-                    modifier = Modifier.size(20.dp),
+                    size = 20.dp,
                 )
             }
             Text(

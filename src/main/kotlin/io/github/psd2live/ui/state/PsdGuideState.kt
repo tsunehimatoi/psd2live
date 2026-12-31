@@ -24,8 +24,8 @@ internal enum class PsdGuideStep(val prompt: AppPrompt) {
     FACE(AppPrompt.PSD_GUIDE_STEP_FACE),
 }
 
-/** How non-selected layers are displayed in the Mesh guide step while a layer is focused. */
-internal enum class MeshOtherLayersMode { DIM, HIDE, SHOW }
+/** How non-selected layers are displayed in the Mesh and Binding guide steps while a layer is focused. */
+internal enum class GuideOtherLayersMode { DIM, HIDE, SHOW }
 
 internal class PsdGuideState(private val scope: CoroutineScope) {
     var path by mutableStateOf<Path?>(null)
@@ -106,10 +106,11 @@ internal class PsdGuideState(private val scope: CoroutineScope) {
     var meshHoveredLayerId by mutableStateOf<String?>(null)
     var meshShowAllWireframes by mutableStateOf(false)
     var meshShowVertices by mutableStateOf(true)
-    var meshOtherLayersMode by mutableStateOf(MeshOtherLayersMode.DIM)
+    var meshOtherLayersMode by mutableStateOf(GuideOtherLayersMode.DIM)
     val meshOverrideCount: Int get() = source?.document?.meshOverrides?.size ?: 0
     val hasCustomMeshSettings: Boolean get() = guide?.let { g -> source?.let(g::hasCustomMeshSettings) } ?: false
     var bindingFocus by mutableStateOf<List<String>>(emptyList())
+    var bindingOtherLayersMode by mutableStateOf(GuideOtherLayersMode.DIM)
     var bindings by mutableStateOf<PsdGuideBindings.Result?>(null)
         private set
     private var manual = emptyMap<String, LayerClassificationOverride>()
@@ -220,8 +221,9 @@ internal class PsdGuideState(private val scope: CoroutineScope) {
         meshHoveredLayerId = null
         meshShowAllWireframes = false
         meshShowVertices = true
-        meshOtherLayersMode = MeshOtherLayersMode.DIM
+        meshOtherLayersMode = GuideOtherLayersMode.DIM
         bindingFocus = emptyList()
+        bindingOtherLayersMode = GuideOtherLayersMode.DIM
         manual = emptyMap()
         bindings = null
         importMode = AppSettings.psdImportMode
@@ -333,6 +335,11 @@ internal class PsdGuideState(private val scope: CoroutineScope) {
             changeSource(candidate, report)
             setSplitItems(candidate, plans)
         }
+    }
+
+    /** Focuses [layers] in the Binding step, or clears the focus when they already have it. */
+    fun toggleBindingFocus(layers: List<String>) {
+        bindingFocus = if (bindingFocus == layers) emptyList() else layers
     }
 
     fun selectMeshLayer(layerId: String?) {

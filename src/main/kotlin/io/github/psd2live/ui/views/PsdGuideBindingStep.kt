@@ -49,9 +49,11 @@ import io.github.psd2live.ui.components.Divider
 import io.github.psd2live.ui.components.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -66,8 +68,12 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asComposeImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.input.pointer.pointerInput
@@ -88,8 +94,11 @@ import io.github.psd2live.document.Bounds
 import io.github.psd2live.core.ClassifiedLayer
 import io.github.psd2live.document.LayerClassificationOverride
 import io.github.psd2live.core.LayerTags
+import io.github.psd2live.core.PreviewRenderer
+import io.github.psd2live.core.textureLayer
 import io.github.psd2live.document.SemanticTag
 import io.github.psd2live.document.Side
+import io.github.psd2live.document.art.SourceArt
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.components.CompactIconButton
 import io.github.psd2live.ui.components.CompactSelect
@@ -99,6 +108,7 @@ import io.github.psd2live.ui.components.IconClose
 import io.github.psd2live.ui.components.IconReset
 import io.github.psd2live.ui.components.IconSearch
 import io.github.psd2live.ui.components.IconUndo
+import io.github.psd2live.ui.state.GuideOtherLayersMode
 import io.github.psd2live.ui.state.PsdGuideState
 import io.github.psd2live.ui.theme.Corners
 import io.github.psd2live.ui.theme.LocalToolColors
@@ -107,17 +117,26 @@ import io.github.psd2live.ui.theme.Motion
 import io.github.psd2live.ui.theme.Spacing
 import io.github.psd2live.ui.theme.handCursor
 import io.github.psd2live.ui.utils.toImageBitmapFast
+import io.github.psd2live.ui.utils.toSkiaBitmap
 import io.github.psd2live.ui.views.texture.BarChip
+import io.github.psd2live.ui.views.texture.BarDivider
 import io.github.psd2live.ui.views.texture.FloatingBar
 import io.github.psd2live.ui.views.texture.GlidingSegments
 import io.github.psd2live.ui.views.texture.MenuGlide
 import io.github.psd2live.ui.views.texture.canvasChrome
 import io.github.psd2live.ui.views.texture.glideItem
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import org.jetbrains.skia.Bitmap
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.roundToInt
 
 private enum class BindingFilterTab { TODO, AUTO, ALL }
+
+/** Panel width below which a finding shows one thumbnail, so that its title stays readable. */
+private val CompactFindingWidth = 360.dp
 
 /** Exact source-to-canvas viewport mapping shared between canvas drawing and pointer hit-testing. */
 private data class BindingCanvasViewport(
@@ -188,6 +207,49 @@ private fun computeBindingViewport(
     )
 }
 
+/** [layers] without the rest of the artwork; [bitmap]'s top-left pixel lies at [origin] on the PSD canvas. */
+private class BindingLayerArt(val layers: List<ClassifiedLayer>, val origin: IntOffset, val bitmap: Bitmap) {
+    val image: ImageBitmap = bitmap.asComposeImageBitmap()
+}
+
+/**
+ * [layers] of [source] flattened off the UI thread into one image, however many they are; null until that is done and
+ * when there is nothing to show. The garbage collector does not see how much native memory a bitmap holds, so each is
+ * released as soon as it is replaced. Read the state while drawing: a value kept from an earlier read may be released.
+ */
+@Composable
+private fun rememberLayerArt(source: SourceArt, layers: List<ClassifiedLayer>): State<BindingLayerArt?> =
+    produceState<BindingLayerArt?>(null, source, layers) {
+        if (layers.isEmpty()) return@produceState
+        val art = withContext(Dispatchers.Default) {
+            PreviewRenderer.flatten(source, layers.map { it.source }, ::ensureActive)?.let {
+                BindingLayerArt(layers, IntOffset(it.left, it.top), it.image.toSkiaBitmap())
+            }
+        } ?: return@produceState
+        value = art
+        awaitDispose {
+            if (value === art) value = null
+            art.bitmap.close()
+        }
+    }
+
+/** Draws [art] exactly where the composite shows the same pixels in [viewport], and no further than it does. */
+private fun DrawScope.drawLayerArt(art: BindingLayerArt, viewport: BindingCanvasViewport, alpha: Float = 1f) {
+    withTransform({
+        clipRect(
+            left = viewport.dstOffset.x.toFloat(),
+            top = viewport.dstOffset.y.toFloat(),
+            right = (viewport.dstOffset.x + viewport.dstSize.width).toFloat(),
+            bottom = (viewport.dstOffset.y + viewport.dstSize.height).toFloat(),
+        )
+        val origin = viewport.toCanvas(0f, 0f)
+        translate(origin.x, origin.y)
+        scale(viewport.scaleX, viewport.scaleY, pivot = Offset.Zero)
+    }) {
+        drawImage(image = art.image, dstOffset = art.origin, alpha = alpha, filterQuality = FilterQuality.High)
+    }
+}
+
 private fun hitTestLayer(
     position: Offset,
     viewport: BindingCanvasViewport?,
@@ -220,7 +282,9 @@ private fun effectiveClassification(
 
 /**
  * Interactive PSD layer preview for the Binding step: supports full/focused zoom, direct
- * click-to-pick on canvas bounds, focus bounding boxes with clamped name pills, and status bar.
+ * click-to-pick on canvas bounds (a click beside every layer clears the focus), focused layers
+ * drawn over their dimmed or hidden surroundings, focus bounding boxes with clamped name pills,
+ * and status bar.
  */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
@@ -235,6 +299,11 @@ internal fun BindingGuidePreview(state: PsdGuideState, source: WorkspacePsdGuide
     val focusedLayers = remember(layers, state.bindingFocus) {
         layers.filter { it.source.id.raw in state.bindingFocus }
     }
+    val othersMode = if (focusedLayers.isEmpty()) GuideOtherLayersMode.SHOW else state.bindingOtherLayersMode
+    val focusedArt by rememberLayerArt(
+        source.model.analysis.source,
+        if (othersMode == GuideOtherLayersMode.SHOW) emptyList() else focusedLayers,
+    )
     var zoomToFocus by remember(source) { mutableStateOf(false) }
     val effectiveZoom = zoomToFocus && focusedLayers.isNotEmpty()
     LaunchedEffect(focusedLayers.isEmpty()) {
@@ -256,6 +325,10 @@ internal fun BindingGuidePreview(state: PsdGuideState, source: WorkspacePsdGuide
     val hoveredLayer = remember(hoveredLayerId, layers) {
         hoveredLayerId?.let { id -> layers.firstOrNull { it.source.id.raw == id } }
     }
+    val hoveredArt by rememberLayerArt(
+        source.model.analysis.source,
+        if (othersMode == GuideOtherLayersMode.SHOW) emptyList() else listOfNotNull(hoveredLayer?.takeIf { it !in focusedLayers }),
+    )
     val statusText = remember(hoveredLayer, focusedLayers, report) {
         fun describe(list: List<ClassifiedLayer>): String {
             val primary = list.first()
@@ -297,9 +370,9 @@ internal fun BindingGuidePreview(state: PsdGuideState, source: WorkspacePsdGuide
                             focusedLayers = currentFocusedLayers,
                             zoomToFocus = currentEffectiveZoom,
                         )
-                        val hit = hitTestLayer(down.position, vp, currentReport) ?: return@awaitEachGesture
+                        val hit = hitTestLayer(down.position, vp, currentReport)
                         down.consume()
-                        state.bindingFocus = listOf(hit.source.id.raw)
+                        state.bindingFocus = listOfNotNull(hit?.source?.id?.raw)
                     }
                 },
         ) {
@@ -311,20 +384,25 @@ internal fun BindingGuidePreview(state: PsdGuideState, source: WorkspacePsdGuide
                 focusedLayers = focusedLayers,
                 zoomToFocus = effectiveZoom,
             ) ?: return@Canvas
-            drawImage(
-                image = bitmap,
-                srcOffset = vp.srcOffset,
-                srcSize = vp.srcSize,
-                dstOffset = vp.dstOffset,
-                dstSize = vp.dstSize,
-                filterQuality = FilterQuality.High,
-            )
+            if (othersMode != GuideOtherLayersMode.HIDE) {
+                drawImage(
+                    image = bitmap,
+                    srcOffset = vp.srcOffset,
+                    srcSize = vp.srcSize,
+                    dstOffset = vp.dstOffset,
+                    dstSize = vp.dstSize,
+                    alpha = if (othersMode == GuideOtherLayersMode.DIM) GUIDE_DIMMED_ALPHA else 1f,
+                    filterQuality = FilterQuality.High,
+                )
+            }
+            focusedArt?.takeIf { it.layers == focusedLayers }?.let { drawLayerArt(it, vp) }
 
             clipRect {
                 val hovered = if (state.busy) null else hoveredLayerId
                     ?.takeIf { id -> focusedLayers.none { it.source.id.raw == id } }
                     ?.let { id -> layers.firstOrNull { it.source.id.raw == id } }
                 if (hovered != null) {
+                    hoveredArt?.takeIf { it.layers == listOf(hovered) }?.let { drawLayerArt(it, vp, GUIDE_HOVERED_ALPHA) }
                     val tl = vp.toCanvas(hovered.bounds.left, hovered.bounds.top)
                     val br = vp.toCanvas(hovered.bounds.right, hovered.bounds.bottom)
                     drawRect(
@@ -348,7 +426,10 @@ internal fun BindingGuidePreview(state: PsdGuideState, source: WorkspacePsdGuide
                         (bottomRight.x - topLeft.x).coerceAtLeast(1f),
                         (bottomRight.y - topLeft.y).coerceAtLeast(1f),
                     )
-                    drawRect(colors.accent.copy(alpha = 0.18f), topLeft, boxSize)
+                    // The tint only marks a layer among the others; drawn on its own it would just stain the artwork.
+                    if (othersMode == GuideOtherLayersMode.SHOW) {
+                        drawRect(colors.accent.copy(alpha = 0.18f), topLeft, boxSize)
+                    }
                     drawRect(colors.accent, topLeft, boxSize, style = Stroke(1.5.dp.toPx()))
 
                     val measured = measurer.measure(
@@ -414,6 +495,8 @@ internal fun BindingGuidePreview(state: PsdGuideState, source: WorkspacePsdGuide
                     enabled = focusedLayers.isNotEmpty(),
                     icon = { tint -> IconSearch(Modifier.size(12.dp), tint = tint) },
                 )
+                BarDivider()
+                GuideOtherLayersChips(state.bindingOtherLayersMode) { state.bindingOtherLayersMode = it }
             }
         }
 
@@ -532,6 +615,7 @@ internal fun BindingGuideControls(state: PsdGuideState) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val boundedHeight = constraints.hasBoundedHeight
         val rootModifier = if (boundedHeight) Modifier.fillMaxSize() else Modifier.fillMaxWidth()
+        val findingThumbnails = if (maxWidth < CompactFindingWidth) 1 else 3
         val inspectorMaxHeight = if (boundedHeight) maxOf(128.dp, maxHeight * 0.44f) else Dp.Unspecified
 
         Column(
@@ -622,6 +706,7 @@ internal fun BindingGuideControls(state: PsdGuideState) {
                     filteredFindings = filteredFindings,
                     autoEntries = autoEntries,
                     filteredLayers = filteredLayers,
+                    findingThumbnails = findingThumbnails,
                     onSelectMissing = { tag ->
                         missingPromptTag = tag
                         query = ""
@@ -629,7 +714,7 @@ internal fun BindingGuideControls(state: PsdGuideState) {
                     },
                     onFocusLayers = { ids ->
                         missingPromptTag = null
-                        state.bindingFocus = ids
+                        state.toggleBindingFocus(ids)
                     },
                 )
             }
@@ -666,6 +751,7 @@ private fun BindingListRegion(
     filteredFindings: List<PsdGuideBindings.Finding>,
     autoEntries: List<Triple<String, LayerClassificationOverride, ClassifiedLayer>>,
     filteredLayers: List<ClassifiedLayer>,
+    findingThumbnails: Int,
     onSelectMissing: (SemanticTag) -> Unit,
     onFocusLayers: (List<String>) -> Unit,
 ) {
@@ -758,6 +844,7 @@ private fun BindingListRegion(
                                         else onFocusLayers(finding.layers)
                                     },
                                 ) {
+                                    BindingFindingThumbnails(finding.layers.mapNotNull(layersById::get), selected, findingThumbnails)
                                     GuideBadge(
                                         text = tr("psdGuide.binding.kind.${finding.kind.name.lowercase()}"),
                                         color = badgeColor,
@@ -800,8 +887,9 @@ private fun BindingListRegion(
                                 BindingListRow(
                                     selected = selected,
                                     enabled = enabled,
-                                    onClick = { state.bindingFocus = listOf(id) },
+                                    onClick = { state.toggleBindingFocus(listOf(id)) },
                                 ) {
+                                    GuideLayerThumbnail(layer.source.textureLayer.raster, selected)
                                     Text(
                                         text = layer.source.name,
                                         style = typography.body.copy(
@@ -850,8 +938,9 @@ private fun BindingListRegion(
                                 BindingListRow(
                                     selected = selected,
                                     enabled = enabled,
-                                    onClick = { state.bindingFocus = listOf(id) },
+                                    onClick = { state.toggleBindingFocus(listOf(id)) },
                                 ) {
+                                    GuideLayerThumbnail(layer.source.textureLayer.raster, selected)
                                     Column(
                                         modifier = Modifier.weight(1f),
                                         verticalArrangement = Arrangement.spacedBy(1.dp),
@@ -914,6 +1003,29 @@ private fun BindingListRegion(
                     modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(6.dp),
                 )
             }
+        }
+    }
+}
+
+/** Up to [limit] thumbnails of a finding's layers: duplicates share a name, so their artwork is what tells them apart. */
+@Composable
+private fun BindingFindingThumbnails(layers: List<ClassifiedLayer>, selected: Boolean, limit: Int) {
+    if (layers.isEmpty()) return
+    val colors = LocalToolColors.current
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        layers.take(limit).forEach { layer ->
+            GuideLayerThumbnail(layer.source.textureLayer.raster, selected)
+        }
+        if (layers.size > limit) {
+            Text(
+                text = "+${layers.size - limit}",
+                style = LocalToolTypography.current.captionSmall,
+                color = if (selected) colors.selectionText.copy(alpha = 0.85f) else colors.textMuted,
+                maxLines = 1,
+            )
         }
     }
 }
@@ -1019,6 +1131,7 @@ private fun BindingSelectionInspector(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(Spacing.Gap),
                 ) {
+                    GuideLayerThumbnail(layer.source.textureLayer.raster, selected = false, size = 36.dp)
                     Text(
                         text = fullPath,
                         style = typography.caption.copy(fontWeight = FontWeight.SemiBold),
