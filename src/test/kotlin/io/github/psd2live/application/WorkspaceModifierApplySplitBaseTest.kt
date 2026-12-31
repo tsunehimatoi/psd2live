@@ -146,6 +146,11 @@ class WorkspaceModifierApplySplitBaseTest {
 		next.assertEveryModifierRuns()
 	}
 
+	@Test
+	fun applyingTheMouthOutlineKeepsTheModulesThatFollowIt() {
+		listOf("mouth.outline", "mouth.vowel", "mouth.capture", "mouth.jaw", "mouth.spring")
+			.fold(import(left = setOf("body.bust"))) { project, type -> project.applyThrough(type) }
+	}
 
 
 	@Test
