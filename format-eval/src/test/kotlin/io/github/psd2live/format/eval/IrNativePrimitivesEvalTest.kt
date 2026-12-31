@@ -315,4 +315,36 @@ class IrNativePrimitivesEvalTest {
 			}
 		}
 	}
+
+	/** Without keys of its own an influence moves the vertices from the place it has for them, or else from that of the mesh. */
+	@Test
+	fun influenceWithoutKeysTakesTheVerticesFromRest() {
+		val rest = floatArrayOf(0.25f, 0.5f, 0.5f, 0.25f, 0.75f, 0.75f)
+		val own = floatArrayOf(0.1f, 0.2f, 0.9f, 0.3f)
+		val warp = Deformer.Warp(
+			"W", "W", parent = null, part = null, rows = 1, columns = 1, bilinear = true,
+			lattice = KeyGrid.single(LatticePoints(Floats.values(500f, 1200f, 3100f, 1200f, 500f, 4200f, 3100f, 4200f))),
+		)
+		fun check(label: String, vertices: IntArray, weights: FloatArray, places: FloatArray?, from: FloatArray) {
+			val influence = DeformInfluence(
+				InfluenceSource.DeformerChain("W"), Floats.of(weights), InfluenceBlendMode.WEIGHTED_SUM, Ints.of(vertices), 1f,
+				sourceRestPositions = places?.let(Floats::of),
+			)
+			val mesh = Mesh("M", "M", null, geometry = MeshGeometry(Floats.of(rest), Floats.wrap(FloatArray(6)), Ints.values(0, 1, 2)), offsets = null, influences = listOf(influence))
+			val points = IrDeformationEvaluator.evaluate(RigIR(canvas = Canvas(5000f, 6000f), parameters = emptyList(), deformers = listOf(warp), meshes = listOf(mesh)), emptyMap()).worldPositions.getValue("M")
+			for (k in points.indices) {
+				val entry = if (vertices.isEmpty()) k / 2 else vertices.indexOf(k / 2)
+				val moved = if (entry < 0) rest[k].toDouble() else {
+					val at = from[entry * 2 + k % 2].toDouble()
+					rest[k] + weights[entry] * ((if (k % 2 == 0) 500 + 2600 * at else 1200 + 3000 * at) - rest[k])
+				}
+				val want = if (k % 2 == 0) moved else -moved
+				assertTrue(abs(points[k] - want) <= 0.002, "$label: coordinate $k is ${points[k]}, not $want")
+			}
+		}
+		check("painted on the mesh", intArrayOf(), floatArrayOf(0f, 0.4f, 1f), null, rest)
+		check("some vertices of the mesh", intArrayOf(2, 0), floatArrayOf(0.4f, 1f), null, floatArrayOf(0.75f, 0.75f, 0.25f, 0.5f))
+		check("vertices with places of their own", intArrayOf(2, 0), floatArrayOf(0.4f, 1f), own, own)
+		check("a place for the first one only", intArrayOf(2, 0), floatArrayOf(0.4f, 1f), own.copyOf(2), floatArrayOf(0.1f, 0.2f, 0.25f, 0.5f))
+	}
 }

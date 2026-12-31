@@ -14,8 +14,10 @@ import io.github.psd2live.format.model.PivotShape
 import io.github.psd2live.format.model.Rgb
 import io.github.psd2live.targets.cubism.ExportEntityCategory
 import io.github.psd2live.targets.cubism.ExportNoticeReason
+import io.github.psd2live.format.eval.OffsetSum
+import io.github.psd2live.format.eval.cellsByLinearIndex
 import io.github.psd2live.format.eval.colorAt
-import io.github.psd2live.format.eval.meshGridDefaultDeltas
+import io.github.psd2live.format.eval.gridCorners
 import io.github.psd2live.format.eval.rotationFormAt
 import io.github.psd2live.format.eval.scalarAt
 import io.github.psd2live.format.eval.warpControlPointsAt
@@ -110,7 +112,6 @@ internal fun lowerBlendShapes(
 		}
 		val localIndex = plan.drawableIndex(drawable.id)
 		val space = spaceOfParent(drawable.parent)
-		val referenceDeltas = meshGridDefaultDeltas(drawable, defaultValue) ?: FloatArray(0)
 		val referenceDrawOrder =
 			drawable.channels.scalarAt(Channel.DRAW_ORDER, drawable.drawOrder, defaultValue)
 		val referenceOpacity = drawable.channels.scalarAt(Channel.OPACITY, drawable.opacity, defaultValue)
@@ -121,21 +122,13 @@ internal fun lowerBlendShapes(
 		val vertexCount = drawable.geometry?.positions?.size ?: 0
 		for (binding in drawable.shapes) {
 			addRecord(BlendShapeTarget.ART_MESH, localIndex, drawable.id, binding) { form: MeshShape? ->
-				val formDeltas = form?.deltas?.shared()
 				BlendShapeKeyform.Mesh(
 					ArtMeshKeyform(
 						vertexPositions =
 							if (form == null) {
 								FloatArray(vertexCount)
 							} else {
-								convertDeltasToMoc(
-									space,
-									FloatArray(vertexCount) { component ->
-										(if (formDeltas != null && component < formDeltas.size) formDeltas[component] else 0f) -
-											referenceDeltas.getOrElse(component) { 0f }
-									},
-									canvas,
-								)
+								convertDeltasToMoc(space, offsetsFromDefaultPose(drawable, form, defaultValue), canvas)
 							},
 						opacity = if (form == null) 0f else form.opacity - referenceOpacity,
 						drawOrder = if (form == null) 0f else form.drawOrder - referenceDrawOrder,
@@ -288,4 +281,25 @@ internal fun lowerBlendShapes(
 		}
 	}
 	return records
+}
+
+/**
+ * Where [shape] puts the vertices of [mesh], as seen from the default pose. Both are offsets from the rest, and hold its
+ * pixels where a mesh under a warp rests on the canvas: summed by [OffsetSum], these cancel before any is rounded.
+ */
+private fun offsetsFromDefaultPose(mesh: Mesh, shape: MeshShape, defaultValue: (String) -> Float): FloatArray {
+	val offsets = FloatArray(mesh.geometry?.positions?.size ?: 0)
+	val sum = OffsetSum().start(offsets)
+	sum.add(null, 1f)
+	sum.add(shape.deltas.shared(), 1f)
+	val grid = mesh.offsets
+	val corners = grid?.let { gridCorners(it, defaultValue) }
+	if (corners == null) {
+		sum.add(null, -1f)
+	} else {
+		val cells = cellsByLinearIndex(grid)
+		for (corner in corners) sum.add(cells[corner.linearIndex]?.form?.deltas?.shared(), -corner.weight)
+	}
+	sum.finish()
+	return offsets
 }

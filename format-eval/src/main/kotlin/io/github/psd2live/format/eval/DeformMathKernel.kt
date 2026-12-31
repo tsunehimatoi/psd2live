@@ -33,6 +33,63 @@ public fun normalizeParameterScalar(
 }
 
 /**
+ * Moves vertices from rest by weighted offsets: `rest + Σ wᵢ·Δᵢ`, where the weights add up to 1.
+ *
+ * A rest and its offsets can be thousands of pixels large while the place they add up to is a lattice coordinate
+ * within 0..1: rigs imported from `.cmo3` rest in canvas pixels under a warp too. Added one by one, they would leave
+ * the rounding of those pixels on the coordinate, and the warp scales it up to a pixel. So the sum is taken around the
+ * first offsets, `(rest + Δ₀) + Σ wᵢ·(Δᵢ - Δ₀)`: the pixels cancel before anything is weighted. The native runtime
+ * sums the same way.
+ *
+ * One instance can serve many sums, each from [start] to [finish].
+ */
+public class OffsetSum {
+	private var out: FloatArray = NONE
+	private var size: Int = 0
+	private var first: FloatArray? = null
+
+	/** The weight of keys without offsets. They hold the vertices at rest, so this share of [first] does not count. */
+	private var held: Float = 0f
+
+	/** Begins a sum over the first [size] coordinates of [out], which hold the rest and will hold the result. */
+	public fun start(out: FloatArray, size: Int = out.size): OffsetSum {
+		this.out = out
+		this.size = size
+		first = null
+		held = 0f
+		return this
+	}
+
+	/** Adds a key's [offsets] by [weight]. Null or empty ones, and those of vertices past their end, are at rest. */
+	public fun add(offsets: FloatArray?, weight: Float) {
+		val out = out
+		val around = first
+		if (offsets == null || offsets.size < size) {
+			held += weight
+			if (offsets != null) for (k in offsets.indices) out[k] += weight * offsets[k]
+		} else if (around == null) {
+			first = offsets
+			// Exactly 1 when every key has offsets, so no rounding of the weights reaches the pixels.
+			val share = 1f - held
+			held = 0f
+			for (k in 0 until size) out[k] += share * offsets[k]
+		} else {
+			for (k in 0 until size) out[k] += weight * (offsets[k] - around[k])
+		}
+	}
+
+	public fun finish() {
+		val around = first ?: return
+		val held = held
+		if (held != 0f) for (k in 0 until size) out[k] -= held * around[k]
+	}
+
+	private companion object {
+		val NONE = FloatArray(0)
+	}
+}
+
+/**
  * In-grid lattice warp transform: maps `(u, v)` inside `[0, 1)^2` through interleaved control points
  * [cp] (`(cols + 1) * (rows + 1)` x,y pairs). Returns false without writing when `(u, v)` is outside `[0, 1)^2`.
  */

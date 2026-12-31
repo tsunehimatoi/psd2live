@@ -2,6 +2,8 @@ package io.github.psd2live.targets.cubism.moc3
 
 import io.github.psd2live.format.compile.Compiler
 import io.github.psd2live.format.compile.ExportOptions
+import io.github.psd2live.format.eval.IrDeformationEvaluator
+import io.github.psd2live.format.eval.withDerivedRenderRoot
 import io.github.psd2live.format.model.BlendBinding
 import io.github.psd2live.format.model.BlendLimit
 import io.github.psd2live.format.model.BlendLimitPoint
@@ -9,13 +11,19 @@ import io.github.psd2live.format.model.Bytes
 import io.github.psd2live.format.model.Canvas
 import io.github.psd2live.format.model.ChildRef
 import io.github.psd2live.format.model.DeformInfluence
+import io.github.psd2live.format.model.Deformer
 import io.github.psd2live.format.model.Floats
 import io.github.psd2live.format.model.InfluenceBlendMode
 import io.github.psd2live.format.model.InfluenceSource
 import io.github.psd2live.format.model.IntensityModulator
 import io.github.psd2live.format.model.Ints
+import io.github.psd2live.format.model.KeyAxis
+import io.github.psd2live.format.model.KeyCell
+import io.github.psd2live.format.model.KeyGrid
+import io.github.psd2live.format.model.LatticePoints
 import io.github.psd2live.format.model.Mesh
 import io.github.psd2live.format.model.MeshGeometry
+import io.github.psd2live.format.model.MeshOffsets
 import io.github.psd2live.format.model.MeshShape
 import io.github.psd2live.format.model.Parameter
 import io.github.psd2live.format.model.Part
@@ -239,5 +247,52 @@ class Moc3BlendShapeLoweringTest {
 		val glueBlends2 = Moc3.read(mocBytes2).blendShapes.filter { it.target == BlendShapeTarget.GLUE }
 		assertEquals(1, glueBlends2.size)
 		assertEquals(deltas, glueBlends2[0].keyforms.map { (it as BlendShapeKeyform.Glue).intensityDelta })
+	}
+
+	/**
+	 * A blend shape is written relative to the default pose. When the mesh rests on the canvas, both lie thousands of
+	 * pixels from it, and between two keys the default pose is a sum: those pixels must cancel before any is rounded.
+	 */
+	@Test
+	fun blendShapeOfAMeshRestingOnTheCanvasKeepsItsPrecision() {
+		val rest = FloatArray(200) { if (it % 2 == 0) 2000.37f + 3.71f * (it / 2) else 4500.61f - 17.33f * (it / 2) }
+		fun offsets(seed: Int) = FloatArray(rest.size) { k -> (0.1373f * (seed + 1) * (k + 3) + 0.0719f * k) % 1f - rest[k] }
+		val keys = List(3, ::offsets)
+		val target = offsets(40)
+		val default = 0.37f
+		val ir = RigIR(
+			canvas = Canvas(5000f, 6000f, pixelsPerUnit = 5000f),
+			parameters = listOf(Parameter("A", "A", -1f, 1f, default), Parameter("S", "S", 0f, 1f, 0f, blend = true)),
+			deformers = listOf(
+				Deformer.Warp(
+					"W", "W", parent = null, part = null, rows = 1, columns = 1, bilinear = true,
+					lattice = KeyGrid.single(LatticePoints(Floats.values(500f, 1200f, 3100f, 1200f, 500f, 4200f, 3100f, 4200f))),
+				),
+			),
+			meshes = listOf(
+				Mesh(
+					"M", "M", "W", geometry = MeshGeometry(Floats.of(rest), Floats.wrap(FloatArray(rest.size)), Ints.values(0, 1, 2)),
+					offsets = KeyGrid(listOf(KeyAxis("A", Floats.values(-1f, 0f, 1f))), keys.mapIndexed { i, key -> KeyCell(Ints.values(i), MeshOffsets(Floats.of(key))) }),
+					shapes = listOf(BlendBinding("S", Floats.values(0f, 1f), 0, listOf(null, MeshShape(Floats.of(target), 500f, 1f, Rgb.White, Rgb.Black)))),
+					page = 0,
+				),
+			),
+			rootChildren = listOf(ChildRef.MeshRef("M")),
+			textures = Textures(listOf(TexturePage(4, 4, Bytes.Empty)), mapOf("M" to 0)),
+		).withDerivedRenderRoot()
+		fun offset(a: Float, k: Int): Double {
+			val low = if (a < 0f) 0 else 1
+			val share = a.toDouble() - (low - 1)
+			return keys[low][k] * (1 - share) + keys[low + 1][k] * share
+		}
+		val written = Moc3Import.toIr(Moc3Export.toMocDocument(ir, MocVersion.V50).document)
+		for ((a, s) in listOf(default to 0f, default to 1f, -0.71f to 0.6f, 1f to 1f)) {
+			val points = IrDeformationEvaluator.evaluate(written, mapOf("A" to a, "S" to s)).worldPositions.values.single()
+			for (k in points.indices) {
+				val at = rest[k] + offset(a, k) + s.toDouble() * (target[k] - offset(default, k))
+				val want = if (k % 2 == 0) 500 + 2600 * at else -(1200 + 3000 * at)
+				assertTrue(abs(points[k] - want) <= 0.01, "coordinate $k at A=$a S=$s is ${points[k]}, not $want")
+			}
+		}
 	}
 }

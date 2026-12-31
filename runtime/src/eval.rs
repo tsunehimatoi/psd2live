@@ -83,11 +83,13 @@ fn span_exact(keys: &[f32], value: f32) -> Span {
 ///
 /// Axes sitting directly on a key (`lo == hi`, `t == 0`, or `t == 1`) are folded into `base_index` up front,
 /// so only strictly interpolated axes (`0 < t < 1`) expand corners (`2^k` instead of `2^n`).
-fn weights<F>(grid: &Grid<F>, values: &[f32], out: &mut Vec<(usize, f32)>) {
+///
+/// Returns the weight that falls on missing cells.
+fn weights<F>(grid: &Grid<F>, values: &[f32], out: &mut Vec<(usize, f32)>) -> f32 {
     out.clear();
     if grid.axes.is_empty() {
         out.push((0, 1.0));
-        return;
+        return 0.0;
     }
     let n = grid.axes.len().min(16);
     let mut base_index = 0usize;
@@ -110,12 +112,14 @@ fn weights<F>(grid: &Grid<F>, values: &[f32], out: &mut Vec<(usize, f32)>) {
 
     if active_count == 0 {
         let cell = grid.dense[base_index];
-        if cell != u32::MAX {
-            out.push((cell as usize, 1.0));
+        if cell == u32::MAX {
+            return 1.0;
         }
-        return;
+        out.push((cell as usize, 1.0));
+        return 0.0;
     }
 
+    let mut missing = 0.0f32;
     for corner in 0..(1usize << active_count) {
         let mut weight = 1.0f32;
         let mut index = base_index;
@@ -133,8 +137,11 @@ fn weights<F>(grid: &Grid<F>, values: &[f32], out: &mut Vec<(usize, f32)>) {
         let cell = grid.dense[index];
         if cell != u32::MAX {
             out.push((cell as usize, weight));
+        } else {
+            missing += weight;
         }
     }
+    missing
 }
 
 /// Whether [value] lies within [keys]'s authored span (with `KEY_SNAP` tolerance at both ends), matching `bindBracket`.
@@ -1339,7 +1346,8 @@ struct InfluenceScratch {
     lbs_w: Vec<f32>,
     lbs_accum: Vec<f32>,
     delta_accum: Vec<f32>,
-    local_deltas: Vec<f32>,
+    /// The vertices one influence moves, in its source's space.
+    local: Vec<f32>,
 }
 
 #[derive(Default)]
@@ -1754,7 +1762,7 @@ impl Evaluator {
             }
 
             let out = &mut pose.vertices[m];
-            let state = mesh_local_with_scratch(mesh, values, defaults, cells, scratch_base, out);
+            let state = mesh_local(mesh, values, defaults, cells, out);
             if let Some(a) = advanced.as_deref_mut() {
                 a.correct_mesh(rig, m, values, defaults, out);
             }
@@ -1773,7 +1781,6 @@ impl Evaluator {
                     values,
                     defaults,
                     cells,
-                    scratch_base,
                     infl_scratch,
                 );
             }
@@ -1966,58 +1973,165 @@ fn along_arc(grid: &Grid<Pivot>, arc: &Arc, values: &[f32], p: &mut Pivot) {
     p.y += cy + radius * angle.sin() - chord.1;
 }
 
-/// A mesh's vertices in its parent's space at [values] - rest positions, keyform offsets and blend shapes - and
-/// its channel state.
-#[allow(dead_code)]
-pub(crate) fn mesh_local(mesh: &Mesh, values: &[f32], defaults: &[f32], cells: &mut Vec<(usize, f32)>, out: &mut Vec<f32>) -> ChannelState {
-    let mut scratch_base = Vec::new();
-    mesh_local_with_scratch(mesh, values, defaults, cells, &mut scratch_base, out)
+/// Moves vertices from rest by weighted offsets: `rest + Σ wᵢ·Δᵢ`, where the weights add up to 1.
+///
+/// A rest and its offsets can be thousands of pixels large while the place they add up to is a lattice coordinate
+/// within 0..1: rigs imported from `.cmo3` rest in canvas pixels under a warp too. Added one by one, they would leave
+/// the rounding of those pixels on the coordinate, and the warp scales it up to a pixel. So the sum is taken around the
+/// first offsets, `(rest + Δ₀) + Σ wᵢ·(Δᵢ - Δ₀)`: the pixels cancel before anything is weighted.
+struct OffsetSum<'o, 'r> {
+    /// The vertices, at rest until the first pass over them.
+    out: &'o mut [f32],
+    first: Option<&'r [f32]>,
+    /// The share of `first` the next pass adds: all of it once, less the weight of keys without offsets, which hold
+    /// the vertices at rest. Exactly 1 when every key has offsets, so no rounding of the weights reaches the pixels.
+    share: f32,
+    /// The other offsets the next pass adds, with their weights.
+    batch: [(&'r [f32], f32); OFFSETS_PER_PASS],
+    batched: usize,
 }
 
-fn mesh_local_with_scratch(
-    mesh: &Mesh,
-    values: &[f32],
-    defaults: &[f32],
-    cells: &mut Vec<(usize, f32)>,
-    base_offsets: &mut Vec<f32>,
-    out: &mut Vec<f32>,
-) -> ChannelState {
+/// The offsets [OffsetSum] adds in one pass over the vertices, besides the first.
+const OFFSETS_PER_PASS: usize = 4;
+
+impl<'o, 'r> OffsetSum<'o, 'r> {
+    fn new(out: &'o mut [f32]) -> Self {
+        OffsetSum { out, first: None, share: 0.0, batch: [(&[], 0.0); OFFSETS_PER_PASS], batched: 0 }
+    }
+
+    /// A key without offsets.
+    #[inline]
+    fn hold(&mut self, weight: f32) {
+        self.share -= weight;
+    }
+
+    #[inline]
+    fn add(&mut self, offsets: &'r [f32], weight: f32) {
+        let Some(offsets) = offsets.get(..self.out.len()) else {
+            // None at all, or not for every vertex: what is missing stays at rest.
+            self.hold(weight);
+            for (o, d) in self.out.iter_mut().zip(offsets) {
+                *o += d * weight;
+            }
+            return;
+        };
+        if self.first.is_none() {
+            self.first = Some(offsets);
+            self.share += 1.0;
+            return;
+        }
+        self.batch[self.batched] = (offsets, weight);
+        self.batched += 1;
+        if self.batched == OFFSETS_PER_PASS {
+            self.pass();
+        }
+    }
+
+    /// Adds [scale] of what [grid] holds at [values].
+    fn add_grid(&mut self, grid: &'r Grid<Vec<f32>>, values: &[f32], scale: f32, cells: &mut Vec<(usize, f32)>) {
+        let missing = weights(grid, values, cells);
+        self.hold(missing * scale);
+        for &(cell, w) in cells.iter() {
+            self.add(&grid.cells[cell].1, w * scale);
+        }
+    }
+
+    /// Takes the default pose's offsets back out [weight] times: a blend shape's offsets are targets that replace them.
+    fn replace_default(&mut self, grid: Option<&'r Grid<Vec<f32>>>, defaults: &[f32], weight: f32, cells: &mut Vec<(usize, f32)>) {
+        if weight == 0.0 {
+            return;
+        }
+        match grid {
+            Some(grid) if grid_in_range(grid, defaults) => self.add_grid(grid, defaults, -weight, cells),
+            _ => self.hold(-weight),
+        }
+    }
+
+    fn finish(mut self) {
+        if self.batched > 0 || self.share != 0.0 {
+            self.pass();
+        }
+    }
+
+    fn pass(&mut self) {
+        let Some(first) = self.first else { return };
+        let share = std::mem::take(&mut self.share);
+        let batch = self.batch;
+        match std::mem::take(&mut self.batched) {
+            0 => add_around(self.out, first, share, []),
+            1 => add_around(self.out, first, share, [batch[0]]),
+            2 => add_around(self.out, first, share, [batch[0], batch[1]]),
+            3 => add_around(self.out, first, share, [batch[0], batch[1], batch[2]]),
+            _ => add_around(self.out, first, share, batch),
+        }
+    }
+}
+
+/// `out += share·first + Σ wᵢ·(Δᵢ - first)` over the [offsets], in one loop the compiler vectorizes.
+fn add_around<const N: usize>(out: &mut [f32], first: &[f32], share: f32, offsets: [(&[f32], f32); N]) {
+    let len = out.len();
+    let first = &first[..len];
+    let offsets = offsets.map(|(d, w)| (&d[..len], w));
+    for k in 0..len {
+        let mut sum = out[k] + first[k] * share;
+        for (d, w) in &offsets {
+            sum += (d[k] - first[k]) * w;
+        }
+        out[k] = sum;
+    }
+}
+
+/// Moves [out] from rest by what [grid] holds at [values]. The sum of an [OffsetSum], without gathering what to add
+/// first where the vertices are on a key or between those of up to three axes, as most meshes are.
+fn add_keys(out: &mut [f32], grid: &Grid<Vec<f32>>, values: &[f32], cells: &mut Vec<(usize, f32)>) {
+    let missing = weights(grid, values, cells);
+    let key = |i: usize| (grid.cells[cells[i].0].1.as_slice(), cells[i].1);
+    if cells.iter().all(|&(cell, _)| grid.cells[cell].1.len() >= out.len()) {
+        let share = 1.0 - missing;
+        match cells.len() {
+            1 => return add_around(out, key(0).0, share, []),
+            2 => return add_around(out, key(0).0, share, [key(1)]),
+            4 => return add_around(out, key(0).0, share, [key(1), key(2), key(3)]),
+            8 => return add_around(out, key(0).0, share, std::array::from_fn::<_, 7, _>(|i| key(i + 1))),
+            _ => {}
+        }
+    }
+    let mut sum = OffsetSum::new(out);
+    sum.hold(missing);
+    for i in 0..cells.len() {
+        let (offsets, weight) = key(i);
+        sum.add(offsets, weight);
+    }
+    sum.finish();
+}
+
+/// A mesh's vertices in its parent's space at [values] - rest positions, keyform offsets and blend shapes - and
+/// its channel state.
+pub(crate) fn mesh_local(mesh: &Mesh, values: &[f32], defaults: &[f32], cells: &mut Vec<(usize, f32)>, out: &mut Vec<f32>) -> ChannelState {
     let mut state = mesh_state(mesh, values, cells);
     out.clear();
     if let Some(geometry) = &mesh.geometry {
         out.extend_from_slice(&geometry.positions);
-        if let Some(grid) = &mesh.offsets {
-            weights(grid, values, cells);
-            for &(cell, w) in cells.iter() {
-                for (o, d) in out.iter_mut().zip(&grid.cells[cell].1) {
-                    *o += d * w;
-                }
-            }
-        }
     }
-    if !mesh.shapes.is_empty() {
-        let base = mesh_state(mesh, defaults, cells);
-        // Shape deltas are target offsets: they replace the offsets the default pose has.
-        base_offsets.clear();
-        base_offsets.resize(out.len(), 0.0);
+    if mesh.shapes.is_empty() {
         if let Some(grid) = &mesh.offsets {
-            if grid_in_range(grid, defaults) {
-                weights(grid, defaults, cells);
-                for &(cell, w) in cells.iter() {
-                    for (o, d) in base_offsets.iter_mut().zip(&grid.cells[cell].1) {
-                        *o += d * w;
-                    }
-                }
-            }
+            add_keys(out, grid, values, cells);
         }
+    } else {
+        let mut sum = OffsetSum::new(out);
+        match &mesh.offsets {
+            Some(grid) => sum.add_grid(grid, values, 1.0, cells),
+            None => sum.hold(1.0),
+        }
+        let base = mesh_state(mesh, defaults, cells);
+        let mut shaped = 0.0f32;
         let mut blend_do = 0.0f32;
         let mut has_blend_do = false;
         for binding in &mesh.shapes {
             let (blended, count) = blend(binding, values);
             for (s, w) in blended[..count].iter().flatten() {
-                for ((o, d), b) in out.iter_mut().zip(&s.deltas).zip(&*base_offsets) {
-                    *o += (d - b) * *w;
-                }
+                sum.add(&s.deltas, *w);
+                shaped += *w;
                 let d_do = s.draw_order - base.draw_order;
                 if d_do != 0.0 {
                     blend_do += d_do * *w;
@@ -2026,6 +2140,8 @@ fn mesh_local_with_scratch(
                 toward(&mut state, &base, s.opacity, None, s.multiply, s.screen, *w);
             }
         }
+        sum.replace_default(mesh.offsets.as_ref(), defaults, shaped, cells);
+        sum.finish();
         if has_blend_do {
             state.draw_order = (state.draw_order + 0.001).floor() + (blend_do + 0.001).floor();
         }
@@ -2141,7 +2257,6 @@ fn apply_influences(
     values: &[f32],
     defaults: &[f32],
     cells: &mut Vec<(usize, f32)>,
-    scratch_base: &mut Vec<f32>,
     scratch: &mut InfluenceScratch,
 ) {
     let vertex_count = world.len() / 2;
@@ -2316,47 +2431,36 @@ fn apply_influences(
             continue;
         }
 
-        // Precompute local offsets + local blend shape deltas if present.
-        let mut has_local = false;
-        if let Some(grid) = &inf.local_offsets {
-            if grid_in_range(grid, values) {
-                weights(grid, values, cells);
-                scratch.local_deltas.clear();
-                scratch.local_deltas.resize(count * 2, 0.0);
-                for &(cell, w) in cells.iter() {
-                    for (o, d) in scratch.local_deltas.iter_mut().zip(&grid.cells[cell].1) {
-                        *o += d * w;
-                    }
-                }
-                has_local = true;
+        // Where the vertices are before the source's deformer moves them: at rest, by entry of the influence or by vertex
+        // of the mesh, unless the source has keys or shapes of its own.
+        let own_rest = inf.source_rest_positions.as_deref().unwrap_or(&[]);
+        let mut by_entry = own_rest.len() >= count * 2;
+        let keyed = inf.local_offsets.is_some() || !inf.local_shapes.is_empty();
+        let placed = matches!(inf.source, InfluenceSource::DeformerChain(_)) && (keyed || !by_entry && (!own_rest.is_empty() || base.len() < world.len()));
+        if placed {
+            scratch.local.clear();
+            scratch.local.extend_from_slice(&own_rest[..own_rest.len().min(count * 2) & !1]);
+            for i in scratch.local.len() / 2..count {
+                let v = if is_sparse { inf.vertex_indices[i] as usize } else { i };
+                let at = |points: &[f32]| points.get(v * 2..v * 2 + 2).map(|p| [p[0], p[1]]);
+                scratch.local.extend(at(base).or_else(|| at(world)).unwrap_or([0.0; 2]));
             }
-        }
-        if !inf.local_shapes.is_empty() {
-            scratch_base.clear();
-            scratch_base.resize(count * 2, 0.0);
-            if let Some(grid) = &inf.local_offsets {
-                if grid_in_range(grid, defaults) {
-                    weights(grid, defaults, cells);
-                    for &(cell, w) in cells.iter() {
-                        for (o, d) in scratch_base.iter_mut().zip(&grid.cells[cell].1) {
-                            *o += d * w;
-                        }
-                    }
-                }
+            by_entry = true;
+            let mut sum = OffsetSum::new(&mut scratch.local);
+            match &inf.local_offsets {
+                Some(grid) if grid_in_range(grid, values) => sum.add_grid(grid, values, 1.0, cells),
+                _ => sum.hold(1.0),
             }
-            if !has_local {
-                scratch.local_deltas.clear();
-                scratch.local_deltas.resize(count * 2, 0.0);
-                has_local = true;
-            }
+            let mut shaped = 0.0f32;
             for binding in &inf.local_shapes {
                 let (blended, bcount) = blend(binding, values);
                 for (s, w) in blended[..bcount].iter().flatten() {
-                    for ((o, d), b) in scratch.local_deltas.iter_mut().zip(&s.deltas).zip(&*scratch_base) {
-                        *o += (d - b) * *w;
-                    }
+                    sum.add(&s.deltas, *w);
+                    shaped += *w;
                 }
             }
+            sum.replace_default(inf.local_offsets.as_ref(), defaults, shaped, cells);
+            sum.finish();
         }
 
         if !has_delta {
@@ -2365,7 +2469,7 @@ fn apply_influences(
             has_delta = true;
         }
         let acc = &mut scratch.delta_accum;
-        let local_deltas = if has_local { Some(scratch.local_deltas.as_slice()) } else { None };
+        let from = if placed { &scratch.local } else if by_entry { own_rest } else { base };
         for i in 0..count {
             let alpha = inf.weights[i] * phi;
             if alpha == 0.0 {
@@ -2383,19 +2487,8 @@ fn apply_influences(
                     skin.apply_affine(self_x, self_y)
                 }
                 InfluenceSource::DeformerChain(def_opt) => {
-                    let (mut lx, mut ly) = if let Some(rest) = &inf.source_rest_positions {
-                        if i * 2 + 1 < rest.len() { (rest[i * 2], rest[i * 2 + 1]) } else { (base[vx], base[vx + 1]) }
-                    } else if vx + 1 < base.len() {
-                        (base[vx], base[vx + 1])
-                    } else {
-                        (self_x, self_y)
-                    };
-                    if let Some(ld) = local_deltas {
-                        if i * 2 + 1 < ld.len() {
-                            lx += ld[i * 2];
-                            ly += ld[i * 2 + 1];
-                        }
-                    }
+                    let k = if by_entry { i * 2 } else { vx };
+                    let (lx, ly) = (from[k], from[k + 1]);
                     if let Some(d_idx) = def_opt {
                         if let Some(t) = transforms.get(d_idx) {
                             t.apply(lx, ly)
@@ -2563,9 +2656,8 @@ mod skin_dqs_tests {
         let base = POSITIONS.to_vec();
         let mut world = POSITIONS.to_vec();
         let mut cells = Vec::new();
-        let mut scratch = Vec::new();
         let mut infl_scratch = InfluenceScratch::default();
-        apply_influences(&base, &mut world, &influences, &[], &[], &skins, &[], &[], &mut cells, &mut scratch, &mut infl_scratch);
+        apply_influences(&base, &mut world, &influences, &[], &[], &skins, &[], &[], &mut cells, &mut infl_scratch);
         world
     }
 

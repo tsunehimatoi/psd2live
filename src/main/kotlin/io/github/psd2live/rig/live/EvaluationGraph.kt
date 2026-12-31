@@ -567,6 +567,7 @@ public class EvaluationGraph private constructor(
 		val blendWeights = rig.blendWeightsScratch
 		val rest = rig.restVertices
 		val local = rig.localVertices
+		val posed = rig.meshScratch
 		val world = rig.worldVertices
 		val negateY = rig.negateWorldY
 
@@ -599,19 +600,15 @@ public class EvaluationGraph private constructor(
 			val vCount = rig.meshVertexCount[mIdx]
 			val floatStart = rig.meshVertexOffset[mIdx] * 2
 			val floatCount = vCount * 2
-			rest.copyInto(local, floatStart, floatStart, floatStart + floatCount)
+			rest.copyInto(posed, 0, floatStart, floatStart + floatCount)
 
-			if (cornerCount > 0 && m.offsetsHeader != null && m.offsetCellDeltas != null) {
+			val offsets = rig.offsetSum.start(posed, floatCount)
+			if (m.offsetsHeader != null && m.offsetCellDeltas != null) {
 				for (ci in 0 until cornerCount) {
-					val cs = m.offsetsHeader.lookupCellSlot(cornerIdx[ci])
-					if (cs < 0) continue
-					val delta = m.offsetCellDeltas[cs]
-					val w = cornerWeights[ci]
-					val lim = minOf(floatCount, delta.size)
-					for (k in 0 until lim) {
-						local[floatStart + k] += w * delta[k]
-					}
+					offsets.add(m.offsetCellDeltas.getOrNull(m.offsetsHeader.lookupCellSlot(cornerIdx[ci])), cornerWeights[ci])
 				}
+			} else {
+				offsets.add(null, 1f)
 			}
 
 			val doCh = m.drawOrderChannel
@@ -632,7 +629,7 @@ public class EvaluationGraph private constructor(
 			var scrR = colorScratch[0]; var scrG = colorScratch[1]; var scrB = colorScratch[2]
 
 			if (m.blendBindings.isNotEmpty()) {
-				val refDeltas = m.refDeltas
+				var shaped = 0f
 				for (bi in m.blendBindings.indices) {
 					val b = m.blendBindings[bi]
 					val lim = evaluateLimitMultiplier(b.limits, values)
@@ -643,11 +640,8 @@ public class EvaluationGraph private constructor(
 						val w = blendWeights[ai]
 						val deltas = b.deltas[ki]
 						if (deltas != null) {
-							val count = minOf(floatCount, deltas.size)
-							for (k in 0 until count) {
-								val ref = if (refDeltas != null && k < refDeltas.size) refDeltas[k] else 0f
-								local[floatStart + k] += w * (deltas[k] - ref)
-							}
+							offsets.add(deltas, w)
+							shaped += w
 						}
 						drawOrder += w * (b.drawOrders[ki] - m.refDrawOrder)
 						opacity += w * (b.opacities[ki] - m.refOpacity)
@@ -659,10 +653,19 @@ public class EvaluationGraph private constructor(
 						scrB += w * (b.screenB[ki] - m.refScreenB)
 					}
 				}
+				// Shape deltas are targets: they replace the ones the default pose has.
+				if (shaped != 0f) {
+					if (m.refCells.isEmpty()) offsets.add(null, -shaped)
+					for (ri in m.refCells.indices) {
+						offsets.add(m.offsetCellDeltas?.getOrNull(m.refCells[ri]), -shaped * m.refCellWeights[ri])
+					}
+				}
 				opacity = opacity.coerceIn(0f, 1f)
 				multR = multR.coerceIn(0f, 1f); multG = multG.coerceIn(0f, 1f); multB = multB.coerceIn(0f, 1f)
 				scrR = scrR.coerceIn(0f, 1f); scrG = scrG.coerceIn(0f, 1f); scrB = scrB.coerceIn(0f, 1f)
 			}
+			offsets.finish()
+			posed.copyInto(local, floatStart, 0, floatCount)
 
 			opacity = opacity.coerceAtLeast(0f)
 			multR = multR.coerceIn(0f, 1f); multG = multG.coerceIn(0f, 1f); multB = multB.coerceIn(0f, 1f)
