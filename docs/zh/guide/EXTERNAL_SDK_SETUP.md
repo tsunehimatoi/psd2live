@@ -86,19 +86,23 @@ PSD2Live 导出 **Web** 目标时会自动生成 `p2l.js` 和预编译的 `p2l_r
 
 独立 MIT 仓库 [`tsunehimatoi/p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime/releases/latest) 的每次发布都通过 GitHub Actions 预先编译好全平台产物（均同时提供纯 `.p2lrt` 标准版与内置动态加载 Host 层的 `-cubism-host` 变体，不含任何 Cubism SDK 文件）：
 
-- **C/C++ 桌面 SDK**：Windows `x64`/`arm64`、macOS `universal2`、Linux `x86_64`/`aarch64`（glibc 与 `musl` 静态库）
+- **C/C++ 桌面 SDK**：Windows `x64`/`arm64`、macOS `universal2`、Linux `x86_64`/`aarch64`（glibc 与 `musl` 静态库），提供**完整版（`gpu-all`）**与不含内嵌 GPU 后端的精简 **`-lite`**（仅求值 + CPU `p2l_render`）归档
 - **移动端**：Android NDK（`arm64-v8a` / `armeabi-v7a` / `x86_64`）、iOS `P2lRuntime.xcframework`（`arm64` 真机 + `arm64`/`x86_64` 通用模拟器）
-- **引擎与 Web**：Godot 4.3+ 插件（桌面 + Android）、Unity UPM（桌面 + Android + iOS）、Web/WASM
+- **引擎与 Web**：Godot 4.3+ 插件（桌面 + Android，`default-features = false` 精简构建）、Unity UPM（桌面 + Android + iOS）、Web/WASM
 
 如需支持 `.moc3`，直接下载 `-cubism-host` 变体并在运行期通过 `p2l_set_cubism_core(...)`、`CUBISM_CORE_LIBRARY` 或 `CUBISM_SDK_ROOT` 指向你自行获取的官方 `Live2DCubismCore` 即可，无需自行编译。
 
 ### 可选方式：从源码编译（仅自定义裁切或编译期静态链接时需要）
 
-直接对 `runtime/` 执行 `cargo build` 时，**默认不编译 `.moc3` Host 层**（`p2l_cubism_host_enabled() == false`，纯 `.p2lrt` 运行时）。如需自定义编译或在编译期静态链接本地 SDK，显式启用对应 feature：
+直接对 `runtime/` 执行 `cargo build` 时，**默认不编译 `.moc3` Host 层**（默认特性为 `["host-allocator", "gpu-all"]`，Release 默认 `strip = "symbols"`，`p2l_cubism_host_enabled() == false`，纯 `.p2lrt` 运行时）。如需按需裁剪 GPU 后端（`gpu-d3d12`、`gpu-d3d11`、`gpu-metal`、`gpu-opengl`、`gpu-vulkan`、`gpu-software`）或在编译期静态链接本地 SDK，显式启用对应 feature：
 
 ```bash
-# 默认：不含 Host 层，仅支持 .p2lrt（MIT）
+# 默认：不含 Host 层，含全部 6 个 GPU 后端（纯 .p2lrt，MIT）
 cargo build --release --manifest-path runtime/Cargo.toml
+
+# 精简 -lite：仅求值 + CPU p2l_render（或额外挑选单个 gpu-* 后端）
+cargo build --release --manifest-path runtime/Cargo.toml --no-default-features --features host-allocator
+cargo build --release --manifest-path runtime/Cargo.toml --no-default-features --features host-allocator,cubism-host
 
 # 方式 1：开启 Host 层，运行期动态加载用户本地 Live2DCubismCore
 cargo build --release --manifest-path runtime/Cargo.toml --features cubism-host

@@ -1,9 +1,11 @@
-# Publishes the Rust runtime library (runtime/) for Windows, Linux, and macOS (x86_64 & aarch64) as Release assets,
-# so a source build without Rust (./gradlew run, see fetchPrebuiltRuntime in build.gradle.kts) downloads it instead
-# of compiling with cargo.
-# Assets live on the rolling "runtime-prebuilt" release, named after a hash of the runtime sources:
-#   p2l_runtime-<hash>-<os>-<x86_64|aarch64>.<dll|so|dylib> and a .sha256 beside it.
-# Linux builds run on Ubuntu 22.04 so the library loads on distributions with an older glibc.
+# Publishes the Rust runtime library (runtime/) and standalone desktop-host library (native/desktop-host/)
+# for Windows, Linux, and macOS (x86_64 & aarch64) as Release assets, so a source build without Rust
+# (./gradlew run, see fetchPrebuiltRuntime and fetchPrebuiltDesktopHost in build.gradle.kts) downloads them
+# instead of compiling with cargo.
+# Assets live on the rolling "runtime-prebuilt" release, named after a hash of each crate's sources:
+#   p2l_runtime-<hash>-<os>-<x86_64|aarch64>.<dll|so|dylib> (+ .sha256)
+#   psd2live_desktop_host-<hash>-<os>-<x86_64|aarch64>.<dll|so|dylib> (+ .sha256)
+# Linux builds run on Ubuntu 22.04 so the libraries load on distributions with an older glibc.
 name: Runtime prebuilt
 
 on:
@@ -15,6 +17,11 @@ on:
       - "runtime/build.rs"
       - "runtime/Cargo.toml"
       - "runtime/Cargo.lock"
+      - "native/desktop-host/src/**"
+      - "native/desktop-host/include/**"
+      - "native/desktop-host/build.rs"
+      - "native/desktop-host/Cargo.toml"
+      - "native/desktop-host/Cargo.lock"
   workflow_dispatch:
 
 permissions:
@@ -28,7 +35,7 @@ jobs:
   publish:
     name: Publish (${{ matrix.label }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 40
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -38,6 +45,7 @@ jobs:
             os: linux
             ext: so
             lib_name: libp2l_runtime.so
+            desktop_host_lib_name: libpsd2live_desktop_host.so
             targets: "x86_64:x86_64-unknown-linux-gnu"
             rust_targets: "x86_64-unknown-linux-gnu"
             test_target: "x86_64-unknown-linux-gnu"
@@ -46,6 +54,7 @@ jobs:
             os: linux
             ext: so
             lib_name: libp2l_runtime.so
+            desktop_host_lib_name: libpsd2live_desktop_host.so
             targets: "aarch64:aarch64-unknown-linux-gnu"
             rust_targets: "aarch64-unknown-linux-gnu"
             test_target: "aarch64-unknown-linux-gnu"
@@ -54,6 +63,7 @@ jobs:
             os: windows
             ext: dll
             lib_name: p2l_runtime.dll
+            desktop_host_lib_name: psd2live_desktop_host.dll
             targets: "x86_64:x86_64-pc-windows-msvc aarch64:aarch64-pc-windows-msvc"
             rust_targets: "x86_64-pc-windows-msvc,aarch64-pc-windows-msvc"
             test_target: "x86_64-pc-windows-msvc"
@@ -62,6 +72,7 @@ jobs:
             os: macos
             ext: dylib
             lib_name: libp2l_runtime.dylib
+            desktop_host_lib_name: libpsd2live_desktop_host.dylib
             targets: "aarch64:aarch64-apple-darwin x86_64:x86_64-apple-darwin"
             rust_targets: "aarch64-apple-darwin,x86_64-apple-darwin"
             test_target: "aarch64-apple-darwin"
@@ -86,34 +97,39 @@ jobs:
         with:
           targets: ${{ matrix.rust_targets }}
 
-      - name: Cache Rust runtime build
+      - name: Cache Rust native builds
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: runtime -> target
+          workspaces: |
+            runtime -> target
+            native/desktop-host -> target
           key: prebuilt-${{ matrix.label }}
 
-      # The same hash the build computes, from the same script.
-      - name: Compute runtime source hash
+      # The exact same source hashes build.gradle.kts computes in fetchPrebuiltRuntime and fetchPrebuiltDesktopHost.
+      - name: Compute native source hashes
         id: hash
         shell: bash
         run: |
-          HASH=$(./gradlew -q printRuntimeHash --no-daemon | tr -d '\r')
-          echo "hash=$HASH" >> "$GITHUB_OUTPUT"
-          echo "Runtime source hash: $HASH"
+          RUNTIME_HASH=$(./gradlew -q printRuntimeHash --no-daemon | tr -d '\r')
+          DESKTOP_HOST_HASH=$(./gradlew -q printDesktopHostHash --no-daemon | tr -d '\r')
+          echo "runtime_hash=$RUNTIME_HASH" >> "$GITHUB_OUTPUT"
+          echo "desktop_host_hash=$DESKTOP_HOST_HASH" >> "$GITHUB_OUTPUT"
+          echo "Runtime source hash: $RUNTIME_HASH"
+          echo "Desktop-host source hash: $DESKTOP_HOST_HASH"
 
       - name: Create the release if missing
         shell: bash
         run: |
           gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" \
             --title "Prebuilt runtime" --prerelease --latest=false \
-            --notes "Rust runtime libraries built from runtime/ (Windows, Linux, macOS x86_64 & aarch64), downloaded by source builds without cargo. Not a product release." \
+            --notes "Prebuilt p2l_runtime (runtime/) and psd2live_desktop_host (native/desktop-host/) libraries (Windows, Linux, macOS x86_64 & aarch64), downloaded by source builds without cargo. Not a product release." \
             || gh release view "$TAG" >/dev/null
 
-      - name: Build and upload missing targets
+      - name: Build and upload missing runtime targets
         shell: bash
         working-directory: runtime
         env:
-          HASH: ${{ steps.hash.outputs.hash }}
+          HASH: ${{ steps.hash.outputs.runtime_hash }}
           OS_NAME: ${{ matrix.os }}
           EXT: ${{ matrix.ext }}
           LIB_NAME: ${{ matrix.lib_name }}
@@ -135,7 +151,7 @@ jobs:
           done
 
           if [[ ${#MISSING[@]} -eq 0 ]]; then
-            echo "All targets for ${OS_NAME} already published for hash ${HASH}."
+            echo "All runtime targets for ${OS_NAME} already published for hash ${HASH}."
             exit 0
           fi
 
@@ -144,13 +160,13 @@ jobs:
             TEST_EXTRA=(-- --test-threads=1)
           fi
           cargo test --locked --release --target "$TEST_TARGET" ${TEST_EXTRA[@]+"${TEST_EXTRA[@]}"}
-          cargo test --locked --release --target "$TEST_TARGET" --features cubism-host,desktop-host ${TEST_EXTRA[@]+"${TEST_EXTRA[@]}"}
+          cargo test --locked --release --target "$TEST_TARGET" --features cubism-host ${TEST_EXTRA[@]+"${TEST_EXTRA[@]}"}
 
           for entry in "${MISSING[@]}"; do
             ARCH="${entry%%:*}"
             TARGET="${entry#*:}"
             NAME="p2l_runtime-${HASH}-${OS_NAME}-${ARCH}.${EXT}"
-            cargo build --locked --release --lib --target "$TARGET" --features cubism-host,desktop-host
+            cargo build --locked --release --lib --target "$TARGET" --features cubism-host
             cp "target/${TARGET}/release/${LIB_NAME}" "$NAME"
             if [[ "$OS_NAME" == "macos" ]]; then
               install_name_tool -id "@rpath/libp2l_runtime.dylib" "$NAME"
@@ -163,4 +179,63 @@ jobs:
             # The library first: the checksum marks the pair as complete.
             gh release upload "$TAG" "$NAME" --clobber
             gh release upload "$TAG" "$NAME.sha256" --clobber
+          done
+
+      - name: Build and upload missing desktop-host targets
+        shell: bash
+        env:
+          HASH: ${{ steps.hash.outputs.desktop_host_hash }}
+          OS_NAME: ${{ matrix.os }}
+          EXT: ${{ matrix.ext }}
+          LIB_NAME: ${{ matrix.desktop_host_lib_name }}
+          TARGETS: ${{ matrix.targets }}
+          TEST_TARGET: ${{ matrix.test_target }}
+        run: |
+          set -euo pipefail
+          EXISTING=$(gh release view "$TAG" --json assets --jq '.assets[].name' || true)
+
+          MISSING=()
+          for entry in $TARGETS; do
+            ARCH="${entry%%:*}"
+            NAME="psd2live_desktop_host-${HASH}-${OS_NAME}-${ARCH}.${EXT}"
+            if ! grep -qxF "${NAME}.sha256" <<< "$EXISTING"; then
+              MISSING+=("$entry")
+            else
+              echo "Already published: $NAME"
+            fi
+          done
+
+          if [[ ${#MISSING[@]} -eq 0 ]]; then
+            echo "All desktop-host targets for ${OS_NAME} already published for hash ${HASH}."
+            exit 0
+          fi
+
+          TEST_EXTRA=()
+          if [[ "$OS_NAME" == "windows" ]]; then
+            TEST_EXTRA=(-- --test-threads=1)
+          fi
+          cargo test --locked --manifest-path native/desktop-host/Cargo.toml --target "$TEST_TARGET" ${TEST_EXTRA[@]+"${TEST_EXTRA[@]}"}
+
+          STAGE_DIR="$RUNNER_TEMP/desktop-host-prebuilt"
+          mkdir -p "$STAGE_DIR"
+          for entry in "${MISSING[@]}"; do
+            ARCH="${entry%%:*}"
+            TARGET="${entry#*:}"
+            NAME="psd2live_desktop_host-${HASH}-${OS_NAME}-${ARCH}.${EXT}"
+            cargo build --locked --release --lib --manifest-path native/desktop-host/Cargo.toml --target "$TARGET"
+            cp "native/desktop-host/target/${TARGET}/release/${LIB_NAME}" "$STAGE_DIR/$NAME"
+            if [[ "$OS_NAME" == "macos" ]]; then
+              install_name_tool -id "@rpath/libpsd2live_desktop_host.dylib" "$STAGE_DIR/$NAME"
+            fi
+            (
+              cd "$STAGE_DIR"
+              if command -v sha256sum >/dev/null 2>&1; then
+                sha256sum "$NAME" > "$NAME.sha256"
+              else
+                shasum -a 256 "$NAME" > "$NAME.sha256"
+              fi
+              # The library first: the checksum marks the pair as complete.
+              gh release upload "$TAG" "$NAME" --clobber
+              gh release upload "$TAG" "$NAME.sha256" --clobber
+            )
           done

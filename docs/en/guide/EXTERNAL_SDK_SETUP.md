@@ -86,19 +86,23 @@ Place these files in the same static directory:
 
 Every release in the standalone MIT repository [`tsunehimatoi/p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime/releases/latest) ships CI-precompiled packages in both pure `.p2lrt` and `-cubism-host` (dynamic-loading hooks only; zero Cubism SDK binaries bundled) variants:
 
-- **C/C++ Desktop SDKs**: Windows `x64`/`arm64`, macOS `universal2`, Linux `x86_64`/`aarch64` (glibc and static `musl`)
+- **C/C++ Desktop SDKs**: Windows `x64`/`arm64`, macOS `universal2`, Linux `x86_64`/`aarch64` (glibc and static `musl`) — in both **full (`gpu-all`)** and slim **`-lite`** (evaluation + CPU `p2l_render`, no embedded GPU backends) archives
 - **Mobile**: Android NDK (`arm64-v8a` / `armeabi-v7a` / `x86_64`), iOS `P2lRuntime.xcframework` (`arm64` device + universal `arm64`/`x86_64` simulator)
-- **Engines & Web**: Godot 4.3+ addon (Desktop + Android), Unity UPM (Desktop + Android + iOS), Web/WASM
+- **Engines & Web**: Godot 4.3+ addon (Desktop + Android, slim `default-features = false` build), Unity UPM (Desktop + Android + iOS), Web/WASM
 
 To also load `.moc3` bundles, simply download the `-cubism-host` variant and point `p2l_set_cubism_core(...)`, `CUBISM_CORE_LIBRARY`, or `CUBISM_SDK_ROOT` to your locally obtained official `Live2DCubismCore` at runtime—no compilation required.
 
 ### Optional: Build from Source (Only for Custom Builds or Static SDK Linking)
 
-Running `cargo build` directly on `runtime/` **omits the `.moc3` Host layer by default** (`p2l_cubism_host_enabled() == false`, pure `.p2lrt` runtime). When customizing features or statically linking a local SDK at compile time, opt in with the corresponding Cargo feature:
+Running `cargo build` directly on `runtime/` **omits the `.moc3` Host layer by default** (default features `["host-allocator", "gpu-all"]`, release `strip = "symbols"`, `p2l_cubism_host_enabled() == false`, pure `.p2lrt` runtime). When pruning granular GPU backends (`gpu-d3d12`, `gpu-d3d11`, `gpu-metal`, `gpu-opengl`, `gpu-vulkan`, `gpu-software`) or statically linking a local SDK at compile time, opt in with the corresponding Cargo features:
 
 ```bash
-# Default: no Host layer compiled (.p2lrt only, MIT)
+# Default: no Host layer compiled, all 6 GPU backends enabled (.p2lrt only, MIT)
 cargo build --release --manifest-path runtime/Cargo.toml
+
+# Slim -lite: evaluation + CPU p2l_render only (or add specific gpu-* backends)
+cargo build --release --manifest-path runtime/Cargo.toml --no-default-features --features host-allocator
+cargo build --release --manifest-path runtime/Cargo.toml --no-default-features --features host-allocator,cubism-host
 
 # Option 1: enable Host layer, dynamically loading user-supplied Live2DCubismCore at runtime
 cargo build --release --manifest-path runtime/Cargo.toml --features cubism-host

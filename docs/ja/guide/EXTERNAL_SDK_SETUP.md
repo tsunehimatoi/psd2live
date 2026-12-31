@@ -86,19 +86,23 @@ PSD2Live から **Web** ターゲットを書き出すと、`p2l.js` とビル�
 
 独立 MIT リポジトリ [`tsunehimatoi/p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime/releases/latest) の各リリースでは、純 `.p2lrt` 標準版と動的ロード用 Host 層入りの `-cubism-host` 版（Cubism SDK バイナリ非同梱）の双方を GitHub Actions で事前ビルドして公開しています：
 
-- **C/C++ デスクトップ SDK**：Windows `x64`/`arm64`、macOS `universal2`、Linux `x86_64`/`aarch64`（glibc および静的 `musl`）
+- **C/C++ デスクトップ SDK**：Windows `x64`/`arm64`、macOS `universal2`、Linux `x86_64`/`aarch64`（glibc および静的 `musl`）—— **フル版（`gpu-all`）**と内蔵 GPU バックエンドを含まない軽量 **`-lite`**（評価＋CPU `p2l_render`）アーカイブを用意
 - **モバイル**：Android NDK（`arm64-v8a` / `armeabi-v7a` / `x86_64`）、iOS `P2lRuntime.xcframework`（`arm64` 実機＋`arm64`/`x86_64` ユニバーサルシミュレータ）
-- **エンジン・Web**：Godot 4.3+ アドオン（デスクトップ＋Android）、Unity UPM（デスクトップ＋Android＋iOS）、Web/WASM
+- **エンジン・Web**：Godot 4.3+ アドオン（デスクトップ＋Android、`default-features = false` 軽量ビルド）、Unity UPM（デスクトップ＋Android＋iOS）、Web/WASM
 
 `.moc3` も扱う場合は `-cubism-host` 版を入手し、実行時に `p2l_set_cubism_core(...)`、`CUBISM_CORE_LIBRARY`、または `CUBISM_SDK_ROOT` でユーザー自身の公式 `Live2DCubismCore` を指定するだけでビルド不要です。
 
 ### 任意：ソースからビルド（独自構成または静的リンク時のみ）
 
-`runtime/` を直接 `cargo build` する場合、**既定では `.moc3` Host 層はコンパイルされません**（`p2l_cubism_host_enabled() == false`、純粋 `.p2lrt` ランタイム）。独自構成やビルド時の静的リンクが必要な場合は feature を明示指定します：
+`runtime/` を直接 `cargo build` する場合、**既定では `.moc3` Host 層はコンパイルされません**（既定フィーチャ `["host-allocator", "gpu-all"]`、リリースビルドは `strip = "symbols"`、`p2l_cubism_host_enabled() == false`、純粋 `.p2lrt` ランタイム）。細粒度 GPU バックエンド（`gpu-d3d12`、`gpu-d3d11`、`gpu-metal`、`gpu-opengl`、`gpu-vulkan`、`gpu-software`）の削減やビルド時の静的リンクが必要な場合は feature を明示指定します：
 
 ```bash
-# 既定：Host 層を含まない純粋 .p2lrt ランタイム（MIT）
+# 既定：Host 層なし、6 種の GPU バックエンド有効（純粋 .p2lrt ランタイム、MIT）
 cargo build --release --manifest-path runtime/Cargo.toml
+
+# 軽量 -lite：評価＋CPU p2l_render のみ（または必要な gpu-* のみ追加）
+cargo build --release --manifest-path runtime/Cargo.toml --no-default-features --features host-allocator
+cargo build --release --manifest-path runtime/Cargo.toml --no-default-features --features host-allocator,cubism-host
 
 # 方法 1：Host 層を有効化し、実行時にローカルの Live2DCubismCore を動的ロード
 cargo build --release --manifest-path runtime/Cargo.toml --features cubism-host

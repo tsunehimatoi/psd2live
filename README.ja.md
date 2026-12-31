@@ -146,7 +146,7 @@ p2l-mcp stdio                                  # ネイティブ Stdio MCP サ�
 | レイヤー | 役割と位置付け | ライセンスと境界 |
 | --- | --- | --- |
 | **`.p2lrt` モデルコンテナ** | コンパイル済みバイナリ配信形式：コア変形層に加え、ネイティブボーンスキニング、リアルタイムクロス衝突、ロジック図、動的サーフェスが任意拡張として単一ファイルに共存 | オープン仕様。編集用プロジェクト状態は含みません（編集は `.psd2live` で保存） |
-| **`p2l-runtime` コアライブラリ** | [`runtime/`](runtime/) の純 Rust ライブラリと統一 C ABI 1.8（[`p2l_runtime.h`](runtime/include/p2l_runtime.h)）：評価、物理、リアルタイムクロス、ヒットテスト、ロジック図に加え、Direct3D 12/11、Metal（macOS/iOS）、OpenGL 3.3 / ES 3.0、Vulkan 1.1+、CPU ソフトラスタライザを内蔵（18 種ブレンド、正反マスク、入れ子分離グループ対応）。評価ジオメトリのみを自前レンダラーへ渡すことも可能 | MIT。既定ビルドは外部専有 SDK 依存ゼロ。デスクトップ・Android・iOS・Web・Godot・Unity 向けビルド済み SDK を [`tsunehimatoi/p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime/releases/latest) で公開 |
+| **`p2l-runtime` コアライブラリ** | [`runtime/`](runtime/) の純粋 Rust ライブラリと統一 C ABI 1.8（[`p2l_runtime.h`](runtime/include/p2l_runtime.h)）。純粋な 2D レイヤーメッシュシーンに特化（Skiko や編集オーバーレイ等のフックを含まない）：評価、物理、リアルタイムクロス、ヒットテスト、ロジック図に加え、細粒度 Cargo フィーチャ（`gpu-d3d12`、`gpu-d3d11`、`gpu-metal`、`gpu-opengl`、`gpu-vulkan`、`gpu-software`、既定 `["host-allocator", "gpu-all"]`、`strip = "symbols"`）で取捨選択できる Direct3D 12/11、Metal（macOS/iOS）、OpenGL 3.3 / ES 3.0（`p2l_gpu_target_gl_framebuffer`）、Vulkan 1.1+、CPU ソフトラスタライザを内蔵；評価ジオメトリのみを自前レンダラーへ渡すことも可能 | MIT。既定ビルドは外部専有 SDK 依存ゼロ。フル版（`gpu-all`）および軽量 `-lite` デスクトップ C/C++ SDK、Android、iOS、Web、軽量 Godot（`default-features = false`）、Unity 向けビルド済みパッケージを [`tsunehimatoi/p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime/releases/latest) で公開 |
 | **任意 `.moc3` Host 層** | 任意のビルド機能（既定無効）：ユーザー自身が取得した公式 `Live2DCubismCore` と組み合わせることで、デスクトップ・モバイル・Web で同一 API から `.p2lrt` と `.moc3` を読込可能 | MIT クリーンルーム層。公式 SDK は非配布。`.moc3` 読込時は[サードパーティ注記](#サードパーティ形式とコンポーネントに関する注記notice)を要遵守 |
 | **`p2l-player` 独立ビューアー** | 独立リポジトリ [`tsunehimatoi/p2l-player`](https://github.com/tsunehimatoi/p2l-player)：`p2l-runtime` ベースの純 Rust 軽量ビューアー（JVM 不要）。`.p2lrt` と Cubism モデル、透過デスクトップ、最前面固定、パラメータ調整、モーション再生に対応し、UI スタイルは `p2l-desktop` と統一 | MIT。日常のプレビュー・パラメータ確認・再生に特化 |
 | **言語バインディングとエンジン統合** | C / C++、Web（WebAssembly + WebGL）、Godot `P2LCharacter` ノード（[`runtime/godot/`](runtime/godot/)）、C# / .NET、モバイル向けネイティブ統合 | MIT。詳細は[多言語バインディング](runtime/bindings/README.ja.md)を参照 |
@@ -321,7 +321,7 @@ p2l-mcp stdio                                  # ネイティブ Stdio MCP サ�
 | Linux（x86_64 / arm64） | Deb、tar.gz、ヘッドレス tar.gz | JRE・ネイティブ `p2l-runtime` 同梱。X11・ネイティブ Wayland 対応 |
 | macOS（ARM64 / x86_64） | DMG、ヘッドレス tar.gz | JRE・ネイティブ `p2l-runtime` 同梱。未公証ビルドの初回起動時は Finder で右クリック →「開く」を実行 |
 | クロスプラットフォーム無頭版 | `PSD2Live-*-headless.jar` | ローカル Java 25 環境が必要。サーバー・CI・Agent パイプライン向け |
-| 独立ランタイム（`p2l-runtime`） | C/C++ SDK、Android NDK、iOS XCFramework、Web/WASM、Godot 4、Unity UPM | MIT ライセンスで [`tsunehimatoi/p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime/releases/latest) から単独公開（標準 `.p2lrt` 版および `-cubism-host` 版） |
+| 独立ランタイム（`p2l-runtime`） | C/C++ SDK（フル版 & `-lite`）、Android NDK、iOS XCFramework、Web/WASM、Godot 4、Unity UPM | MIT ライセンスで [`tsunehimatoi/p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime/releases/latest) から単独公開（標準 `.p2lrt` 版および `-cubism-host` 版） |
 
 <details>
 <summary>アップグレードとアンインストール</summary>
@@ -342,7 +342,7 @@ p2l-mcp stdio                                  # ネイティブ Stdio MCP サ�
 
 ## ソースからビルド
 
-JDK 25 とリポジトリ同梱の Gradle Wrapper が必要です。ローカルに Rust ツールチェーンがある環境では `p2l-runtime` ネイティブライブラリが自動ビルドされます（Windows / Linux / macOS で `cargo` がない場合は `runtime-prebuilt` から SHA-256 検証済みバイナリを自動取得し、利用できない場合は内蔵 JVM 評価器へフォールバックします）。
+JDK 25 とリポジトリ同梱の Gradle Wrapper が必要です。ローカルに Rust ツールチェーンがある環境では `p2l-runtime` とデスクトップ GUI 専用の独立ホストクレート `native/desktop-host`（`psd2live_desktop_host`、ヘッドレス配布物および MIT `p2l-runtime` には非同梱）が自動ビルドされます（Windows / Linux / macOS で `cargo` がない場合は `runtime-prebuilt` から SHA-256 検証済みバイナリを自動取得し、利用できない場合は内蔵 JVM 評価器へフォールバックします）。
 
 ```bash
 # デスクトップエディター起動（Windows：.\gradlew.bat run または run-gui.bat）
@@ -380,7 +380,7 @@ python tools/examples/fetch.py --case tml
 
 | 本リポジトリのコード範囲 | オープンソースライセンス |
 | --- | --- |
-| デスクトップ＆ヘッドレス本体、外部ワーカーと内蔵アルゴリズムモジュール（`algorithm-worker`、`algorithms/*`）、Cubism・PSD ターゲット実装モジュール（`targets/cubism`、`targets/psd`） | [GPL-3.0](LICENSE) |
+| デスクトップ＆ヘッドレス本体（デスクトップ GUI 専用ネイティブブリッジ `native/desktop-host` 含む）、外部ワーカーと内蔵アルゴリズムモジュール（`algorithm-worker`、`algorithms/*`）、Cubism・PSD ターゲット実装モジュール（`targets/cubism`、`targets/psd`） | [GPL-3.0](LICENSE) |
 | 中立リグ IR（`format-model`）、評価ブリッジ（`format-eval`）、コンパイル基盤（`format-compile`）、アルゴリズム契約（`algorithm-api`）、プラグイン SDK（`plugin-sdk/`）、オープン書き出しターゲット（`targets/runtime`、`targets/web`、`targets/raster` などの MIT ターゲットモジュール）、Rust ランタイム `runtime/`（`runtime/godot/` 含む） | MIT（単独再利用可） |
 
 アプリケーション全体のソースコードは GPL-3.0 で公開されています。各モジュールの境界は対応する `LICENSE`、[書き出しターゲット仕様](docs/ja/spec/EXPORT_TARGETS.md)、[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) を参照してください。なお上表は本リポジトリ自身のコードに対するオープンソースライセンスのみを示しており、ワークフロー内でサードパーティの専有形式・公式エディター・公式 SDK を扱う場合は、以下の第三者規約も別途遵守する必要があります。

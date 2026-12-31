@@ -17,7 +17,7 @@
 - **Gradle**：リポジトリ同梱の Wrapper を使用します。Windows は `.\gradlew.bat`、Linux / macOS は `./gradlew` を実行してください（以下 `./gradlew` に統一）。
 - **任意コンポーネント**：
   - **`.moc3` 比較プレビューと Host 層**：アプリ本体の Gradle ビルドは既定で Host 層を有効化します（導入手順は [外部ランタイムと Host 設定](EXTERNAL_SDK_SETUP.md)）。`runtime/` 単体の `cargo build` は既定で Host 層を含みません。
-  - **Rust ランタイム（`runtime/`）**：要件を満たす `cargo` がインストールされていれば自動ビルドされます。Windows / Linux / macOS で `cargo` がない場合は既定で CI ビルド済みバイナリ（`runtime-prebuilt`）をダウンロードし SHA-256 検証します（`-Ppsd2live.prebuiltRuntime=false` で無効化）。オフラインや未検出時は組み込み評価器にフォールバックします。`runtime/` の開発反復時は `-Ppsd2live.fastRuntime=true` で LTO を切って高速ビルドできます（配布用パッケージには使用しないでください）。
+  - **Rust ランタイム（`runtime/`）および独立デスクトップホスト（`native/desktop-host/`）**：要件を満たす `cargo` がインストールされていれば `p2l_runtime`（`buildRuntime`）とデスクトップ GUI 専用の `psd2live_desktop_host`（`buildDesktopHost`、Skiko ウィンドウ連携とゼロコピー GPU ベクターオーバーレイを担当し、ヘッドレス配布物や MIT `p2l-runtime` には一切含まれません）を自動ビルドします。Windows / Linux / macOS で `cargo` がない場合は既定で CI ビルド済みバイナリ（`runtime-prebuilt`）をソースハッシュ単位でダウンロードし SHA-256 検証します（`fetchPrebuiltRuntime` / `fetchPrebuiltDesktopHost`、`-Ppsd2live.prebuiltRuntime=false` で無効化）。オフラインや未検出時は組み込み評価器にフォールバックします。ネイティブコードの開発反復時は `-Ppsd2live.fastRuntime=true` で LTO を切って高速ビルドできます（配布用パッケージには使用しないでください）。
 
 ---
 
@@ -120,7 +120,7 @@ python tools/examples/fetch.py --case tml         # 固定サンプル素材を�
   "$JAVA_HOME/bin/java" "-Duser.home=$PWD/build/gui-check/home" "-Dpsd2live.prefs.dir=$PWD/build/gui-check/home/prefs" @build/run/jvm.args
   ```
 - **Git プラグイン配布テスト**：ローカルに Git と `git daemon` が必要です。`PSD2LIVE_PLUGIN_GIT_TEST=1` を設定して `./gradlew test --tests '*ModifierPluginTest.gitTagsAndCommitsInstallPrebuiltPinnedPackages'` を実行します。
-- **Host 層ビルドフラグ**：アプリ本体の Gradle ビルドとビルド済み WASM は既定で `cubism-host` を有効化します（`-Ppsd2live.cubismHost=false` で除外可）。`runtime/` 単体の手動 `cargo build` は既定で Host 層を含まず、`--features cubism-host` で任意有効化します（詳細は [外部ランタイムと Host 設定](EXTERNAL_SDK_SETUP.md)）。
+- **Host 層と細粒度 GPU バックエンド削減**：アプリ本体の Gradle ビルドとビルド済み WASM は既定で `cubism-host` を有効化します（`-Ppsd2live.cubismHost=false` で除外可）。`runtime/` 単体の手動 `cargo build` は既定フィーチャが `["host-allocator", "gpu-all"]`（`strip = "symbols"` 有効、Host 層なし）であり、`--no-default-features` と細粒度 `gpu-*` フィーチャ（`gpu-d3d12`、`gpu-d3d11`、`gpu-metal`、`gpu-opengl`、`gpu-vulkan`、`gpu-software`）または `--features host-allocator`（`-lite`）で必要な機能だけを選べます（詳細は [外部ランタイムと Host 設定](EXTERNAL_SDK_SETUP.md)）。ネイティブ修正後は `cargo check --locked --manifest-path runtime/Cargo.toml --no-default-features` と `cargo test --locked --manifest-path native/desktop-host/Cargo.toml` で素早く検証できます。
 - **外部サンプル素材**：[psd2live-examples](https://github.com/tsunehimatoi/psd2live-examples) と `tools/examples/fixtures.lock.json` でバージョンとハッシュを固定しています。`python tools/examples/fetch.py --case <id>`（または `--all`）で `examples/<id>/` にダウンロードできます。
 
 ---
@@ -177,8 +177,8 @@ psd2live/
 ├─ targets/              # 書き出しターゲット（cubism / raster / psd / spine / runtime / web / gltf / unity / dragonbones）
 ├─ plugin-sdk/           # Python / Rust プラグイン SDK とパッケージングスクリプト
 ├─ plugins/              # ネイティブプラグイン（native-core）
-├─ runtime/              # Rust ランタイム（p2lrt）、Web / Godot バインディング
-├─ native/               # 任意のネイティブ参照診断ハーネスとパッケージ補助（C++ / CMake）
+├─ runtime/              # 純粋 Rust ランタイム（p2l-runtime、MIT、細粒度 gpu-* 削減対応）、Web / Godot バインディング
+├─ native/               # デスクトップ GUI 専用独立ホストクレート（native/desktop-host -> psd2live_desktop_host、ヘッドレス・MIT ランタイム除外）および任意参照ハーネス
 └─ packaging/            # Windows / Linux / macOS パッケージングおよびスモークテストスクリプト
 ```
 

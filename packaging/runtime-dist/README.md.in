@@ -59,18 +59,18 @@ Looking for a ready-to-run desktop viewer? See **[`p2l-player`](https://github.c
 
 ## Build Variants & Prebuilt Releases
 
-Every GitHub Release publishes `SHA256SUMS.txt` + build provenance attestations in **two variants**:
+Every GitHub Release publishes `SHA256SUMS.txt` + build provenance attestations in **two format variants** (**standard pure `.p2lrt`** and optional **`-cubism-host`**), and C/C++ Desktop SDKs also ship in **full (`gpu-all`)** and slim **`-lite`** (evaluation + CPU `p2l_render`, zero embedded GPU backends) builds:
 
 1. **Standard (default, pure `.p2lrt`)**: Plays `.p2lrt` rigs with zero third-party SDK dependencies.
 2. **Optional `-cubism-host` variant**: Built with `--features cubism-host`. Adds dynamic-loading hooks so existing `p2l_rig_load*` / `p2l_model_load*` callers can also load `.moc3` / `.model3.json` / `.zip` models when paired with a **user-supplied** official `Live2DCubismCore` library (`p2l_set_cubism_core`, `CUBISM_CORE_LIBRARY`, or `CUBISM_SDK_ROOT`). No Cubism SDK binaries are bundled.
 
 | Package | Targets / Contents | Variants |
 | --- | --- | --- |
-| **C/C++ Desktop SDK** (`p2lrt-sdk-v<ver>-<platform>`) | Windows `x64` / `arm64` (`.zip`), macOS `universal` (`arm64 + x86_64`), Linux `x86_64` / `aarch64` (glibc shared+static & `musl` static `.tar.gz`) — header, libs, CMake, pkg-config | Standard & `-cubism-host` |
+| **C/C++ Desktop SDK** (`p2lrt-sdk-v<ver>-<platform>`) | Windows `x64` / `arm64` (`.zip`), macOS `universal` (`arm64 + x86_64`), Linux `x86_64` / `aarch64` (glibc shared+static & `musl` static `.tar.gz`) — header, libs, CMake, pkg-config; pure 2D layered mesh scene & `p2l_gpu_target_gl_framebuffer` | Full (`gpu-all`) & `-lite`; Standard & `-cubism-host` |
 | **Android NDK** (`p2lrt-android-v<ver>`) | `arm64-v8a`, `armeabi-v7a`, `x86_64` (`libp2l_runtime.so` + `p2l_runtime.h`) | Standard & `-cubism-host` |
 | **iOS** (`p2lrt-ios-v<ver>`) | `P2lRuntime.xcframework` (`aarch64-apple-ios` device + universal `arm64`/`x86_64` simulator) | Standard & `-cubism-host` |
 | **Web / WASM** (`p2lrt-web-v<ver>.tar.gz`) | `p2l_runtime.wasm`, `p2l_runtime_cubism_host.wasm`, `p2l.js`, `index.d.ts`, `package.json` | Both WASMs included |
-| **Godot 4.3+ Addon** (`p2lrt-godot-v<ver>`) | GDExtension binaries for Windows `x64`/`arm64`, Linux `x86_64`/`arm64`, macOS `universal`, and Android `arm64-v8a`/`armeabi-v7a`/`x86_64` | Standard & `-cubism-host` |
+| **Godot 4.3+ Addon** (`p2lrt-godot-v<ver>`) | GDExtension binaries for Windows `x64`/`arm64`, Linux `x86_64`/`arm64`, macOS `universal`, and Android `arm64-v8a`/`armeabi-v7a`/`x86_64` (slim `default-features = false` build excluding embedded GPU backends) | Standard & `-cubism-host` |
 | **Unity UPM** (`com.psd2live.runtime-<ver>.tgz` & `#upm`) | C# bindings + native plugins for Windows, Linux, macOS, Android, and iOS | Standard & `-cubism-host` |
 
 ## Quick Start
@@ -132,13 +132,21 @@ Or download `com.psd2live.runtime-<version>.tgz` from Releases and install from 
 p2l-runtime = "@VERSION@"
 ```
 
-## Building from Source
+## Building from Source & Cargo Features
+
+Release builds enable LTO and `strip = "symbols"` by default. Default features are `["host-allocator", "gpu-all"]`, where `gpu-all` enables all six granular GPU backends (`gpu-d3d12`, `gpu-d3d11`, `gpu-metal`, `gpu-opengl`, `gpu-vulkan`, `gpu-software`). Disable default features to pick only the backends you need (disabled `p2l_gpu_create_*` C ABI symbols remain exported as ABI-preserving stubs returning `NULL`):
 
 ```bash
-# Pure .p2lrt runtime (default)
+# Default: pure .p2lrt runtime with all GPU backends (["host-allocator", "gpu-all"])
 cargo build --release --lib
 
-# With optional Cubism host dynamic-loading layer
+# Slim -lite build: evaluation + CPU p2l_render only (no embedded GPU backends)
+cargo build --release --lib --no-default-features --features host-allocator
+
+# Pick specific GPU backend(s), e.g. OpenGL + Software only
+cargo build --release --lib --no-default-features --features host-allocator,gpu-opengl,gpu-software
+
+# With optional Cubism host dynamic-loading layer (add to default or -lite)
 cargo build --release --lib --features cubism-host
 ```
 

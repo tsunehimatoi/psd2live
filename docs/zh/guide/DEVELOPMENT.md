@@ -17,7 +17,7 @@
 - **Gradle**：使用仓库自带 Wrapper，Windows 执行 `.\gradlew.bat`，Linux / macOS 执行 `./gradlew`（下文统一写作 `./gradlew`）。
 - **可选组件**：
   - **`.moc3` 比对预览与 Host 层**：主程序构建默认开启净室 Host 层（本地配置见 [外部运行库与 Host 配置](EXTERNAL_SDK_SETUP.md)）；独立 `cargo build` 编译 `runtime/` 默认不带 Host 层。
-  - **Rust 运行时（`runtime/`）**：本机装有满足版本要求的 `cargo` 时自动构建；Windows / Linux / macOS 无 `cargo` 时默认从 CI 预构建（`runtime-prebuilt`）下载并校验 SHA-256（`-Ppsd2live.prebuiltRuntime=false` 关闭），离线或未找到时回退到内置求值器。迭代 `runtime/` 时可加 `-Ppsd2live.fastRuntime=true` 关闭 LTO 加速编译（勿用于打包）。
+  - **Rust 运行时（`runtime/`）与独立桌面宿主库（`native/desktop-host/`）**：本机装有满足版本要求的 `cargo` 时自动构建 `p2l_runtime`（`buildRuntime`）与桌面 GUI 专用的 `psd2live_desktop_host`（`buildDesktopHost`，提供 Skiko 窗口互操作与零拷贝 GPU 矢量叠加，绝不进入无头发行包或 MIT `p2l-runtime`）；Windows / Linux / macOS 无 `cargo` 时默认从 CI 预构建（`runtime-prebuilt`）按源文件哈希分别下载并校验 SHA-256（`fetchPrebuiltRuntime` / `fetchPrebuiltDesktopHost`，`-Ppsd2live.prebuiltRuntime=false` 关闭），离线或未找到时回退到内置求值器。迭代原生代码时可加 `-Ppsd2live.fastRuntime=true` 关闭 LTO 加速编译（勿用于打包）。
 
 ---
 
@@ -120,7 +120,7 @@ python tools/examples/fetch.py --case tml         # 下载固定示例素材
   "$JAVA_HOME/bin/java" "-Duser.home=$PWD/build/gui-check/home" "-Dpsd2live.prefs.dir=$PWD/build/gui-check/home/prefs" @build/run/jvm.args
   ```
 - **Git 插件分发测试**：需本机安装 Git 与 `git daemon`，设置 `PSD2LIVE_PLUGIN_GIT_TEST=1` 后运行 `./gradlew test --tests '*ModifierPluginTest.gitTagsAndCommitsInstallPrebuiltPinnedPackages'`。
-- **Host 层编译开关**：主程序 Gradle 构建与预编译 WASM 默认开启 `cubism-host`（可通过 `-Ppsd2live.cubismHost=false` 关闭）；独立手动 `cargo build` 编译 `runtime/` 时默认不含 Host 层，添加 `--features cubism-host` 可选开启，详见 [外部运行库与 Host 配置](EXTERNAL_SDK_SETUP.md)。
+- **Host 层与细粒度 GPU 裁剪**：主程序 Gradle 构建与预编译 WASM 默认开启 `cubism-host`（可通过 `-Ppsd2live.cubismHost=false` 关闭）；独立手动 `cargo build` 编译 `runtime/` 时默认特性为 `["host-allocator", "gpu-all"]`（启用 `strip = "symbols"`，不含 Host 层），可通过 `--no-default-features` 配合细粒度 `gpu-*` 特性（`gpu-d3d12`、`gpu-d3d11`、`gpu-metal`、`gpu-opengl`、`gpu-vulkan`、`gpu-software`）或 `--features host-allocator`（`-lite`）按需裁剪，详见 [外部运行库与 Host 配置](EXTERNAL_SDK_SETUP.md)。修改原生代码后可运行 `cargo check --locked --manifest-path runtime/Cargo.toml --no-default-features` 与 `cargo test --locked --manifest-path native/desktop-host/Cargo.toml` 做快速校验。
 - **外部示例素材**：由 [psd2live-examples](https://github.com/tsunehimatoi/psd2live-examples) 与 `tools/examples/fixtures.lock.json` 固定版本与哈希，使用 `python tools/examples/fetch.py --case <id>`（或 `--all`）下载至 `examples/<id>/`。
 
 ---
@@ -177,8 +177,8 @@ psd2live/
 ├─ targets/              # 导出目标（cubism / raster / psd / spine / runtime / web / gltf / unity / dragonbones）
 ├─ plugin-sdk/           # Python / Rust 插件 SDK 与打包脚本
 ├─ plugins/              # 原生插件（native-core）
-├─ runtime/              # Rust 运行时（p2lrt）、Web / Godot 绑定
-├─ native/               # 可选原生参考诊断工具与打包脚本（C++ / CMake）
+├─ runtime/              # 纯净 Rust 运行时（p2l-runtime，MIT，支持细粒度 gpu-* 裁剪）、Web / Godot 绑定
+├─ native/               # 桌面 GUI 独立原生宿主库（native/desktop-host -> psd2live_desktop_host，不进无头包与 MIT 运行时）及可选参考工具
 └─ packaging/            # Windows / Linux / macOS 打包与冒烟脚本
 ```
 

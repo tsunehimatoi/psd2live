@@ -59,18 +59,18 @@
 
 ## 빌드 변형 및 사전 빌드 릴리스
 
-모든 GitHub Release는 `SHA256SUMS.txt` 및 빌드 출처 증명과 함께 **두 가지 변형**을 게시합니다:
+모든 GitHub Release는 `SHA256SUMS.txt` 및 빌드 출처 증명과 함께 **두 가지 포맷 변형**(**표준 순수 `.p2lrt`** 및 선택형 **`-cubism-host`**)을 게시하며, C/C++ 데스크톱 SDK는 **전체(`gpu-all`)**와 경량 **`-lite`**(평가 + CPU `p2l_render` 전용, 내장 GPU 백엔드 제외) 아카이브를 함께 제공합니다:
 
 1. **표준(기본값, 순수 `.p2lrt`)**: 서드파티 SDK 의존성 없이 `.p2lrt` 리그를 재생합니다.
 2. **선택형 `-cubism-host` 변형**: `--features cubism-host`로 빌드되어 동적 로드 훅을 추가합니다. **사용자가 직접 확보한** 공식 `Live2DCubismCore` 라이브러리(`p2l_set_cubism_core`, `CUBISM_CORE_LIBRARY` 또는 `CUBISM_SDK_ROOT`로 지정)와 함께 사용하면 기존 `p2l_rig_load*` / `p2l_model_load*` 호출로 `.moc3` / `.model3.json` / `.zip` 모델도 로드할 수 있습니다. Cubism SDK 바이너리는 번들되지 않습니다.
 
 | 패키지 | 대상 플랫폼 및 구성 | 변형 |
 | --- | --- | --- |
-| **C/C++ 데스크톱 SDK** (`p2lrt-sdk-v<ver>-<platform>`) | Windows `x64` / `arm64` (`.zip`), macOS `universal` (`arm64 + x86_64`), Linux `x86_64` / `aarch64` (glibc 공유·정적 및 `musl` 정적 `.tar.gz`) — 헤더, 라이브러리, CMake, pkg-config | 표준 & `-cubism-host` |
+| **C/C++ 데스크톱 SDK** (`p2lrt-sdk-v<ver>-<platform>`) | Windows `x64` / `arm64` (`.zip`), macOS `universal` (`arm64 + x86_64`), Linux `x86_64` / `aarch64` (glibc 공유·정적 및 `musl` 정적 `.tar.gz`) — 헤더, 라이브러리, CMake, pkg-config; 순수 2D 레이어 메시 씬 및 `p2l_gpu_target_gl_framebuffer` | 전체(`gpu-all`) & `-lite`; 표준 & `-cubism-host` |
 | **Android NDK** (`p2lrt-android-v<ver>`) | `arm64-v8a`, `armeabi-v7a`, `x86_64` (`libp2l_runtime.so` + `p2l_runtime.h`) | 표준 & `-cubism-host` |
 | **iOS** (`p2lrt-ios-v<ver>`) | `P2lRuntime.xcframework` (`aarch64-apple-ios` 기기 + `arm64`/`x86_64` 유니버설 시뮬레이터) | 표준 & `-cubism-host` |
 | **Web / WASM** (`p2lrt-web-v<ver>.tar.gz`) | `p2l_runtime.wasm`, `p2l_runtime_cubism_host.wasm`, `p2l.js`, `index.d.ts`, `package.json` | 두 WASM 모두 포함 |
-| **Godot 4.3+ 애드온** (`p2lrt-godot-v<ver>`) | Windows `x64`/`arm64`, Linux `x86_64`/`arm64`, macOS `universal` 및 Android `arm64-v8a`/`armeabi-v7a`/`x86_64`용 GDExtension 바이너리 | 표준 & `-cubism-host` |
+| **Godot 4.3+ 애드온** (`p2lrt-godot-v<ver>`) | Windows `x64`/`arm64`, Linux `x86_64`/`arm64`, macOS `universal` 및 Android `arm64-v8a`/`armeabi-v7a`/`x86_64`용 GDExtension 바이너리(`default-features = false` 경량 빌드, 내장 GPU 백엔드 제외) | 표준 & `-cubism-host` |
 | **Unity UPM** (`com.psd2live.runtime-<ver>.tgz` 및 `#upm`) | C# 바인딩 + Windows, Linux, macOS, Android, iOS용 네이티브 플러그인 | 표준 & `-cubism-host` |
 
 ## 빠른 시작
@@ -132,13 +132,21 @@ https://github.com/@DIST_REPO@.git#upm
 p2l-runtime = "@VERSION@"
 ```
 
-## 소스에서 빌드
+## 소스에서 빌드 및 Cargo 피처 구성
+
+릴리스 프로필은 기본적으로 LTO와 `strip = "symbols"`를 활성화합니다. 기본 피처는 `["host-allocator", "gpu-all"]`이며 `gpu-all`은 6개의 세분화된 GPU 백엔드(`gpu-d3d12`, `gpu-d3d11`, `gpu-metal`, `gpu-opengl`, `gpu-vulkan`, `gpu-software`)를 포함합니다. 기본 피처를 끄고 필요한 백엔드만 선택해 바이너리 크기를 줄일 수 있습니다(비활성화된 `p2l_gpu_create_*` C ABI 심볼도 ABI 호환성을 유지하는 스텁으로 내보내지며 `NULL`을 반환):
 
 ```bash
-# 순수 .p2lrt 런타임(기본값)
+# 기본값: 전체 GPU 백엔드가 포함된 순수 .p2lrt 런타임(["host-allocator", "gpu-all"])
 cargo build --release --lib
 
-# 선택형 Cubism Host 동적 로드 계층 활성화
+# 경량 -lite 빌드: 평가 + CPU p2l_render 전용(내장 GPU 백엔드 제외)
+cargo build --release --lib --no-default-features --features host-allocator
+
+# 특정 GPU 백엔드만 선택(예: OpenGL + 소프트웨어 전용)
+cargo build --release --lib --no-default-features --features host-allocator,gpu-opengl,gpu-software
+
+# 선택형 Cubism Host 동적 로드 계층 활성화(기본 또는 -lite와 조합 가능)
 cargo build --release --lib --features cubism-host
 ```
 

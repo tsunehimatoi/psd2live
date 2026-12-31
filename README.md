@@ -146,7 +146,7 @@ The runtime stack separates container format, core evaluation/rendering library,
 | Layer | Role & Scope | License & Boundary |
 | --- | --- | --- |
 | **`.p2lrt` Model Container** | Compiled binary delivery format: alongside core deformation, native bone skinning, live cloth collision, logic graphs, and dynamic surfaces coexist as optional extension chunks in one file | Open format spec without authoring project state (authoring saves `.psd2live`) |
-| **`p2l-runtime` Core Library** | Pure-Rust library in [`runtime/`](runtime/) with unified C ABI 1.8 ([`p2l_runtime.h`](runtime/include/p2l_runtime.h)): evaluation, physics, live cloth, hit testing, and logic graphs, plus built-in Direct3D 12/11, Metal (macOS/iOS), OpenGL 3.3 / ES 3.0, Vulkan 1.1+, and CPU software rasterizer (all 18 blend modes, normal/inverted masks, nested isolated groups); hosts can also read evaluated geometry into their own renderer | MIT, zero proprietary SDK dependencies in default builds; prebuilt SDKs for Desktop, Android, iOS, Web, Godot, and Unity at [`tsunehimatoi/p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime/releases/latest) |
+| **`p2l-runtime` Core Library** | Pure-Rust library in [`runtime/`](runtime/) with unified C ABI 1.8 ([`p2l_runtime.h`](runtime/include/p2l_runtime.h)) focused on pure 2D layered mesh scenes (zero Skiko or editor overlay hooks): evaluation, physics, live cloth, hit testing, and logic graphs, plus granular Cargo-prunable (`gpu-d3d12`, `gpu-d3d11`, `gpu-metal`, `gpu-opengl`, `gpu-vulkan`, `gpu-software`, default `["host-allocator", "gpu-all"]`, `strip = "symbols"`) Direct3D 12/11, Metal (macOS/iOS), OpenGL 3.3 / ES 3.0 (`p2l_gpu_target_gl_framebuffer`), Vulkan 1.1+, and CPU software rasterizer; hosts can also read evaluated geometry into their own renderer | MIT, zero proprietary SDK dependencies in default builds; full (`gpu-all`) and slim `-lite` Desktop C/C++ SDKs, Android, iOS, Web, slim Godot (`default-features = false`), and Unity prebuilt packages at [`tsunehimatoi/p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime/releases/latest) |
 | **Optional `.moc3` Host Layer** | Opt-in build feature (off by default): paired with a user-obtained official `Live2DCubismCore`, loads both `.p2lrt` and `.moc3` across desktop, mobile, and Web through one unified API | MIT clean-room adapter; distributes no official SDK; loading `.moc3` is subject to the [Third-Party Notice](#third-party-formats-and-components-notice) |
 | **`p2l-player` Standalone Viewer** | Standalone repository [`tsunehimatoi/p2l-player`](https://github.com/tsunehimatoi/p2l-player): pure-Rust lightweight cross-platform viewer built on `p2l-runtime` (no JVM), supporting `.p2lrt` and Cubism models, transparent desktop, always-on-top, parameter sliders, and motion playback with visual styling matching `p2l-desktop` | MIT, focused on everyday preview / parameter tuning / playback |
 | **Bindings & Engine Integration** | C / C++, Web (WebAssembly + WebGL), Godot `P2LCharacter` node ([`runtime/godot/`](runtime/godot/)), C# / .NET, and native mobile bindings | MIT; see [Language Bindings](runtime/bindings/README.md) |
@@ -321,7 +321,7 @@ Get the latest packages from [Releases](https://github.com/tsunehimatoi/psd2live
 | Linux (x86_64 / arm64) | Deb, tar.gz, Headless Portable tar.gz | Bundled JRE & native `p2l-runtime`; supports X11 and native Wayland |
 | macOS (ARM64 / x86_64) | DMG, Headless Portable tar.gz | Bundled JRE & native `p2l-runtime`; on first launch of unnotarized builds, right-click → Open in Finder |
 | Cross-Platform Headless | `PSD2Live-*-headless.jar` | Requires local Java 25 runtime; for servers, CI, and Agent pipelines |
-| Standalone Runtime (`p2l-runtime`) | C/C++ SDK, Android NDK, iOS XCFramework, Web/WASM, Godot 4, Unity UPM | Published independently (MIT) at [`tsunehimatoi/p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime/releases/latest) in standard `.p2lrt` and `-cubism-host` variants |
+| Standalone Runtime (`p2l-runtime`) | C/C++ SDK (full & `-lite`), Android NDK, iOS XCFramework, Web/WASM, Godot 4, Unity UPM | Published independently (MIT) at [`tsunehimatoi/p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime/releases/latest) in standard `.p2lrt` and `-cubism-host` variants |
 
 <details>
 <summary>Upgrade & uninstall notes</summary>
@@ -342,7 +342,7 @@ Press `F1` for built-in interactive tutorials; see [User Guide](docs/en/guide/US
 
 ## Build from Source
 
-Requires JDK 25 and the repository's Gradle Wrapper; when a Rust toolchain is installed locally, `p2l-runtime` compiles automatically (without `cargo`, Gradle downloads the matching hash-verified prebuilt library from `runtime-prebuilt` on Windows, Linux, and macOS when available, falling back to the built-in JVM evaluator otherwise).
+Requires JDK 25 and the repository's Gradle Wrapper; when a Rust toolchain is installed locally, both `p2l-runtime` and the desktop GUI-only `native/desktop-host` (`psd2live_desktop_host`, omitted from headless bundles and MIT `p2l-runtime`) compile automatically (without `cargo`, Gradle downloads the matching hash-verified prebuilt libraries from `runtime-prebuilt` on Windows, Linux, and macOS when available, falling back to the built-in JVM evaluator otherwise).
 
 ```bash
 # Launch desktop editor (Windows: .\gradlew.bat run or run-gui.bat)
@@ -380,7 +380,7 @@ Browse the full [Documentation Index](docs/en/README.md), public [Examples Repos
 
 | Repository Code Scope | Open-Source License |
 | --- | --- |
-| Desktop & headless main application, external worker & built-in algorithm modules (`algorithm-worker`, `algorithms/*`), Cubism and PSD target modules (`targets/cubism`, `targets/psd`) | [GPL-3.0](LICENSE) |
+| Desktop & headless main application (incl. desktop GUI native bridge `native/desktop-host`), external worker & built-in algorithm modules (`algorithm-worker`, `algorithms/*`), Cubism and PSD target modules (`targets/cubism`, `targets/psd`) | [GPL-3.0](LICENSE) |
 | Neutral rig IR (`format-model`), evaluation bridge (`format-eval`), compilation framework (`format-compile`), algorithm API (`algorithm-api`), plugin SDK (`plugin-sdk/`), open export targets (`targets/runtime`, `targets/web`, `targets/raster`, and other MIT target modules), Rust runtime `runtime/` (incl. `runtime/godot/`) | MIT, reusable standalone |
 
 The combined application source is released under GPL-3.0; see each module's `LICENSE`, [Export Targets](docs/en/spec/EXPORT_TARGETS.md), and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Note: the table above covers only the open-source licenses of code in this repository; any workflow involving third-party proprietary formats, the official editor, or official SDKs is additionally subject to the third-party terms below.

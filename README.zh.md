@@ -146,7 +146,7 @@ p2l-mcp stdio                                  # 启动原生 Stdio MCP 服务
 | 层次 | 职责与定位 | 许可与边界 |
 | --- | --- | --- |
 | **`.p2lrt` 模型容器** | 编译后的二进制交付格式：核心变形层之外，原生骨骼蒙皮、实时布料碰撞、逻辑图与动态表面作为可选扩展共存于同一文件 | 开放格式规范，不含编辑期工程状态（编辑仍保存 `.psd2live`） |
-| **`p2l-runtime` 核心库** | [`runtime/`](runtime/) 下的纯 Rust 库与统一 C ABI 1.8（[`p2l_runtime.h`](runtime/include/p2l_runtime.h)）：实现求值、物理、实时布料、点击测试与逻辑图，内置 Direct3D 12/11、Metal（macOS/iOS）、OpenGL 3.3 / ES 3.0、Vulkan 1.1+ 及 CPU 软件光栅（覆盖 18 种混合模式、正反相遮罩与嵌套隔离组）；宿主也可仅取求值几何接入自有渲染器 | MIT，默认构建零外部专有 SDK 依赖；桌面、Android、iOS、Web、Godot 与 Unity 预编译包发布于 [`tsunehimatoi/p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime/releases/latest) |
+| **`p2l-runtime` 核心库** | [`runtime/`](runtime/) 下的纯净 Rust 库与统一 C ABI 1.8（[`p2l_runtime.h`](runtime/include/p2l_runtime.h)），聚焦纯 2D 分层网格场景（零 Skiko 与编辑器矢量叠加钩子）：实现求值、物理、实时布料、点击测试与逻辑图，内置支持细粒度 Cargo 特性裁剪（`gpu-d3d12`、`gpu-d3d11`、`gpu-metal`、`gpu-opengl`、`gpu-vulkan`、`gpu-software`，默认 `["host-allocator", "gpu-all"]`，`strip = "symbols"`）的 Direct3D 12/11、Metal（macOS/iOS）、OpenGL 3.3 / ES 3.0（含 `p2l_gpu_target_gl_framebuffer`）、Vulkan 1.1+ 及 CPU 软件光栅；宿主也可仅取求值几何接入自有渲染器 | MIT，默认构建零外部专有 SDK 依赖；完整版（`gpu-all`）与精简 `-lite` 桌面 C/C++ SDK、Android、iOS、Web、精简 Godot（`default-features = false`）与 Unity 预编译包发布于 [`tsunehimatoi/p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime/releases/latest) |
 | **可选 `.moc3` Host 层** | 可选编译特性（默认关闭）：搭配用户自行获取的官方 `Live2DCubismCore` 时，可在桌面、移动与网页端通过同一套接口加载 `.p2lrt` 与 `.moc3` | MIT 净室适配层；不分发官方 SDK，加载 `.moc3` 须遵守[第三方声明](#第三方格式与组件说明notice) |
 | **`p2l-player` 独立预览器** | 独立仓库 [`tsunehimatoi/p2l-player`](https://github.com/tsunehimatoi/p2l-player)：基于 `p2l-runtime` 的纯 Rust 轻量跨平台预览器（无需 JVM），支持 `.p2lrt` 与 Cubism 模型、透明桌面、置顶、参数滑块与动画播放，视觉风格与 `p2l-desktop` 一致 | MIT，专注日常预览 / 调参 / 动画播放 |
 | **语言绑定与引擎集成** | C / C++、Web（WebAssembly + WebGL）、Godot `P2LCharacter` 节点（[`runtime/godot/`](runtime/godot/)）、C# / .NET 与移动端原生工程绑定 | MIT，详见[多语言绑定](runtime/bindings/README.zh.md) |
@@ -321,7 +321,7 @@ p2l-mcp stdio                                  # 启动原生 Stdio MCP 服务
 | Linux（x86_64 / arm64） | Deb、tar.gz、无头便携版 tar.gz | 自带 JRE 与原生 `p2l-runtime`，支持 X11 与原生 Wayland |
 | macOS（ARM64 / x86_64） | DMG、无头便携版 tar.gz | 自带 JRE 与原生 `p2l-runtime`；未公证构建首次启动请在访达中右键打开 |
 | 跨平台无头包 | `PSD2Live-*-headless.jar` | 需本机 Java 25 环境，面向服务器、CI 与 Agent 管线 |
-| 独立运行时（`p2l-runtime`） | C/C++ SDK、Android NDK、iOS XCFramework、Web/WASM、Godot 4、Unity UPM | 以 MIT 许可独立发布于 [`tsunehimatoi/p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime/releases/latest)，同时提供纯 `.p2lrt` 标准版与 `-cubism-host` 变体 |
+| 独立运行时（`p2l-runtime`） | C/C++ SDK（完整版 & `-lite`）、Android NDK、iOS XCFramework、Web/WASM、Godot 4、Unity UPM | 以 MIT 许可独立发布于 [`tsunehimatoi/p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime/releases/latest)，同时提供纯 `.p2lrt` 标准版与 `-cubism-host` 变体 |
 
 <details>
 <summary>升级与卸载说明</summary>
@@ -342,7 +342,7 @@ p2l-mcp stdio                                  # 启动原生 Stdio MCP 服务
 
 ## 从源码构建
 
-需要 JDK 25 与仓库自带 Gradle Wrapper；本机安装 Rust 工具链时会自动编译 `p2l-runtime` 原生库（Windows / Linux / macOS 无 `cargo` 时默认从 `runtime-prebuilt` 下载并校验 SHA-256，不可用时自动回退至内置 JVM 求值器）。
+需要 JDK 25 与仓库自带 Gradle Wrapper；本机安装 Rust 工具链时会自动编译 `p2l-runtime` 与桌面 GUI 专用的独立原生宿主库 `native/desktop-host`（`psd2live_desktop_host`，不打包进无头发行包与 MIT `p2l-runtime`；Windows / Linux / macOS 无 `cargo` 时默认从 `runtime-prebuilt` 下载并校验 SHA-256，不可用时自动回退至内置 JVM 求值器）。
 
 ```bash
 # 启动桌面编辑器（Windows：.\gradlew.bat run 或 run-gui.bat）
@@ -380,7 +380,7 @@ python tools/examples/fetch.py --case tml
 
 | 本仓库代码范围 | 开源许可 |
 | --- | --- |
-| 桌面与无头主程序、外部工作进程与内置算法模块（`algorithm-worker`、`algorithms/*`）、Cubism 与 PSD 目标实现模块（`targets/cubism`、`targets/psd`） | [GPL-3.0](LICENSE) |
+| 桌面与无头主程序（含桌面 GUI 原生桥接 `native/desktop-host`）、外部工作进程与内置算法模块（`algorithm-worker`、`algorithms/*`）、Cubism 与 PSD 目标实现模块（`targets/cubism`、`targets/psd`） | [GPL-3.0](LICENSE) |
 | 中立绑定 IR（`format-model`）、求值桥接（`format-eval`）、编译框架（`format-compile`）、算法契约（`algorithm-api`）、插件 SDK（`plugin-sdk/`）、开放导出目标（`targets/runtime`、`targets/web`、`targets/raster` 等 MIT 目标模块）、Rust 运行时 `runtime/`（含 `runtime/godot/`） | MIT，可独立复用 |
 
 应用整体源码以 GPL-3.0 发布，各模块边界详见对应 `LICENSE`、[导出目标规范](docs/zh/spec/EXPORT_TARGETS.md)与 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。请注意：上表仅代表本仓库自身代码的开源许可；凡工作流中涉及第三方专有格式、官方编辑器或官方 SDK 的，须另行遵守下述第三方条款。

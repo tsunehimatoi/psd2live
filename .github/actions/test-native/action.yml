@@ -8,6 +8,7 @@ runs:
       with:
         workspaces: |
           runtime -> target
+          native/desktop-host -> target
           plugins/native-core -> target
     - shell: bash
       run: |
@@ -23,6 +24,7 @@ runs:
           export P2L_REQUIRE_VULKAN=1
         fi
         cargo check --locked --manifest-path runtime/Cargo.toml --no-default-features
+        cargo check --locked --manifest-path runtime/Cargo.toml --no-default-features --features host-allocator,cubism-host
         if [[ "${{ runner.os }}" == "Linux" ]] && command -v rustup >/dev/null 2>&1; then
           rustup target add wasm32-unknown-unknown >/dev/null 2>&1 || true
           if rustup target list --installed | grep -qx 'wasm32-unknown-unknown'; then
@@ -30,7 +32,9 @@ runs:
           fi
         fi
         cargo test --locked --release --manifest-path runtime/Cargo.toml "${extra_test_args[@]}"
-        cargo test --locked --release --manifest-path runtime/Cargo.toml --features cubism-host,desktop-host "${extra_test_args[@]}"
-        cargo build --locked --release --lib --manifest-path runtime/Cargo.toml --features cubism-host,desktop-host
+        cargo test --locked --release --manifest-path runtime/Cargo.toml --features cubism-host "${extra_test_args[@]}"
+        cargo build --locked --release --lib --manifest-path runtime/Cargo.toml --features cubism-host
+        cargo test --locked --manifest-path native/desktop-host/Cargo.toml "${extra_test_args[@]}"
+        cargo build --locked --release --lib --manifest-path native/desktop-host/Cargo.toml
         cargo test --locked --release --manifest-path plugins/native-core/Cargo.toml
         cargo build --locked --release --manifest-path plugins/native-core/Cargo.toml

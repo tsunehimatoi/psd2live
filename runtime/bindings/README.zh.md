@@ -5,19 +5,25 @@
 
 `p2l-runtime` 是 [PSD2Live](https://github.com/tsunehimatoi/psd2live) 生态（`p2l-desktop`、`p2l-cli` / `p2l-mcp`、`p2l-runtime` 及独立轻量预览器 [`p2l-player`](https://github.com/tsunehimatoi/p2l-player)）的 MIT 许可播放核心，通过 `include/p2l_runtime.h` 暴露单一向后兼容的 **C ABI 1.8**。下文路径与命令均以 `runtime/` 目录（或 `p2l-runtime` 仓库根目录）为基准。
 
-**集成无需安装 Rust 工具链**：直接前往 [`tsunehimatoi/p2l-runtime` Releases](https://github.com/tsunehimatoi/p2l-runtime/releases/latest) 下载开箱即用的预编译 SDK（覆盖 Windows `x64`/`arm64`、macOS `universal2`、Linux `x86_64`/`aarch64` glibc 与静态 `musl`、Android NDK、iOS `P2lRuntime.xcframework`、Web/WASM、Godot 4 桌面+Android 与 Unity UPM，均提供纯 `.p2lrt` 与 `-cubism-host` 双变体）。仅在自定义特性或编译期静态链接本地 SDK 时才需执行 `cargo build --release` 从源码构建。启动时校验 `P2L_ABI_COMPATIBLE(p2l_abi_version())` 后，可按需选择两种接入方式：
-- 直接调用内置硬件加速 GPU 后端（`p2l_gpu_*`：**Direct3D 12**、**Direct3D 11**、macOS & iOS **Metal**、**OpenGL 3.3 Core / OpenGL ES 3.0**、**Vulkan 1.1+**）或内置软件光栅渲染器（`p2l_render`）；
+**集成无需安装 Rust 工具链**：直接前往 [`tsunehimatoi/p2l-runtime` Releases](https://github.com/tsunehimatoi/p2l-runtime/releases/latest) 下载开箱即用的预编译 SDK（覆盖 Windows `x64`/`arm64`、macOS `universal2`、Linux `x86_64`/`aarch64` glibc 与静态 `musl`、Android NDK、iOS `P2lRuntime.xcframework`、Web/WASM、Godot 4 桌面+Android 与 Unity UPM，均提供纯 `.p2lrt` 与 `-cubism-host` 双变体，桌面 C/C++ SDK 另提供不含内嵌 GPU 后端的精简 **`-lite`** 归档）。仅在自定义细粒度特性或编译期静态链接本地 SDK 时才需执行 `cargo build --release` 从源码构建。启动时校验 `P2L_ABI_COMPATIBLE(p2l_abi_version())` 后，可按需选择两种接入方式：
+- 直接调用内置硬件加速 GPU 后端（`p2l_gpu_*`：**Direct3D 12**、**Direct3D 11**、macOS & iOS **Metal**、**OpenGL 3.3 Core / OpenGL ES 3.0** 含 `p2l_gpu_target_gl_framebuffer`、**Vulkan 1.1+**）或内置软件光栅渲染器（`p2l_render`）渲染纯净 2D 分层网格场景；
 - 按 `include/p2l_runtime.h` 顶部定义的合成规则，将求值后的网格数据交由自有引擎绘制。
 
 > 想参考完整的原生 Rust + GPU 宿主实现？请查看 [`p2l-player`](https://github.com/tsunehimatoi/p2l-player)，其已完整接入 D3D12、D3D11、Metal、OpenGL 3.3、Vulkan 与 Software 渲染后端。
 
-## 默认 `.p2lrt` 构建与可选 `.moc3` Host 层
+## 默认 `.p2lrt` 构建、细粒度 GPU 特性裁剪与可选 `.moc3` Host 层
 
-默认构建（`cargo build --release`）为纯 `.p2lrt` 运行时，不包含 `.moc3` Host 层（`p2l_cubism_host_enabled()` 返回 `0`）。
+默认构建（`cargo build --release`，默认启用 `strip = "symbols"` 与特性 `["host-allocator", "gpu-all"]`）为纯 `.p2lrt` 运行时，不包含 `.moc3` Host 层（`p2l_cubism_host_enabled()` 返回 `0`）。如需缩减二进制体积，可关闭默认特性并仅挑选所需的细粒度 GPU 后端（`gpu-d3d12`、`gpu-d3d11`、`gpu-metal`、`gpu-opengl`、`gpu-vulkan`、`gpu-software`，或不选任何 GPU 后端以构建仅含求值与 CPU `p2l_render` 的 `-lite` 版本；未启用的 `p2l_gpu_create_*` 仍保留导出并返回 `NULL`）。Godot 4 扩展（`godot/Cargo.toml`）默认已使用 `default-features = false`。
 
 若希望既有 `p2l_rig_load` / `p2l_model_load` / `p2l_rig_load_file` / `p2l_model_load_file` 调用方通过同一套 C ABI 自动识别并加载 `.p2lrt` 与 `.moc3` / `.model3.json` / `.zip` 模型，可在编译时启用 `--features cubism-host`（运行时动态加载）或 `--features cubism-sdk`（编译期静态/动态链接用户自行获取的 **Cubism SDK for Native**）：
 
 ```bash
+# 精简 -lite 构建（仅求值 + CPU p2l_render，零内嵌 GPU 后端）：
+cargo build --release --no-default-features --features host-allocator
+
+# 单后端 GPU 裁剪构建（例如仅启用 OpenGL）：
+cargo build --release --no-default-features --features host-allocator,gpu-opengl
+
 # 启用运行时动态加载的可选 Host 层：
 cargo build --release --features cubism-host
 # 运行时将官方 Core 库传给 p2l_set_cubism_core(...)，或设置 CUBISM_CORE_LIBRARY / CUBISM_SDK_ROOT。

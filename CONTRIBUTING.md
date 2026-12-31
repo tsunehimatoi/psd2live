@@ -38,7 +38,7 @@ Use `./gradlew` on Linux/macOS and `.\gradlew.bat` on Windows (JDK 25 required).
 | Algorithm Contract | `:algorithm-api` | MIT | Depends only on `:format-model` and `kotlinx-serialization-json`; never depend on app, Compose, project, or history |
 | Algorithm Worker & Built-ins | `:algorithm-worker`, `:algorithms:{binding,geometry,motion,physics,shadow,simulation,swing}` | GPL-3.0 | Exchange IR via `:format-model`; never depend on `:targets:cubism` or third-party proprietary SDKs |
 | Cubism & PSD Targets | `:targets:cubism`, `:targets:psd` | GPL-3.0 | Never commit or redistribute third-party proprietary binaries |
-| Root App (`src/main/kotlin/io/github/psd2live/`) | `document`, `rig`, `codec`, `core`, `project`, `migration`, `application`, `history`, `agent`, `help`, `render`, `ui`, `i18n`, `util` | GPL-3.0 | Enforced by `LayerDependencyTest`: `document` has no `core`/`project`/`render`/`rig`/`codec`/`application`/`agent`/`ui` deps; `core`/`project`/`migration`/`render` have no `application`/Compose/MCP deps; `application`/`agent`/`help` have no `ui`/Compose deps |
+| Root App (`src/main/kotlin/io/github/psd2live/`) & Desktop Host (`native/desktop-host/`) | `document`, `rig`, `codec`, `core`, `project`, `migration`, `application`, `history`, `agent`, `help`, `render`, `ui`, `i18n`, `util` + standalone `psd2live_desktop_host` crate | GPL-3.0 | Enforced by `LayerDependencyTest`: `document` has no `core`/`project`/`render`/`rig`/`codec`/`application`/`agent`/`ui` deps; `core`/`project`/`migration`/`render` have no `application`/Compose/MCP deps; `application`/`agent`/`help` have no `ui`/Compose deps. `native/desktop-host` is desktop-GUI only and never bundled into headless packages or MIT `runtime/`. |
 
 ### Key Source Entry Points
 

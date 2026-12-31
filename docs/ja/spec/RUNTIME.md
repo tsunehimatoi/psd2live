@@ -18,10 +18,10 @@
 | Web プレーヤー | `:targets:web`（書き出し先 `web`：ページ、`p2l.js`、WASM ビルド） | MIT |
 | Godot 4 ノード `P2LCharacter` | `runtime/godot/`（GDExtension、Godot 4.3+）、デモ `runtime/godot/demo/` | MIT |
 
-- **ビルドと読み込み**：`runtime/` で `cargo build --release` を実行すると動的ライブラリが生成されます（Windows は `p2l_runtime.dll`）。Gradle の `buildRuntime` は cargo がある場合に自動ビルド・同梱し、ない場合はエディタ評価器へフォールバックします。`P2lRuntime.locate()` はシステムプロパティ `psd2live.runtime.library`、環境変数 `PSD2LIVE_RUNTIME`、システムプロパティ `psd2live.runtime.dir`、アプリリソースディレクトリ、`java.library.path` 内の絶対パスのディレクトリの順に探索します（カレントディレクトリは探索しません）。
-- **エディタ統合**：
+- **ビルドとフィーチャ構成**：`runtime/` で `cargo build --release` を実行すると動的ライブラリが生成されます（Windows は `p2l_runtime.dll`、リリースプロファイルは既定で LTO と `strip = "symbols"` を有効化）。既定フィーチャは `["host-allocator", "gpu-all"]` で、`gpu-all` は 6 種の細粒度 GPU バックエンド（`gpu-d3d12`、`gpu-d3d11`、`gpu-metal`、`gpu-opengl`、`gpu-vulkan`、`gpu-software`）を含みます。`--no-default-features` で必要なバックエンドだけを選択したり、`--features host-allocator` のみで GPU バックエンドを含まない `-lite` ビルドを作成できます（無効化された `p2l_gpu_create_*` も ABI 互換スタブとしてエクスポートされ `NULL` を返します）。Godot 4 拡張（`runtime/godot/Cargo.toml`）は `default-features = false` を使用します。Gradle の `buildRuntime` は `cargo` がある場合に自動ビルド・同梱し、ない場合は `fetchPrebuiltRuntime` でハッシュ一致のビルド済みライブラリを取得するかエディタ評価器へフォールバックします。`P2lRuntime.locate()` はシステムプロパティ `psd2live.runtime.library`、環境変数 `PSD2LIVE_RUNTIME`、システムプロパティ `psd2live.runtime.dir`、アプリリソースディレクトリ、`java.library.path` 内の絶対パスのディレクトリの順に探索します（カレントディレクトリは探索しません）。
+- **エディタ統合と独立デスクトップホスト（`native/desktop-host`）**：
   - 書き出しベイク（Spine、DragonBones、glTF、Unity）は `NativeGeometryEvaluator` を優先使用します。ソフトウェアプレビューは `NativePreview` がバックグラウンドコンパイル後にランタイムへ切り替えます（`-Dpsd2live.preview.runtime=false` で無効化可）。
-  - デスクトップの編集キャンバスとプレビュービューポートはいずれも `p2l-runtime` のネイティブ GPU バックエンド（Windows Direct3D 12 / Direct3D 11、macOS Metal、OpenGL 3.3 / ES 3.0、Vulkan 1.1+、およびソフトウェアフォールバック）によってヘッダの合成規則通りに駆動されます。高度モードでスキニングと精密リンクを有効化し、プレビュー物理トグルが `p2l_update_stages(dt, P2L_STAGE_SIM)` でリアルタイムシミュレーションを進めます（ワークスペース側で合成済みの物理は重複計算せずそのまま保持）。
+  - デスクトップの編集キャンバスとプレビュービューポートは純粋な `p2l-runtime` のネイティブ GPU バックエンド（Windows Direct3D 12 / Direct3D 11、macOS Metal、OpenGL 3.3 / ES 3.0、Vulkan 1.1+、およびソフトウェアフォールバック）によって 2D レイヤーメッシュシーンを描画します。デスクトップ GUI 専用の Skiko ウィンドウ連携プローブとゼロコピー GPU 編集オーバーレイは独立した `native/desktop-host/` クレート（`psd2live_desktop_host`、`buildDesktopHost` / `fetchPrebuiltDesktopHost` で構築・取得）に分離されており、デスクトップ版のみに同梱され、ヘッドレス配布物や MIT `p2l-runtime` には一切含まれません。高度モードでスキニングと精密リンクを有効化し、プレビュー物理トグルが `p2l_update_stages(dt, P2L_STAGE_SIM)` でリアルタイムシミュレーションを進めます（ワークスペース側で合成済みの物理は重複計算せずそのまま保持）。
   - また、`p2l-runtime` を基盤とした軽量・独立型のマルチプラットフォームプレビューア [`p2l-player`](https://github.com/tsunehimatoi/p2l-player)（MIT、JVM 不要）も提供しています。
 
 ## `.p2lrt` 形式の概要
@@ -55,7 +55,7 @@
 
 ## C ABI（現行バージョン 1.8）
 
-ヘッダで `P2L_ABI_VERSION_MAJOR = 1`、`P2L_ABI_VERSION_MINOR = 8` を定義し、ホストは `P2L_ABI_COMPATIBLE(p2l_abi_version())` で互換性を確認します（計 201 個の C 関数をエクスポート）。
+ヘッダで `P2L_ABI_VERSION_MAJOR = 1`、`P2L_ABI_VERSION_MINOR = 8` を定義し、ホストは `P2L_ABI_COMPATIBLE(p2l_abi_version())` で互換性を確認します（計 200 個の純粋な C 関数をエクスポートし、Skiko や編集オーバーレイ等のデスクトップ専用フックは一切含みません）。
 
 - **基本フロー（1.0）**：`p2l_rig_load` / `p2l_rig_load_ex` → ポーズ設定（`p2l_parameter_values` / `p2l_set_parameter`）→ `p2l_update(dt)` または `p2l_evaluate` → 頂点・色・不透明度・描画順・テクスチャ（`p2l_texture_png` / `p2l_texture_info`）の取得。表情（`p2l_expression`）、ヒット判定（`p2l_hit_test`）、ユーザーデータ（`p2l_mesh_user_data`）、パーツ排他ポーズ（`p2l_pose_show`）に対応。
 - **ABI 1.1**：モデルとインスタンスの分離（スレッド間読み取り共有の `p2l_model_load` ＋ 独立ハンドルの `p2l_rig_create`、単一ハンドルは非スレッドセーフ）、段階更新（`p2l_update_stages`）、ホストパラメータ上書き層（`p2l_set_parameter_override`）、パーツ・隔離グループコマンド列（`p2l_render_commands` / `p2l_part_*`）、および `PGUI` / `META` 照会。
@@ -70,7 +70,7 @@
   - **常駐省電力テレメトリ**：`p2l_frame_telemetry` で収束状態、次回内部イベントまでの起床ミリ秒、ダーティ矩形を取得。
 - **ABI 1.7–1.8（ネイティブマルチプラットフォーム GPU 描画とモバイル Host）**：
   - **ABI 1.7**：同一デバイス／同一キューで動作するネイティブ **Metal** および **Direct3D 12** GPU 描画バックエンド（ならびにヘッドレス／ドライバレス環境向けのリファレンスソフトウェア GPU バックエンド）を追加し、ゼロコピーモデルプレビューとバイナリキャンバス／アトラスシーンストリームに対応（事前コンパイル済み DXBC および `.metallib` シェーダ）。
-  - **ABI 1.8**：ネイティブ **OpenGL 3.3 Core / OpenGL ES 3.0**、**Direct3D 11**、**Vulkan 1.1+** GPU 描画バックエンドを追加し、**iOS Metal** および Android / iOS / HarmonyOS NEXT 向けの任意 Cubism Host サポートを補完。
+  - **ABI 1.8**：ネイティブ **OpenGL 3.3 Core / OpenGL ES 3.0**（標準 `p2l_gpu_target_gl_framebuffer` を含む）、**Direct3D 11**、**Vulkan 1.1+** GPU 描画バックエンドを追加し、純粋な 2D レイヤーメッシュシーンへ特化するとともに **iOS Metal** および Android / iOS / HarmonyOS NEXT 向けの任意 Cubism Host サポートを補完。
 - **安全境界**：全関数が null ハンドルを安全に受け付けます。内部 panic は FFI 境界を越えず、ハンドルを失効状態にして `p2l_rig_failure` で理由を返します（WASM ターゲット除く）。
 
 ## 描画設計・ソフトウェアレンダリング・各プラットフォーム統合
@@ -78,11 +78,11 @@
 - **描画方式**：内蔵のマルチプラットフォームネイティブ GPU バックエンド（`p2l_gpu_*`：Direct3D 12、Direct3D 11、macOS/iOS Metal、OpenGL 3.3 Core / OpenGL ES 3.0、Vulkan 1.1+、およびリファレンスソフトウェア GPU バックエンド）で直接描画するか、ホスト側で評価済みジオメトリを取得し `p2l_runtime.h` 冒頭のプリマルチプライ浮動小数点合成規則に従って描画する 2 経路に対応します（`:format-compile` の `SoftwareRasterizer` と一致し、全 18 種の色ブレンドモード、Porter-Duff アルファモード、テクスチャアルファによる正反マスク、入れ子隔離グループを網羅）。
 - **CPU ソフトウェアレンダリング（`p2l_render`）**：直近の評価結果を RGBA8 バッファへラスタライズします。非インターレース PNG デコードを内蔵し、KTX2 や外部テクスチャページは `p2l_render_texture` で供給します。独自 GPU レンダラを持たないホストやサムネイル・検証用途に適します。
 - **ビルド済み配布物**：
-  - **独立 MIT リリース（[`tsunehimatoi/p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime/releases/latest)）**：各バージョンで標準純 `.p2lrt` 版と `-cubism-host` 版の双方を提供し、デスクトップ C/C++ SDK（Windows x64/arm64、macOS universal2、Linux x86_64/aarch64 glibc・静的 `musl`）、Android NDK（`arm64-v8a`、`armeabi-v7a`、`x86_64`）、iOS `P2lRuntime.xcframework`（`arm64` 実機＋`arm64`/`x86_64` ユニバーサルシミュレータ）、Web/WASM、Godot 4.3+ アドオン（デスクトップ＋Android）、Unity UPM（デスクトップ＋Android＋iOS）を網羅します。
-  - **PSD2Live 同梱およびソースキャッシュ**：PSD2Live のデスクトップ版と 6 プラットフォーム向けヘッドレスポータブル版はネイティブ `p2l_runtime`（`cubism-host` 込み）を同梱します。メインリポジトリのローリングプレリリース `runtime-prebuilt` では、`cargo` 未導入のソースビルド向けに Windows / Linux / macOS（`x86_64`・`aarch64`）全 6 ターゲットの共有ライブラリを自動取得用に公開しています。
+  - **独立 MIT リリース（[`tsunehimatoi/p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime/releases/latest)）**：各バージョンで標準純 `.p2lrt` 版と `-cubism-host` 版の双方を提供し、フル版（`gpu-all`）および軽量 `-lite`（評価＋CPU `p2l_render`、内蔵 GPU バックエンド非搭載）デスクトップ C/C++ SDK（Windows x64/arm64、macOS universal2、Linux x86_64/aarch64 glibc・静的 `musl`）、Android NDK（`arm64-v8a`、`armeabi-v7a`、`x86_64`）、iOS `P2lRuntime.xcframework`（`arm64` 実機＋`arm64`/`x86_64` ユニバーサルシミュレータ）、Web/WASM、Godot 4.3+ アドオン（デスクトップ＋Android、`default-features = false` 軽量ビルド）、Unity UPM（デスクトップ＋Android＋iOS）を網羅します。
+  - **PSD2Live 同梱およびソースキャッシュ**：PSD2Live のデスクトップ版はネイティブ `p2l_runtime`（`cubism-host` 込み）と独立した `psd2live_desktop_host` を同梱し、6 プラットフォーム向けヘッドレスポータブル版は `p2l_runtime` のみを同梱します（`psd2live_desktop_host` は含みません）。メインリポジトリのローリングプレリリース `runtime-prebuilt` では、`cargo` 未導入のソースビルド向けに Windows / Linux / macOS（`x86_64`・`aarch64`）全 6 ターゲットの `p2l_runtime` と `psd2live_desktop_host` 共有ライブラリを自動取得用に公開しています。
 - **言語・プラットフォームバインディング**（詳細は [`runtime/bindings/README.md`](../../../runtime/bindings/README.md) 参照）：
   - **C/C++**：ヘッダと `runtime/examples/c/render_example.c`。
-  - **.NET / Unity**：`bindings/csharp/P2lNative.cs`（全 201 個の P/Invoke 宣言を自動生成）、`P2l.cs`、ソフトウェア描画コンポーネント `bindings/unity/P2LCharacter.cs`。
+  - **.NET / Unity**：`bindings/csharp/P2lNative.cs`（全 200 個の P/Invoke 宣言を自動生成）、`P2l.cs`、ソフトウェア描画コンポーネント `bindings/unity/P2LCharacter.cs`。
   - **Android / iOS**：`runtime/build_android.sh` が NDK で `arm64-v8a` / `armeabi-v7a` / `x86_64` 向け `libp2l_runtime.so` をビルドし、CI で iOS XCFramework も同期ビルドします。
   - **Web**：書き出し先 `web` が `index.html`、`p2l.js`（ES モジュール `P2LPlayer`）、`p2l_runtime.wasm` を出力（ランタイム変更後は `./gradlew :targets:web:updateWasm` で更新）。WebGL が全ブレンドモード、マスク、隔離グループ、高度モード切替を完全実装。
   - **Godot 4**：`runtime/godot/` が `P2LCharacter` ノードを提供し、ヘッダ規則に沿ってシェーダとオフスクリーンビューポートで全ブレンドモード、通常/反転マスク、入れ子隔離グループを実装。

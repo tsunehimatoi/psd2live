@@ -62,13 +62,13 @@ jobs:
           echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
           echo "prerelease=$PRE" >> "$GITHUB_OUTPUT"
 
-  # 4 desktop runners (Win x64/arm64, Linux x86_64/aarch64), each building both p2lrt and cubism-host
-  # sequentially to reuse warm Cargo caches and halve GitHub Actions job overhead.
+  # 4 desktop runners (Win x64/arm64, Linux x86_64/aarch64), each building full (gpu-all) + -lite
+  # (no GPU backends) C/C++ SDKs in both p2lrt and cubism-host variants to reuse warm Cargo caches.
   build-desktop:
-    name: Build ${{ matrix.platform }} (p2lrt + cubism-host)
+    name: Build ${{ matrix.platform }} (full + lite)
     needs: prepare
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -150,6 +150,7 @@ jobs:
               fi
             fi
             cargo build --locked --release --lib --target "$TARGET" ${extra[@]+"${extra[@]}"}
+            # Godot GDExtension depends on p2l-runtime with default-features = false (no GPU backends).
             (cd godot && cargo build --release --target "$TARGET" ${extra[@]+"${extra[@]}"})
 
             if [[ "$OS_NAME" == "windows" ]]; then
@@ -179,6 +180,51 @@ jobs:
                 tar -czf "dist/archives/p2lrt-sdk-v${VERSION}-${PLATFORM}-musl${suffix}.tar.gz" -C dist "p2lrt-sdk-v${VERSION}-${PLATFORM}-musl${suffix}"
               fi
             fi
+
+            # Slim -lite C/C++ SDK (evaluation + CPU p2l_render, zero embedded GPU backends)
+            lite_flags=(--no-default-features --features host-allocator)
+            if [[ "$variant" == "cubism-host" ]]; then
+              lite_flags=(--no-default-features --features host-allocator,cubism-host)
+            fi
+            LITE_STAGE="dist/p2lrt-sdk-v${VERSION}-${PLATFORM}-lite${suffix}"
+            rm -rf "$LITE_STAGE"
+            mkdir -p "$LITE_STAGE/include" "$LITE_STAGE/lib/cmake/P2lRuntime" "$LITE_STAGE/lib/pkgconfig"
+            cp include/p2l_runtime.h "$LITE_STAGE/include/"
+            cp LICENSE THIRD_PARTY_NOTICES.md "$LITE_STAGE/"
+            sed "s/@VERSION@/${VERSION}/g" cmake/P2lRuntimeConfig.cmake.in > "$LITE_STAGE/lib/cmake/P2lRuntime/P2lRuntimeConfig.cmake"
+            sed "s/@VERSION@/${VERSION}/g" pkg-config/p2l_runtime.pc.in > "$LITE_STAGE/lib/pkgconfig/p2l_runtime.pc"
+
+            if [[ "$ARCH_NAME" != "arm64" || "$OS_NAME" != "windows" ]]; then
+              if [[ "$OS_NAME" == "windows" ]]; then
+                cargo test --locked --release --target "$TARGET" "${lite_flags[@]}" -- --test-threads=1
+              else
+                cargo test --locked --release --target "$TARGET" "${lite_flags[@]}"
+              fi
+            fi
+            cargo build --locked --release --lib --target "$TARGET" "${lite_flags[@]}"
+            if [[ "$OS_NAME" == "windows" ]]; then
+              cp "target/$TARGET/release/p2l_runtime.dll" "$LITE_STAGE/lib/"
+              cp "target/$TARGET/release/p2l_runtime.dll.lib" "$LITE_STAGE/lib/"
+              cp "target/$TARGET/release/p2l_runtime.lib" "$LITE_STAGE/lib/"
+              pwsh -NoProfile -Command "Compress-Archive -Path '$LITE_STAGE' -DestinationPath 'dist/archives/p2lrt-sdk-v${VERSION}-${PLATFORM}-lite${suffix}.zip' -Force"
+            else
+              cp "target/$TARGET/release/libp2l_runtime.so" "$LITE_STAGE/lib/"
+              cp "target/$TARGET/release/libp2l_runtime.a" "$LITE_STAGE/lib/"
+              tar -czf "dist/archives/p2lrt-sdk-v${VERSION}-${PLATFORM}-lite${suffix}.tar.gz" -C dist "p2lrt-sdk-v${VERSION}-${PLATFORM}-lite${suffix}"
+
+              if [[ -n "${MUSL_TARGET:-}" ]]; then
+                MUSL_LITE_STAGE="dist/p2lrt-sdk-v${VERSION}-${PLATFORM}-musl-lite${suffix}"
+                rm -rf "$MUSL_LITE_STAGE"
+                mkdir -p "$MUSL_LITE_STAGE/include" "$MUSL_LITE_STAGE/lib/cmake/P2lRuntime" "$MUSL_LITE_STAGE/lib/pkgconfig"
+                cp include/p2l_runtime.h "$MUSL_LITE_STAGE/include/"
+                cp LICENSE THIRD_PARTY_NOTICES.md "$MUSL_LITE_STAGE/"
+                sed "s/@VERSION@/${VERSION}/g" cmake/P2lRuntimeConfig.cmake.in > "$MUSL_LITE_STAGE/lib/cmake/P2lRuntime/P2lRuntimeConfig.cmake"
+                sed "s/@VERSION@/${VERSION}/g" pkg-config/p2l_runtime.pc.in > "$MUSL_LITE_STAGE/lib/pkgconfig/p2l_runtime.pc"
+                cargo rustc --locked --release --lib --target "$MUSL_TARGET" --crate-type staticlib "${lite_flags[@]}"
+                cp "target/$MUSL_TARGET/release/libp2l_runtime.a" "$MUSL_LITE_STAGE/lib/"
+                tar -czf "dist/archives/p2lrt-sdk-v${VERSION}-${PLATFORM}-musl-lite${suffix}.tar.gz" -C dist "p2lrt-sdk-v${VERSION}-${PLATFORM}-musl-lite${suffix}"
+              fi
+            fi
           done
 
       - uses: actions/upload-artifact@v7
@@ -190,13 +236,13 @@ jobs:
             dist/unity/**
           if-no-files-found: error
 
-  # Single macOS runner for BOTH macOS universal2 (p2lrt + cubism-host) and iOS XCFramework (p2lrt + cubism-host)
+  # Single macOS runner for BOTH macOS universal2 (full + lite, p2lrt + cubism-host) and iOS XCFramework
   # to eliminate macos-15 runner contention and reuse warm Cargo caches across all Apple targets.
   build-apple:
-    name: Build Apple (macOS universal2 + iOS XCFramework)
+    name: Build Apple (macOS universal2 full+lite + iOS XCFramework)
     needs: prepare
     runs-on: macos-15
-    timeout-minutes: 55
+    timeout-minutes: 70
     steps:
       - uses: actions/checkout@v7
 
@@ -257,6 +303,33 @@ jobs:
               -output "dist/godot/${variant}/libp2l_godot.dylib"
             install_name_tool -id "@rpath/libp2l_godot.dylib" "dist/godot/${variant}/libp2l_godot.dylib"
             tar -czf "dist/archives/p2lrt-sdk-v${VERSION}-macos-universal${suffix}.tar.gz" -C dist "p2lrt-sdk-v${VERSION}-macos-universal${suffix}"
+
+            # 1b. macOS universal2 -lite C/C++ SDK (evaluation + CPU p2l_render, zero embedded GPU backends)
+            lite_flags=(--no-default-features --features host-allocator)
+            if [[ "$variant" == "cubism-host" ]]; then
+              lite_flags=(--no-default-features --features host-allocator,cubism-host)
+            fi
+            MAC_LITE_STAGE="dist/p2lrt-sdk-v${VERSION}-macos-universal-lite${suffix}"
+            rm -rf "$MAC_LITE_STAGE"
+            mkdir -p "$MAC_LITE_STAGE/include" "$MAC_LITE_STAGE/lib/cmake/P2lRuntime" "$MAC_LITE_STAGE/lib/pkgconfig"
+            cp include/p2l_runtime.h "$MAC_LITE_STAGE/include/"
+            cp LICENSE THIRD_PARTY_NOTICES.md "$MAC_LITE_STAGE/"
+            sed "s/@VERSION@/${VERSION}/g" cmake/P2lRuntimeConfig.cmake.in > "$MAC_LITE_STAGE/lib/cmake/P2lRuntime/P2lRuntimeConfig.cmake"
+            sed "s/@VERSION@/${VERSION}/g" pkg-config/p2l_runtime.pc.in > "$MAC_LITE_STAGE/lib/pkgconfig/p2l_runtime.pc"
+
+            cargo test --locked --release "${lite_flags[@]}"
+            cargo build --locked --release --lib --target aarch64-apple-darwin "${lite_flags[@]}"
+            cargo build --locked --release --lib --target x86_64-apple-darwin "${lite_flags[@]}"
+            lipo -create \
+              target/aarch64-apple-darwin/release/libp2l_runtime.dylib \
+              target/x86_64-apple-darwin/release/libp2l_runtime.dylib \
+              -output "$MAC_LITE_STAGE/lib/libp2l_runtime.dylib"
+            lipo -create \
+              target/aarch64-apple-darwin/release/libp2l_runtime.a \
+              target/x86_64-apple-darwin/release/libp2l_runtime.a \
+              -output "$MAC_LITE_STAGE/lib/libp2l_runtime.a"
+            install_name_tool -id "@rpath/libp2l_runtime.dylib" "$MAC_LITE_STAGE/lib/libp2l_runtime.dylib"
+            tar -czf "dist/archives/p2lrt-sdk-v${VERSION}-macos-universal-lite${suffix}.tar.gz" -C dist "p2lrt-sdk-v${VERSION}-macos-universal-lite${suffix}"
 
             # 2. iOS XCFramework (arm64 device + universal arm64/x86_64 simulator)
             cargo build --locked --release --lib --target aarch64-apple-ios ${extra[@]+"${extra[@]}"}
@@ -504,11 +577,11 @@ jobs:
           set -euo pipefail
           NOTES="PSD2Live runtime \`${TAG}\` (MIT License, C ABI 1.8 — native Direct3D 12 / Direct3D 11 / Metal / OpenGL 3.3 & ES 3.0 / Vulkan 1.1+ / Software renderers).
 
-          Includes both **standard pure \`.p2lrt\`** and optional **\`-cubism-host\`** (dynamic-loading hooks only; no Cubism SDK binaries bundled) packages for:
-          - C/C++ SDKs (Windows x64/arm64, macOS universal2, Linux glibc x86_64/aarch64, Linux musl static x86_64/aarch64)
+          Includes **full (`gpu-all`)** and slim **`-lite`** (evaluation + CPU `p2l_render`, no embedded GPU backends) C/C++ SDKs in both **standard pure \`.p2lrt\`** and optional **\`-cubism-host\`** (dynamic-loading hooks only; no Cubism SDK binaries bundled) variants:
+          - C/C++ SDKs (Windows x64/arm64, macOS universal2, Linux glibc x86_64/aarch64, Linux musl static x86_64/aarch64 — full & \`-lite\`)
           - Android NDK libraries (\`arm64-v8a\`, \`armeabi-v7a\`, \`x86_64\`)
           - iOS \`P2lRuntime.xcframework\` (\`arm64\` device + universal \`arm64/x86_64\` simulator, native Metal support)
-          - Godot 4.3+ GDExtension Addon (Windows/Linux/macOS + Android \`arm64-v8a\`/\`armeabi-v7a\`/\`x86_64\`)
+          - Godot 4.3+ GDExtension Addon (Windows/Linux/macOS + Android \`arm64-v8a\`/\`armeabi-v7a\`/\`x86_64\`; slim \`default-features = false\` build)
           - Unity UPM (\`com.psd2live.runtime\`, incl. Desktop + Android + iOS, also available via \`#upm\` / \`#upm-v${VERSION}\`)
           - WebAssembly + WebGL player (\`p2lrt-web-v${VERSION}.tar.gz\`)"
 

@@ -17,7 +17,7 @@ This page is for running from source, using the CLI, or contributing code. Relea
 - **Gradle**: Use the bundled wrapper—`.\gradlew.bat` on Windows, `./gradlew` on Linux/macOS (written `./gradlew` below).
 - **Optional Components**:
   - **`.moc3` Comparison & Host Layer**: Desktop Gradle builds enable the clean-room Host layer by default (see [External Runtime & Host Setup](EXTERNAL_SDK_SETUP.md)); standalone `cargo build` of `runtime/` omits it by default.
-  - **Rust Runtime (`runtime/`)**: Built automatically when a compatible `cargo` is installed. Without `cargo` on Windows, Linux, or macOS, Gradle downloads a SHA-256-verified prebuilt library from CI (`runtime-prebuilt`; disable with `-Ppsd2live.prebuiltRuntime=false`), falling back to the built-in evaluator if offline or unavailable. When iterating on `runtime/`, pass `-Ppsd2live.fastRuntime=true` to skip LTO for faster builds (do not use for packaging).
+  - **Rust Runtime (`runtime/`) & Standalone Desktop Host (`native/desktop-host/`)**: When a compatible `cargo` is installed, Gradle builds both `p2l_runtime` (`buildRuntime`) and the desktop GUI-only `psd2live_desktop_host` (`buildDesktopHost`, providing Skiko window interop and zero-copy GPU vector overlays; never bundled in headless distributions or MIT `p2l-runtime`). Without `cargo` on Windows, Linux, or macOS, Gradle downloads SHA-256-verified prebuilt libraries from CI (`runtime-prebuilt` via `fetchPrebuiltRuntime` / `fetchPrebuiltDesktopHost`; disable with `-Ppsd2live.prebuiltRuntime=false`), falling back to the built-in evaluator if offline or unavailable. When iterating on native code, pass `-Ppsd2live.fastRuntime=true` to skip LTO for faster builds (do not use for packaging).
 
 ---
 
@@ -120,7 +120,7 @@ Installed packages and headless bundles provide the unified **`p2l`** CLI entry 
   "$JAVA_HOME/bin/java" "-Duser.home=$PWD/build/gui-check/home" "-Dpsd2live.prefs.dir=$PWD/build/gui-check/home/prefs" @build/run/jvm.args
   ```
 - **Git Plugin Distribution Test**: Requires local Git and `git daemon`. Set `PSD2LIVE_PLUGIN_GIT_TEST=1` and run `./gradlew test --tests '*ModifierPluginTest.gitTagsAndCommitsInstallPrebuiltPinnedPackages'`.
-- **Host Layer Build Flags**: Desktop Gradle builds and precompiled WASM enable `cubism-host` by default (pass `-Ppsd2live.cubismHost=false` to omit); standalone manual `cargo build` of `runtime/` omits the Host layer by default and opts in via `--features cubism-host`—see [External Runtime & Host Setup](EXTERNAL_SDK_SETUP.md).
+- **Host Layer & Granular GPU Pruning**: Desktop Gradle builds and precompiled WASM enable `cubism-host` by default (pass `-Ppsd2live.cubismHost=false` to omit); standalone manual `cargo build` of `runtime/` defaults to `["host-allocator", "gpu-all"]` (with `strip = "symbols"`, omitting the Host layer) and supports `--no-default-features` with granular `gpu-*` features (`gpu-d3d12`, `gpu-d3d11`, `gpu-metal`, `gpu-opengl`, `gpu-vulkan`, `gpu-software`) or `--features host-allocator` (`-lite`)—see [External Runtime & Host Setup](EXTERNAL_SDK_SETUP.md). After native edits, run `cargo check --locked --manifest-path runtime/Cargo.toml --no-default-features` and `cargo test --locked --manifest-path native/desktop-host/Cargo.toml` for fast verification.
 - **External Example Assets**: Pinned by version and hash in [psd2live-examples](https://github.com/tsunehimatoi/psd2live-examples) and `tools/examples/fixtures.lock.json`. Fetch into `examples/<id>/` with `python tools/examples/fetch.py --case <id>` (or `--all`).
 
 ---
@@ -177,8 +177,8 @@ psd2live/
 ├─ targets/              # Export targets (cubism / raster / psd / spine / runtime / web / gltf / unity / dragonbones)
 ├─ plugin-sdk/           # Python / Rust plugin SDKs & packaging scripts
 ├─ plugins/              # Native plugins (native-core)
-├─ runtime/              # Rust runtime (p2lrt), Web / Godot bindings
-├─ native/               # Optional native reference harnesses & packaging helpers (C++ / CMake)
+├─ runtime/              # Pure Rust runtime (p2l-runtime, MIT, granular gpu-* pruning), Web / Godot bindings
+├─ native/               # Standalone desktop GUI native host crate (native/desktop-host -> psd2live_desktop_host; excluded from headless & MIT runtime) and optional reference harnesses
 └─ packaging/            # Windows / Linux / macOS packaging & smoke-test scripts
 ```
 

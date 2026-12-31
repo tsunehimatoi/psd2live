@@ -146,7 +146,7 @@ p2l-mcp stdio                                  # 네이티브 Stdio MCP 서비�
 | 계층 | 역할 및 위치 | 라이선스 및 경계 |
 | --- | --- | --- |
 | **`.p2lrt` 모델 컨테이너** | 컴파일된 바이너리 배포 포맷: 코어 변형 계층 외에 네이티브 본 스키닝, 실시간 천 충돌, 로직 그래프, 동적 서피스가 선택형 확장으로 단일 파일에 공존 | 개방형 포맷 규격으로 편집 프로젝트 상태 미포함(편집은 `.psd2live`로 저장) |
-| **`p2l-runtime` 코어 라이브러리** | [`runtime/`](runtime/)의 순수 Rust 라이브러리 및 통합 C ABI 1.8([`p2l_runtime.h`](runtime/include/p2l_runtime.h)): 평가, 물리, 실시간 천, 히트 테스트, 로직 그래프 구현과 함께 Direct3D 12/11, Metal(macOS/iOS), OpenGL 3.3 / ES 3.0, Vulkan 1.1+ 및 CPU 소프트웨어 래스터라이저 내장(18종 블렌드, 정/역마스크, 중첩 격리 그룹 지원); 평가 지오메트리만 자체 렌더러로 전달 가능 | MIT, 기본 빌드 시 외부 독점 SDK 의존성 제로; 데스크톱·Android·iOS·Web·Godot·Unity 사전 빌드 SDK를 [`tsunehimatoi/p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime/releases/latest)에서 배포 |
+| **`p2l-runtime` 코어 라이브러리** | [`runtime/`](runtime/)의 순수 Rust 라이브러리 및 통합 C ABI 1.8([`p2l_runtime.h`](runtime/include/p2l_runtime.h)), 순수 2D 레이어 메시 씬에 집중(Skiko·편집기 오버레이 훅 미포함): 평가, 물리, 실시간 천, 히트 테스트, 로직 그래프 구현과 함께 세분화된 Cargo 피처(`gpu-d3d12`, `gpu-d3d11`, `gpu-metal`, `gpu-opengl`, `gpu-vulkan`, `gpu-software`, 기본 `["host-allocator", "gpu-all"]`, `strip = "symbols"`)로 선택 가능한 Direct3D 12/11, Metal(macOS/iOS), OpenGL 3.3 / ES 3.0(`p2l_gpu_target_gl_framebuffer`), Vulkan 1.1+ 및 CPU 소프트웨어 래스터라이저 내장; 평가 지오메트리만 자체 렌더러로 전달 가능 | MIT, 기본 빌드 시 외부 독점 SDK 의존성 제로; 전체(`gpu-all`) 및 경량 `-lite` 데스크톱 C/C++ SDK, Android, iOS, Web, 경량 Godot(`default-features = false`), Unity 사전 빌드 패키지를 [`tsunehimatoi/p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime/releases/latest)에서 배포 |
 | **선택형 `.moc3` Host 계층** | 선택형 컴파일 기능(기본 비활성): 사용자가 직접 확보한 공식 `Live2DCubismCore`와 결합 시 데스크톱, 모바일, 웹에서 동일한 인터페이스로 `.p2lrt`와 `.moc3` 로드 가능 | MIT 클린룸 어댑터; 공식 SDK 미배포, `.moc3` 로드 시 [제3자 안내](#제3자-포맷-및-구성-요소-안내-notice) 준수 필요 |
 | **`p2l-player` 독립 뷰어** | 독립 저장소 [`tsunehimatoi/p2l-player`](https://github.com/tsunehimatoi/p2l-player): `p2l-runtime` 기반 순수 Rust 경량 크로스 플랫폼 뷰어(JVM 불필요)로 `.p2lrt`와 Cubism 모델, 투명 데스크톱, 항상 위 고정, 파라미터 슬라이더, 모션 재생을 지원하며 `p2l-desktop`과 일관된 시각 스타일 제공 | MIT, 일상 프리뷰 / 파라미터 조절 / 애니메이션 재생에 집중 |
 | **언어 바인딩 및 엔진 연동** | C / C++, Web(WebAssembly + WebGL), Godot `P2LCharacter` 노드([`runtime/godot/`](runtime/godot/)), C# / .NET 및 모바일 네이티브 바인딩 | MIT, 자세한 내용은 [다국어 바인딩](runtime/bindings/README.ko.md) 참고 |
@@ -321,7 +321,7 @@ p2l-mcp stdio                                  # 네이티브 Stdio MCP 서비�
 | Linux (x86_64 / arm64) | Deb, tar.gz, 헤드리스 포터블 tar.gz | JRE 및 네이티브 `p2l-runtime` 내장, X11 및 네이티브 Wayland 지원 |
 | macOS (ARM64 / x86_64) | DMG, 헤드리스 포터블 tar.gz | JRE 및 네이티브 `p2l-runtime` 내장; 미공증 빌드의 첫 실행 시 Finder에서 우클릭 후 열기 실행 |
 | 크로스 플랫폼 헤드리스 | `PSD2Live-*-headless.jar` | 로컬 Java 25 환경 필요; 서버, CI 및 Agent 파이프라인용 |
-| 독립 런타임 (`p2l-runtime`) | C/C++ SDK, Android NDK, iOS XCFramework, Web/WASM, Godot 4, Unity UPM | MIT 라이선스로 [`tsunehimatoi/p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime/releases/latest)에서 별도 배포(표준 `.p2lrt` 및 `-cubism-host` 변형 제공) |
+| 독립 런타임 (`p2l-runtime`) | C/C++ SDK (전체 & `-lite`), Android NDK, iOS XCFramework, Web/WASM, Godot 4, Unity UPM | MIT 라이선스로 [`tsunehimatoi/p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime/releases/latest)에서 별도 배포(표준 `.p2lrt` 및 `-cubism-host` 변형 제공) |
 
 <details>
 <summary>업그레이드 및 제거 안내</summary>
@@ -342,7 +342,7 @@ p2l-mcp stdio                                  # 네이티브 Stdio MCP 서비�
 
 ## 소스에서 빌드
 
-JDK 25와 저장소에 포함된 Gradle Wrapper가 필요합니다. 로컬에 Rust 툴체인이 설치되어 있으면 `p2l-runtime` 네이티브 라이브러리를 자동 컴파일하며, Windows / Linux / macOS에서 `cargo`가 없을 때는 `runtime-prebuilt`에서 SHA-256 검증된 사전 빌드 라이브러리를 자동 다운로드하고, 사용할 수 없으면 내장 JVM 평가기로 폴백합니다.
+JDK 25와 저장소에 포함된 Gradle Wrapper가 필요합니다. 로컬에 Rust 툴체인이 설치되어 있으면 `p2l-runtime`과 데스크톱 GUI 전용 독립 네이티브 호스트 크레이트 `native/desktop-host`(`psd2live_desktop_host`, 헤드리스 패키지 및 MIT `p2l-runtime` 제외)를 자동 컴파일하며, Windows / Linux / macOS에서 `cargo`가 없을 때는 `runtime-prebuilt`에서 SHA-256 검증된 사전 빌드 라이브러리를 자동 다운로드하고, 사용할 수 없으면 내장 JVM 평가기로 폴백합니다.
 
 ```bash
 # 데스크톱 편집기 실행 (Windows: .\gradlew.bat run 또는 run-gui.bat)
@@ -380,7 +380,7 @@ python tools/examples/fetch.py --case tml
 
 | 본 저장소 코드 범위 | 오픈소스 라이선스 |
 | --- | --- |
-| 데스크톱 및 헤드리스 주 애플리케이션, 외부 워커 및 내장 알고리즘 모듈(`algorithm-worker`, `algorithms/*`), Cubism 및 PSD 대상 구현 모듈(`targets/cubism`, `targets/psd`) | [GPL-3.0](LICENSE) |
+| 데스크톱 및 헤드리스 주 애플리케이션(데스크톱 GUI 네이티브 브리지 `native/desktop-host` 포함), 외부 워커 및 내장 알고리즘 모듈(`algorithm-worker`, `algorithms/*`), Cubism 및 PSD 대상 구현 모듈(`targets/cubism`, `targets/psd`) | [GPL-3.0](LICENSE) |
 | 중립 리그 IR(`format-model`), 평가 브리지(`format-eval`), 컴파일 프레임워크(`format-compile`), 알고리즘 계약(`algorithm-api`), 플러그인 SDK(`plugin-sdk/`), 오픈 내보내기 대상(`targets/runtime`, `targets/web`, `targets/raster` 등 MIT 대상 모듈), Rust 런타임 `runtime/`(`runtime/godot/` 포함) | MIT (단독 재사용 가능) |
 
 애플리케이션 전체 소스는 GPL-3.0으로 배포되며 각 모듈 경계는 해당 `LICENSE`, [내보내기 대상 명세](docs/ko/spec/EXPORT_TARGETS.md), [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)를 참고하세요. 참고: 위 표는 본 저장소 자체 코드의 오픈소스 라이선스만을 나타내며 워크플로에서 제3자 독점 포맷, 공식 편집기 또는 공식 SDK가 사용되는 경우 아래 제3자 약관을 별도로 준수해야 합니다.

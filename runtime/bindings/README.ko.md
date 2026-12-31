@@ -5,19 +5,25 @@
 
 `p2l-runtime`은 [PSD2Live](https://github.com/tsunehimatoi/psd2live) 생태계(`p2l-desktop`, `p2l-cli` / `p2l-mcp`, `p2l-runtime` 및 독립 경량 뷰어 [`p2l-player`](https://github.com/tsunehimatoi/p2l-player))의 MIT 라이선스 재생 코어이며, `include/p2l_runtime.h`를 통해 하위 호환 단일 **C ABI 1.8**을 제공합니다. 아래 모든 경로와 명령은 `runtime/` 디렉터리(또는 `p2l-runtime` 저장소 루트) 기준입니다.
 
-**연동에 Rust 툴체인이 필요하지 않습니다**: [`tsunehimatoi/p2l-runtime` Releases](https://github.com/tsunehimatoi/p2l-runtime/releases/latest)에서 바로 사용할 수 있는 사전 빌드 SDK(Windows `x64`/`arm64`, macOS `universal2`, Linux `x86_64`/`aarch64` glibc 및 정적 `musl`, Android NDK, iOS `P2lRuntime.xcframework`, Web/WASM, Godot 4 데스크톱+Android, Unity UPM — 순수 `.p2lrt` 및 `-cubism-host` 두 변형 모두 제공)를 다운로드하세요. `cargo build --release` 소스 빌드는 커스텀 구성이나 정적 링크가 필요할 때만 수행하면 됩니다. 시작 시 `P2L_ABI_COMPATIBLE(p2l_abi_version())`을 확인한 뒤 다음 중 하나를 선택합니다:
-- 내장 하드웨어 가속 GPU 백엔드(`p2l_gpu_*`: **Direct3D 12**, **Direct3D 11**, macOS & iOS **Metal**, **OpenGL 3.3 Core / OpenGL ES 3.0**, **Vulkan 1.1+**) 또는 내장 소프트웨어 렌더러(`p2l_render`)로 직접 렌더링하거나,
+**연동에 Rust 툴체인이 필요하지 않습니다**: [`tsunehimatoi/p2l-runtime` Releases](https://github.com/tsunehimatoi/p2l-runtime/releases/latest)에서 바로 사용할 수 있는 사전 빌드 SDK(Windows `x64`/`arm64`, macOS `universal2`, Linux `x86_64`/`aarch64` glibc 및 정적 `musl`, Android NDK, iOS `P2lRuntime.xcframework`, Web/WASM, Godot 4 데스크톱+Android, Unity UPM — 순수 `.p2lrt` 및 `-cubism-host` 변형과 내장 GPU 백엔드를 제외한 경량 **`-lite`** C/C++ SDK 아카이브 포함)를 다운로드하세요. `cargo build --release` 소스 빌드는 세분화된 피처 구성이나 정적 링크가 필요할 때만 수행하면 됩니다. 시작 시 `P2L_ABI_COMPATIBLE(p2l_abi_version())`을 확인한 뒤 다음 중 하나를 선택합니다:
+- 내장 하드웨어 가속 GPU 백엔드(`p2l_gpu_*`: **Direct3D 12**, **Direct3D 11**, macOS & iOS **Metal**, `p2l_gpu_target_gl_framebuffer`를 포함한 **OpenGL 3.3 Core / OpenGL ES 3.0**, **Vulkan 1.1+**) 또는 내장 소프트웨어 렌더러(`p2l_render`)로 순수 2D 레이어 메시 씬을 직접 렌더링하거나,
 - `include/p2l_runtime.h` 상단의 합성 규칙에 따라 평가된 메시 데이터를 자체 엔진에서 직접 그립니다.
 
 > 완성된 네이티브 Rust + GPU 참조 호스트가 필요하신가요? D3D12, D3D11, Metal, OpenGL 3.3, Vulkan, Software 전반에 `p2l_gpu_*`를 통합한 [`p2l-player`](https://github.com/tsunehimatoi/p2l-player)를 확인해 보세요.
 
-## 기본 `.p2lrt` 빌드 및 선택형 `.moc3` Host 계층
+## 기본 `.p2lrt` 빌드, 세분화된 GPU 피처 및 선택형 `.moc3` Host 계층
 
-기본값(`cargo build --release`)에서 `p2l_runtime`은 `.moc3` Host 계층이 없는 순수 `.p2lrt` 런타임으로 컴파일됩니다(`p2l_cubism_host_enabled()`는 `0`을 반환).
+기본값(`cargo build --release`, `strip = "symbols"` 및 기본 피처 `["host-allocator", "gpu-all"]`)에서 `p2l_runtime`은 `.moc3` Host 계층이 없는 순수 `.p2lrt` 런타임으로 컴파일됩니다(`p2l_cubism_host_enabled()`는 `0`을 반환). 바이너리 크기를 줄이려면 기본 피처를 끄고 필요한 GPU 백엔드(`gpu-d3d12`, `gpu-d3d11`, `gpu-metal`, `gpu-opengl`, `gpu-vulkan`, `gpu-software`)만 선택하거나 GPU 백엔드 없이 평가 + CPU `p2l_render`만 포함하는 `-lite` 빌드를 사용할 수 있습니다(비활성화된 `p2l_gpu_create_*` 심볼도 ABI 호환 스텁으로 유지되며 `NULL`을 반환). Godot 4 확장(`godot/Cargo.toml`)은 기본적으로 `default-features = false`를 사용합니다.
 
 기존 `p2l_rig_load` / `p2l_model_load` / `p2l_rig_load_file` / `p2l_model_load_file` 호출부가 동일한 C ABI를 통해 `.p2lrt`와 `.moc3` / `.model3.json` / `.zip` 번들을 자동 감지하여 로드하도록 하려면 컴파일 시 `--features cubism-host`(동적 로드) 또는 `--features cubism-sdk`(사용자가 직접 확보한 **Cubism SDK for Native**와 컴파일 시 링크)를 활성화합니다:
 
 ```bash
+# 경량 -lite 빌드(평가 + CPU p2l_render 전용, 내장 GPU 백엔드 제외):
+cargo build --release --no-default-features --features host-allocator
+
+# 단일 GPU 백엔드 빌드(예: OpenGL 전용):
+cargo build --release --no-default-features --features host-allocator,gpu-opengl
+
 # 런타임 동적 로드를 사용하는 선택형 Host 계층:
 cargo build --release --features cubism-host
 # 런타임에 공식 Core 라이브러리를 p2l_set_cubism_core(...)로 전달하거나 CUBISM_CORE_LIBRARY / CUBISM_SDK_ROOT를 설정합니다.

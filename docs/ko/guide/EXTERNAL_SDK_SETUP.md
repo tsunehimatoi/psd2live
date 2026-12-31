@@ -86,19 +86,23 @@ PSD2Live에서 **Web** 대상으로 내보내면 `p2l.js`와 사전 컴파일된
 
 독립 MIT 저장소 [`tsunehimatoi/p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime/releases/latest)의 매 릴리스에서는 순수 `.p2lrt` 표준판과 동적 로드 Host 계층이 포함된 `-cubism-host` 변형(Cubism SDK 바이너리 미포함)을 모두 GitHub Actions로 미리 빌드해 제공합니다:
 
-- **C/C++ 데스크톱 SDK**: Windows `x64`/`arm64`, macOS `universal2`, Linux `x86_64`/`aarch64`(glibc 및 정적 `musl`)
+- **C/C++ 데스크톱 SDK**: Windows `x64`/`arm64`, macOS `universal2`, Linux `x86_64`/`aarch64`(glibc 및 정적 `musl`) — **전체(`gpu-all`)**와 내장 GPU 백엔드를 제외한 경량 **`-lite`**(평가 + CPU `p2l_render`) 아카이브 모두 제공
 - **모바일**: Android NDK(`arm64-v8a` / `armeabi-v7a` / `x86_64`), iOS `P2lRuntime.xcframework`(`arm64` 기기 + `arm64`/`x86_64` 유니버설 시뮬레이터)
-- **엔진 및 Web**: Godot 4.3+ 애드온(데스크톱 + Android), Unity UPM(데스크톱 + Android + iOS), Web/WASM
+- **엔진 및 Web**: Godot 4.3+ 애드온(데스크톱 + Android, `default-features = false` 경량 빌드), Unity UPM(데스크톱 + Android + iOS), Web/WASM
 
 `.moc3`까지 지원하려면 `-cubism-host` 패키지를 다운로드한 뒤 실행 시 `p2l_set_cubism_core(...)`, `CUBISM_CORE_LIBRARY` 또는 `CUBISM_SDK_ROOT`로 직접 확보한 공식 `Live2DCubismCore`를 지정하면 별도 컴파일 없이 바로 사용할 수 있습니다.
 
 ### 선택: 소스에서 직접 빌드(커스텀 구성 또는 컴파일 시 정적 링크용)
 
-`runtime/`에서 직접 `cargo build`를 실행할 때는 **기본적으로 `.moc3` Host 계층을 컴파일하지 않습니다**(`p2l_cubism_host_enabled() == false`, 순수 `.p2lrt` 런타임). 커스텀 빌드나 컴파일 시 정적 링크가 필요한 경우 해당 feature를 명시적으로 켭니다:
+`runtime/`에서 직접 `cargo build`를 실행할 때는 **기본적으로 `.moc3` Host 계층을 컴파일하지 않습니다**(기본 피처 `["host-allocator", "gpu-all"]`, 릴리스 `strip = "symbols"`, `p2l_cubism_host_enabled() == false`, 순수 `.p2lrt` 런타임). 세분화된 GPU 백엔드(`gpu-d3d12`, `gpu-d3d11`, `gpu-metal`, `gpu-opengl`, `gpu-vulkan`, `gpu-software`)를 경량화하거나 컴파일 시 정적 링크가 필요한 경우 해당 feature를 명시적으로 켭니다:
 
 ```bash
-# 기본값: Host 계층 미포함 (.p2lrt 전용, MIT)
+# 기본값: Host 계층 미포함, 6개 GPU 백엔드 활성(.p2lrt 전용, MIT)
 cargo build --release --manifest-path runtime/Cargo.toml
+
+# 경량 -lite: 평가 + CPU p2l_render 전용(또는 필요한 gpu-* 백엔드만 선택)
+cargo build --release --manifest-path runtime/Cargo.toml --no-default-features --features host-allocator
+cargo build --release --manifest-path runtime/Cargo.toml --no-default-features --features host-allocator,cubism-host
 
 # 방법 1: Host 계층 활성화 (실행 시 사용자 로컬 Live2DCubismCore 동적 로드)
 cargo build --release --manifest-path runtime/Cargo.toml --features cubism-host

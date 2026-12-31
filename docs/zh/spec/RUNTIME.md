@@ -18,10 +18,10 @@
 | 网页播放器 | `:targets:web`（导出目标 `web`：页面、`p2l.js`、WASM 构建） | MIT |
 | Godot 4 节点 `P2LCharacter` | `runtime/godot/`（GDExtension，Godot 4.3+），演示工程 `runtime/godot/demo/` | MIT |
 
-- **构建与加载**：在 `runtime/` 运行 `cargo build --release` 生成动态库（Windows 为 `p2l_runtime.dll`）；Gradle 的 `buildRuntime` 在存在 cargo 时自动构建并打包，缺失时回退编辑器求值器。`P2lRuntime.locate()` 依次查找系统属性 `psd2live.runtime.library`、环境变量 `PSD2LIVE_RUNTIME`、系统属性 `psd2live.runtime.dir`、应用资源目录与 `java.library.path` 中的绝对路径目录（不搜索当前工作目录）。
-- **编辑器集成**：
+- **构建与特性裁剪**：在 `runtime/` 运行 `cargo build --release` 生成动态库（Windows 为 `p2l_runtime.dll`，Release 配置默认开启 LTO 与 `strip = "symbols"`）。默认特性为 `["host-allocator", "gpu-all"]`，其中 `gpu-all` 包含 6 个细粒度 GPU 后端特性（`gpu-d3d12`、`gpu-d3d11`、`gpu-metal`、`gpu-opengl`、`gpu-vulkan`、`gpu-software`）；可通过 `--no-default-features` 按需保留单个或多个后端，或仅启用 `--features host-allocator` 构建不含 GPU 后端的 `-lite` 版本（未启用的 `p2l_gpu_create_*` 仍保留 ABI 兼容桩并返回 `NULL`）。Godot 4 扩展（`runtime/godot/Cargo.toml`）默认使用 `default-features = false`。Gradle 的 `buildRuntime` 在存在 `cargo` 时自动构建并打包，缺失时经 `fetchPrebuiltRuntime` 下载匹配哈希的预编译库或回退编辑器求值器。`P2lRuntime.locate()` 依次查找系统属性 `psd2live.runtime.library`、环境变量 `PSD2LIVE_RUNTIME`、系统属性 `psd2live.runtime.dir`、应用资源目录与 `java.library.path` 中的绝对路径目录（不搜索当前工作目录）。
+- **编辑器集成与独立桌面宿主库（`native/desktop-host`）**：
   - 导出烘焙（Spine、DragonBones、glTF、Unity）优先经 `NativeGeometryEvaluator` 求值；软件预览经 `NativePreview` 在后台编译后切换至运行时（`-Dpsd2live.preview.runtime=false` 可关闭）。
-  - 桌面编辑画布与预览视口统一由 `p2l-runtime` 原生 GPU 后端（Windows Direct3D 12 / Direct3D 11、macOS Metal、OpenGL 3.3 / ES 3.0、Vulkan 1.1+ 及软件回退）按头文件合成规则驱动；高级模式开启蒙皮与精确链接，预览物理开关控制 `p2l_update_stages(dt, P2L_STAGE_SIM)` 推进实时模拟，工作区已合成的物理直接保留且不重复计算。
+  - 桌面编辑画布与预览视口由纯净 `p2l-runtime` 原生 GPU 后端（Windows Direct3D 12 / Direct3D 11、macOS Metal、OpenGL 3.3 / ES 3.0、Vulkan 1.1+ 及软件回退）按头文件合成规则驱动 2D 分层网格场景；桌面 GUI 专用的 Skiko 窗口互操作探测与零拷贝 GPU 编辑器矢量叠加层独立位于 `native/desktop-host/`（`psd2live_desktop_host`，由 `buildDesktopHost` / `fetchPrebuiltDesktopHost` 构建或拉取，仅随桌面端打包，绝不进入无头发行包或 MIT `p2l-runtime`）。高级模式开启蒙皮与精确链接，预览物理开关控制 `p2l_update_stages(dt, P2L_STAGE_SIM)` 推进实时模拟，工作区已合成的物理直接保留且不重复计算。
   - 另提供基于 `p2l-runtime` 的独立轻量跨平台预览器 [`p2l-player`](https://github.com/tsunehimatoi/p2l-player)（MIT，无需 JVM）。
 
 ## `.p2lrt` 格式概览
@@ -55,7 +55,7 @@
 
 ## C ABI（当前版本 1.8）
 
-头文件中 `P2L_ABI_VERSION_MAJOR = 1`、`P2L_ABI_VERSION_MINOR = 8`，宿主通过 `P2L_ABI_COMPATIBLE(p2l_abi_version())` 检查兼容性（共导出 201 个 C 函数）：
+头文件中 `P2L_ABI_VERSION_MAJOR = 1`、`P2L_ABI_VERSION_MINOR = 8`，宿主通过 `P2L_ABI_COMPATIBLE(p2l_abi_version())` 检查兼容性（共导出 200 个纯净 C 函数，不包含任何 Skiko、编辑器矢量叠加或桌面私有钩子）：
 
 - **基础流程（1.0）**：`p2l_rig_load` / `p2l_rig_load_ex` → 设置姿势（`p2l_parameter_values` / `p2l_set_parameter`）→ `p2l_update(dt)` 或 `p2l_evaluate` → 读取顶点/颜色/透明度/绘制顺序与贴图（`p2l_texture_png` / `p2l_texture_info`）。支持表情（`p2l_expression`）、点击测试（`p2l_hit_test`）、用户数据（`p2l_mesh_user_data`）与部件互斥姿势（`p2l_pose_show`）。
 - **ABI 1.1**：模型与实例分离（`p2l_model_load` 跨线程只读共享 + `p2l_rig_create` 独立句柄，单句柄非线程安全）、分层更新（`p2l_update_stages`）、宿主参数覆盖层（`p2l_set_parameter_override`）、部件与隔离组命令流（`p2l_render_commands` / `p2l_part_*`）及 `PGUI` / `META` 查询。
@@ -70,7 +70,7 @@
   - **常驻低功耗遥测**：`p2l_frame_telemetry` 输出全局收敛状态、距下次内部事件的休眠唤醒毫秒数及本帧脏区。
 - **ABI 1.7–1.8（原生跨平台 GPU 渲染与移动端 Host）**：
   - **ABI 1.7**：原生同设备/同队列 **Metal** 与 **Direct3D 12** GPU 渲染后端（及用于无头/无驱动环境的参考软件 GPU 后端），支持零拷贝模型预览与二进制画布/图集场景流（预编译 DXBC 与 `.metallib` 着色器）；
-  - **ABI 1.8**：新增原生 **OpenGL 3.3 Core / OpenGL ES 3.0**、**Direct3D 11** 与 **Vulkan 1.1+** GPU 渲染后端，补齐 **iOS Metal** 及 Android / iOS / HarmonyOS NEXT 的可选 Cubism Host 支持。
+  - **ABI 1.8**：新增原生 **OpenGL 3.3 Core / OpenGL ES 3.0**（含标准 `p2l_gpu_target_gl_framebuffer`）、**Direct3D 11** 与 **Vulkan 1.1+** GPU 渲染后端，纯净聚焦 2D 分层网格场景，并补齐 **iOS Metal** 及 Android / iOS / HarmonyOS NEXT 的可选 Cubism Host 支持。
 - **安全边界**：所有函数接受空句柄；内部 panic 不跨 FFI 展开，句柄转为失效状态并由 `p2l_rig_failure` 报告原因（WASM 目标除外）。
 
 ## 渲染架构、软件渲染与多平台集成
@@ -78,11 +78,11 @@
 - **渲染方式**：运行时支持两种渲染路径——调用内置跨平台原生 GPU 后端（`p2l_gpu_*`：Direct3D 12、Direct3D 11、macOS/iOS Metal、OpenGL 3.3 Core / OpenGL ES 3.0、Vulkan 1.1+ 及软件 GPU 参考后端），或由宿主提取求值几何并按 `p2l_runtime.h` 开头定义的预乘浮点合成规则自行绘制（与 `:format-compile` 的 `SoftwareRasterizer` 一致，覆盖全部 18 种颜色混合模式、Porter-Duff 透明度模式、按纹理 alpha 的正反相遮罩与嵌套隔离组）。
 - **CPU 软件渲染（`p2l_render`）**：将最近一次求值光栅化到 RGBA8 缓冲，内置非隔行 PNG 解码，KTX2 与外部贴图页经 `p2l_render_texture` 提供，适合无自带 GPU 渲染器的宿主或缩略图/校验场景。
 - **预编译分发**：
-  - **独立 MIT 发行包（[`tsunehimatoi/p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime/releases/latest)）**：每次版本均同时提供标准纯 `.p2lrt` 与 `-cubism-host` 两种变体，覆盖 C/C++ 桌面 SDK（Windows x64/arm64、macOS universal2、Linux x86_64/aarch64 glibc 与 `musl` 静态库）、Android NDK（`arm64-v8a`、`armeabi-v7a`、`x86_64`）、iOS `P2lRuntime.xcframework`（`arm64` 真机 + `arm64`/`x86_64` 通用模拟器）、Web/WASM、Godot 4.3+ 插件（桌面 + Android）与 Unity UPM（桌面 + Android + iOS）。
-  - **PSD2Live 内置与源码缓存**：PSD2Live 桌面版与 6 平台无头便携包直接捆绑原生 `p2l_runtime`（默认含 `cubism-host`）；主仓库滚动预发布标签 `runtime-prebuilt` 另提供 Windows / Linux / macOS（`x86_64` 与 `aarch64`）全 6 平台动态库供无 Rust 工具链的源码构建自动下载。
+  - **独立 MIT 发行包（[`tsunehimatoi/p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime/releases/latest)）**：每次版本均同时提供标准纯 `.p2lrt` 与 `-cubism-host` 两种变体，覆盖完整版（`gpu-all`）与精简 `-lite`（仅求值 + CPU `p2l_render`，无内嵌 GPU 后端）C/C++ 桌面 SDK（Windows x64/arm64、macOS universal2、Linux x86_64/aarch64 glibc 与 `musl` 静态库）、Android NDK（`arm64-v8a`、`armeabi-v7a`、`x86_64`）、iOS `P2lRuntime.xcframework`（`arm64` 真机 + `arm64`/`x86_64` 通用模拟器）、Web/WASM、Godot 4.3+ 插件（桌面 + Android，`default-features = false` 精简构建）与 Unity UPM（桌面 + Android + iOS）。
+  - **PSD2Live 内置与源码缓存**：PSD2Live 桌面版捆绑原生 `p2l_runtime`（默认含 `cubism-host`）与独立 `psd2live_desktop_host`，6 平台无头便携包仅捆绑 `p2l_runtime`（不含 `psd2live_desktop_host`）；主仓库滚动预发布标签 `runtime-prebuilt` 另提供 Windows / Linux / macOS（`x86_64` 与 `aarch64`）全 6 平台的 `p2l_runtime` 与 `psd2live_desktop_host` 预编译动态库供无 Rust 工具链的源码构建自动下载。
 - **语言与平台绑定**（详见 [`runtime/bindings/README.md`](../../../runtime/bindings/README.md)）：
   - **C/C++**：头文件与 `runtime/examples/c/render_example.c`；
-  - **.NET / Unity**：`bindings/csharp/P2lNative.cs`（自动生成全部 201 个 P/Invoke 声明）、`P2l.cs` 与软件渲染组件 `bindings/unity/P2LCharacter.cs`；
+  - **.NET / Unity**：`bindings/csharp/P2lNative.cs`（自动生成全部 200 个 P/Invoke 声明）、`P2l.cs` 与软件渲染组件 `bindings/unity/P2LCharacter.cs`；
   - **Android / iOS**：`runtime/build_android.sh` 使用 NDK 构建 `arm64-v8a` / `armeabi-v7a` / `x86_64` 的 `libp2l_runtime.so`，CI 同步构建 iOS XCFramework；
   - **Web**：导出目标 `web` 输出 `index.html`、`p2l.js`（ES 模块 `P2LPlayer`）与 `p2l_runtime.wasm`（修改运行时后经 `./gradlew :targets:web:updateWasm` 更新），WebGL 完整实现全部混合模式、遮罩、隔离组与高级模式切换；
   - **Godot 4**：`runtime/godot/` 提供 `P2LCharacter` 节点，按头文件规则经着色器与离屏视口实现全部混合模式、正反相遮罩与嵌套隔离组。

@@ -5,19 +5,25 @@
 
 `p2l-runtime` is the MIT-licensed playback core of the [PSD2Live](https://github.com/tsunehimatoi/psd2live) ecosystem (`p2l-desktop`, `p2l-cli` / `p2l-mcp`, `p2l-runtime`, and the standalone lightweight viewer [`p2l-player`](https://github.com/tsunehimatoi/p2l-player)). It exposes one backward-compatible **C ABI 1.8** in `include/p2l_runtime.h`. All paths and commands below are relative to the `runtime/` directory (or the `p2l-runtime` repository root).
 
-**No Rust toolchain required for integration**: download ready-to-use prebuilt SDKs (Windows `x64`/`arm64`, macOS `universal2`, Linux `x86_64`/`aarch64` glibc & static `musl`, Android NDK, iOS `P2lRuntime.xcframework`, Web/WASM, Godot 4 Desktop+Android, and Unity UPM — in both pure `.p2lrt` and `-cubism-host` variants) from [`tsunehimatoi/p2l-runtime` Releases](https://github.com/tsunehimatoi/p2l-runtime/releases/latest). Building from source (`cargo build --release`) is only needed when customizing features or statically linking a local SDK. Check `P2L_ABI_COMPATIBLE(p2l_abi_version())` at startup, then either:
-- Render directly with the built-in hardware-accelerated GPU backends (`p2l_gpu_*`: **Direct3D 12**, **Direct3D 11**, **Metal** on macOS & iOS, **OpenGL 3.3 Core / OpenGL ES 3.0**, **Vulkan 1.1+**) or the built-in software renderer (`p2l_render`), or
+**No Rust toolchain required for integration**: download ready-to-use prebuilt SDKs (Windows `x64`/`arm64`, macOS `universal2`, Linux `x86_64`/`aarch64` glibc & static `musl`, Android NDK, iOS `P2lRuntime.xcframework`, Web/WASM, Godot 4 Desktop+Android, and Unity UPM — in both pure `.p2lrt` and `-cubism-host` variants, plus slim **`-lite`** C/C++ SDK archives without embedded GPU backends) from [`tsunehimatoi/p2l-runtime` Releases](https://github.com/tsunehimatoi/p2l-runtime/releases/latest). Building from source (`cargo build --release`) is only needed when customizing granular features or statically linking a local SDK. Check `P2L_ABI_COMPATIBLE(p2l_abi_version())` at startup, then either:
+- Render directly with the built-in hardware-accelerated GPU backends (`p2l_gpu_*`: **Direct3D 12**, **Direct3D 11**, **Metal** on macOS & iOS, **OpenGL 3.3 Core / OpenGL ES 3.0** including `p2l_gpu_target_gl_framebuffer`, **Vulkan 1.1+**) or the built-in software renderer (`p2l_render`) for pure 2D layered mesh scenes, or
 - Draw meshes yourself in any engine following the compositing rules at the top of `include/p2l_runtime.h`.
 
 > Looking for a complete native Rust + GPU reference host? Check out [`p2l-player`](https://github.com/tsunehimatoi/p2l-player), which integrates `p2l_gpu_*` across D3D12, D3D11, Metal, OpenGL 3.3, Vulkan, and Software.
 
-## Default `.p2lrt` Build & Optional `.moc3` Host Layer
+## Default `.p2lrt` Build, Granular GPU Features & Optional `.moc3` Host Layer
 
-By default (`cargo build --release`), `p2l_runtime` compiles as a pure `.p2lrt` runtime without the `.moc3` Host layer (`p2l_cubism_host_enabled()` returns `0`).
+By default (`cargo build --release`, with `strip = "symbols"` and default features `["host-allocator", "gpu-all"]`), `p2l_runtime` compiles as a pure `.p2lrt` runtime without the `.moc3` Host layer (`p2l_cubism_host_enabled()` returns `0`). To minimize binary size, disable default features and select only the granular GPU backends you need (`gpu-d3d12`, `gpu-d3d11`, `gpu-metal`, `gpu-opengl`, `gpu-vulkan`, `gpu-software`, or none for a `-lite` evaluation + CPU `p2l_render` build; disabled `p2l_gpu_create_*` symbols stay exported as ABI-preserving stubs returning `NULL`). The Godot 4 extension (`godot/Cargo.toml`) already depends on `p2l-runtime` with `default-features = false`.
 
 Developers who want existing `p2l_rig_load` / `p2l_model_load` / `p2l_rig_load_file` / `p2l_model_load_file` callers to transparently auto-detect and load `.moc3` / `.model3.json` / `.zip` bundles alongside `.p2lrt` (exposing the full union of `.p2lrt` and `.moc3` capabilities through the same C ABI) can opt in at compile time with `--features cubism-host` (dynamic loading) or `--features cubism-sdk` (compile-time linking against a user-obtained **Cubism SDK for Native**):
 
 ```bash
+# Slim -lite build (evaluation + CPU p2l_render only, zero embedded GPU backends):
+cargo build --release --no-default-features --features host-allocator
+
+# Single-backend GPU build (example: OpenGL only):
+cargo build --release --no-default-features --features host-allocator,gpu-opengl
+
 # Optional Host layer with runtime dynamic loading:
 cargo build --release --features cubism-host
 # At runtime, pass your official Core library to p2l_set_cubism_core(...) or set CUBISM_CORE_LIBRARY / CUBISM_SDK_ROOT.

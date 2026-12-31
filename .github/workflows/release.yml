@@ -109,10 +109,12 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
 
-      - name: Cache Rust runtime build
+      - name: Cache Rust native builds
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: runtime -> target
+          workspaces: |
+            runtime -> target
+            native/desktop-host -> target
 
       - name: Ensure Inno Setup
         shell: pwsh
@@ -158,21 +160,20 @@ jobs:
           & "build/headless/stage/PSD2Live-headless/bin/psd2live-headless.bat" mcp --help | Out-Null
           if ($LASTEXITCODE -ne 0) { throw "Headless smoke test (mcp --help) failed" }
 
-      - name: Verify clean distribution contents (Windows ARM64)
+      - name: Verify clean distribution contents (Windows x64)
         shell: pwsh
         run: |
+          $ErrorActionPreference = "Stop"
           $jars = @(Get-ChildItem 'build/compose/binaries/main/app/PSD2Live/app' -File -Filter "psd2live-$env:VERSION*.jar")
           if ($jars.Count -ne 1) { throw "Expected one packaged PSD2Live JAR, found $($jars.Count)" }
           python -c "import sys,zipfile; names=zipfile.ZipFile(sys.argv[1]).namelist(); assert not any(n.startswith('cubism/') for n in names)" $jars[0].FullName
           if (Test-Path 'build/compose/binaries/main/app/PSD2Live/app/resources/ffmpeg') { throw "Release app image must not bundle ffmpeg" }
-
-      - name: Verify clean distribution contents
-        shell: pwsh
-        run: |
-          $jars = @(Get-ChildItem 'build/compose/binaries/main/app/PSD2Live/app' -File -Filter "psd2live-$env:VERSION*.jar")
-          if ($jars.Count -ne 1) { throw "Expected one packaged PSD2Live JAR, found $($jars.Count)" }
-          python -c "import sys,zipfile; names=zipfile.ZipFile(sys.argv[1]).namelist(); assert not any(n.startswith('cubism/') for n in names)" $jars[0].FullName
-          if (Test-Path 'build/compose/binaries/main/app/PSD2Live/app/resources/ffmpeg') { throw "Release app image must not bundle ffmpeg" }
+          $desktopCubism = @(Get-ChildItem 'build/compose/binaries/main/app/PSD2Live' -Recurse -File -Filter '*Live2DCubismCore*')
+          if ($desktopCubism.Count -gt 0) { throw "Desktop app image must not bundle Cubism SDK binaries" }
+          $headlessForbidden = @(Get-ChildItem 'build/headless/stage/PSD2Live-headless' -Recurse -File | Where-Object { $_.Name -like '*Live2DCubismCore*' -or $_.Name -like '*psd2live_desktop_host*' })
+          if ($headlessForbidden.Count -gt 0) { throw "Headless package must not bundle Cubism SDK or desktop-host binaries: $($headlessForbidden.FullName -join ', ')" }
+          $headlessZip = "build/distributions/PSD2Live-$env:VERSION-windows-x64-headless.zip"
+          python -c "import sys,zipfile; names=[n.lower() for n in zipfile.ZipFile(sys.argv[1]).namelist()]; assert not any('live2dcubismcore' in n or 'psd2live_desktop_host' in n for n in names)" $headlessZip
 
       - name: Upload unsigned Windows x64 artifacts for SignPath
         id: upload-unsigned-windows-x64
@@ -243,10 +244,12 @@ jobs:
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Cache Rust runtime build
+      - name: Cache Rust native builds
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: runtime -> target
+          workspaces: |
+            runtime -> target
+            native/desktop-host -> target
 
       - name: Ensure Inno Setup
         shell: pwsh
@@ -302,10 +305,17 @@ jobs:
       - name: Verify clean distribution contents (Windows ARM64)
         shell: pwsh
         run: |
+          $ErrorActionPreference = "Stop"
           $jars = @(Get-ChildItem 'build/compose/binaries/main/app/PSD2Live/app' -File -Filter "psd2live-$env:VERSION*.jar")
           if ($jars.Count -ne 1) { throw "Expected one packaged PSD2Live JAR, found $($jars.Count)" }
           python -c "import sys,zipfile; names=zipfile.ZipFile(sys.argv[1]).namelist(); assert not any(n.startswith('cubism/') for n in names)" $jars[0].FullName
           if (Test-Path 'build/compose/binaries/main/app/PSD2Live/app/resources/ffmpeg') { throw "Release app image must not bundle ffmpeg" }
+          $desktopCubism = @(Get-ChildItem 'build/compose/binaries/main/app/PSD2Live' -Recurse -File -Filter '*Live2DCubismCore*')
+          if ($desktopCubism.Count -gt 0) { throw "Desktop app image must not bundle Cubism SDK binaries" }
+          $headlessForbidden = @(Get-ChildItem 'build/headless/stage/PSD2Live-headless' -Recurse -File | Where-Object { $_.Name -like '*Live2DCubismCore*' -or $_.Name -like '*psd2live_desktop_host*' })
+          if ($headlessForbidden.Count -gt 0) { throw "Headless package must not bundle Cubism SDK or desktop-host binaries: $($headlessForbidden.FullName -join ', ')" }
+          $headlessZip = "build/distributions/PSD2Live-$env:VERSION-windows-arm64-headless.zip"
+          python -c "import sys,zipfile; names=[n.lower() for n in zipfile.ZipFile(sys.argv[1]).namelist()]; assert not any('live2dcubismcore' in n or 'psd2live_desktop_host' in n for n in names)" $headlessZip
 
       - name: Upload unsigned Windows ARM64 artifacts for SignPath
         id: upload-unsigned-windows-arm64
@@ -387,10 +397,12 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
 
-      - name: Cache Rust runtime build
+      - name: Cache Rust native builds
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: runtime -> target
+          workspaces: |
+            runtime -> target
+            native/desktop-host -> target
 
       - name: Package Deb, app image, and headless portable
         run: ./gradlew packageDeb headlessPortable -Ppsd2live.releaseOptimize=true --no-daemon --no-configuration-cache --stacktrace
@@ -416,6 +428,10 @@ jobs:
             exit 1
           fi
           python3 -c "import sys,zipfile; names=zipfile.ZipFile(sys.argv[1]).namelist(); assert not any(n.startswith('cubism/') for n in names)" "${jars[0]}"
+          if find "$APP/PSD2Live" -iname '*Live2DCubismCore*' | grep -q .; then
+            echo "::error::Linux desktop app image must not bundle Cubism SDK binaries"
+            exit 1
+          fi
           tar -C "$APP" -czf "$OUT/PSD2Live-${VERSION}-linux-${{ matrix.asset_arch }}.tar.gz" PSD2Live
           test -s "$OUT/PSD2Live-${VERSION}-linux-${{ matrix.asset_arch }}.deb"
           test -s "$OUT/PSD2Live-${VERSION}-linux-${{ matrix.asset_arch }}.tar.gz"
@@ -437,9 +453,15 @@ jobs:
           build/headless/stage/PSD2Live-headless/bin/p2l-mcp --help >/dev/null
           build/headless/stage/PSD2Live-headless/bin/psd2live-headless targets >/dev/null
           build/headless/stage/PSD2Live-headless/bin/psd2live-headless mcp --help >/dev/null
+          if find build/headless/stage/PSD2Live-headless \( -iname '*Live2DCubismCore*' -o -iname '*psd2live_desktop_host*' \) | grep -q .; then
+            echo "::error::Linux headless package must not bundle Cubism SDK or desktop-host binaries"
+            exit 1
+          fi
+          python3 -c "import sys,tarfile; names=[m.name.lower() for m in tarfile.open(sys.argv[1],'r:gz').getmembers()]; assert not any('live2dcubismcore' in n or 'psd2live_desktop_host' in n for n in names)" "$HEADLESS"
           if [[ "${{ matrix.arch }}" == "amd64" ]]; then
             FAT="build/distributions/PSD2Live-${VERSION}-headless.jar"
             test -s "$FAT"
+            python3 -c "import sys,zipfile; names=[n.lower() for n in zipfile.ZipFile(sys.argv[1]).namelist()]; assert not any(n.startswith('cubism/') or 'live2dcubismcore' in n or 'psd2live_desktop_host' in n for n in names)" "$FAT"
             java -Djava.awt.headless=true --enable-native-access=ALL-UNNAMED -jar "$FAT" targets >/dev/null
             cp "$FAT" "$OUT/"
           fi
@@ -495,6 +517,10 @@ jobs:
             echo "::error::Release macOS bundle must not include ffmpeg"
             exit 1
           fi
+          if find build/PSD2Live.app -iname '*Live2DCubismCore*' | grep -q .; then
+            echo "::error::Release macOS bundle must not bundle Cubism SDK binaries"
+            exit 1
+          fi
       - name: Package headless portable (macOS ${{ matrix.arch }})
         shell: bash
         run: ./gradlew headlessPortable -Ppsd2live.releaseOptimize=true --no-daemon --no-configuration-cache --stacktrace
@@ -515,6 +541,11 @@ jobs:
           build/headless/stage/PSD2Live-headless/bin/p2l-mcp --help >/dev/null
           build/headless/stage/PSD2Live-headless/bin/psd2live-headless targets >/dev/null
           build/headless/stage/PSD2Live-headless/bin/psd2live-headless mcp --help >/dev/null
+          if find build/headless/stage/PSD2Live-headless \( -iname '*Live2DCubismCore*' -o -iname '*psd2live_desktop_host*' \) | grep -q .; then
+            echo "::error::macOS headless package must not bundle Cubism SDK or desktop-host binaries"
+            exit 1
+          fi
+          python3 -c "import sys,tarfile; names=[m.name.lower() for m in tarfile.open(sys.argv[1],'r:gz').getmembers()]; assert not any('live2dcubismcore' in n or 'psd2live_desktop_host' in n for n in names)" "$HEADLESS"
           cp "$HEADLESS" "dist-artifacts/"
       - uses: actions/upload-artifact@v7
         with:

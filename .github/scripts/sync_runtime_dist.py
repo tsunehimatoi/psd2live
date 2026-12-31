@@ -19,11 +19,23 @@ from pathlib import Path
 FORBIDDEN_NAME_PATTERNS = (
     re.compile(r"live2dcubismcore", re.IGNORECASE),
     re.compile(r"umamo", re.IGNORECASE),
+    re.compile(r"skiko", re.IGNORECASE),
+    re.compile(r"QDPREVIEW", re.IGNORECASE),
+    re.compile(r"desktop-host", re.IGNORECASE),
+    re.compile(r"editor-canvas", re.IGNORECASE),
+    re.compile(r"p2l_line_", re.IGNORECASE),
+    re.compile(r"p2l_point_", re.IGNORECASE),
 )
 
 FORBIDDEN_TEXT_PATTERNS = (
     re.compile(r"GNU General Public License", re.IGNORECASE),
     re.compile(r"GPLv[23]", re.IGNORECASE),
+    re.compile(r"skiko", re.IGNORECASE),
+    re.compile(r"QDPREVIEW", re.IGNORECASE),
+    re.compile(r"desktop-host", re.IGNORECASE),
+    re.compile(r"editor-canvas", re.IGNORECASE),
+    re.compile(r"p2l_line_", re.IGNORECASE),
+    re.compile(r"p2l_point_", re.IGNORECASE),
 )
 
 EXCLUDED_DIRS = {
@@ -120,7 +132,8 @@ def audit_staged_tree(out_dir: Path) -> None:
             if pat.search(rel):
                 errors.append(f"Forbidden path name: {rel}")
         if path.is_file() and path.suffix.lower() in {
-            ".rs", ".h", ".c", ".cs", ".js", ".ts", ".md", ".toml", ".json", ".yml", ".yaml", ".txt", ""
+            ".rs", ".h", ".c", ".cs", ".js", ".ts", ".md", ".toml", ".json", ".yml", ".yaml", ".txt",
+            ".sh", ".ps1", ".cmake", ".in", ".gdextension", ".asmdef", ".hlsl", ".metal", ".wgsl", ".glsl", ""
         }:
             try:
                 content = path.read_text(encoding="utf-8")

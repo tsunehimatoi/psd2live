@@ -63,8 +63,11 @@ jobs:
           test -f LICENSE
           grep -q "MIT License" LICENSE
 
-      - name: Check --no-default-features
-        run: cargo check --locked --lib --no-default-features
+      - name: Check --no-default-features and -lite profiles
+        run: |
+          cargo check --locked --lib --no-default-features
+          cargo check --locked --lib --no-default-features --features host-allocator
+          cargo check --locked --lib --no-default-features --features host-allocator,cubism-host
 
       - name: Test default (pure .p2lrt)
         shell: bash

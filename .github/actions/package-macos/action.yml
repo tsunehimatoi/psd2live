@@ -33,7 +33,9 @@ runs:
       if: inputs.run-tests != 'true'
       uses: Swatinem/rust-cache@v2
       with:
-        workspaces: runtime -> target
+        workspaces: |
+          runtime -> target
+          native/desktop-host -> target
     - uses: ./.github/actions/test-native
       if: inputs.run-tests == 'true'
     - name: Test launcher error handling
