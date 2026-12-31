@@ -31,9 +31,7 @@ object CharacterAnalyzer {
 		val initiallyClassified = source.layers
 			.filter { it.raster.width > 0 && it.raster.height > 0 }
 			.parallelStream().map { layer -> classify(layer, config) }.toList()
-		val sided = inferBrowSides(initiallyClassified, source.widthPx / 2f, config.layerOverrides.keys)
-		val withRoles = PartRoles.infer(sided, config.layerOverrides)
-		val layers = inferEyeDetailSides(withRoles, source, config.layerOverrides.keys)
+		val layers = inferSemantics(initiallyClassified, source, config)
 		if (RigBuildProfile.recording) RigBuildProfile.add("analyze: classify layers", System.nanoTime() - classifyStart)
 		val warnings = source.warnings.toMutableList()
 		val nonEmpty = layers.filter { it.opaquePixels > 0 }
@@ -52,6 +50,16 @@ object CharacterAnalyzer {
 		return PipelineAnalysis.lazyPreview(source, layers, anchors, warnings, null) {
 			RigBuildProfile.stage("analyze: composite preview") { preview() }
 		}
+	}
+
+	/**
+	 * [layers] of [source] with what [classify] cannot see on one layer alone: the sides of unnamed brows and eyelid
+	 * paint, and the part roles. Every analysis a rig is built from needs it; what the user set in [config] stays.
+	 */
+	internal fun inferSemantics(layers: List<ClassifiedLayer>, source: SourceArt, config: PipelineConfig): List<ClassifiedLayer> {
+		val sided = inferBrowSides(layers, source.widthPx / 2f, config.layerOverrides.keys)
+		val withRoles = PartRoles.infer(sided, config.layerOverrides)
+		return inferEyeDetailSides(withRoles, source, config.layerOverrides.keys)
 	}
 
 	/** Unnamed unilateral brows use artwork placement; drawings spanning both eyes remain bilateral. */

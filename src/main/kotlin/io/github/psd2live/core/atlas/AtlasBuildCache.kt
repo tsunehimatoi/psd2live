@@ -181,6 +181,7 @@ internal class AtlasBuildCache {
 		val left: Int,
 		val top: Int,
 		val opacityBits: Int,
+		val blend: io.github.psd2live.document.art.LayerBlend,
 		val visible: Boolean,
 		val name: String,
 		val groupPath: String,
@@ -201,15 +202,25 @@ internal class AtlasBuildCache {
 	/** Weak identity cache for `SceneStateMapper.decodeRigExtensions` avoiding duplicate Base64 decodes. */
 	private val rigExtensionCache: MutableMap<List<String>, Any> = Collections.synchronizedMap(WeakHashMap())
 
-	private class CachedSeeThrough(val key: Any, val value: Any)
+	private class KeyedValue(val key: Any, val value: Any)
 	@Volatile
-	private var lastSeeThrough: CachedSeeThrough? = null
+	private var lastSeeThrough: KeyedValue? = null
+	@Volatile
+	private var lastSemantics: KeyedValue? = null
 
 	@Suppress("UNCHECKED_CAST")
 	fun <T : Any> getOrComputeSeeThrough(key: Any, compute: () -> T): T {
 		val cur = lastSeeThrough
 		if (cur != null && cur.key == key) return cur.value as T
-		return compute().also { lastSeeThrough = CachedSeeThrough(key, it) }
+		return compute().also { lastSeeThrough = KeyedValue(key, it) }
+	}
+
+	/** The last [io.github.psd2live.core.CharacterAnalyzer.inferSemantics] result: an edit that leaves the art alone keeps its layers. */
+	@Suppress("UNCHECKED_CAST")
+	fun <T : Any> getOrInferSemantics(key: Any, compute: () -> T): T {
+		val cur = lastSemantics
+		if (cur != null && cur.key == key) return cur.value as T
+		return compute().also { lastSemantics = KeyedValue(key, it) }
 	}
 
 	fun lookupBuild(signature: AtlasInputSignature): CachedBuild? = synchronized(buildLock) {
@@ -322,5 +333,6 @@ internal class AtlasBuildCache {
 		classifiedCache.clear()
 		rigExtensionCache.clear()
 		lastSeeThrough = null
+		lastSemantics = null
 	}
 }
