@@ -890,6 +890,26 @@ class AtlasEnginePackingTest {
 	}
 
 	@Test
+	fun autoModeKeepsEveryIslandInPlaceWhenMeshesGainCopies() {
+		// Equally large islands are ordered by name. The asset IDs order the sides the other way round than the mesh IDs.
+		val left = AssetId("z_left"); val right = AssetId("a_right"); val sheet = AssetId("sheet")
+		val pool = AssetPool(assets = listOf(left, right, sheet).mapIndexed { seed, id ->
+			ImageAsset(id, id.raw, null, AssetKind.BITMAP, AssetOrigin.PSD_LAYER, DirectRasterPixelData(patternedRaster(200, 100, seed)))
+		})
+		val meshes = listOf(quadMesh("mesh_left", left, 80f, 40f), quadMesh("mesh_right", right, 80f, 40f),
+			quadMesh("mesh_sheet_1", sheet, 80f, 40f), quadMesh("mesh_sheet_2", sheet, 80f, 40f, ox = 110f, oy = 50f))
+		fun spots(added: List<ArtMeshNode>) = AtlasEngine.solve(pool, meshes + added, AtlasPackConfig(pageSize = 256)).first.let { plan ->
+			for (copy in added) assertEquals(plan.placementForMesh(copy.id.removeSuffix("_copy")), plan.placementForMesh(copy.id))
+			meshes.map { mesh -> plan.placementForMesh(mesh.id)!!.let { listOf(it.page, it.x, it.y, it.width, it.height) } }
+		}
+		val alone = spots(emptyList())
+		assertEquals(meshes.size, alone.distinct().size)
+		for (copied in listOf(meshes, meshes.take(1), meshes.drop(1), meshes.takeLast(1))) {
+			assertEquals(alone, spots(copied.map { it.copy(id = "${it.id}_copy") }), copied.map { it.id }.toString())
+		}
+	}
+
+	@Test
 	fun benchmark220Realistic100PlusTriHollowAndConcaveMeshesUnderTimeBudgetAndManualStability() {
 		// Build 220 realistic complex ArtMeshes, EVERY mesh having 100+ triangles:
 		// - 20 complex hollow annulus ArtMeshes (128 triangles each!)

@@ -390,19 +390,23 @@ internal object HollowBitmaskPacker {
 		PackOrder.HOLLOW_FIRST_AREA_DESC -> islands.sortedWith(
 			compareByDescending<UvIsland> { it.hasHollowInterior }
 				.thenByDescending { it.sourceWidth.toLong() * it.sourceHeight.toLong() * it.density * it.density }
+				.thenBy { it.packingId }
 				.thenBy { it.id },
 		)
 		PackOrder.AREA_DESC -> islands.sortedWith(
 			compareByDescending<UvIsland> { it.sourceWidth.toLong() * it.sourceHeight.toLong() * it.density * it.density }
+				.thenBy { it.packingId }
 				.thenBy { it.id },
 		)
 		PackOrder.MAX_SIDE_DESC -> islands.sortedWith(
 			compareByDescending<UvIsland> { max(it.sourceWidth, it.sourceHeight) * it.density }
 				.thenByDescending { it.sourceWidth.toLong() * it.sourceHeight.toLong() }
+				.thenBy { it.packingId }
 				.thenBy { it.id },
 		)
 		PackOrder.PERIMETER_DESC -> islands.sortedWith(
 			compareByDescending<UvIsland> { (it.sourceWidth + it.sourceHeight) * it.density }
+				.thenBy { it.packingId }
 				.thenBy { it.id },
 		)
 	}
