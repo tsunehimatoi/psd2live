@@ -127,39 +127,3 @@ fun PuppetModel.partByDrawable(): Map<DrawableId, PartId?> {
 	walk(rootChildren, parent = null)
 	return owner
 }
-
-fun PuppetModel.firstEditableDrawableInPanelOrder(): DrawableId? {
-	val partById = parts.associateBy { it.id }
-	val drawableById = drawables.associateBy { it.id }
-
-	fun walk(children: List<OrgChild>, ancestorsVisible: Boolean): DrawableId? {
-		for (child in children) {
-			when (child) {
-				is OrgChild.Drawable -> {
-					val drawable = drawableById[child.id] ?: continue
-					if (ancestorsVisible && drawable.isVisible && drawable.mesh != null) {
-						return child.id
-					}
-				}
-
-				is OrgChild.Part -> {
-					val part = partById[child.id] ?: continue
-					val found = walk(part.children, ancestorsVisible && part.isVisible)
-					if (found != null) {
-						return found
-					}
-				}
-			}
-		}
-		return null
-	}
-
-	val fromTree = walk(rootChildren, ancestorsVisible = true)
-	if (fromTree != null) {
-		return fromTree
-	}
-	if (rootChildren.isEmpty()) {
-		return drawables.firstOrNull { candidate -> candidate.mesh != null && candidate.isVisible }?.id
-	}
-	return null
-}

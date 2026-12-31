@@ -7,8 +7,6 @@ class GluePair(
 	val weightB: Float,
 )
 
-class GlueForm(val intensity: Float)
-
 class Glue(
 	val meshA: DrawableId,
 	val meshB: DrawableId,

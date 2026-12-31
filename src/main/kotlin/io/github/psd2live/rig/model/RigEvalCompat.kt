@@ -7,7 +7,6 @@ import io.github.psd2live.rig.eval.DeformPathMetrics
 import io.github.psd2live.rig.eval.DeformedGeometry
 import io.github.psd2live.rig.eval.DeformerWorld
 import io.github.psd2live.rig.eval.DrawableSpaceMapping
-import io.github.psd2live.rig.eval.MeshBlendContribution
 import io.github.psd2live.rig.eval.MeshBlendState
 import io.github.psd2live.rig.eval.PartRenderState
 import io.github.psd2live.rig.eval.RenderPlanComposite
@@ -30,7 +29,6 @@ typealias RigDeformationEvaluator = CpuDeformationEvaluator
 typealias RigRenderPlanNode = RenderPlanNode
 typealias RigRenderPlanDrawable = RenderPlanDrawable
 typealias RigRenderPlanComposite = RenderPlanComposite
-typealias RigMeshBlendContribution = MeshBlendContribution
 typealias RigMeshBlendState = MeshBlendState
 
 fun renderPlanRig(

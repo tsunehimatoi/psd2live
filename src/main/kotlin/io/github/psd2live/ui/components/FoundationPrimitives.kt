@@ -171,8 +171,6 @@ fun Surface(
 	elevation: Dp = 0.dp,
 	content: @Composable () -> Unit,
 ) {
-	@Suppress("UNUSED_VARIABLE")
-	val unusedContentColor = contentColor
 	Box(
 		modifier = modifier
 			.then(if (elevation > 0.dp) Modifier.shadow(elevation, shape, clip = false) else Modifier)

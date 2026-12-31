@@ -52,9 +52,6 @@ internal object LayerImport {
 
 	fun isLayerImageFile(file: File): Boolean = isTransparentRasterFile(file) || isSvgFile(file)
 
-	fun transparentRasterFiles(files: List<File>): List<File> =
-		files.filter(::isTransparentRasterFile)
-
 	fun layerImageFiles(files: List<File>): List<File> =
 		files.filter(::isLayerImageFile)
 
@@ -200,24 +197,6 @@ internal object LayerImport {
 		return rect.copy(left = axis(centre.first, rect.width, canvasWidth, rect.left), top = axis(centre.second, rect.height, canvasHeight, rect.top))
 	}
 
-	/** Nearest-neighbour scale of [image]; only the check for legacy placements, whose rasters were scaled to their bounds, uses it. */
-	fun scaleRgba(image: RasterImage, width: Int, height: Int, checkCancelled: () -> Unit): ByteArray {
-		val out = ByteArray(width * height * 4)
-		for (y in 0 until height) {
-			checkCancelled()
-			val srcY = (y.toLong() * image.height / height).toInt()
-			for (x in 0 until width) {
-				val srcX = (x.toLong() * image.width / width).toInt()
-				val src = (srcY * image.width + srcX) * 4
-				val dst = (y * width + x) * 4
-				out[dst] = image.rgba[src]
-				out[dst + 1] = image.rgba[src + 1]
-				out[dst + 2] = image.rgba[src + 2]
-				out[dst + 3] = image.rgba[src + 3]
-			}
-		}
-		return out
-	}
 }
 
 /**

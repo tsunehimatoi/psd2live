@@ -11,7 +11,6 @@ import io.github.psd2live.rig.model.RigIrMapper
 import io.github.psd2live.rig.model.DeformPath
 import io.github.psd2live.rig.model.Drawable
 import io.github.psd2live.rig.model.DrawableId
-import io.github.psd2live.rig.model.PuppetModel
 import io.github.psd2live.rig.model.withDerivedRenderRoot
 import io.github.psd2live.document.art.*
 import io.github.psd2live.core.atlas.AtlasEngine
@@ -47,24 +46,6 @@ internal object RigModifierRasterAssets {
     }
 
     data class Ribbon(val owner: DrawableId, val drawable: Drawable, val asset: ClassifiedLayer, val paths: List<DeformPath>)
-
-    fun attachRibbons(rig: RigIR, ribbons: List<Ribbon>, config: PipelineConfig): RigIR {
-        if (ribbons.isEmpty()) return rig
-        val generated = RigIrMapper.toIr(PuppetModel(emptyList(), emptyList(), emptyList(), ribbons.map { it.drawable },
-            emptyList(), null, deformPaths = ribbons.flatMap { it.paths }))
-        val meshes = generated.meshes.associateBy { it.id }
-        val paths = generated.authoring.paths.groupBy { it.mesh }
-        val owners = rig.meshes.associateBy { it.id }
-        val outputs = ribbons.map { ribbon ->
-            val source = ribbon.asset.source
-            ModifierRasterOutput(owners.getValue(ribbon.owner.raw), meshes.getValue(ribbon.drawable.id.raw),
-                io.github.psd2live.format.model.SourceLayer(source.id.raw, source.name, source.groupPath,
-                    source.bounds.left, source.bounds.top, source.bounds.width, source.bounds.height, source.visible),
-                ModifierAlgorithmResource(source.raster.rgba), paths[ribbon.drawable.id.raw].orEmpty(),
-                ModifierRasterOutput.UvSpace.PAGE)
-        }
-        return attach(rig, outputs, config)
-    }
 
     /** The same atomic resource boundary is used for generated and compatibility artwork. */
     fun attach(rig: RigIR, outputs: List<ModifierRasterOutput>, config: PipelineConfig, checkpoint: () -> Unit = {}): RigIR {

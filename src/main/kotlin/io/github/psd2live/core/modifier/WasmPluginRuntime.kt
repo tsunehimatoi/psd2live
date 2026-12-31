@@ -9,9 +9,7 @@ import io.github.psd2live.core.RigBuildProfile
 import io.github.psd2live.format.model.Parameter
 import io.github.psd2live.format.model.RigIR
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -56,7 +54,6 @@ internal class WasmPluginRuntime(
 
     companion object {
         const val RUNTIME_MODE: String = ModifierPluginRuntimeModes.WASM_INPROCESS_V1
-        const val EXPORT_MEMORY: String = "memory"
         const val EXPORT_ALLOC: String = "psd2live_alloc"
         const val EXPORT_EXECUTE: String = "psd2live_execute"
         const val EXPORT_DEALLOC: String = "psd2live_dealloc"

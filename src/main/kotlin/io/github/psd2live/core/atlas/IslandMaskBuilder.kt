@@ -454,15 +454,6 @@ internal object IslandMaskBuilder {
 		}
 	}
 
-	fun solidRectMask(wCells: Int, hCells: Int, cellSizePx: Int = AtlasPackConfig.DEFAULT_CELL_SIZE_PX): IslandMask {
-		val wpr = (wCells + 63) ushr 6
-		return IslandMask(
-			wCells * cellSizePx, hCells * cellSizePx, wCells, hCells, 0, wCells, hCells, wpr,
-			buildSolidRectWords(wCells, hCells, wpr), solidRectOrder(hCells), wCells * hCells,
-			emptyList(), 0f, 1f, 1f,
-		)
-	}
-
 	fun extractLocalHollowPockets(dilated: BooleanArray, w: Int, h: Int): List<LocalPocket> {
 		val outside = BooleanArray(w * h)
 		val queue = IntArray(w * h)

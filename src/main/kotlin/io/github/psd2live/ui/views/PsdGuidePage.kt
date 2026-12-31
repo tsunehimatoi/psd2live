@@ -27,8 +27,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
@@ -42,7 +40,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.rememberScrollbarAdapter
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import io.github.psd2live.ui.components.LinearProgressIndicator
@@ -62,10 +59,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.psd2live.agent.AgentMcpStatus
@@ -75,7 +70,6 @@ import io.github.psd2live.ui.components.CompactCheckbox
 import io.github.psd2live.ui.components.IconCheck
 import io.github.psd2live.ui.components.LocalAgentMcp
 import io.github.psd2live.ui.components.ModalDialogFrame
-import io.github.psd2live.ui.state.AppPage
 import io.github.psd2live.ui.state.HelpTab
 import io.github.psd2live.ui.state.KeymapPreset
 import io.github.psd2live.ui.state.PSD2LiveViewModel
@@ -103,71 +97,6 @@ private data class StepCountBadge(val count: Int, val isWarning: Boolean = false
 
 internal fun psdGuideControlsTitle(viewModel: PSD2LiveViewModel): String =
     tr(viewModel.psdGuide.step.label)
-
-/**
- * Combined two-module view used by headless screenshot tests; in the app the two panels live as
- * independent dock modules ([PSD_GUIDE_CONTENT] and [PSD_GUIDE_CONTROLS]) inside [PageDock].
- */
-@Composable
-internal fun PsdGuidePage(viewModel: PSD2LiveViewModel) {
-    val state = viewModel.psdGuide
-    if (state.path == null) return
-    val colors = LocalToolColors.current
-    val typography = LocalToolTypography.current
-    BoxWithConstraints(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(colors.windowBackground)
-            .padding(Spacing.Gap),
-    ) {
-        val density = LocalDensity.current
-        val dividerWidth = Spacing.Gap
-        val minSidebar = 300.dp
-        val maxSidebar = minOf(520.dp, (maxWidth - dividerWidth - 260.dp).coerceAtLeast(minSidebar))
-        val available = (maxWidth - dividerWidth).coerceAtLeast(1.dp)
-        var sidebarFraction by remember { mutableStateOf(0.34f) }
-        val sidebarWidth = (available * sidebarFraction).coerceIn(minSidebar, maxSidebar)
-
-        Row(Modifier.fillMaxSize()) {
-            GuideModuleFrame(Modifier.weight(1f).fillMaxHeight()) {
-                PsdGuideContentPanel(viewModel)
-            }
-            Box(
-                Modifier
-                    .panelDivider(horizontal = true) { deltaPx ->
-                        val deltaDp = with(density) { deltaPx.toDp() }
-                        val current = (available * sidebarFraction).coerceIn(minSidebar, maxSidebar)
-                        val nextWidth = (current - deltaDp).coerceIn(minSidebar, maxSidebar)
-                        sidebarFraction = (nextWidth / available).coerceIn(0f, 1f)
-                    }
-                    .width(dividerWidth)
-                    .fillMaxHeight(),
-            )
-            GuideModuleFrame(Modifier.width(sidebarWidth).fillMaxHeight()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(26.dp)
-                        .background(colors.panelElevated)
-                        .padding(horizontal = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = psdGuideControlsTitle(viewModel),
-                        style = typography.caption.copy(fontWeight = FontWeight.SemiBold),
-                        color = colors.textPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Box(Modifier.fillMaxWidth().height(0.5.dp).background(colors.divider))
-                Box(Modifier.weight(1f).fillMaxWidth()) {
-                    PsdGuideControlsPanel(viewModel)
-                }
-            }
-        }
-    }
-}
 
 /**
  * Left dock module ([PSD_GUIDE_CONTENT]): owns the step header bar and live preview viewport.

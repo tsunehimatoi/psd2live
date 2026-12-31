@@ -1,30 +1,9 @@
 package io.github.psd2live.rig.edit
 
-import io.github.psd2live.document.RuntimeTarget
 import io.github.psd2live.rig.model.*
 import io.github.psd2live.rig.eval.RotationXform
 import io.github.psd2live.rig.eval.rotationXform
 import io.github.psd2live.rig.eval.warpApply
-
-fun PuppetModel.withPartVisibility(id: PartId, visible: Boolean): PuppetModel {
-	val index = parts.indexOfFirst { part -> part.id == id }
-	if (index < 0 || parts[index].isVisible == visible) {
-		return this
-	}
-	val updated = parts.toMutableList()
-	updated[index] = updated[index].copy(isVisible = visible)
-	return copy(parts = updated)
-}
-
-fun PuppetModel.withDrawableVisibility(id: DrawableId, visible: Boolean): PuppetModel {
-	val index = drawables.indexOfFirst { drawable -> drawable.id == id }
-	if (index < 0 || drawables[index].isVisible == visible) {
-		return this
-	}
-	val updated = drawables.toMutableList()
-	updated[index] = updated[index].copy(isVisible = visible)
-	return copy(drawables = updated)
-}
 
 fun PuppetModel.withPartName(id: PartId, name: String): PuppetModel {
 	val index = parts.indexOfFirst { part -> part.id == id }
@@ -94,34 +73,6 @@ fun PuppetModel.withDeformerSelectable(id: DeformerId, selectable: Boolean): Pup
 	return copy(deformers = updated)
 }
 
-fun PuppetModel.withMeshPositions(id: DrawableId, newPositions: FloatArray): PuppetModel {
-	val index = drawables.indexOfFirst { drawable -> drawable.id == id }
-	if (index < 0) {
-		return this
-	}
-	val mesh = drawables[index].mesh
-	if (mesh == null || newPositions === mesh.positions || newPositions.size != mesh.positions.size) {
-		return this
-	}
-	val updated = drawables.toMutableList()
-	updated[index] = updated[index].copy(mesh = DrawableMesh(newPositions, mesh.uvs, mesh.indices))
-	return copy(drawables = updated)
-}
-
-fun PuppetModel.withMeshUvs(id: DrawableId, newUvs: FloatArray): PuppetModel {
-	val index = drawables.indexOfFirst { drawable -> drawable.id == id }
-	if (index < 0) {
-		return this
-	}
-	val mesh = drawables[index].mesh
-	if (mesh == null || newUvs === mesh.uvs || newUvs.size != mesh.uvs.size) {
-		return this
-	}
-	val updated = drawables.toMutableList()
-	updated[index] = updated[index].copy(mesh = DrawableMesh(mesh.positions, newUvs, mesh.indices))
-	return copy(drawables = updated)
-}
-
 fun PuppetModel.withDrawableBlendMode(id: DrawableId, mode: BlendMode): PuppetModel {
 	val index = drawables.indexOfFirst { drawable -> drawable.id == id }
 	if (index < 0 || drawables[index].blendMode == mode) {
@@ -129,16 +80,6 @@ fun PuppetModel.withDrawableBlendMode(id: DrawableId, mode: BlendMode): PuppetMo
 	}
 	val updated = drawables.toMutableList()
 	updated[index] = updated[index].copy(blendMode = mode)
-	return copy(drawables = updated)
-}
-
-fun PuppetModel.withDrawableAlphaBlendMode(id: DrawableId, mode: AlphaBlendMode): PuppetModel {
-	val index = drawables.indexOfFirst { drawable -> drawable.id == id }
-	if (index < 0 || drawables[index].alphaBlendMode == mode) {
-		return this
-	}
-	val updated = drawables.toMutableList()
-	updated[index] = updated[index].copy(alphaBlendMode = mode)
 	return copy(drawables = updated)
 }
 
@@ -210,16 +151,6 @@ fun PuppetModel.withDrawableInvertMask(id: DrawableId, invert: Boolean): PuppetM
 	return copy(drawables = updated)
 }
 
-fun PuppetModel.withDrawableParentDeformer(id: DrawableId, parentDeformerId: DeformerId?): PuppetModel {
-	val index = drawables.indexOfFirst { drawable -> drawable.id == id }
-	if (index < 0 || drawables[index].parentDeformerId == parentDeformerId) {
-		return this
-	}
-	val updated = drawables.toMutableList()
-	updated[index] = updated[index].copy(parentDeformerId = parentDeformerId)
-	return copy(drawables = updated)
-}
-
 fun PuppetModel.withDrawableMaskedBy(id: DrawableId, maskedBy: List<DrawableId>): PuppetModel {
 	val index = drawables.indexOfFirst { drawable -> drawable.id == id }
 	if (index < 0 || drawables[index].maskedBy == maskedBy) {
@@ -268,16 +199,6 @@ fun PuppetModel.withDeformerScreenColor(id: DeformerId, color: ColorRgb): Puppet
 		}
 	}
 
-fun PuppetModel.withDeformerFlipX(id: DeformerId, flip: Boolean): PuppetModel =
-	withDeformerRewritten(id, { deformer -> deformer !is Deformer.Rotation || deformer.flipX == flip }) { deformer ->
-		(deformer as Deformer.Rotation).copy(flipX = flip)
-	}
-
-fun PuppetModel.withDeformerFlipY(id: DeformerId, flip: Boolean): PuppetModel =
-	withDeformerRewritten(id, { deformer -> deformer !is Deformer.Rotation || deformer.flipY == flip }) { deformer ->
-		(deformer as Deformer.Rotation).copy(flipY = flip)
-	}
-
 private inline fun PuppetModel.withDeformerRewritten(
 	id: DeformerId,
 	isNoOp: (Deformer) -> Boolean,
@@ -289,20 +210,6 @@ private inline fun PuppetModel.withDeformerRewritten(
 	}
 	val updated = deformers.toMutableList()
 	updated[index] = rewrite(updated[index])
-	return copy(deformers = updated)
-}
-
-fun PuppetModel.withDeformerBaseAngle(id: DeformerId, angle: Float): PuppetModel {
-	val index = deformers.indexOfFirst { deformer -> deformer.id == id }
-	if (index < 0) {
-		return this
-	}
-	val deformer = deformers[index]
-	if (deformer !is Deformer.Rotation || deformer.baseAngle == angle) {
-		return this
-	}
-	val updated = deformers.toMutableList()
-	updated[index] = deformer.copy(baseAngle = angle)
 	return copy(deformers = updated)
 }
 
@@ -318,74 +225,6 @@ fun PuppetModel.withDeformerQuadTransform(id: DeformerId, quad: Boolean): Puppet
 	val updated = deformers.toMutableList()
 	updated[index] = deformer.copy(isQuadTransform = quad)
 	return copy(deformers = updated)
-}
-
-fun PuppetModel.withPartSketch(id: PartId, sketch: Boolean): PuppetModel {
-	val index = parts.indexOfFirst { part -> part.id == id }
-	if (index < 0 || parts[index].isSketch == sketch) {
-		return this
-	}
-	val updated = parts.toMutableList()
-	updated[index] = updated[index].copy(isSketch = sketch)
-	return copy(parts = updated)
-}
-
-fun PuppetModel.withPartDrawOrder(id: PartId, order: Int): PuppetModel {
-	val index = parts.indexOfFirst { part -> part.id == id }
-	if (index < 0 || parts[index].drawOrder == order) {
-		return this
-	}
-	val updated = parts.toMutableList()
-	updated[index] = updated[index].copy(drawOrder = order)
-	return copy(parts = updated).withDerivedRenderRoot()
-}
-
-fun PuppetModel.withPartGroupMode(id: PartId, mode: PartGroupMode): PuppetModel {
-	val index = parts.indexOfFirst { part -> part.id == id }
-	if (index < 0 || parts[index].groupMode == mode) {
-		return this
-	}
-	val updated = parts.toMutableList()
-	updated[index] = updated[index].copy(groupMode = mode)
-	return copy(parts = updated).withDerivedRenderRoot()
-}
-
-fun PuppetModel.withPartComposite(id: PartId, composite: PartComposite): PuppetModel {
-	val index = parts.indexOfFirst { part -> part.id == id }
-	if (index < 0 || parts[index].composite == composite) {
-		return this
-	}
-	val updated = parts.toMutableList()
-	updated[index] = updated[index].copy(composite = composite)
-	return copy(parts = updated).withDerivedRenderRoot()
-}
-
-fun PuppetModel.withCanvasSize(width: Float, height: Float): PuppetModel {
-	if (canvasWidth == width && canvasHeight == height) {
-		return this
-	}
-	return copy(canvasWidth = width, canvasHeight = height)
-}
-
-fun PuppetModel.withWorldOrigin(x: Float, y: Float): PuppetModel {
-	if (worldOriginX == x && worldOriginY == y) {
-		return this
-	}
-	return copy(worldOriginX = x, worldOriginY = y)
-}
-
-fun PuppetModel.withRuntimeTarget(target: RuntimeTarget): PuppetModel {
-	if (runtimeTarget == target) {
-		return this
-	}
-	return copy(runtimeTarget = target)
-}
-
-fun PuppetModel.withSourceLayerDisplay(fromSourceLayers: Boolean): PuppetModel {
-	if (rendersFromSourceLayers == fromSourceLayers) {
-		return this
-	}
-	return copy(rendersFromSourceLayers = fromSourceLayers)
 }
 
 private fun PuppetModel.containsOrgChild(child: OrgChild): Boolean =
@@ -449,12 +288,6 @@ private fun Deformer.reparentedTo(newParent: DeformerId?): Deformer =
 		is Deformer.Rotation -> copy(parent = newParent)
 	}
 
-private fun Deformer.reboundToPart(newPart: PartId?): Deformer =
-	when (this) {
-		is Deformer.Warp -> copy(partId = newPart)
-		is Deformer.Rotation -> copy(partId = newPart)
-	}
-
 private fun PuppetModel.removingDrawables(ids: Set<DrawableId>): PuppetModel {
 	if (ids.isEmpty()) {
 		return this
@@ -495,8 +328,6 @@ fun PuppetModel.withDrawablesDeleted(ids: Set<DrawableId>): PuppetModel {
 	}
 	return removingDrawables(ids).withDerivedRenderRoot()
 }
-
-fun PuppetModel.withDrawableDeleted(id: DrawableId): PuppetModel = withDrawablesDeleted(setOf(id))
 
 private fun interface LocalPointMap {
 	fun map(x: Float, y: Float, out: FloatArray)
@@ -701,57 +532,4 @@ fun PuppetModel.withDeformerDeleted(id: DeformerId): PuppetModel {
 			if (drawable.parentDeformerId == id) mapDrawableThrough(drawable, grandParent, mapper) else drawable
 		}
 	return copy(deformers = updatedDeformers, drawables = updatedDrawables).withDerivedRenderRoot()
-}
-
-private fun PuppetModel.partSubtreeIds(id: PartId): Set<PartId> {
-	val partById = parts.associateBy { it.id }
-	val subtree = LinkedHashSet<PartId>()
-	val stack = ArrayDeque<PartId>()
-	stack.add(id)
-	while (stack.isNotEmpty()) {
-		val next = stack.removeLast()
-		if (!subtree.add(next)) {
-			continue
-		}
-		partById[next]?.children?.forEach { child -> if (child is OrgChild.Part) stack.add(child.id) }
-	}
-	return subtree
-}
-
-fun PuppetModel.withPartDeleted(id: PartId, cascade: Boolean): PuppetModel {
-	val part = parts.firstOrNull { it.id == id } ?: return this
-	val partRef = OrgChild.Part(id)
-	val grandParentId = parts.firstOrNull { partRef in it.children }?.id
-	return if (cascade) {
-		val subtree = partSubtreeIds(id)
-		val doomedDrawables =
-			parts.filter { it.id in subtree }
-				.flatMap { it.children }
-				.filterIsInstance<OrgChild.Drawable>()
-				.map { it.id }
-				.toSet()
-		val remainingParts =
-			parts.filterNot { it.id in subtree }
-				.map { candidate -> if (partRef in candidate.children) candidate.copy(children = candidate.children - partRef) else candidate }
-		val cleanedRoot = rootChildren.filter { it != partRef }
-		val cleanedDeformers =
-			deformers.map { deformer ->
-				if (deformer.partId != null && deformer.partId in subtree) deformer.reboundToPart(null) else deformer
-			}
-		copy(parts = remainingParts, rootChildren = cleanedRoot, deformers = cleanedDeformers)
-			.removingDrawables(doomedDrawables)
-			.copy(rootPartId = if (rootPartId != null && rootPartId in subtree) null else rootPartId)
-			.withDerivedRenderRoot()
-	} else {
-		fun splice(children: List<OrgChild>): List<OrgChild> = children.flatMap { if (it == partRef) part.children else listOf(it) }
-		val cleanedRoot = splice(rootChildren)
-		val remainingParts = parts.filterNot { it.id == id }.map { it.copy(children = splice(it.children)) }
-		val cleanedDeformers = deformers.map { deformer -> if (deformer.partId == id) deformer.reboundToPart(grandParentId) else deformer }
-		copy(
-			parts = remainingParts,
-			rootChildren = cleanedRoot,
-			deformers = cleanedDeformers,
-			rootPartId = if (rootPartId == id) grandParentId else rootPartId,
-		).withDerivedRenderRoot()
-	}
 }

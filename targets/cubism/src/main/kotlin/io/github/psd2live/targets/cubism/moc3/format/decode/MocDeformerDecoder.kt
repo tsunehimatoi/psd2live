@@ -39,12 +39,6 @@ internal class DeformerDecoder(
 
 	// The block's common head (MOC3 §5.6 S11-S15).
 	private val deformerId = sections.idArray(Section.DEFORMER_ID)
-
-	// Section 12 is the same binding that the warp/rotation sections 19/25 have.
-	// Warp and Rotation have their own keyform binding which duplicates the deformer binding.
-	// We don't necessarily need it, but we read and write it since there is a chance it might cause a MOC3
-	// validation error in the runtime.
-	private val deformerKeyformBinding = sections.intArray(Section.DEFORMER_KEYFORM_BINDING)
 	private val deformerIsVisible = sections.intArray(Section.DEFORMER_IS_VISIBLE)
 	private val deformerIsEnabled = sections.intArray(Section.DEFORMER_IS_ENABLED)
 	private val deformerParentPart = sections.intArray(Section.DEFORMER_PARENT_PART)

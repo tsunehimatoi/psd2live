@@ -3,7 +3,6 @@ package io.github.psd2live.core
 import io.github.psd2live.document.*
 import io.github.psd2live.document.Bounds
 import io.github.psd2live.document.CanvasViewport
-import io.github.psd2live.document.CubismViewport
 import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.rig.model.RigDeformationEvaluator
 import io.github.psd2live.rig.model.RigDeformedGeometry
@@ -784,18 +783,6 @@ internal object RigCanvasSupport {
 		)
 	}
 
-	/**
-	 * Fills [corner] with the deformer's own colour.
-	 *
-	 * Semi-transparent on purpose: the triangle sits over the artwork and has to mark the corner without
-	 * hiding what is under it. Dimming takes it further down, but not all the way — past a certain
-	 * faintness it stops reading as something to grab, and being grabbed is the whole of its job.
-	 */
-	fun paintDeformerCorner(g: Graphics2D, corner: Area, accent: Color, dimmed: Boolean) {
-		g.color = Color(accent.red, accent.green, accent.blue, if (dimmed) 120 else 200)
-		g.fill(corner)
-	}
-
 	fun paintSelectionBounds(
 		g: Graphics2D,
 		bounds: Bounds,
@@ -898,20 +885,6 @@ internal object RigCanvasSupport {
 
 		return candidates
 	}
-
-	fun hitLayer(
-		model: RigPreviewModel,
-		drawableBounds: Map<String, Bounds>,
-		canvasX: Float,
-		canvasY: Float,
-		visibleLayerIds: Set<String>? = null,
-		currentSelectedLayerId: String? = null,
-		geometry: RigDeformedGeometry? = null,
-		drawOrderOverrides: Map<String, Float> = emptyMap(),
-	): String? = nextLayer(
-		hitLayers(model, drawableBounds, canvasX, canvasY, visibleLayerIds, geometry, drawOrderOverrides),
-		currentSelectedLayerId,
-	)
 
 	/**
 	 * One step through a click-through stack: the layer after [current], wrapping, or the first when

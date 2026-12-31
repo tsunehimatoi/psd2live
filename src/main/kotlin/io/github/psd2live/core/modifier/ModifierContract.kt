@@ -33,8 +33,6 @@ internal enum class ModifierRole(val wire: String) {
             "face", "eye", "brow", "mouth", "hair", "body",
         )
 
-        fun fromWireOrNull(wire: String?): ModifierRole? = entries.firstOrNull { it.wire == wire }
-
         fun infer(
             type: String,
             requires: Set<String> = emptySet(),

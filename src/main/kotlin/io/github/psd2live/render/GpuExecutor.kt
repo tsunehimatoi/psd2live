@@ -3,10 +3,6 @@ package io.github.psd2live.render
 import io.github.psd2live.util.UiThreadDispatch
 
 import java.util.concurrent.ConcurrentLinkedQueue
-import java.util.concurrent.ExecutorService
-import java.util.concurrent.Executors
-import java.util.concurrent.RejectedExecutionException
-import java.util.concurrent.TimeUnit
 
 /**
  * Where a runtime's GPU work runs, one task after another. In the app it is a window's turn ([WindowGpu.post]):
@@ -21,20 +17,6 @@ interface GpuExecutor {
 
 	/** Lets queued work finish for a moment, then stops taking more. */
 	fun close() {}
-}
-
-/** Tasks on [gpu]'s window, run when it next renders or a canvas of it draws. */
-class WindowGpuExecutor(private val gpu: WindowGpu) : GpuExecutor {
-	@Volatile private var closed = false
-	override val providesContext: Boolean get() = true
-
-	override fun execute(task: (GpuResources?) -> Unit): Boolean {
-		if (closed) return false
-		gpu.post { task(it) }
-		return true
-	}
-
-	override fun close() { closed = true }
 }
 
 /**
@@ -65,23 +47,5 @@ class PrimaryGpuExecutor : GpuExecutor {
 		// (e.g. Live2D_Shutdown); drain them directly on the EDT while the context is still alive.
 		val gpu = SkiaGpu.primary ?: return
 		UiThreadDispatch.post { gpu.drainForShutdown() }
-	}
-}
-
-/** Tasks on a thread of their own, without a GPU context; for tests and tools. */
-class ThreadGpuExecutor(name: String) : GpuExecutor {
-	private val executor: ExecutorService = Executors.newSingleThreadExecutor { Thread(it, name).apply { isDaemon = true } }
-	override val providesContext: Boolean get() = false
-
-	override fun execute(task: (GpuResources?) -> Unit): Boolean = try {
-		executor.execute { task(null) }
-		true
-	} catch (_: RejectedExecutionException) {
-		false
-	}
-
-	override fun close() {
-		executor.shutdown()
-		runCatching { executor.awaitTermination(2, TimeUnit.SECONDS) }
 	}
 }

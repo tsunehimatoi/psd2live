@@ -434,7 +434,6 @@ interface ExternalWindowHost {
 	fun refreshRateHz(): Int
 	fun directContext(): DirectContext?
 	fun requestRedraw()
-	fun setAdaptiveVsync(enabled: Boolean) {}
 }
 
 /**
@@ -548,7 +547,6 @@ class WindowGpu internal constructor(
 	 */
 	@Volatile var gl33Supported: Boolean = true
 		private set
-	val gpuCanvasSupported: Boolean get() = gl33Supported
 	@Volatile internal var unsupportedReason: String? = null
 		private set
 	/** What this context holds for the renderer; touched only during a turn. */

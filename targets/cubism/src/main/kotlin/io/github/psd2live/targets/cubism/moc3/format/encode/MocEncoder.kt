@@ -165,17 +165,6 @@ public object MocEncoder {
 	}
 
 	/**
-	 * The section indices [bakeFresh] can produce for [doc] - the coverage a completeness gate checks.
-	 *
-	 * An index missing here is one a bake could only carry from a reference container, which is exactly
-	 * what makes a document un-bakeable from scratch.
-	 *
-	 * @param MocDocument doc The semantic model.
-	 * @return Set<Int> The produced section indices.
-	 */
-	public fun bakeFreshCoverage(doc: MocDocument): Set<Int> = synthesize(doc).keys
-
-	/**
 	 * Every section the lowering can synthesize for [doc], keyed by section-table index.
 	 *
 	 * @param MocDocument doc The semantic model.

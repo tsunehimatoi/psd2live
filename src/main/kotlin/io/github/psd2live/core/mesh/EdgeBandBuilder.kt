@@ -28,11 +28,6 @@ internal object EdgeBandBuilder {
 	private const val NARROW_SCALE = 0.35
 	private const val NARROW_FRACTION = 0.3
 
-	/** Interleaves midpoints between the vertices of a polygon (fallback for unfitted contours). */
-	fun interleave(stations: List<Point>): List<Point> = stations.indices.flatMap { i ->
-		listOf(stations[i], snap(lerp(stations[i], stations[(i + 1) % stations.size], 0.5)))
-	}
-
 	/** Orients an interleaved loop while keeping aligned stations on even indices. */
 	fun orientInterleaved(loop: List<Point>, positive: Boolean): List<Point> {
 		if ((signedAreaTwice(loop) > 0) == positive) return loop.map(::snap)

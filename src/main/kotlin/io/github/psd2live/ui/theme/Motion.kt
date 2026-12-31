@@ -22,8 +22,6 @@ internal object Motion {
 	const val Expand = Quick
 
 	/** One menu row arriving, and how long after the row above it it starts. */
-	const val RowArrival = Instant
-	const val RowStagger = 0
 
 	/** How long a widening rail waits before its labels follow. */
 	const val LabelDelay = 40

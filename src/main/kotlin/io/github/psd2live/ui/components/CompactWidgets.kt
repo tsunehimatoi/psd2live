@@ -14,9 +14,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import kotlin.math.abs
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -24,12 +22,9 @@ import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -39,7 +34,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.graphics.drawscope.withTransform
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -51,7 +45,6 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.platform.LocalDensity
@@ -109,7 +102,6 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
@@ -405,13 +397,6 @@ fun IconFolder(
 	tint: Color = LocalToolColors.current.textPrimary,
 ) = GridIcon(modifier, tint) { folder() }
 
-/** A file: a generic document. */
-@Composable
-fun IconDocument(
-	modifier: Modifier = Modifier.size(14.dp),
-	tint: Color = LocalToolColors.current.textPrimary,
-) = GridIcon(modifier, tint) { document() }
-
 /** A Photoshop PSD file: folded document with the "Ps" monogram. */
 @Composable
 fun IconPsd(
@@ -665,66 +650,6 @@ fun IconDrawOrder(
 	outline(path { m(2f, 12.2f); l(9f, 15.8f); l(16f, 12.2f) })
 	outline(path { m(2f, 9f); l(9f, 12.6f); l(16f, 9f) })
 	shape(path { m(9f, 2.2f); l(16f, 5.8f); l(9f, 9.4f); l(2f, 5.8f); z() })
-}
-
-/**
- * Header row for context menu showing item icon, name, and element badge.
- */
-@Composable
-fun CompactMenuHeader(
-	name: String,
-	badge: String? = null,
-	icon: (@Composable () -> Unit)? = null,
-) {
-	val colors = LocalToolColors.current
-	val typography = LocalToolTypography.current
-	Row(
-		modifier = Modifier
-			.fillMaxWidth()
-			.height(28.dp)
-			.background(colors.windowBackground.copy(alpha = 0.55f), RoundedCornerShape(4.dp))
-			.padding(horizontal = 8.dp),
-		verticalAlignment = Alignment.CenterVertically,
-		horizontalArrangement = Arrangement.SpaceBetween,
-	) {
-		Row(
-			verticalAlignment = Alignment.CenterVertically,
-			horizontalArrangement = Arrangement.spacedBy(7.dp),
-			modifier = Modifier.weight(1f, fill = false),
-		) {
-			if (icon != null) {
-				Box(
-					modifier = Modifier.size(16.dp),
-					contentAlignment = Alignment.Center,
-				) {
-					icon()
-				}
-			}
-			Text(
-				text = name,
-				style = typography.title.copy(fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold),
-				color = colors.textPrimary,
-				maxLines = 1,
-				overflow = TextOverflow.Ellipsis,
-			)
-		}
-		if (!badge.isNullOrBlank()) {
-			Box(
-				modifier = Modifier
-					.background(colors.panelBackground, RoundedCornerShape(3.dp))
-					.border(BorderStroke(0.8.dp, colors.border), RoundedCornerShape(3.dp))
-					.padding(horizontal = 4.dp, vertical = 1.dp),
-				contentAlignment = Alignment.Center,
-			) {
-				Text(
-					text = badge,
-					style = typography.monoSmall.copy(fontSize = 9.sp, fontWeight = FontWeight.Medium),
-					color = colors.accent,
-				)
-			}
-		}
-	}
-	Spacer(Modifier.height(3.dp))
 }
 
 /**

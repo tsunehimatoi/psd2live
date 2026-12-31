@@ -7,7 +7,6 @@ import io.github.psd2live.core.RigBuilder
 import io.github.psd2live.core.modifier.SourceArtworkAbiV1
 import io.github.psd2live.core.modifier.SourceArtworkViewV1
 import io.github.psd2live.core.modifier.SourceLayerBoundsV1
-import io.github.psd2live.core.modifier.SourceLayerSnapshotV1
 import io.github.psd2live.document.Bounds
 import io.github.psd2live.document.LayerGroup
 import io.github.psd2live.document.PartRole
@@ -24,10 +23,6 @@ import io.github.psd2live.format.model.MeshLandmark
 import io.github.psd2live.format.model.MetaRigLandmarks
 import io.github.psd2live.format.model.MouthLandmark
 import io.github.psd2live.format.model.RigIR
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.floatOrNull
-import kotlinx.serialization.json.jsonPrimitive
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -123,17 +118,6 @@ internal object MetaRigLandmarksExtractor {
 			mouth = mouth,
 			meshes = meshLandmarks,
 		)
-	}
-
-	private fun seedNeutralRect(seed: JsonObject?): LandmarkRect? {
-		val arr = seed?.get("neutral_bounds") as? JsonArray ?: return null
-		if (arr.size != 4) return null
-		val left = arr[0].jsonPrimitive.floatOrNull ?: return null
-		val top = arr[1].jsonPrimitive.floatOrNull ?: return null
-		val right = arr[2].jsonPrimitive.floatOrNull ?: return null
-		val bottom = arr[3].jsonPrimitive.floatOrNull ?: return null
-		if (!left.isFinite() || !top.isFinite() || !right.isFinite() || !bottom.isFinite()) return null
-		return LandmarkRect(left, top, right, bottom)
 	}
 
 	fun meshWorldBounds(rig: RigIR): Map<String, LandmarkRect> {

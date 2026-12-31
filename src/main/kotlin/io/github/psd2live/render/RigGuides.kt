@@ -7,7 +7,6 @@ import io.github.psd2live.rig.model.RotationNeedle
 import io.github.psd2live.rig.model.WarpLayer
 import java.awt.Color
 import java.awt.geom.Area
-import java.awt.geom.PathIterator
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -200,31 +199,6 @@ internal class RigGuides(private val viewport: CanvasViewport) {
 			}
 		}
 		return out.toFloatArray()
-	}
-
-	/** The closed outlines of [area], flattened, in world units. */
-	private fun contours(area: Area): List<FloatArray> {
-		val out = ArrayList<FloatArray>()
-		val current = ArrayList<Float>()
-		val coords = DoubleArray(6)
-		val iterator = area.getPathIterator(null, 0.25)
-		while (!iterator.isDone) {
-			when (iterator.currentSegment(coords)) {
-				PathIterator.SEG_MOVETO -> {
-					if (current.size >= 6) out += current.toFloatArray()
-					current.clear()
-					current += wx(coords[0].toFloat()); current += wy(coords[1].toFloat())
-				}
-				PathIterator.SEG_LINETO -> { current += wx(coords[0].toFloat()); current += wy(coords[1].toFloat()) }
-				PathIterator.SEG_CLOSE -> {
-					if (current.size >= 6) out += current.toFloatArray()
-					current.clear()
-				}
-			}
-			iterator.next()
-		}
-		if (current.size >= 6) out += current.toFloatArray()
-		return out
 	}
 
 	/** A closed polygon's edges as segments. */

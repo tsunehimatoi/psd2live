@@ -6,7 +6,6 @@ import io.github.psd2live.format.model.LatticeShape
 import io.github.psd2live.format.model.MeshOffsets
 import io.github.psd2live.format.model.MeshShape
 import io.github.psd2live.format.model.PartShape
-import io.github.psd2live.format.model.PivotShape
 import io.github.psd2live.format.model.Rgb
 import io.github.psd2live.format.model.RigIR
 
@@ -32,18 +31,6 @@ internal fun latticeShape(
 	multiply: Rgb = Rgb.White,
 	screen: Rgb = Rgb.Black,
 ): LatticeShape = LatticeShape(Floats.wrap(points), opacity, multiply, screen)
-
-internal fun pivotShape(
-	x: Float,
-	y: Float,
-	angle: Float,
-	scale: Float,
-	flipX: Boolean,
-	flipY: Boolean,
-	opacity: Float = 1f,
-	multiply: Rgb = Rgb.White,
-	screen: Rgb = Rgb.Black,
-): PivotShape = PivotShape(x, y, angle, scale, flipX, flipY, opacity, multiply, screen)
 
 internal fun meshOffsets(deltas: FloatArray): MeshOffsets = MeshOffsets(Floats.wrap(deltas))
 

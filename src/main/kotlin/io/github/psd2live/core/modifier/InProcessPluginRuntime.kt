@@ -36,7 +36,6 @@ internal class InProcessPluginRuntime(
 
     companion object {
         const val RUNTIME_MODE = "jvm-inprocess-v1"
-        const val LEGACY_WORKER_MODE = "jvm-worker"
         private const val DEFAULT_MAX_LOADED_PLUGINS = 64
 
         /**

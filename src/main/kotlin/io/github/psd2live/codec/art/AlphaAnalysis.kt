@@ -37,8 +37,7 @@ public const val DEFAULT_CONTOUR_EPSILON: Float = 1.0f
 public class AlphaAnalysis(
 	/**
 	 * Pixel-tight bounds of the opaque region, RASTER-LOCAL: left/top are relative to the
-	 * raster's own origin, not the source canvas.  Offset by the layer's canvas position via
-	 * [opaqueBoundsOnCanvas] when canvas space is needed.
+	 * raster's own origin, not the source canvas.
 	 */
 	public val opaqueBounds: LayerBounds,
 	/** Number of pixels whose alpha met the threshold. */
@@ -207,8 +206,7 @@ public fun LayerRaster.analyzeAlpha(
  *
  * Deliberately ignores the layer's compositing properties — opacity, visible, blend, and
  * channelMask describe how the pixels composite, not what is stored, and applying them is
- * consumer policy.  Results are raster-local; use [opaqueBoundsOnCanvas] with
- * [SourceLayer.bounds] for canvas space.
+ * consumer policy.  Results are raster-local.
  *
  * @param Int alphaThreshold Minimum alpha byte value (1..255) for a pixel to count as opaque.
  * @param Float contourEpsilon Douglas-Peucker tolerance in pixels; 0 keeps the exact lattice rings.
@@ -218,21 +216,6 @@ public fun SourceLayer.analyzeAlpha(
 	alphaThreshold: Int = DEFAULT_ALPHA_THRESHOLD,
 	contourEpsilon: Float = DEFAULT_CONTOUR_EPSILON,
 ): AlphaAnalysis? = raster.analyzeAlpha(alphaThreshold, contourEpsilon)
-
-/**
- * Converts the raster-local trimmed bounds to source-canvas space by offsetting with the
- * layer's canvas position ([SourceLayer.bounds] left/top).
- *
- * @param LayerBounds layerBounds The layer's position on the source canvas.
- * @return LayerBounds The trimmed opaque bounds in source-canvas space.
- */
-public fun AlphaAnalysis.opaqueBoundsOnCanvas(layerBounds: LayerBounds): LayerBounds =
-	LayerBounds(
-		left = layerBounds.left + opaqueBounds.left,
-		top = layerBounds.top + opaqueBounds.top,
-		width = opaqueBounds.width,
-		height = opaqueBounds.height,
-	)
 
 /**
  * Analyzes this flat image's opaque region. See [analyzeAlpha] for the full contract.

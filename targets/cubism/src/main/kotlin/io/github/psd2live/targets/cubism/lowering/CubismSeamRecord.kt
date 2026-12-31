@@ -2,7 +2,6 @@ package io.github.psd2live.targets.cubism.lowering
 
 import io.github.psd2live.format.model.BlendBinding
 import io.github.psd2live.format.model.Channel
-import io.github.psd2live.format.model.ChannelValue
 import io.github.psd2live.format.model.Channels
 import io.github.psd2live.format.model.Glue
 import io.github.psd2live.format.model.GluePair
@@ -51,7 +50,4 @@ internal data class CubismSeamRecord(
 	)
 
 	fun intensityTrack() = channels[Channel.GLUE_INTENSITY]
-
-	fun staticIntensityOrNull(): Float? =
-		if (Channel.GLUE_INTENSITY in channels || shapes.isNotEmpty()) null else intensity
 }

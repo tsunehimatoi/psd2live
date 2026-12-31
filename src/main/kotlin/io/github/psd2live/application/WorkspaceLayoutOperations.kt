@@ -10,7 +10,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
 import java.nio.file.Files
 import java.nio.file.Path
-import io.github.psd2live.application.atlas.WorkspaceTextureEdits
 
 /**
  * Layout operations: semantic tags, variants, generation, the material library and placement. Each document
@@ -326,10 +325,6 @@ internal object WorkspaceLayoutOperations {
     val pngSchema: JsonObject by lazy {
         val s = WorkspaceResultSchema
         s.obj(mapOf("state" to s.handle(), "path" to s.handle(), "bytes" to s.integer(0), "width" to s.integer(1), "height" to s.integer(1)))
-    }
-    val exportSchema: JsonObject by lazy {
-        val s = WorkspaceResultSchema
-        s.obj(mapOf("state" to s.handle(), "path" to s.handle(), "bytes" to s.integer(0), "layers" to s.integer(0)))
     }
 }
 

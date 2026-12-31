@@ -137,13 +137,3 @@ fun applyUvAffine(uvs: FloatArray, affine: FloatArray): FloatArray {
 	}
 	return mapped
 }
-
-fun layerUvsFromAtlasUvs(
-	atlasUvs: FloatArray,
-	binding: DrawableLayerBinding,
-	layerWidth: Int,
-	layerHeight: Int,
-): FloatArray? {
-	val affine = layerUvAffineOf(binding, layerWidth, layerHeight) ?: return null
-	return applyUvAffine(atlasUvs, affine)
-}

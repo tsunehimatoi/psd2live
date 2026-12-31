@@ -189,14 +189,6 @@ internal class PluginTrustRegistry(
         loadUserTrustStoreLocked()
     }
 
-    fun verifiedEntries(): List<VerifiedPluginEntry> = synchronized(lock) {
-        verifiedByKey.values.toList()
-    }
-
-    fun userTrustedRecords(): List<UserTrustedPluginRecord> = synchronized(lock) {
-        userTrustedBySha256.values.sortedBy { it.sha256 }
-    }
-
     /**
      * Verifies an Ed25519-signed incremental manifest overlay and merges its entries into the
      * in-memory verified registry. Returns `false` and makes no changes if verification fails.
@@ -305,13 +297,6 @@ internal class PluginTrustRegistry(
             val removed = userTrustedBySha256.remove(normalizedSha) ?: return false
             saveUserTrustStoreLocked()
             return removed.sha256 == normalizedSha
-        }
-    }
-
-    fun reloadUserTrustStore() {
-        synchronized(lock) {
-            userTrustedBySha256.clear()
-            loadUserTrustStoreLocked()
         }
     }
 

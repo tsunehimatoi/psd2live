@@ -26,7 +26,6 @@ import io.github.psd2live.rig.edit.MeshManualOps
 import io.github.psd2live.rig.edit.MeshShapes
 import io.github.psd2live.rig.edit.MeshTopology
 import io.github.psd2live.rig.edit.MeshRefinementOps
-import io.github.psd2live.document.art.SourceLayer
 import io.github.psd2live.rig.eval.*
 import io.github.psd2live.rig.model.buildRigDeformerWorlds
 import io.github.psd2live.rig.model.RigDeformedGeometry
@@ -624,8 +623,6 @@ internal class CanvasEditor(
     @Volatile var overlayDrawVersion: Long = 0L
         private set
 
-    val liveDrawVersion: Long get() = overlayDrawVersion
-
     /** True while the owning canvas viewport is actively rendering through [CompositedCanvas] on the GPU. */
     @Volatile internal var canvasComposited: Boolean = false
     /** True while an active non-composited Compose viewport drives [onFrameBegin] via [observeLiveDrawFallback]. */
@@ -704,8 +701,6 @@ internal class CanvasEditor(
         overlayDrawVersion++
         requestLiveRedraw()
     }
-
-    internal fun notifyLiveDraw() = notifyArtDraw()
 
     /**
      * Called once per rendered frame before evaluating [artDrawVersion] / [overlayDrawVersion] so intra-frame
@@ -1081,8 +1076,6 @@ internal class CanvasEditor(
 		if (skeletonDraft == null) return
 		editSkeletonDraft(SkeletonDraftIntent.Transform(selectedBoneIds, dx, dy, degrees, scale, transformBoneDescendants, editBonesSymmetrically))
 	}
-
-	fun restoreSkeletonDraft(spec: io.github.psd2live.document.SkeletonSpec) { if (skeletonDraft != null) editSkeletonDraft(SkeletonDraftIntent.Restore(spec)) }
 
 	fun selectSkeletonBindingDrawables(ids: Set<String>, additive: Boolean = false) {
 		pendingSkeletonDrawableIds = if (additive) pendingSkeletonDrawableIds + ids else ids
@@ -1730,17 +1723,6 @@ internal class CanvasEditor(
     private var lastWorkMode = EditHierarchyMode.EDIT
 
     /**
-     * Where Tab goes: Rig mode from any other mode, and back to [lastWorkMode] from Rig mode.
-     * A request still waiting for its pick counts as being in the mode it asked for.
-     */
-    internal val objectModeToggleTarget: EditHierarchyMode
-        get() {
-            val pending = deferredMode?.mode
-            val inRig = isRigMode && (pending == null || pending == EditHierarchyMode.DEFORM || pending == EditHierarchyMode.SELECT)
-            return if (inRig) lastWorkMode else EditHierarchyMode.DEFORM
-        }
-
-    /**
      * The mode the user asked for that has no part to work on yet, waiting for the pick that gives it
      * one. Null whenever the canvas is in the mode it is showing.
      */
@@ -1935,12 +1917,6 @@ internal class CanvasEditor(
     val paintQuickSelectActive: Boolean
         get() = hierarchyMode == EditHierarchyMode.PAINT && tool == CanvasTool.PAINT_SELECT && paintSelectShape == PaintSelectShape.QUICK
 
-    /** Whether the active tool has a size at all: the shapes are drawn with one, the fills are not. */
-    val paintSizeActive: Boolean
-        get() = hierarchyMode == EditHierarchyMode.PAINT && tool in PAINT_TOOLS &&
-            tool != CanvasTool.PAINT_BUCKET && tool != CanvasTool.PAINT_EYEDROPPER &&
-            tool != CanvasTool.PAINT_SELECT && tool != CanvasTool.PAINT_GRADIENT
-
     /**
      * The tip the active paint tool draws with: the tool's own size, the shared hardness - and, for the
      * pencil, a hard edge with no blending, which is what makes it a pencil.
@@ -1998,9 +1974,6 @@ internal class CanvasEditor(
     /** The session's background edits; cancelled with the session, a fresh one for the next. */
     private var paintSessionWork = kotlinx.coroutines.SupervisorJob(paintWork.coroutineContext[kotlinx.coroutines.Job])
     private var paintJob: kotlinx.coroutines.Job? = null
-
-    /** Waits for the background session edits queued, if any, to land. */
-    internal suspend fun awaitPaintWork() { paintJob?.join() }
 
     /**
      * Queues [block] - one session edit - behind the ones already running in the background; a failure lands in
@@ -3090,20 +3063,6 @@ internal class CanvasEditor(
         }
     }
 
-    /** Pose keys the current puppet does not have, or values outside its range, must not reach geometry(). */
-    private fun sanitizedPose(model: PuppetModel): Map<String, Float> {
-        val raw = pose.mapKeys { ParameterId(it.key) }
-        if (raw.isEmpty()) return emptyMap()
-        val byId = model.parameters.associateBy { it.id.raw }
-        val out = LinkedHashMap<String, Float>(raw.size)
-        for ((id, value) in raw) {
-            val parameter = byId[id.raw] ?: continue
-            val finite = if (value.isFinite()) value else parameter.default
-            out[id.raw] = finite.coerceIn(parameter.min, parameter.max)
-        }
-        return out
-    }
-
     fun screen(local: FloatArray, target: CanvasTarget, viewport: CanvasViewport): List<Offset> {
         if (target.kind == "rotation" && local.size == 4) {
             val projection = rotationProjection(local[0], local[1], viewport, target.mapping)
@@ -3302,14 +3261,6 @@ internal class CanvasEditor(
         if (t == null) return state.selectedLayerId
         val preview = state.previewModel ?: return state.selectedLayerId
         return preview.rig.layerIdByDrawableId[t.id] ?: state.selectedLayerId ?: t.id
-    }
-
-    fun targetPlacement(t: CanvasTarget? = target(deformerId = null)): io.github.psd2live.core.AtlasPlacement? {
-        val atlas = state.previewModel?.atlas ?: return null
-        val layerId = targetLayerId(t) ?: return null
-        return atlas.placementByLayerId[layerId]
-            ?: (state.previewModel?.rig?.layerIdByDrawableId?.get(layerId)?.let { atlas.placementByLayerId[it] })
-            ?: atlas.placementByLayerId[layerId.substringBefore(':').substringBeforeLast('-')]
     }
 
     fun paintTarget(pos: Offset? = null, viewport: CanvasViewport? = null): CanvasTarget? {
@@ -7994,29 +7945,6 @@ internal class CanvasEditor(
         tool = CanvasTool.WEIGHT_PAINT
     }
 
-    /** Attach a new DeformInfluence to [drawableId] with initial zero weights ready for painting. */
-    fun addMeshInfluence(
-        drawableId: String,
-        sourceKind: WeightBindingSourceKind,
-        sourceId: String?,
-        blendMode: InfluenceBlendMode = if (sourceKind == WeightBindingSourceKind.BONE) InfluenceBlendMode.SKIN_DQS else InfluenceBlendMode.WEIGHTED_SUM,
-        intensity: Float = 1f,
-    ) {
-        val mesh = model.drawables.firstOrNull { it.id.raw == drawableId }?.mesh ?: return
-        val req = buildJsonObject {
-            put("mesh_id", drawableId)
-            put("source_kind", sourceKind.apiName)
-            if (sourceId != null) put("source_id", sourceId) else put("source_id", JsonNull)
-            put("blend_mode", blendMode.name.lowercase())
-            put("weights", JsonArray(List(mesh.vertexCount) { JsonPrimitive(0f) }))
-            put("intensity", intensity.coerceIn(0f, 1f))
-        }
-        commitWeightOperation(io.github.psd2live.application.WorkspaceDocumentOperation(
-            io.github.psd2live.application.WorkspaceDeformPrimitiveEdits.OP_INFLUENCE_PUT,
-            req,
-        ))
-    }
-
     /** Remove a DeformInfluence from [drawableId]. */
     fun removeMeshInfluence(drawableId: String, influenceId: String?, sourceKind: WeightBindingSourceKind, sourceId: String?) {
         val req = buildJsonObject {
@@ -8027,31 +7955,6 @@ internal class CanvasEditor(
         }
         commitWeightOperation(io.github.psd2live.application.WorkspaceDocumentOperation(
             io.github.psd2live.application.WorkspaceDeformPrimitiveEdits.OP_INFLUENCE_DELETE,
-            req,
-        ))
-    }
-
-    /** Update the base intensity (0..1) of an existing DeformInfluence on [drawableId]. */
-    fun updateMeshInfluenceIntensity(drawableId: String, influence: DeformInfluence, intensity: Float) {
-        val mesh = model.drawables.firstOrNull { it.id.raw == drawableId }?.mesh ?: return
-        val dense = io.github.psd2live.application.WorkspaceDeformPrimitiveEdits.existingDenseWeights(influence, mesh.vertexCount)
-        val (kind, srcId) = when (val src = influence.source) {
-            is InfluenceSource.Bone -> "bone" to src.boneId.raw
-            is InfluenceSource.DeformerChain -> "deformer_chain" to src.deformerId?.raw
-        }
-        val req = buildJsonObject {
-            put("mesh_id", drawableId)
-            influence.id?.let { put("id", it) }
-            put("source_kind", kind)
-            if (srcId != null) put("source_id", srcId) else put("source_id", JsonNull)
-            put("blend_mode", influence.blendMode.name.lowercase())
-            put("weights", JsonArray(dense.map(::JsonPrimitive)))
-            put("intensity", intensity.coerceIn(0f, 1f))
-            influence.groupId?.let { put("group_id", it) }
-            put("order", influence.order)
-        }
-        commitWeightOperation(io.github.psd2live.application.WorkspaceDocumentOperation(
-            io.github.psd2live.application.WorkspaceDeformPrimitiveEdits.OP_INFLUENCE_PUT,
             req,
         ))
     }

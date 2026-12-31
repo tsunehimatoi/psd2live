@@ -26,9 +26,6 @@ internal object SkeletonPoseSolver {
 		synchronized(legSolves) { legSolves.getOrPut(model) { SkeletonRig.solveLegPoses(model, legs,
 			BodyStanceSource.of(spec, Bounds(0f, 0f, model.canvasWidth.coerceAtLeast(1f), model.canvasHeight.coerceAtLeast(1f)))) } }
 
-	/** Most bones an IK drag moves: the grabbed bone and its two parents, like a Spine two/three-bone constraint. */
-	const val IK_CHAIN = 3
-
 	/**
 	 * Every limb bone of [spec] where [model] holds it at [values].
 	 *

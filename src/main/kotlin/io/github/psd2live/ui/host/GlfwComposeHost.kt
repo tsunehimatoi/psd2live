@@ -51,7 +51,6 @@ import java.io.File
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.CoroutineContext
-import kotlin.math.roundToInt
 
 /**
  * Native LWJGL3 / GLFW desktop window host running Compose's headless [CanvasLayersComposeScene] directly on a
@@ -213,18 +212,6 @@ object GlfwComposeHost {
 
 		/** Synthetic pointer/wheel helpers for automated benchmarks running on the GLFW thread. */
 		fun injectMove(xPx: Float, yPx: Float) = recordPointerMove(xPx, yPx)
-
-		fun injectPress(xPx: Float, yPx: Float, button: Int = GLFW.GLFW_MOUSE_BUTTON_LEFT) {
-			cursorX = xPx
-			cursorY = yPx
-			recordPointerButton(button, true, modFlags)
-		}
-
-		fun injectRelease(xPx: Float, yPx: Float, button: Int = GLFW.GLFW_MOUSE_BUTTON_LEFT) {
-			cursorX = xPx
-			cursorY = yPx
-			recordPointerButton(button, false, modFlags)
-		}
 
 		fun injectWheel(xPx: Float, yPx: Float, deltaY: Double) {
 			cursorX = xPx

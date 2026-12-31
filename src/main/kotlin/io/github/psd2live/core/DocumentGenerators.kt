@@ -45,7 +45,6 @@ internal object DocumentGenerators {
 	 */
 	const val SKIN = "skeleton.skin"
 
-	const val PRIMITIVES = "document:primitives"
 	const val JOURNAL = "journal"
 	const val OVERRIDES = "overrides"
 
@@ -88,7 +87,7 @@ internal object DocumentGenerators {
 	 * and `rig`, the assembly and atlas binding that owns the base rig.
 	 *
 	 * With version 2 `art_primitive` records the footprints, scaffold, meshes and skeleton also read their pinned
-	 * inputs ([PRIMITIVES]), and [primitives] - the side channel of the base rig ([PrimitiveSkins.ownership]) -
+	 * inputs (`document:primitives`), and [primitives] - the side channel of the base rig ([PrimitiveSkins.ownership]) -
 	 * names the generated keyforms of each part, `keyform:mesh:<part>@<parameter>`: the part layer's mesh stage
 	 * (`rig.meshes` when no layers are named, `rig` when its layer is not among them) owns its feature axes and
 	 * the skeleton its bone axes, so an edit of one is recorded as an override.

@@ -5,9 +5,6 @@ import kotlinx.serialization.json.JsonObject
 import java.nio.file.Path
 
 internal object PluginDevErrorCodes {
-    const val DEV_SOURCE_MISSING = "dev_source_missing"
-    const val BUILD_FAILED = "build_failed"
-    const val BUILD_TIMEOUT = "build_timeout"
     const val ARTIFACT_CHANGED = "artifact_changed"
     const val ARTIFACT_MISSING = "artifact_missing"
     const val PLUGIN_API_INCOMPATIBLE = "plugin_api_incompatible"

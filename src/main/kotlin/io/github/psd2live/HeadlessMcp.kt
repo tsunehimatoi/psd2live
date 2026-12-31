@@ -101,7 +101,6 @@ Exit codes: 0 clean shutdown, 1 startup/runtime failure, 2 usage error."""
 		"--runtime-file", "--pid-file", "--instances-dir", "--locale", "--parent-pid", "--idle-timeout",
 	)
 	private val SUPPORTED_BOOL_FLAGS = setOf("--no-register-instance", "--strict-scope")
-	internal val VALID_SHAPES = setOf("minimal", "grouped", "flat")
 	internal val VALID_SCOPES = setOf("cubism", "p2lrt", "all")
 
 	internal data class Options(

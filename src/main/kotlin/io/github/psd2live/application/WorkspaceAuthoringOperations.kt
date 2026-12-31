@@ -4,7 +4,6 @@ import io.github.psd2live.application.validateOperationSchema
 
 import io.github.psd2live.project.MutationAuthor
 import io.github.psd2live.application.WorkspaceBackend
-import io.github.psd2live.project.WorkspaceKeyformTargetRef
 import io.github.psd2live.project.WorkspaceMutationResult
 
 import io.github.psd2live.document.LayerType
@@ -17,7 +16,6 @@ import io.github.psd2live.algorithms.simulation.SimMaterialPreset
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.serialization.json.*
 import java.nio.file.Path
-import java.util.UUID
 
 /** Domain operations call application commands directly; no transport handler is constructed. */
 internal fun registerAuthoringOperations(
@@ -1119,11 +1117,6 @@ internal fun normalizedAuthoringMutation(value: JsonObject, operation: String): 
     }
 }
 
-private fun parseTarget(value: String): WorkspaceKeyformTargetRef {
-    val pair = value.split(':', limit = 2)
-    require(pair.size == 2 && pair[0] in setOf("mesh", "warp", "rotation", "part", "glue") && pair[1].isNotBlank()) { "Use kind:id from inspect" }
-    return WorkspaceKeyformTargetRef(pair[0], pair[1])
-}
 internal fun WorkspaceMutationResult.compact() = buildJsonObject {
     put("state", requireNotNull(state)); put("history_node_id", historyNodeId); put("project_id", requireNotNull(projectId))
     // Emitted only when false: a no-op is the case a caller has to act on, and leaving it off a normal

@@ -36,18 +36,6 @@ val AtlasTileId.revision: Int
 		return raw.substring(separator + 1).toIntOrNull() ?: 0
 	}
 
-fun reloadTileId(previous: AtlasTileId, taken: Set<AtlasTileId>): AtlasTileId {
-	val root = previous.lineageRoot
-	var revision = previous.revision + 1
-	while (true) {
-		val candidate = AtlasTileId("${root.raw}$TILE_REVISION_SEPARATOR$revision")
-		if (candidate !in taken) {
-			return candidate
-		}
-		revision++
-	}
-}
-
 data class AtlasComposition(
 	val alphaThreshold: Int = 1,
 	val extrude: Int = 2,

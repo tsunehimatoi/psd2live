@@ -449,13 +449,6 @@ data class AssetPool(
 	/** Lazily backed CMO3 page/layer assets stored directly in this pool without duplicate raw rasters. */
 	fun cmo3Assets(): List<ImageAsset> = assets.filter { it.origin == AssetOrigin.CMO3_LAYER }
 
-	/** Resolves the original HD raster asset referenced by [asset.hdOriginalAssetId], if present in this pool. */
-	fun hdOriginalAsset(asset: ImageAsset): ImageAsset? = asset.hdOriginalAssetId?.let(::asset)
-
-	/** Returns all assets in this pool whose [ImageAsset.hdOriginalAssetId] points to [hdAssetId]. */
-	fun assetsReferencingHdOriginal(hdAssetId: AssetId): List<ImageAsset> =
-		assets.filter { it.hdOriginalAssetId == hdAssetId }
-
 	/**
 	 * Upserts durable persisted [AssetOrigin.MODIFIER_DERIVED] assets (`ephemeralPreview = false`) into the system
 	 * [GENERATED_FOLDER_ID] folder, replacing any existing entry with the same [AssetId] in place and preserving all

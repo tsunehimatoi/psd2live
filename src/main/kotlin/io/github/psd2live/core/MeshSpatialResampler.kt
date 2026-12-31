@@ -1,30 +1,23 @@
 package io.github.psd2live.core
 
 import io.github.psd2live.algorithms.simulation.*
-import io.github.psd2live.core.modifier.BakedWeightInput
 import io.github.psd2live.core.modifier.RigModifierStack
 import io.github.psd2live.core.modifier.RigSimulationWeights
 import io.github.psd2live.core.sim.CollisionVertexKind
 import io.github.psd2live.core.sim.CollisionVertexPaint
-import io.github.psd2live.core.sim.SimCollisionPaint
 import io.github.psd2live.core.sim.SimMeshCollisionPaint
 import io.github.psd2live.document.RigCollider
 import io.github.psd2live.document.RigEditOverlay
-import io.github.psd2live.document.RigKeyformSetEdit
 import io.github.psd2live.document.RigMeshCollider
-import io.github.psd2live.document.RigTargetKind
 import io.github.psd2live.core.scene.SceneMutations
 import io.github.psd2live.rig.edit.VertexSource
-import io.github.psd2live.rig.model.DrawableId
 import io.github.psd2live.rig.model.DrawableMesh
 import io.github.psd2live.rig.model.PuppetModel
 import io.github.psd2live.rig.model.restMeshesToCanvasSpaceRig
 import kotlinx.serialization.json.*
 import kotlin.math.abs
 import kotlin.math.hypot
-import kotlin.math.max
 import kotlin.math.roundToInt
-import kotlin.math.roundToLong
 
 /**
  * Unified rest-space spatial anchoring and remesh resampling across all vertex- and boundary-edge-indexed
@@ -39,7 +32,6 @@ internal object MeshSpatialResampler {
     const val POINT_ANCHOR_Y = "ry"
 
     private const val ANCHOR_DRIFT_TOLERANCE = 0.03f
-    private const val CANVAS_GEOMETRY_RELATIVE_BITS = 20
 
     data class MeshTransition(
         val meshId: String,
@@ -173,9 +165,6 @@ internal object MeshSpatialResampler {
             modifierStack = nextModifierStack,
         )
     }
-
-    private fun lookupTransition(transitions: Map<String, MeshTransition>, id: String): MeshTransition? =
-        MeshIdAliasLookup.lookup(transitions, id, transitions.keys)
 
     /** Normalizes a point `(x, y)` into `[0, 1]^2` relative to the axis-aligned bounding box of [positions]. */
     fun normalizePoint(x: Float, y: Float, positions: FloatArray): Pair<Float, Float> {
@@ -518,60 +507,6 @@ internal object MeshSpatialResampler {
                 }
                 out[nv * 2] = (sumX / sumW).toFloat()
                 out[nv * 2 + 1] = (sumY / sumW).toFloat()
-            }
-        }
-        return out
-    }
-
-    private fun resampleVec2WithTransition(values: FloatArray, srcNorm: FloatArray?, tr: MeshTransition): FloatArray {
-        if (tr.newCount <= 0) return FloatArray(0)
-        if (values.size == tr.oldCount * 2 && tr.sources.size == tr.newCount) {
-            return FloatArray(tr.newCount * 2) { idx ->
-                val c = idx % 2
-                when (val s = tr.sources[idx / 2]) {
-                    is VertexSource.FromOld -> values[s.oldIndex * 2 + c]
-                    is VertexSource.BarycentricOf -> values[s.oldA * 2 + c] * s.wa +
-                        values[s.oldB * 2 + c] * s.wb + values[s.oldC * 2 + c] * s.wc
-                    is VertexSource.LerpOf -> values[s.oldA * 2 + c] * (1f - s.t) + values[s.oldB * 2 + c] * s.t
-                    is VertexSource.AverageOf -> if (s.oldIndices.isEmpty()) 0f else s.oldIndices.sumOf { values[it * 2 + c].toDouble() }.toFloat() / s.oldIndices.size
-                    is VertexSource.WeightedOf -> s.indices.indices.sumOf { k -> (values[s.indices[k] * 2 + c] * s.weights[k]).toDouble() }.toFloat()
-                }
-            }
-        }
-        if (srcNorm != null && srcNorm.size == values.size && values.isNotEmpty()) {
-            return resampleVec2Field(values, srcNorm, tr.newNorm)
-        }
-        return if (values.size == tr.newCount * 2) values else FloatArray(tr.newCount * 2) { values.getOrElse(it) { 0f } }
-    }
-
-    private fun applySparseAnchoredDeltas(
-        movedDeltas: FloatArray,
-        movedAnchors: FloatArray,
-        dstNorm: FloatArray,
-    ): FloatArray {
-        val dstCount = dstNorm.size / 2
-        val movedCount = movedDeltas.size / 2
-        val out = FloatArray(dstCount * 2)
-        if (dstCount <= 0 || movedCount <= 0 || movedAnchors.size != movedCount * 2) return out
-        val hits = IntArray(dstCount)
-        for (k in 0 until movedCount) {
-            val ax = movedAnchors[k * 2]; val ay = movedAnchors[k * 2 + 1]
-            if (!ax.isFinite() || !ay.isFinite()) continue
-            var best = 0
-            var bestD = Float.POSITIVE_INFINITY
-            for (nv in 0 until dstCount) {
-                val d = hypot(dstNorm[nv * 2] - ax, dstNorm[nv * 2 + 1] - ay)
-                if (d < bestD) { bestD = d; best = nv }
-            }
-            out[best * 2] += movedDeltas[k * 2]
-            out[best * 2 + 1] += movedDeltas[k * 2 + 1]
-            hits[best] += 1
-        }
-        for (nv in 0 until dstCount) {
-            val h = hits[nv]
-            if (h > 1) {
-                out[nv * 2] /= h.toFloat()
-                out[nv * 2 + 1] /= h.toFloat()
             }
         }
         return out

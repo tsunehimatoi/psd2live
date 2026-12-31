@@ -227,31 +227,9 @@ class SkiaShelfAtlas(
 		}
 	}
 
-	/** Convenience single-item lookup/bake; prefers [peek] and flushes only on cache miss. */
-	fun getOrBake(
-		skia: DirectContext?,
-		key: Any,
-		widthPx: Int,
-		heightPx: Int,
-		draw: (Canvas) -> Unit,
-	): SkiaShelfSlice? {
-		peek(key)?.let { return it }
-		if (!ensureBaked(skia, key, widthPx, heightPx, draw)) return null
-		flushSnapshots()
-		return peek(key)
-	}
-
 	/** Removes a single entry from lookup (the backing shelf space is reclaimed on page eviction). */
 	fun invalidate(key: Any) {
 		entries.remove(key)
-	}
-
-	/** Removes all entries matching [predicate]. */
-	fun invalidateIf(predicate: (Any) -> Boolean) {
-		val it = entries.entries.iterator()
-		while (it.hasNext()) {
-			if (predicate(it.next().key)) it.remove()
-		}
 	}
 
 	/** Clears all entries while keeping allocated GPU page surfaces warm for reuse (zero FBO churn). */
@@ -270,8 +248,6 @@ class SkiaShelfAtlas(
 	}
 
 	fun pageCountForTest(): Int = pages.size
-
-	fun entryCountForTest(): Int = entries.size
 
 	fun retiredCountForTest(): Int = retired.size
 
@@ -479,10 +455,5 @@ object SkiaShelfAtlasRegistry {
 		for (i in atlases.indices) {
 			atlases[i].flushSnapshots()
 		}
-	}
-
-	internal fun clearSoftwareForTest() = synchronized(lock) {
-		softwareFallback.values.forEach { it.close(releaseGpuResources = true) }
-		softwareFallback.clear()
 	}
 }

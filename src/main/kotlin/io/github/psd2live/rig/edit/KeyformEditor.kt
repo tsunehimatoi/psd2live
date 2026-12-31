@@ -124,16 +124,6 @@ fun PuppetModel.withChannelKeyCaptured(
 	return withChannelGrids(target.owner, ChannelGrids(grids.gridsByChannel + (target.channel to captured)))
 }
 
-fun PuppetModel.withChannelKeyRemoved(target: KeyableTarget, parameter: Parameter, pose: Pose): PuppetModel {
-	val track = channelGridsOf(target.owner)?.get(target.channel) ?: return this
-	val scrubValue = pose[parameter.id] ?: parameters.firstOrNull { it.id == parameter.id }?.default ?: 0f
-	val keyIndex = track.keyIndexAt(parameter.id, scrubValue)
-	if (keyIndex < 0) {
-		return this
-	}
-	return withChannelKeyRemovedAt(target, parameter, keyIndex)
-}
-
 fun PuppetModel.channelValueAt(target: KeyableTarget, pose: Pose): ChannelValue? {
 	val grids = channelGridsOf(target.owner) ?: return null
 	val staticValue = staticValueOf(target.owner, target.channel) ?: return null
@@ -143,21 +133,6 @@ fun PuppetModel.channelValueAt(target: KeyableTarget, pose: Pose): ChannelValue?
 		is ChannelValue.Color -> ChannelValue.Color(grids.colorAt(target.channel, staticValue.color, poseValue))
 		is ChannelValue.Flag -> ChannelValue.Flag(grids.flagAt(target.channel, staticValue.flag, poseValue))
 	}
-}
-
-fun PuppetModel.withChannelKeyMoved(
-	target: KeyableTarget,
-	parameter: Parameter,
-	keyIndex: Int,
-	toValue: Float,
-): PuppetModel {
-	val grids = channelGridsOf(target.owner) ?: return this
-	val track = grids[target.channel] ?: return this
-	val moved = track.withKeyMoved(parameter.id, keyIndex, toValue)
-	if (moved === track) {
-		return this
-	}
-	return withChannelGrids(target.owner, ChannelGrids(grids.gridsByChannel + (target.channel to moved)))
 }
 
 fun PuppetModel.withChannelKeyRemovedAt(target: KeyableTarget, parameter: Parameter, keyIndex: Int): PuppetModel {
@@ -290,14 +265,6 @@ internal fun CollapsedChannels.withFractionalDrawOrderKept(): CollapsedChannels 
 	)
 }
 
-fun PuppetModel.isChannelKeyedOn(target: KeyableTarget, parameterId: ParameterId): Boolean {
-	val track = channelGridsOf(target.owner)?.get(target.channel) ?: return false
-	return track.axisIndexOf(parameterId) >= 0
-}
-
-fun PuppetModel.isGeometryKeyedOn(owner: KeyformOwner, parameterId: ParameterId): Boolean =
-	(geometryGridOf(owner)?.axisIndexOf(parameterId) ?: -1) >= 0
-
 fun PuppetModel.geometryGridOf(owner: KeyformOwner): KeyformGrid<*>? =
 	when (owner) {
 		is KeyformOwner.Drawable -> drawableGeometry(owner)
@@ -309,16 +276,6 @@ fun PuppetModel.geometryGridOf(owner: KeyformOwner): KeyformGrid<*>? =
 			}
 		is KeyformOwner.Part, is KeyformOwner.Glue -> null
 	}
-
-fun PuppetModel.withGeometryKeyMoved(
-	owner: KeyformOwner,
-	parameter: Parameter,
-	keyIndex: Int,
-	toValue: Float,
-): PuppetModel = rewriteGeometry(owner) { grid -> grid.withKeyMoved(parameter.id, keyIndex, toValue) }
-
-fun PuppetModel.withGeometryKeyInserted(owner: KeyformOwner, parameter: Parameter, position: Float): PuppetModel =
-	rewriteGeometry(owner) { grid, interpolator -> grid.withKeyInserted(parameter.id, position, interpolator) }
 
 fun PuppetModel.withGeometryKeyRemoved(owner: KeyformOwner, parameter: Parameter, keyIndex: Int): PuppetModel =
 	when (owner) {
@@ -351,45 +308,6 @@ fun PuppetModel.withGeometryAxisUnbound(owner: KeyformOwner, parameter: Paramete
 				owner = owner,
 				onWarp = { grid -> grid.withAxisCollapsedRetainingConstant(parameter.id, parameter.default, WarpLatticeInterpolator) },
 				onRotation = { grid -> grid.withAxisCollapsedRetainingConstant(parameter.id, parameter.default, RotationPivotInterpolator) },
-			)
-
-		is KeyformOwner.Part, is KeyformOwner.Glue -> this
-	}
-
-private fun PuppetModel.rewriteGeometry(
-	owner: KeyformOwner,
-	rewrite: (KeyformGrid<Nothing>) -> KeyformGrid<Nothing>,
-): PuppetModel = rewriteGeometryNullable(owner) { grid -> rewrite(grid) }
-
-private fun PuppetModel.rewriteGeometry(
-	owner: KeyformOwner,
-	rewrite: (KeyformGrid<Nothing>, FormInterpolator<Nothing>) -> KeyformGrid<Nothing>,
-): PuppetModel =
-	when (owner) {
-		is KeyformOwner.Drawable ->
-			replaceDrawableGeometry(owner) { grid -> rewrite(grid.asNothing(), MeshDeltaInterpolator.asNothing()) }
-
-		is KeyformOwner.Deformer ->
-			replaceDeformerGeometry(
-				owner = owner,
-				onWarp = { grid -> rewrite(grid.asNothing(), WarpLatticeInterpolator.asNothing()) },
-				onRotation = { grid -> rewrite(grid.asNothing(), RotationPivotInterpolator.asNothing()) },
-			)
-
-		is KeyformOwner.Part, is KeyformOwner.Glue -> this
-	}
-
-private fun PuppetModel.rewriteGeometryNullable(
-	owner: KeyformOwner,
-	rewrite: (KeyformGrid<Nothing>) -> KeyformGrid<Nothing>?,
-): PuppetModel =
-	when (owner) {
-		is KeyformOwner.Drawable -> replaceDrawableGeometry(owner) { grid -> rewrite(grid.asNothing()) }
-		is KeyformOwner.Deformer ->
-			replaceDeformerGeometry(
-				owner = owner,
-				onWarp = { grid -> rewrite(grid.asNothing()) },
-				onRotation = { grid -> rewrite(grid.asNothing()) },
 			)
 
 		is KeyformOwner.Part, is KeyformOwner.Glue -> this

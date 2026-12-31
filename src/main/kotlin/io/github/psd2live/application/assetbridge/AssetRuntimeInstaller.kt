@@ -431,11 +431,6 @@ class AssetRuntimeInstaller(
         )
     }
 
-    fun uninstallRuntime(runtimeId: String) {
-        val entry = manifest.runtimes[runtimeId] ?: return
-        deleteRecursively(installRoot.resolve("$runtimeId-${entry.version}"))
-    }
-
     fun clearAll() {
         deleteRecursively(installRoot)
     }

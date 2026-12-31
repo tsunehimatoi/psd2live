@@ -493,13 +493,9 @@ public object P2lrt {
 	private const val ZSTD_FRAME = 2 shl 2
 	private const val NAMES_STRIPPED = 1
 	// Advanced features and the evaluation hooks extension chunks declare.
-	private const val SKIN = 1
-	private const val EXACT_LINKS = 2
 	private const val SIM = 4
 	private const val COLLISION = 8
 	private const val H1 = 1
-	private const val H2 = 2
-	private const val H3 = 4
 	private const val H4 = 8
 	private const val H6 = 32
 

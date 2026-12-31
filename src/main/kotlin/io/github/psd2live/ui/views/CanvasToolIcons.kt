@@ -59,12 +59,6 @@ internal fun ToolIcon(
     Canvas(Modifier.size(18.dp)) { drawToolIcon(tool, color, brushShape, paintShape, skeletonEditSubTool, paintSelectShape, meshPointMode) }
 }
 
-/** The hierarchy mode bar's icons, one per mode, on the same grid as the tools. */
-@Composable
-internal fun ModeIcon(mode: EditHierarchyMode, color: Color, size: Dp = 14.dp) {
-    Canvas(Modifier.size(size)) { drawModeIcon(mode, color) }
-}
-
 @Composable
 internal fun BrushShapeIcon(shape: BrushShape, color: Color, size: Dp = 14.dp) {
     Canvas(Modifier.size(size)) { drawBrushShapeIcon(shape, color) }

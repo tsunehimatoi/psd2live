@@ -102,9 +102,6 @@ data class LogicGraphDocument(
 	fun updateNode(id: String, transform: (RigLogicNode) -> RigLogicNode): LogicGraphDocument =
 		copy(nodes = nodes.map { if (it.id == id) transform(it) else it })
 
-	fun moveNodes(ids: Set<String>, dx: Float, dy: Float): LogicGraphDocument =
-		copy(nodes = nodes.map { if (it.id in ids) it.copy(x = it.x + dx, y = it.y + dy) else it })
-
 	fun addNode(
 		kind: LogicNodeKind,
 		x: Float,

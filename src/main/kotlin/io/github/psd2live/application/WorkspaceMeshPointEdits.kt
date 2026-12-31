@@ -9,12 +9,8 @@ import io.github.psd2live.core.modifier.ModifierTarget
 import io.github.psd2live.core.modifier.RigModifierStack
 import io.github.psd2live.core.modifier.RigSimulationWeights
 import io.github.psd2live.core.scene.SceneCommandApplier
-import io.github.psd2live.core.scene.SceneMutations
-import io.github.psd2live.document.scene.SceneVertexGroupNode
 import io.github.psd2live.project.WorkspaceDocument
 import io.github.psd2live.project.config
-import io.github.psd2live.rig.edit.VertexSource
-import io.github.psd2live.rig.model.DrawableId
 import io.github.psd2live.rig.model.RigIrMapper
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -32,48 +28,6 @@ internal object WorkspaceMeshPointEdits {
         "canvas_topology" -> true
         "canvas_geometry" -> command["kind"]?.jsonPrimitive?.contentOrNull == "mesh" && command["key"]?.jsonObject?.isEmpty() == true
         else -> false
-    }
-
-    fun rebaseDepthSplit(
-        document: WorkspaceDocument,
-        before: RigPreviewModel,
-        source: DrawableId,
-        back: DrawableId,
-        work: WorkspaceRasterWork,
-    ): WorkspaceDocument {
-        work.checkpoint()
-        val scene = document.scene
-        val srcMesh = scene.mesh(source.raw) ?: return document
-        val backMesh = scene.mesh(back.raw) ?: return document
-        val srcGroups = scene.vertexGroups.filter { it.meshId == source.raw }
-        if (srcGroups.isEmpty() || srcMesh.vertexCount == 0 || srcMesh.indices.size < 3 || backMesh.vertexCount == 0) {
-            return document
-        }
-        val sources = SceneMutations.bindVertexSources(srcMesh.restPositions, srcMesh.indices, backMesh.restPositions, work::checkpoint)
-        val existingBackNames = scene.vertexGroups.filter { it.meshId == back.raw }.mapTo(HashSet()) { it.name }
-        val projected = ArrayList<SceneVertexGroupNode>()
-        for (group in srcGroups) {
-            if (group.name in existingBackNames || group.weights.size != srcMesh.vertexCount) continue
-            val weights = FloatArray(backMesh.vertexCount) { v ->
-                when (val s = sources[v]) {
-                    is VertexSource.FromOld -> group.weights[s.oldIndex].coerceIn(0f, 1f)
-                    is VertexSource.BarycentricOf ->
-                        (group.weights[s.oldA] * s.wa + group.weights[s.oldB] * s.wb + group.weights[s.oldC] * s.wc).coerceIn(0f, 1f)
-                    is VertexSource.LerpOf ->
-                        (group.weights[s.oldA] * (1f - s.t) + group.weights[s.oldB] * s.t).coerceIn(0f, 1f)
-                    is VertexSource.AverageOf ->
-                        (s.oldIndices.sumOf { group.weights[it].toDouble() } / s.oldIndices.size.coerceAtLeast(1)).toFloat().coerceIn(0f, 1f)
-                    is VertexSource.WeightedOf -> {
-                        var sum = 0f
-                        for (k in s.indices.indices) sum += group.weights[s.indices[k]] * s.weights[k]
-                        sum.coerceIn(0f, 1f)
-                    }
-                }
-            }
-            projected += SceneVertexGroupNode(group.name, back.raw, group.kind, weights)
-        }
-        if (projected.isEmpty()) return document
-        return document.withScene(scene.copy(vertexGroups = scene.vertexGroups + projected))
     }
 
     private fun appendedStageEdit(before: WorkspaceDocument, after: WorkspaceDocument): Boolean {

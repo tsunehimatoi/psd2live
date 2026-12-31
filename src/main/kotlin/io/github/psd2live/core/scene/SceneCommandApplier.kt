@@ -5,9 +5,7 @@ import io.github.psd2live.core.DeformPathTools
 import io.github.psd2live.core.GeneratedOverrides
 import io.github.psd2live.core.KeyformMirror
 import io.github.psd2live.core.KeyformTools
-import io.github.psd2live.core.MeshSpatialResampler
 import io.github.psd2live.core.ParameterKeyEdits
-import io.github.psd2live.core.PuppetSourceAtlas
 import io.github.psd2live.core.RigGeometryTools
 import io.github.psd2live.core.RigIdConversion
 import io.github.psd2live.core.RigMeshDuplication
@@ -32,7 +30,6 @@ import io.github.psd2live.rig.edit.withParameterCreated
 import io.github.psd2live.rig.edit.withParameterRange
 import io.github.psd2live.rig.model.Bone
 import io.github.psd2live.rig.model.BoneId
-import io.github.psd2live.rig.model.ChannelGrids
 import io.github.psd2live.rig.model.ChannelValue
 import io.github.psd2live.rig.model.DeformInfluence
 import io.github.psd2live.rig.model.DeformPath
@@ -41,14 +38,12 @@ import io.github.psd2live.rig.model.Deformer
 import io.github.psd2live.rig.model.DeformerId
 import io.github.psd2live.rig.model.DrawableId
 import io.github.psd2live.rig.model.DrawableMesh
-import io.github.psd2live.rig.model.FormChannel
 import io.github.psd2live.rig.model.InfluenceBlendMode
 import io.github.psd2live.rig.model.InfluenceSource
 import io.github.psd2live.rig.model.KeyformAxis
 import io.github.psd2live.rig.model.KeyformCell
 import io.github.psd2live.rig.model.KeyformGrid
 import io.github.psd2live.rig.model.OrgChild
-import io.github.psd2live.rig.model.Parameter
 import io.github.psd2live.rig.model.ParameterId
 import io.github.psd2live.rig.model.PartId
 import io.github.psd2live.rig.model.PuppetModel
@@ -329,9 +324,6 @@ internal object SceneCommandApplier {
 		}
 		return encodeVertexGroup(VertexGroup(name, drawableId, kind, combined), canvas)
 	}
-
-	fun glueSideWeights(model: PuppetModel, drawableId: DrawableId, vertexCount: Int): FloatArray =
-		glueVertexWeights(model, drawableId, vertexCount)
 
 	fun apply(model: PuppetModel, edit: JsonObject): PuppetModel {
 		validateGlueBindings(model, edit)

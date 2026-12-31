@@ -7,15 +7,11 @@ import io.github.psd2live.application.scene.SceneDeleteMutation
 import io.github.psd2live.application.scene.SceneDeleteTarget
 import io.github.psd2live.core.StableIds
 import io.github.psd2live.core.scene.SceneStateMapper
-import io.github.psd2live.document.LayerCanvasRect
 import io.github.psd2live.document.art.LayerId
 import io.github.psd2live.document.asset.AssetBackedSourceArt
 import io.github.psd2live.document.asset.AssetFolder
 import io.github.psd2live.document.asset.AssetId
-import io.github.psd2live.document.asset.AssetKind
 import io.github.psd2live.document.asset.AssetOrigin
-import io.github.psd2live.document.asset.AssetPool
-import io.github.psd2live.document.asset.DirectRasterPixelData
 import io.github.psd2live.document.asset.ImageAsset
 import io.github.psd2live.document.asset.SceneLayerRecord
 import io.github.psd2live.document.scene.ArtMeshNode
@@ -126,42 +122,6 @@ internal class UnifiedClipboardEngine {
 		/** Creates a new [UnifiedClipboardEngine] instance. */
 		fun create(): UnifiedClipboardEngine = UnifiedClipboardEngine()
 
-		/**
-		 * Shared canonical RGBA SHA-256 asset deduplication & deterministic import helper used by both
-		 * [UnifiedClipboardEngine] and cross-project paste flows so identical pixels are never duplicated
-		 * (even when the target pool holds lazy [io.github.psd2live.document.asset.EncodedPngPixelData]).
-		 */
-		fun resolveOrImportBitmapAsset(
-			pool: AssetPool,
-			name: String,
-			pixels: DirectRasterPixelData,
-			defaultPlacement: LayerCanvasRect?,
-			origin: AssetOrigin = AssetOrigin.USER_IMPORT,
-			sourceUri: String? = null,
-		): Pair<AssetPool, AssetId> {
-			val existing = pool.findByContentHash(
-				sha256 = pixels.sha256,
-				kind = AssetKind.BITMAP,
-				width = pixels.width,
-				height = pixels.height,
-			)
-			if (existing != null) return pool to existing.id
-			val taken = pool.assets.mapTo(HashSet()) { it.id.raw }
-			val fresh = AssetId(StableIds.fresh("asset_${pixels.sha256.take(12)}") { it in taken })
-			val nextPool = pool.putAsset(
-				ImageAsset(
-					id = fresh,
-					name = name,
-					folderId = null,
-					kind = AssetKind.BITMAP,
-					origin = origin,
-					pixels = pixels,
-					defaultPlacement = defaultPlacement,
-					sourceUri = sourceUri ?: "",
-				),
-			)
-			return nextPool to fresh
-		}
 	}
 
 	@Volatile

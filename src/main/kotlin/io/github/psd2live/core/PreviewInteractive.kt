@@ -100,11 +100,6 @@ internal class PreviewInteractiveController {
 	private val manualInputs = LinkedHashMap<String, Float>()
 	private var lastHit: P2lRuntime.HitResult? = null
 
-	fun resetTexturesFlag() {
-		alphaTexturesUploaded = false
-		activeGrabId = 0
-	}
-
 	fun ensureAlphaTextures(rig: P2lRuntime.Rig, pages: List<BufferedImage>) {
 		if (alphaTexturesUploaded) return
 		alphaTexturesUploaded = true

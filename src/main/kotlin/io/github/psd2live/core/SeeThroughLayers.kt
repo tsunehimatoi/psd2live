@@ -5,11 +5,9 @@ import io.github.psd2live.i18n.tr
 import io.github.psd2live.document.art.SourceGroup
 import io.github.psd2live.rig.model.Drawable
 import io.github.psd2live.rig.model.DrawableId
-import io.github.psd2live.rig.model.OrgChild
 import io.github.psd2live.rig.model.PuppetModel
 import io.github.psd2live.rig.model.RigIrMapper
 import io.github.psd2live.document.RuntimeFeature
-import io.github.psd2live.rig.model.withDerivedRenderRoot
 
 /**
  * Anime-style features showing through the bangs, the two usual Live2D setups for it.
@@ -83,13 +81,6 @@ object SeeThroughLayers {
 					config.runtimeTarget.supports(RuntimeFeature.ReversedMask), compositeMasks = true)
 		}
 	}
-
-	/**
-	 * [config] making no copies: for the builds a generation step reads as rig data (the meshes, ids and bindings it
-	 * migrates or records), never shows - the copies are made again when the result is.
-	 */
-	fun withoutCopies(config: PipelineConfig) = if (!config.seeThroughBrows && !config.seeThroughEyes) config
-		else config.copy(seeThroughBrows = false, seeThroughEyes = false)
 
 	/**
 	 * The finished model, the copies it holds (copy id to original id), the bangs it windows (bang id to the eye parts
@@ -256,25 +247,6 @@ internal fun BuiltRig.withSeeThrough(settings: SeeThroughLayers.Settings): Built
 		else pageByDrawableId + result.copies.mapNotNull { (copy, original) -> pageByDrawableId[original]?.let { copy to it } }
 	return copy(puppet = result.model, pageByDrawableId = pages, seeThroughCopies = result.copies, seeThroughNotes = result.notes,
 		seeThroughWindows = result.windows)
-}
-
-/**
- * [this] after meshes left its puppet (a soft layer deletion), whose mask lists no longer name them: a windowed bang
- * none of whose eye parts remain is unclipped again and its copy goes, as with no masks it would draw all over it.
- */
-internal fun BuiltRig.withSeeThroughWindowsPruned(): BuiltRig {
-	if (seeThroughWindows.isEmpty()) return this
-	val present = puppet.drawables.mapTo(HashSet()) { it.id.raw }
-	val kept = seeThroughWindows.filterKeys { it in present }.mapValues { (_, parts) -> parts.filter { it in present } }.filterValues { it.isNotEmpty() }
-	if (kept == seeThroughWindows) return this
-	val closed = seeThroughWindows.keys - kept.keys
-	val copies = seeThroughCopies.filterValues { it in closed }.keys
-	val drawables = puppet.drawables.filter { it.id.raw !in copies }
-		.map { if (it.id.raw in closed) it.copy(maskedBy = emptyList(), invertMask = false) else it }
-	fun live(children: List<OrgChild>) = children.filter { it !is OrgChild.Drawable || it.id.raw !in copies }
-	return copy(puppet = puppet.copy(drawables = drawables, parts = puppet.parts.map { it.copy(children = live(it.children)) },
-		rootChildren = live(puppet.rootChildren)).withDerivedRenderRoot(), pageByDrawableId = pageByDrawableId - copies,
-		seeThroughCopies = seeThroughCopies - copies, seeThroughWindows = kept)
 }
 
 /**

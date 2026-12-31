@@ -4,7 +4,6 @@ import io.github.psd2live.AppVersion
 import io.github.psd2live.document.RigObjects
 import io.github.psd2live.history.WorkspaceHistoryNode
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -42,7 +41,6 @@ import java.util.zip.ZipFile
 internal object ProjectFormatV3 {
 	const val VERSION = ProjectManifestV3.CURRENT_CONTAINER_VERSION
 	const val AUTO_REPACK_MAX_PACKS = 8
-	const val AUTO_REPACK_MAX_LOOSE_RATIO = 0.20
 	const val AUTO_COMPACT_MAX_DEAD_RATIO = 0.20
 	const val AUTO_COMPACT_MIN_DEAD_BYTES = 1L * 1024 * 1024
 	const val HISTORY_INDEX = "history/index.p2li"

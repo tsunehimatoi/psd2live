@@ -3,17 +3,11 @@ package io.github.psd2live.ui.views
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -161,20 +155,6 @@ private fun tooltip(action: SessionAction, compact: Boolean): String? = when {
 	!compact -> action.hint
 	action.hint == null -> action.label
 	else -> "${action.label} - ${action.hint}"
-}
-
-/** Triangle-wave breath in [0.45f, 1f] matching `infiniteRepeatable(tween(Motion.Pulse, LinearEasing), Reverse)`. */
-internal fun pendingDotBreath(nowNanos: Long): Float {
-	val periodNanos = Motion.Pulse.toLong() * 1_000_000L
-	if (periodNanos <= 0L) return 1f
-	val cycleNanos = periodNanos * 2L
-	val phase = ((nowNanos % cycleNanos) + cycleNanos) % cycleNanos
-	val t = if (phase < periodNanos) {
-		phase.toFloat() / periodNanos.toFloat()
-	} else {
-		(cycleNanos - phase).toFloat() / periodNanos.toFloat()
-	}
-	return 0.45f + 0.55f * t
 }
 
 /** Undo: the app's one undo arrow. */

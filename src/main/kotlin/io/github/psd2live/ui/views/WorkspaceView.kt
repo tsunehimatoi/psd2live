@@ -3,13 +3,11 @@ package io.github.psd2live.ui.views
 import io.github.psd2live.ui.components.CompactButton
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,36 +16,25 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.layout.positionInRoot
-import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import kotlin.math.roundToInt
-import io.github.psd2live.ui.components.Divider
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import io.github.psd2live.application.ImageLayerInsertion
 import io.github.psd2live.ui.state.FileDropIntent
 import io.github.psd2live.ui.state.ShortcutAction
 import io.github.psd2live.ui.state.ShortcutScope
 import io.github.psd2live.ui.state.TreeDropMark
-import io.github.psd2live.ui.utils.NativeFilePicker
-import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.verticalScroll
 import io.github.psd2live.ui.components.Text
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -61,11 +48,8 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.draggable
-import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusRequester
@@ -73,28 +57,14 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerIcon
 import io.github.psd2live.render.FrameInputBatcher
-import androidx.compose.ui.input.pointer.isAltPressed
-import io.github.psd2live.ui.state.isPrimaryPressed
-import androidx.compose.ui.input.pointer.isShiftPressed
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import java.awt.Cursor
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextDecoration
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.psd2live.core.RigPreviewModel
@@ -102,29 +72,14 @@ import io.github.psd2live.core.RigCanvasSupport
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.CreatePlacementKind
 import io.github.psd2live.ui.CreateRelation
-import io.github.psd2live.document.ComponentPalette
-import io.github.psd2live.ui.components.CompactToggleChip
 import io.github.psd2live.ui.components.IconBone
-import io.github.psd2live.ui.components.IconChevron
-import io.github.psd2live.ui.components.IconCollapseBranch
-import io.github.psd2live.ui.components.IconDeformPath
 import io.github.psd2live.ui.components.IconDrawOrder
-import io.github.psd2live.ui.components.IconExpandBranch
-import io.github.psd2live.ui.components.IconEye
-import io.github.psd2live.ui.components.IconMoveToRoot
-import io.github.psd2live.ui.components.IconPause
-import io.github.psd2live.ui.components.IconPlay
-import io.github.psd2live.ui.components.IconReset
 import io.github.psd2live.ui.components.IconRotationDeformer
-import io.github.psd2live.ui.components.IconSelectionBounds
-import io.github.psd2live.ui.components.IconTrash
 import io.github.psd2live.ui.components.IconWarpDeformer
 import io.github.psd2live.ui.components.DrawOrderRuler
 import io.github.psd2live.ui.components.DrawOrderInputDialog
 import io.github.psd2live.ui.components.PanelHoverCallout
 import io.github.psd2live.ui.components.ArtMeshIcon
-import io.github.psd2live.ui.components.IconContextualWarp
-import io.github.psd2live.ui.components.IconPin
 import io.github.psd2live.ui.state.AppSettings
 import io.github.psd2live.ui.state.CanvasMode
 import io.github.psd2live.ui.state.PSD2LiveState
@@ -134,16 +89,9 @@ import io.github.psd2live.ui.theme.LocalToolTypography
 import io.github.psd2live.ui.tutorial.TutorialTargetId
 import io.github.psd2live.ui.tutorial.tutorialTarget
 import io.github.psd2live.rig.model.Deformer
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsHoveredAsState
-import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.input.pointer.pointerInput
-import java.awt.Toolkit
-import java.awt.datatransfer.StringSelection
-import io.github.psd2live.ui.theme.handCursor
 
 @Composable
 internal fun DockHierarchyView(
@@ -309,41 +257,6 @@ internal data class HierarchySearchFilter(
 	}
 }
 
-/** Build labeled text that accents every case-insensitive occurrence of [query]. */
-private fun highlightSearchMatches(
-	text: String,
-	query: String,
-	baseColor: Color,
-	highlightColor: Color,
-): AnnotatedString {
-	if (query.isEmpty()) {
-		return AnnotatedString(text, spanStyles = listOf(AnnotatedString.Range(SpanStyle(color = baseColor), 0, text.length)))
-	}
-	val lowerText = text.lowercase()
-	val lowerQuery = query.lowercase()
-	return buildAnnotatedString {
-		var start = 0
-		while (start < text.length) {
-			val hit = lowerText.indexOf(lowerQuery, startIndex = start)
-			if (hit < 0) {
-				withStyle(SpanStyle(color = baseColor)) {
-					append(text.substring(start))
-				}
-				break
-			}
-			if (hit > start) {
-				withStyle(SpanStyle(color = baseColor)) {
-					append(text.substring(start, hit))
-				}
-			}
-			withStyle(SpanStyle(color = highlightColor, fontWeight = FontWeight.SemiBold)) {
-				append(text.substring(hit, hit + query.length))
-			}
-			start = hit + query.length
-		}
-	}
-}
-
 private fun buildHierarchyChildrenMaps(
 	deformers: List<Deformer>,
 	drawables: List<io.github.psd2live.rig.model.Drawable>,
@@ -500,14 +413,6 @@ internal data class ItemLayoutInfo(
 
 internal fun Collection<ItemLayoutInfo>.hierarchyRowAt(y: Float, includeRoot: Boolean = false): ItemLayoutInfo? =
 	firstOrNull { (includeRoot || it.id != "ROOT") && y >= it.top && y < it.bottom && it.isAttached() }
-
-/** Each composed row owns its entry, including multiple drawables of one source layer. */
-@Composable
-private fun rememberHierarchyRowKey(id: String, bounds: MutableMap<Any, ItemLayoutInfo>): Any {
-	val token = remember(id) { Any() }
-	DisposableEffect(bounds, token) { onDispose { bounds.remove(token) } }
-	return token
-}
 
 internal fun selectHierarchyItem(viewModel: PSD2LiveViewModel, state: PSD2LiveState, item: ItemLayoutInfo,
                                  orderedLayers: List<String>, additive: Boolean, subtractive: Boolean, toggle: Boolean) {

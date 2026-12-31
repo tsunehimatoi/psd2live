@@ -260,9 +260,6 @@ enum class ShortcutAction(
     val labelIndex: Int? get() = jumpIndex ?: pickIndex
 
     companion object {
-        /** `JUMP_TAB_1`..`JUMP_TAB_9`, used to lay the tab-jump rows out in order. */
-        val jumpActions: List<ShortcutAction> = entries.filter { it.jumpIndex != null }
-
         /** `PICK_OPTION_1`..`PICK_OPTION_5`, in order: the n-th picks choice n. */
         val pickActions: List<ShortcutAction> = entries.filter { it.pickIndex != null }
     }

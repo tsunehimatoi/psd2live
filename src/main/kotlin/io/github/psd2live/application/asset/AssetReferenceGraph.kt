@@ -66,7 +66,6 @@ internal class AssetReferenceGraph(
 	private val distinctCountByAsset: Map<AssetId, Int>,
 ) {
 	fun assetOfLayer(layerId: String): AssetId? = assetByLayer[layerId]
-	fun assetOfDrawable(drawableId: String): AssetId? = assetByDrawable[drawableId]
 
 	fun layersUsing(assetId: AssetId): List<String> = layersByAsset[assetId].orEmpty()
 	fun referencesUsing(assetId: AssetId): List<String> = referencesByAsset[assetId].orEmpty()

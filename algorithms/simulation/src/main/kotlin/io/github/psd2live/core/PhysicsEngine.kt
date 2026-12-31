@@ -343,14 +343,6 @@ class PhysicsEngine(settings: List<RigPhysicsEdit>, ranges: Map<String, Range>, 
 		return if (o.reflect) -raw else raw
 	}
 
-	/** UpdateOutputParameterValue: scaled, clamped to the range, then weighted over [current]. */
-	private fun blend(current: Float, raw: Float, o: PhysicsOutput): Float {
-		val range = ranges.getValue(o.parameter)
-		val value = (raw * scaleOf(o)).coerceIn(minOf(range.min, range.max), maxOf(range.min, range.max))
-		val weight = o.weight / MAXIMUM_WEIGHT
-		return if (weight >= 1f) value else current * (1f - weight) + value * weight
-	}
-
 	companion object {
 		const val AIR_RESISTANCE = 5f
 		const val MAXIMUM_WEIGHT = 100f

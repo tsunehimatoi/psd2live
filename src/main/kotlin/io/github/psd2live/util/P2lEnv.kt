@@ -7,8 +7,6 @@ import java.nio.file.Path
  * names, plus project file extension checks supporting both `.psd2live` and `.p2l`.
  */
 object P2lEnv {
-	val PROJECT_EXTENSIONS: List<String> = listOf("psd2live", "p2l")
-
 	/** Returns the first non-blank value from [primary] (`P2L_*`) or [legacy] (`PSD2LIVE_*`). */
 	fun env(
 		primary: String,

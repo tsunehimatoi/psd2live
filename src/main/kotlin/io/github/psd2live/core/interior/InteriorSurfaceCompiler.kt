@@ -91,16 +91,6 @@ internal object InteriorSurfaceCompiler {
 		return out
 	}
 
-	/** Authoring topology follows the same material curve, without changing its shape controls. */
-	fun guideSamples(guide: InteriorGuide): List<InteriorPoint> =
-		path(guide)
-			.map {
-				InteriorPoint(it.x.toFloat(), it.y.toFloat())
-			}
-			.fold(ArrayList<InteriorPoint>()) { points, p ->
-				points.apply { if (lastOrNull() != p) add(p) }
-			}
-
 	fun compile(
 		mesh: InteriorMesh,
 		raster: InteriorRaster,

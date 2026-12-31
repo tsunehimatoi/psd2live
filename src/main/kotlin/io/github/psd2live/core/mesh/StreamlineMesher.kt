@@ -2,7 +2,6 @@ package io.github.psd2live.core.mesh
 
 import io.github.psd2live.core.AdaptiveMeshGenerator
 import io.github.psd2live.core.MeshWrap
-import io.github.psd2live.core.RasterMeshCoverage
 import io.github.psd2live.document.MeshEdgeMode
 import io.github.psd2live.document.MeshFillAlgorithm
 import io.github.psd2live.document.MeshFillParameters
@@ -35,7 +34,6 @@ import kotlin.math.sqrt
  */
 internal object StreamlineMesher {
 	private const val SQRT3_2 = 0.8660254037844386
-	private const val MAX_INTERIOR_VERTICES = 2000
 	private const val MAX_FIELD_GRID = 256.0
 
 	private class BuiltIsland(

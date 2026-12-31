@@ -109,11 +109,6 @@ internal class SimulationController(private val vm: PSD2LiveViewModel) {
 		_simulationStatus.value = PSD2LiveViewModel.SimulationStatus.Idle
 	}
 
-	fun clearPresetReportAndStatus() {
-		_modelPresetReport.value = null
-		_simulationStatus.value = PSD2LiveViewModel.SimulationStatus.Idle
-	}
-
 	fun isBakingActive(): Boolean = _simulationBaking.value != null || simBaking?.isActive == true
 
 	suspend fun awaitActiveBakeOnce() {

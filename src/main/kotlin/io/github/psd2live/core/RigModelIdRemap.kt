@@ -185,19 +185,3 @@ internal fun geometryResidualGeometryRig(
 	desiredSources.map { it.toIr() },
 	checkpoint,
 )?.let(RigIrMapper::meshGridFromIr)
-
-internal fun geometryResidualChannelsRig(
-	current: PuppetModel,
-	drawable: Drawable,
-	old: Drawable,
-	next: Drawable,
-	checkpoint: () -> Unit,
-): ChannelGrids = RigIrMapper.channelGridsFromIr(
-	GeometryResidual.channels(
-		RigIrMapper.toIr(current),
-		RigIrMapper.meshToIr(drawable),
-		RigIrMapper.meshToIr(old),
-		RigIrMapper.meshToIr(next),
-		checkpoint,
-	),
-)

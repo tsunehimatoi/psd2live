@@ -231,8 +231,6 @@ internal object ModifierPluginWorkers {
                              val protocolBlobBytes: Long, val readEntries: Int)
     fun cacheSnapshots(store: ModifierPluginStore): List<CacheSnapshot> = workers.entries
         .filter { it.key.storeRoot == store.root.toAbsolutePath().normalize() }.map { it.value.cacheSnapshot() }
-    fun retirementSnapshots(store: ModifierPluginStore) = retirements.snapshots(store.root.toAbsolutePath().normalize())
-    fun retryRetirements(store: ModifierPluginStore) = retirements.retryFailed(store.root.toAbsolutePath().normalize())
     fun awaitRetirements(store: ModifierPluginStore) = retirements.await(store.root.toAbsolutePath().normalize())
 
     /** Configure before starting workers. This is a per-worker budget, not a process-wide heap limit. */

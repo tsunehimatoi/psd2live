@@ -1,10 +1,8 @@
 package io.github.psd2live.migration.legacy
 
 import io.github.psd2live.codec.image.PngCodec
-import io.github.psd2live.document.art.LayerRaster
 import io.github.psd2live.project.ByteShuffleFloatCodec
 import io.github.psd2live.project.EmbeddedPluginDescriptor
-import io.github.psd2live.project.MerkleTreeV3
 import io.github.psd2live.project.PackObjectType
 import io.github.psd2live.project.ProjectArchive
 import io.github.psd2live.project.ProjectFormatV3
@@ -137,7 +135,6 @@ internal class LegacyArchiveReader private constructor(
 
 	companion object {
 		private val json = Json { ignoreUnknownKeys = true }
-		private val HASH = Regex("[0-9a-f]{64}")
 
 		fun open(archivePath: Path): LegacyArchiveReader {
 			val normalized = archivePath.toAbsolutePath().normalize()
@@ -326,10 +323,6 @@ internal class LegacyArchiveReader private constructor(
 
 		private val cleanRootTreeKeys = setOf("document", "settings", "source", "layout", "assets", "scene", "atlas", "layers", "rig")
 		private val cleanRigTreeKeys = setOf("core", "modifierStack", "landmarks", "physics", "swings", "interiorEffects", "hitAreas", "clips", "simulations", "extensions")
-
-		/** Reads ANY v3 root tree including pre-refactor legacy subtrees (`materials`, `generation-source`, `rig/journal`, `rig/importedCmo3`, etc.). */
-		fun readRawV3Snapshot(rootTreeHash: String, store: V3ObjectStore): JsonObject =
-			readRawV3SnapshotWithSubtrees(rootTreeHash, store).first
 
 		fun readRawV3SnapshotWithSubtrees(rootTreeHash: String, store: V3ObjectStore): Pair<JsonObject, Set<String>> {
 			fun readElem(hash: String): JsonElement {

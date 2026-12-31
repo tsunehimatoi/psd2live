@@ -5,12 +5,6 @@ import io.github.psd2live.rig.model.*
 import kotlin.math.abs
 import kotlin.math.hypot
 
-enum class MeshSelectMode {
-	Vertex,
-	Edge,
-	Face,
-}
-
 sealed interface MeshElement {
 	data class Vertex(val index: Int) : MeshElement
 
@@ -333,23 +327,6 @@ object MeshTopology {
 			triangleIndices[triangleIndex * 3 + 2],
 		)
 
-	fun coveredVertexIndices(elements: Set<MeshElement>, triangleIndices: IntArray): Set<Int> {
-		val covered = HashSet<Int>()
-		for (element in elements) {
-			when (element) {
-				is MeshElement.Vertex -> covered.add(element.index)
-
-				is MeshElement.Edge -> {
-					covered.add(element.endpointLow)
-					covered.add(element.endpointHigh)
-				}
-
-				is MeshElement.Face -> covered.addAll(verticesOfTriangle(triangleIndices, element.triangleIndex))
-			}
-		}
-		return covered
-	}
-
 	fun edgesWithBothEndpointsSelected(triangleIndices: IntArray, selectedVertexIndices: Set<Int>): Set<MeshElement.Edge> =
 		uniqueEdges(triangleIndices)
 			.filter { edge -> edge.endpointLow in selectedVertexIndices && edge.endpointHigh in selectedVertexIndices }
@@ -360,17 +337,6 @@ object MeshTopology {
 		val triangleCount = triangleIndices.size / 3
 		for (triangleIndex in 0 until triangleCount) {
 			if (verticesOfTriangle(triangleIndices, triangleIndex).all { vertexIndex -> vertexIndex in selectedVertexIndices }) {
-				faces.add(MeshElement.Face(triangleIndex))
-			}
-		}
-		return faces
-	}
-
-	fun facesWithAllEdgesSelected(triangleIndices: IntArray, selectedEdges: Set<MeshElement.Edge>): Set<MeshElement.Face> {
-		val faces = HashSet<MeshElement.Face>()
-		val triangleCount = triangleIndices.size / 3
-		for (triangleIndex in 0 until triangleCount) {
-			if (edgesOfTriangle(triangleIndices, triangleIndex).all { edge -> edge in selectedEdges }) {
 				faces.add(MeshElement.Face(triangleIndex))
 			}
 		}
@@ -415,31 +381,6 @@ object MeshTopology {
 			}
 		}
 		return reached
-	}
-
-	fun selectionIslands(adjacency: List<IntArray>, vertexIndices: Set<Int>): List<Set<Int>> {
-		val unvisited = vertexIndices.filterTo(LinkedHashSet()) { vertexIndex -> vertexIndex in adjacency.indices }
-		val islands = ArrayList<Set<Int>>()
-		while (unvisited.isNotEmpty()) {
-			val seed = unvisited.first()
-			val island = HashSet<Int>()
-			val frontier = ArrayDeque<Int>()
-			island.add(seed)
-			unvisited.remove(seed)
-			frontier.add(seed)
-			while (frontier.isNotEmpty()) {
-				val vertexIndex = frontier.removeFirst()
-				for (neighbor in adjacency[vertexIndex]) {
-					if (neighbor in unvisited) {
-						unvisited.remove(neighbor)
-						island.add(neighbor)
-						frontier.add(neighbor)
-					}
-				}
-			}
-			islands.add(island)
-		}
-		return islands
 	}
 
 	fun edgeUses(triangleIndices: IntArray): Map<MeshElement.Edge, List<Int>> {
@@ -640,75 +581,6 @@ object MeshTopologyOps {
 			MeshTopologyEdit(DrawableMesh(newPositions, newUvs, newIndices.toIntArray()), sources),
 			setOf(MeshElement.Vertex(survivorIndex)),
 		)
-	}
-
-	fun ripElements(mesh: DrawableMesh, coveredVertices: Set<Int>, triangleTakesCopy: (Int) -> Boolean): TopologyOpResult? {
-		val orderedCovered = coveredVertices.filter { vertexIndex -> vertexIndex in 0 until mesh.vertexCount }.sorted()
-		if (orderedCovered.isEmpty()) {
-			return null
-		}
-		val oldCount = mesh.vertexCount
-		val triangleCount = mesh.indices.size / 3
-		val copyIndexByOld = LinkedHashMap<Int, Int>()
-		for (oldIndex in orderedCovered) {
-			var marked = 0
-			var unmarked = 0
-			for (triangleIndex in 0 until triangleCount) {
-				val hasCorner =
-					mesh.indices[triangleIndex * 3] == oldIndex ||
-						mesh.indices[triangleIndex * 3 + 1] == oldIndex ||
-						mesh.indices[triangleIndex * 3 + 2] == oldIndex
-				if (hasCorner) {
-					if (triangleTakesCopy(triangleIndex)) {
-						marked++
-					} else {
-						unmarked++
-					}
-				}
-			}
-			if (marked > 0 && unmarked > 0) {
-				copyIndexByOld[oldIndex] = oldCount + copyIndexByOld.size
-			}
-		}
-		if (copyIndexByOld.isEmpty()) {
-			return null
-		}
-
-		val newCount = oldCount + copyIndexByOld.size
-		val newPositions = FloatArray(newCount * 2)
-		val newUvs = FloatArray(newCount * 2)
-		mesh.positions.copyInto(newPositions)
-		mesh.uvs.copyInto(newUvs, endIndex = minOf(mesh.uvs.size, newUvs.size))
-		for ((oldIndex, copyIndex) in copyIndexByOld) {
-			newPositions[copyIndex * 2] = mesh.positions[oldIndex * 2]
-			newPositions[copyIndex * 2 + 1] = mesh.positions[oldIndex * 2 + 1]
-			if (oldIndex * 2 + 1 < mesh.uvs.size) {
-				newUvs[copyIndex * 2] = mesh.uvs[oldIndex * 2]
-				newUvs[copyIndex * 2 + 1] = mesh.uvs[oldIndex * 2 + 1]
-			}
-		}
-		val newIndices = mesh.indices.copyOf()
-		for (triangleIndex in 0 until triangleCount) {
-			if (!triangleTakesCopy(triangleIndex)) {
-				continue
-			}
-			for (cornerSlot in 0 until 3) {
-				val copyIndex = copyIndexByOld[newIndices[triangleIndex * 3 + cornerSlot]]
-				if (copyIndex != null) {
-					newIndices[triangleIndex * 3 + cornerSlot] = copyIndex
-				}
-			}
-		}
-
-		val sources = ArrayList<VertexSource>(newCount)
-		for (oldIndex in 0 until oldCount) {
-			sources.add(VertexSource.FromOld(oldIndex))
-		}
-		for (oldIndex in copyIndexByOld.keys) {
-			sources.add(VertexSource.FromOld(oldIndex))
-		}
-		val newElements = copyIndexByOld.values.map { copyIndex -> MeshElement.Vertex(copyIndex) }.toSet<MeshElement>()
-		return TopologyOpResult(MeshTopologyEdit(DrawableMesh(newPositions, newUvs, newIndices), sources), newElements)
 	}
 
 	fun connectVertices(mesh: DrawableMesh, vertexA: Int, vertexB: Int): TopologyOpResult? {

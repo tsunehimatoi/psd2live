@@ -33,7 +33,6 @@ import io.github.psd2live.document.art.LayerRaster
 import io.github.psd2live.document.art.SourceGroup
 import io.github.psd2live.document.art.SourceArt
 import io.github.psd2live.document.art.SourceLayer
-import io.github.psd2live.document.ParameterKind
 import java.io.ByteArrayOutputStream
 import java.nio.file.AccessDeniedException
 import java.nio.file.AtomicMoveNotSupportedException
@@ -43,7 +42,6 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
-import java.security.MessageDigest
 import java.time.Instant
 import java.util.UUID
 import java.util.zip.GZIPInputStream
@@ -325,16 +323,6 @@ internal class WorkspaceStore(
 		val file = project.resolve("history/snapshots/$key.json")
 		if (Files.isRegularFile(file)) return expandSnapshot(project, readJson(file), shared)
 		return requireNotNull(v3Session?.readSnapshotByKey(key)) { "Missing snapshot: $key" }
-	}
-
-	internal fun legacyPluginReferences(projectId: String, snapshotHashes: Collection<String>): Set<JsonObject> = buildSet {
-		val snapshots = projectRoot(projectId).resolve("history/snapshots")
-		for (hash in snapshotHashes.toSet()) {
-			val file = snapshots.resolve("${fileKey(hash)}.json")
-			if (!Files.isRegularFile(file)) continue
-			val stack = ((readJson(file)["rigEdits"] as? JsonObject)?.get("modifierStack") as? JsonObject) ?: continue
-			addAll(RigModifierJson.pluginReferenceObjects(stack))
-		}
 	}
 
 	private data class HistoryPersistKey(
@@ -1246,24 +1234,6 @@ internal class WorkspaceStore(
 		return rgba
 	}
 
-	/**
-	 * [assetId]'s metadata as [loadAsset] reads it, checking that its raster file is there without decoding it;
-	 * null when the asset is not stored. The raster's pixels are checked against their digest when loaded.
-	 */
-	private fun storedAsset(project: Path, assetId: String): WorkspaceImportedPngAsset? {
-		val (metadata, public) = assetMetadata(project, assetId) ?: return null
-		val hash = metadata.requiredString("rgbaBlob")
-		require(public.pixelWidth > 0 && public.pixelHeight > 0) { "Stored raster dimensions must be positive" }
-		val blobs = project.resolve("blobs")
-		val pngName = rasterFileName(hash, public.pixelWidth, public.pixelHeight)
-		val gzName = "${fileKey(hash)}.rgba.gz"
-		require(Files.isRegularFile(blobs.resolve(pngName)) ||
-			Files.isRegularFile(blobs.resolve(gzName)) ||
-			v3Session?.hasEntry("assets/$pngName") == true ||
-			v3Session?.hasEntry("assets/$gzName") == true) { "Stored raster blob is missing: $hash" }
-		return public
-	}
-
 	internal fun projectRoot(projectId: String): Path {
 		require(projectId.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]*"))) { "Invalid project ID" }
 		val normalizedRoot = root.toAbsolutePath().normalize()
@@ -1355,31 +1325,6 @@ internal class WorkspaceStore(
 		}
 		try { Files.move(temporary, path, StandardCopyOption.ATOMIC_MOVE) }
 		catch (_: AtomicMoveNotSupportedException) { Files.move(temporary, path) }
-	}
-
-	/** [source] into [target] without replacing what is there; true when this call created [target]. */
-	private fun publishImmutable(source: Path, target: Path, acceptExisting: Boolean): Boolean {
-		if (Files.exists(target)) {
-			if (!acceptExisting) require(sameFileContent(source, target)) { "Immutable asset content changed" }
-			Files.delete(source)
-			return false
-		}
-		try {
-			Files.createLink(target, source)
-			Files.delete(source)
-			return true
-		} catch (_: FileAlreadyExistsException) {
-		} catch (_: UnsupportedOperationException) {
-		} catch (_: FileSystemException) {
-		}
-		if (Files.exists(target)) {
-			if (!acceptExisting) require(sameFileContent(source, target)) { "Immutable asset content changed" }
-			Files.delete(source)
-			return false
-		}
-		try { Files.move(source, target, StandardCopyOption.ATOMIC_MOVE) }
-		catch (_: AtomicMoveNotSupportedException) { Files.move(source, target) }
-		return true
 	}
 
 	/** Whether two immutable files hold the same content; JSON compares objects so formatting does not matter. */
@@ -1729,5 +1674,3 @@ private fun JsonObject.requiredBoolean(name: String): Boolean = this[name]?.json
 private fun JsonObject.requiredObject(name: String): JsonObject = this[name]?.jsonObject ?: WorkspaceStore.invalid(name)
 private fun JsonObject.optionalObject(name: String): JsonObject = this[name]?.jsonObject ?: JsonObject(emptyMap())
 private fun JsonObject.optionalArray(name: String): JsonArray = this[name]?.jsonArray ?: JsonArray(emptyList())
-private fun JsonObject.optionalFloat(name: String): Float? = this[name]?.jsonPrimitive?.floatOrNull
-private fun JsonObject.optionalBoolean(name: String): Boolean? = this[name]?.jsonPrimitive?.booleanOrNull

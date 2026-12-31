@@ -1,8 +1,6 @@
 package io.github.psd2live.core.atlas
 
 import io.github.psd2live.codec.image.PngCodec
-import io.github.psd2live.core.AtlasPlacement
-import io.github.psd2live.core.TileTurn
 import io.github.psd2live.document.art.RasterImage
 import io.github.psd2live.document.atlas.AtlasIslandKind
 import io.github.psd2live.document.atlas.AtlasIslandPlacement
@@ -36,7 +34,6 @@ internal class BakedAtlasPage private constructor(
 		requireNotNull(rgbaLoader).invoke()
 	}
 
-	val hasDecodedRgba: Boolean get() = eagerRgba != null || lazyRgba?.isInitialized() == true
 	val rgba: ByteArray get() = eagerRgba ?: lazyRgba!!.value
 
 	private val lazyPng: Lazy<ByteArray> = lazy(LazyThreadSafetyMode.PUBLICATION) {

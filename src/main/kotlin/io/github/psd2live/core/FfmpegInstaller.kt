@@ -312,13 +312,6 @@ object FfmpegInstaller {
 		activeDownloadThread.get()?.interrupt()
 	}
 
-	/** Resets a finished/failed/cancelled download banner back to [DownloadPhase.IDLE]. */
-	fun clearDownloadState() {
-		if (!_downloadState.value.active) {
-			_downloadState.value = DownloadState()
-		}
-	}
-
 	/**
 	 * Downloads and installs a platform static FFmpeg build into [installRoot] (`~/.psd2live/ffmpeg/<platform>/`).
 	 * Supports direct URLs, GitHub mirror fallback, HTTP proxy, SHA-256 verification (when pinned), and cancellation.

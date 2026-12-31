@@ -5,11 +5,7 @@ import io.github.psd2live.algorithms.physics.*
 import io.github.psd2live.algorithms.swing.*
 import io.github.psd2live.algorithms.simulation.*
 import io.github.psd2live.document.interior.NativeInteriorEffect
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import io.github.psd2live.document.settings.MotionPresetSettings
 
 /**
@@ -209,8 +205,6 @@ data class RigEditOverlay(
 	}
 
 	companion object {
-		/** Internal structure-record metadata for user-retained parameter panel edits. */
-		internal const val PANEL_AFTER_GENERATION = "panel_after_generation"
 		/** Cubism Editor's default physics rate. */
 		const val DEFAULT_PHYSICS_FPS = 60
 		// Before [Empty], which checks against it while the companion initializes.

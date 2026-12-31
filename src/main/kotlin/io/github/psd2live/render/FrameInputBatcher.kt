@@ -2,7 +2,6 @@ package io.github.psd2live.render
 
 import io.github.psd2live.util.UiThreadDispatch
 
-import javax.swing.SwingUtilities
 
 /**
  * Coalesces high-frequency continuous UI drag mutations (1000-8000 Hz mouse splitter / column-width drags) so at most
@@ -141,8 +140,6 @@ internal object FrameInputBatcher {
 		for ((map, fn) in maps) runCatching { fn(map) }
 		for (fn in latests) runCatching { fn() }
 	}
-
-	internal fun hasPendingForTest(): Boolean = synchronized(lock) { !isEmptyLocked() }
 
 	private fun isEmptyLocked(): Boolean =
 		deltaEntries.isEmpty() && mapDeltaEntries.isEmpty() && latestEntries.isEmpty()

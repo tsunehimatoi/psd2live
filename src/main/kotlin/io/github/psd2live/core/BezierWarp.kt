@@ -2,14 +2,12 @@ package io.github.psd2live.core
 
 import io.github.psd2live.document.*
 import io.github.psd2live.targets.cubism.cmo3.Cmo3Import
-import io.github.psd2live.targets.cubism.cmo3.format.Cmo3
 import io.github.psd2live.targets.cubism.cmo3.format.model.custom.CModelSource
 import io.github.psd2live.targets.cubism.cmo3.format.model.gen.CDeformerSourceSet
 import io.github.psd2live.targets.cubism.cmo3.format.model.gen.CWarpDeformerBezierExtension
 import io.github.psd2live.targets.cubism.cmo3.format.model.gen.CWarpDeformerSource
 import io.github.psd2live.targets.cubism.cmo3.format.model.identity.Guid
 import io.github.psd2live.targets.cubism.cmo3.format.type.CArrayList
-import java.util.Base64
 
 /** Direction of a Bezier tangent handle relative to its anchor point. */
 enum class BezierHandleDir { LEFT, RIGHT, TOP, BOTTOM }
@@ -257,9 +255,6 @@ class BezierDeformerState(
 
 /** Cubism stores the editable Bezier divisions separately from the baked deformation lattice. */
 internal object BezierWarp {
-    private var importedCache: Pair<String, Map<String, Pair<Int, Int>>>? = null
-
-    fun importedDivisions(overlay: RigEditOverlay, id: String): Pair<Int, Int>? = null
     fun cubic(p0: Float, p1: Float, p2: Float, p3: Float, t: Float): Float {
         val s = 1f - t
         return s * s * s * p0 + 3f * s * s * t * p1 + 3f * s * t * t * p2 + t * t * t * p3

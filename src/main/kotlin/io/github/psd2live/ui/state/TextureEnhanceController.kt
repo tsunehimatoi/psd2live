@@ -58,14 +58,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.put
 import java.nio.file.Path
 import kotlin.coroutines.coroutineContext
 
@@ -281,16 +278,6 @@ internal class TextureEnhanceController(
 		detectHardware(force = false)
 	}
 
-	/** Updates the workspace snapshot used for planning without resetting user rule selections. */
-	fun updateWorkspaceSnapshot(
-		layoutState: WorkspaceLayoutState,
-		extraLayerTags: Map<String, Set<String>> = emptyMap(),
-	) {
-		currentLayoutState = layoutState
-		currentExtraTags = extraLayerTags
-		refreshPlan()
-	}
-
 	/**
 	 * Immediately switches to [providerId] using [AssetBridgeConfigStore.ensureProfileForProvider],
 	 * auto-creating a default profile when the user hasn't configured one yet.
@@ -383,11 +370,6 @@ internal class TextureEnhanceController(
 
 	fun setCustomPrompt(prompt: String) {
 		_uiState.update { it.copy(customPrompt = prompt) }
-	}
-
-	fun setAlphaModeOverride(mode: AlphaHandlingMode?) {
-		_uiState.update { it.copy(alphaModeOverride = mode) }
-		refreshPlan()
 	}
 
 	fun togglePlanItemEnabled(itemKey: String, enabled: Boolean) {
@@ -503,12 +485,6 @@ internal class TextureEnhanceController(
 		}
 		val merged = mergeConfig(active.config, updates)
 		upsertProfile(active.copy(config = merged), makeActive = true)
-	}
-
-	/** Backwards-compatible wrapper for selecting a local built-in model. */
-	fun selectBuiltinModel(modelId: String) {
-		if (_uiState.value.activeProfile.providerId != BuiltInNcnnProvider.ID) return
-		selectModel(modelId)
 	}
 
 	/** Updates denoise level (-1..3) for models supporting denoise (e.g. Real-CUGAN / Waifu2x). */
@@ -1123,10 +1099,6 @@ internal class TextureEnhanceController(
 			}
 			return raw.ifEmpty { localizedProviderName }
 		}
-
-		/** Builds a sensible default config template when creating a new profile for [providerId]. */
-		fun defaultConfigForProvider(providerId: String): JsonObject =
-			AssetBridgeProfilesState.defaultProfileForProvider(providerId).config
 
 		fun mergeConfig(base: JsonObject, updates: Map<String, JsonElement?>): JsonObject {
 			val map = LinkedHashMap<String, JsonElement>(base)

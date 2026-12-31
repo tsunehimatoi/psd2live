@@ -1,8 +1,6 @@
 package io.github.psd2live.ui.state
 
 import io.github.psd2live.core.finished
-import io.github.psd2live.rig.model.RigIrMapper
-import io.github.psd2live.core.authoredMasksOf
 import io.github.psd2live.application.SessionRecovery
 
 import io.github.psd2live.application.PendingPoseCommit
@@ -24,7 +22,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.SnapshotStateMap
-import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.key
 import io.github.psd2live.document.MeshSettings
@@ -38,14 +35,11 @@ import io.github.psd2live.core.MotionPresets
 import io.github.psd2live.core.MeshComponentSplit
 
 import io.github.psd2live.core.PSD2LivePipeline
-import io.github.psd2live.core.RigStructureEdits
 import io.github.psd2live.core.PreviewFrame
 import io.github.psd2live.core.PreviewSessions
 import io.github.psd2live.core.PreviewBackend
 import io.github.psd2live.core.PreviewRenderRequest
 import io.github.psd2live.document.LayerClassificationOverride
-import io.github.psd2live.core.layerSelectionRange
-import io.github.psd2live.document.LayerType
 import io.github.psd2live.document.PipelineConfig
 import io.github.psd2live.core.ProgressListener
 import io.github.psd2live.core.RigPreviewModel
@@ -63,8 +57,6 @@ import io.github.psd2live.document.SemanticTag
 import io.github.psd2live.document.Side
 import io.github.psd2live.core.StandardParameters
 import io.github.psd2live.application.WorkspaceBackend
-import io.github.psd2live.application.WorkspaceSwingPort
-import io.github.psd2live.application.WorkspaceSimulationPort
 import io.github.psd2live.project.WorkspaceHistorySnapshot
 import io.github.psd2live.i18n.AppLanguage
 import io.github.psd2live.i18n.I18n
@@ -73,7 +65,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -102,7 +93,6 @@ import kotlinx.serialization.json.int
 import kotlinx.serialization.json.long
 import kotlinx.serialization.json.float
 import kotlinx.serialization.json.floatOrNull
-import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.putJsonObject
 import kotlinx.serialization.json.putJsonArray
@@ -114,9 +104,7 @@ import io.github.psd2live.rig.edit.freshParameterGroupId
 import io.github.psd2live.ui.CanvasEditor
 import io.github.psd2live.ui.PaintSession
 import io.github.psd2live.ui.views.sidebars
-import io.github.psd2live.ui.keyformAxesFor
 import io.github.psd2live.ui.EditHierarchyMode
-import io.github.psd2live.document.art.SourceArt
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
@@ -124,8 +112,6 @@ import io.github.psd2live.util.AppPreferences
 import io.github.psd2live.ui.theme.CustomTheme
 import io.github.psd2live.ui.theme.ThemeCatalog
 import io.github.psd2live.ui.theme.ThemeCodec
-
-private val prettyJson = kotlinx.serialization.json.Json { prettyPrint = true }
 
 class PSD2LiveViewModel : AutoCloseable {
 	internal val interior by lazy {
@@ -742,119 +728,6 @@ class PSD2LiveViewModel : AutoCloseable {
         startChoices.modifiers == null && state.rigEdits.modifierStack == null &&
             state.previewModel != null && !state.meshOnly &&
             state.atlas.mode != io.github.psd2live.document.atlas.AtlasMode.EXTERNAL
-
-    /** Brings the open model to the start page's presets, then shows the edit workspace. */
-    fun applyStartChoicesToCurrent() {
-        if (!startPresetsApplyToCurrent()) return
-        applyStartPresets(startChoices)
-        leaveStartPage()
-        openWorkspacePreset(WorkspacePreset.EDIT)
-    }
-
-    /** Brings the model to [choices] in the background: after a PSD import, or from the start page. */
-    private fun applyStartPresets(choices: StartPresetChoices) {
-        if (paint.presetsApplying) return
-        paint.presetsApplying = true
-        scope.launch {
-            try {
-                applyPresetChoices(choices)
-            } catch (failure: Throwable) {
-                if (failure is kotlinx.coroutines.CancellationException) throw failure
-                setErrorMessage(workspaceFailureMessage(failure))
-            } finally {
-                paint.presetsApplying = false
-                paint.resumeMeshSplits()
-            }
-        }
-    }
-
-    /**
-     * Brings the model presets to [choices], changing only what differs: the rig, motion and sway switches as
-     * one history step, then each hair or clothing simulation as its own, once the preview has been rebuilt.
-     */
-    private suspend fun applyPresetChoices(choices: StartPresetChoices) {
-        val current = _state.value
-        if (current.previewModel == null || current.meshOnly || current.atlas.mode == io.github.psd2live.document.atlas.AtlasMode.EXTERNAL) return
-        val parts = PresetParts.of(current.analysis)
-        // Both motion switches are one settings intent ahead of the field, so their pose releases are not left
-        // to a later diff of the field's draft.
-        val motions = buildJsonObject {
-            if (choices.motionBasic != current.motionBasic) put("motionBasic", choices.motionBasic)
-            if (choices.motionSkeleton != current.motionSkeleton) put("motionSkeleton", choices.motionSkeleton)
-        }
-        val motionsCommitted = motions.isNotEmpty() && applySettingsIntentNow(motions)
-        if (motionsCommitted) {
-            if (!choices.motionBasic) closePresetGroupMotion(skeleton = false)
-            if (!choices.motionSkeleton) closePresetGroupMotion(skeleton = true)
-        }
-        val token = "startScreen"
-        beginEditorField(token)
-        try {
-            if (!motionsCommitted && choices.motionBasic != current.motionBasic) setMotionBasic(choices.motionBasic)
-            if (!motionsCommitted && choices.motionSkeleton != current.motionSkeleton) setMotionSkeleton(choices.motionSkeleton)
-            if (choices.eyeJelly != current.physicsEyeJelly) {
-                if (parts.eyeJelly) setPhysicsEyeJelly(choices.eyeJelly)
-                else updateState { it.copy(physicsEyeJelly = choices.eyeJelly) }
-            }
-            // A simulated hair turned back to sway or still goes through its own step below.
-            if (!current.hairSimulationFront && choices.frontHair != HairMode.SIMULATION &&
-                (choices.frontHair == HairMode.CLASSIC) != current.physicsFrontHair) {
-                if (parts.frontHair) setPhysicsFrontHair(choices.frontHair == HairMode.CLASSIC)
-                else updateState { it.copy(physicsFrontHair = choices.frontHair == HairMode.CLASSIC) }
-            }
-            if (!current.hairSimulationBack && choices.backHair != HairMode.SIMULATION &&
-                (choices.backHair == HairMode.CLASSIC) != current.physicsBackHair) {
-                if (parts.backHair) setPhysicsBackHair(choices.backHair == HairMode.CLASSIC)
-                else updateState { it.copy(physicsBackHair = choices.backHair == HairMode.CLASSIC) }
-            }
-            val rigChanged = choices.headStrength != current.headStrength || choices.bodyStrength != current.bodyStrength ||
-                choices.featureDisplacement != current.featureDisplacementEnabled || choices.mouthOutline != current.mouthOutlineEnabled
-            if (rigChanged) updateState {
-                it.copy(
-                    headStrength = choices.headStrength.coerceIn(0f, 4f),
-                    bodyStrength = choices.bodyStrength.coerceIn(0f, 4f),
-                    featureDisplacementEnabled = choices.featureDisplacement,
-                    mouthOutlineEnabled = choices.mouthOutline,
-                )
-            }
-            // One full rebuild covers what the switches above scheduled as runtime updates.
-            if (StartPresetChoices.of(_state.value) != StartPresetChoices.of(current)) {
-                schedulePreviewRebuild()
-            }
-        } finally {
-            endEditorField(token)
-        }
-
-        val clothingNow = current.rigEdits.simEdits.any { it.id in io.github.psd2live.core.sim.ModelPresets.CLOTHING_SIMS.values }
-        val steps = ArrayList<Pair<String, suspend (WorkspaceSimulationPort, String) -> io.github.psd2live.project.WorkspaceMutationResult>>()
-        for (front in listOf(true, false)) {
-            val exists = if (front) parts.frontHair else parts.backHair
-            val simulated = if (front) current.hairSimulationFront else current.hairSimulationBack
-            val wanted = if (front) choices.frontHair else choices.backHair
-            val preset = if (front) io.github.psd2live.core.sim.ModelPresets.Preset.FRONT_HAIR else io.github.psd2live.core.sim.ModelPresets.Preset.BACK_HAIR
-            if (exists && wanted == HairMode.SIMULATION && !simulated) steps += "Applied model preset ${preset.jsonName}" to simulation.modelPresetMutation(preset, emptySet())
-            if (simulated && wanted != HairMode.SIMULATION) steps += "Restored classic hair sway" to { workspace, head ->
-                workspace.restoreClassicHair(front, head, io.github.psd2live.project.MutationAuthor.USER, wanted == HairMode.CLASSIC)
-            }
-        }
-        if (parts.clothing && choices.clothing && !clothingNow) {
-            val preset = io.github.psd2live.core.sim.ModelPresets.Preset.CLOTHING
-            steps += "Applied model preset ${preset.jsonName}" to simulation.modelPresetMutation(preset, emptySet())
-        }
-        if (clothingNow && !choices.clothing) steps += "Removed clothing simulation presets" to { workspace, head ->
-            simulation.clearPresetReport()
-            workspace.removeClothingPresets(head, io.github.psd2live.project.MutationAuthor.USER)
-        }
-        if (steps.isEmpty()) return
-        workspaceBackend?.awaitEditorDrafts()
-        awaitPreviewRebuild()
-        simulation.resetStatus()
-        for ((summary, mutation) in steps) {
-            if (_state.value.workspaceEditBusy) return
-            updateState { it.copy(canvasEditBusy = true) }
-            simulation.performSimulationMutation(summary, mutation)
-        }
-    }
 
     /** Waits until no preview rebuild or runtime update is pending, including one a finished job queued again. */
     private suspend fun awaitPreviewRebuild() {
@@ -2754,7 +2627,6 @@ class PSD2LiveViewModel : AutoCloseable {
 	/** Same document [state] publishes, readable as Compose snapshot state so one frame cannot mix two copies. */
 	val uiState: State<PSD2LiveState> get() = _uiState
 	private val _sdkFrame = MutableStateFlow<PreviewFrame?>(null)
-	val sdkFrame: StateFlow<PreviewFrame?> = _sdkFrame.asStateFlow()
     private val renderCoordinator = WorkspaceRenderCoordinator()
     private var sdkSourceModel: RigPreviewModel? = null
     private var sdkDisplayModel: RigPreviewModel? = null
@@ -3079,15 +2951,6 @@ class PSD2LiveViewModel : AutoCloseable {
 			)
 		}
 
-	/** Removes the user-installed Cubism SDK from `~/.psd2live/cubism` and falls back to `p2lrt` if needed. */
-	fun removeCubismSdk(): io.github.psd2live.core.CubismSdkInstaller.Status {
-		val next = io.github.psd2live.core.CubismSdkInstaller.remove()
-		if (!next.installed && _previewBackend.value == PreviewBackend.CUBISM) {
-			selectPreviewBackend(PreviewBackend.P2LRT)
-		}
-		return next
-	}
-
 	/** Installs FFmpeg from a local archive, folder, or executable into `~/.psd2live/ffmpeg`. */
 	fun installFfmpeg(source: Path): Result<io.github.psd2live.core.FfmpegInstaller.Status> =
 		runCatching {
@@ -3286,22 +3149,6 @@ class PSD2LiveViewModel : AutoCloseable {
 			return null
 		}
 		return path.normalize()
-	}
-
-	fun setAtlasSize(size: Int) {
-		val minRequired = _state.value.minRequiredAtlasSize()
-		val validSize = maxOf(size, minRequired)
-		updateState {
-			val derived = io.github.psd2live.document.atlas.AtlasPackConfig.fromLegacyScalars(
-				rawPageSize = validSize,
-				rawSafetyMarginPx = it.atlas.config.safetyMarginPx,
-			)
-			val nextAtlas = if (it.atlas.config.pageSize == derived.pageSize) it.atlas
-				else it.atlas.copy(config = it.atlas.config.copy(pageSize = derived.pageSize))
-			it.copy(atlasSize = validSize, atlas = nextAtlas)
-		}
-		schedulePreviewRebuild()
-		editorChanged()
 	}
 
 	/** Applies the global mesh defaults in one rebuild (panel “no selection” mode). */
@@ -3811,14 +3658,6 @@ class PSD2LiveViewModel : AutoCloseable {
 		}
 	}
 
-	/** Rest values for the outputs of [ids] (every group when null) so a switched-off group lets go. */
-	private fun physicsRestValues(state: PSD2LiveState, overlay: RigEditOverlay, ids: Set<String>? = null): Map<ParameterId, Float> {
-		val parameters = state.previewModel?.rig?.puppet?.parameters?.associateBy { it.id.raw } ?: return emptyMap()
-		return physicsGroups(state.copy(rigEdits = overlay)).filter { ids == null || it.id in ids }
-			.flatMap { it.setting.outputParameters }.mapNotNull { parameters[it] }
-			.filter { it.id !in state.lockedParameters }.associate { it.id to it.default }
-	}
-
 	// endregion
 
 	// region Authored motions
@@ -3853,8 +3692,6 @@ class PSD2LiveViewModel : AutoCloseable {
 		if (clip != null) presetClipCache = PresetClip(name, skeleton, settings, clip, renames)
 		return clip
 	}
-
-	fun motionPresetSettings(name: String): MotionPresetSettings = _state.value.rigEdits.motionPresets[name] ?: MotionPresetSettings()
 
 	private fun editMotionPreset(name: String, action: String, values: Map<String, Float> = emptyMap(), disabled: Boolean? = null) {
 		val state = currentWorkspaceState() ?: return
@@ -3984,15 +3821,6 @@ class PSD2LiveViewModel : AutoCloseable {
 		}
 	}
 
-	/** Opens a generated motion in the editor; it becomes an override only once a key changes. */
-	fun editBuiltinMotion(name: String) = openMotionInEditor(MotionEditorState.presetClipId(name))
-
-	/** Drops the override so the generated motion plays and exports again. */
-	fun resetBuiltinMotion(name: String) {
-		val clip = MotionClips.overrideOf(motionClips, name) ?: return
-		deleteMotionClip(clip.id)
-	}
-
 	internal sealed interface AnimationAuthoringModal {
 		data object ControllerRecorder : AnimationAuthoringModal
 		data class ApplyTemplate(val template: io.github.psd2live.core.MotionTemplate, val fileName: String) : AnimationAuthoringModal
@@ -4120,16 +3948,6 @@ class PSD2LiveViewModel : AutoCloseable {
 	}
 
 	fun setSkeletonPoseMetadata(spec: io.github.psd2live.document.SkeletonSpec) = setSkeleton(spec)
-
-	fun setExportCmo3(enabled: Boolean) {
-		updateState { it.copy(exportCmo3 = enabled) }
-	    editorChanged()
-	}
-
-	fun setExportMoc3(enabled: Boolean) {
-		updateState { it.copy(exportMoc3 = enabled) }
-	    editorChanged()
-	}
 
 	fun setExportCan3(enabled: Boolean) {
 		updateState { it.copy(exportCan3 = enabled) }
@@ -5516,28 +5334,8 @@ class PSD2LiveViewModel : AutoCloseable {
 	val isSnappingParameters: Boolean get() = parameterSnapJob?.isActive == true
 
 	/**
-	 * If the current pose sits between keys on any axis of [kind]/[id], animates those parameters to
-	 * the nearest key (Cubism-style) then invokes [onReady]. Returns true when a snap animation
-	 * started; false when already on-key (and [onReady] has already been called).
-	 */
-	fun snapToNearestKeys(kind: String, id: String, onReady: () -> Unit): Boolean {
-		val puppet = _state.value.previewModel?.rig?.puppet ?: return false
-		val axes = puppet.keyformAxesFor(kind, id)
-		return snapAxesToNearestKeys(axes, onReady)
-	}
-
-	/** Same as [snapToNearestKeys] for the union of axes across several edit targets. */
-	fun snapTargetsToNearestKeys(targets: List<Pair<String, String>>, onReady: () -> Unit): Boolean {
-		val puppet = _state.value.previewModel?.rig?.puppet ?: return false
-		if (targets.isEmpty()) return false
-		val axes = targets.flatMap { (kind, id) -> puppet.keyformAxesFor(kind, id) }
-			.distinctBy { it.parameterId to it.keys.contentHashCode() }
-		return snapAxesToNearestKeys(axes, onReady)
-	}
-
-	/**
 	 * Glue welds where the meshes rest, as Cubism's glue: when the pose is off its defaults, animates every parameter
-	 * back to its default, as [snapToNearestKeys] does, then invokes [onReady]. Returns true when an animation started;
+	 * back to its default, then invokes [onReady]. Returns true when an animation started;
 	 * false when the pose already rests.
 	 */
 	fun snapPoseToDefaults(onReady: () -> Unit): Boolean {
@@ -6436,22 +6234,6 @@ class PSD2LiveViewModel : AutoCloseable {
 		exportJob.start()
 	}
 
-	/** Fast incremental update or CPU rebuild used by the authenticated Agent transaction boundary. */
-	internal suspend fun buildAgentWorkspacePreview(source: SourceArt, config: PipelineConfig): RigPreviewModel =
-		runInterruptible(Dispatchers.Default) {
-			val current = _state.value.previewModel
-			if (current != null && pipeline.canFastUpdateRig(current, source, config)) {
-				pipeline.updateRigEdits(current, config)
-			} else if (current != null && (current.analysis.source === source || current.analysis.source == source) &&
-				current.config.copy(parentOverrides = config.parentOverrides, rigEdits = config.rigEdits, drawOrderOverrides = config.drawOrderOverrides,
-					hairSimulationFront = config.hairSimulationFront, hairSimulationBack = config.hairSimulationBack) == config
-			) {
-				pipeline.rebuildPreview(current, config)
-			} else {
-				pipeline.buildPreview(source, config)
-			}
-		}
-
     internal suspend fun sampleAgentMotion(bundle: io.github.psd2live.core.CubismRuntimeBundle,
                                           parameters: List<ParameterId>, frames: Int, fps: Int,
                                           progress: (Float) -> Unit, cancelled: () -> Boolean): List<Map<ParameterId, Float>> =
@@ -6787,9 +6569,6 @@ class PSD2LiveViewModel : AutoCloseable {
 	fun liveParameterValueAtSlot(slot: Int, id: ParameterId, authoredFallback: Float): Float =
 		livePoseChannel.readValueAtSlot(slot, id, authoredFallback)
 
-	fun liveParameterValueNonSnapshot(id: ParameterId, authoredFallback: Float): Float =
-		livePoseChannel.readValue(id, authoredFallback)
-
 	internal val _livePose = MutableStateFlow<Map<ParameterId, Float>>(emptyMap())
 	private val _livePoseShown = MutableStateFlow<Map<ParameterId, Float>>(emptyMap())
 	/**
@@ -6943,7 +6722,6 @@ class PSD2LiveViewModel : AutoCloseable {
 	}
 	/** When the preview's frame pump last advanced the motion clock; the fallback loop stays out while it runs. */
 	private var lastPumpTickNanos = 0L
-	val activeMotionName: String? get() = processActiveMotion
 
 	/** Plays a one-shot or starts idle on the shared process clock. */
 	fun triggerMotion(name: String) {
@@ -7202,10 +6980,6 @@ class PSD2LiveViewModel : AutoCloseable {
 		}
 	}
 
-	fun computeLiveParameters(model: RigPreviewModel, current: PSD2LiveState = _state.value,
-		blink: Float = 1f, motion: Map<ParameterId, Float> = emptyMap()): Map<ParameterId, Float> =
-		io.github.psd2live.core.boundedPreviewPose(processFrameValues.ifEmpty { current.parameterValues } + motion, model.rig.puppet.parameters)
-
 	private fun findPreviewCanvasByViewId(snapshot: PSD2LiveState, viewId: String): CanvasWindowState? {
 		if (viewId.isEmpty() || !viewId.endsWith("/PREVIEW")) return null
 		val firstSlash = viewId.indexOf('/')
@@ -7455,19 +7229,10 @@ class PSD2LiveViewModel : AutoCloseable {
 		const val PUMP_IDLE_NANOS = 100_000_000L
 		/** The fallback loop's step when the rate is unlimited. */
 		const val UNLIMITED_TICK_NANOS = 16_000_000L
-		/** Cubism's force priority: a triggered motion always replaces the one playing. */
-		const val MOTION_PRIORITY_FORCE = 3
 		const val PREF_LAST_EXPORT_DIR = "last_export_dir"
 		/** The token every slider shares; the call sites predate the per-field tokens and stay untouched. */
 		const val SLIDER_SESSION = "slider"
 	}
-}
-
-/**
- * The paused preview's pointer pose, with tracking owning the look axes rather than adding to an old edit.
- */
-internal fun pausedPointerPose(values: Map<ParameterId, Float>, x: Float, y: Float): Map<ParameterId, Float> {
-	return io.github.psd2live.core.pointerPreviewPose(values, x, y, StandardParameters.all, x != 0f || y != 0f)
 }
 
 internal fun mergeUnlockedParameterValues(

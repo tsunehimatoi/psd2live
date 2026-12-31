@@ -1,13 +1,9 @@
 package io.github.psd2live.ui.views
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -310,63 +306,6 @@ internal fun selectedReferenceRow(state: PSD2LiveState): ReferenceRow? {
  * in front) and its pin; a click selects it - an image for its canvas handles, a layer as any layer - and its menu
  * holds what a reference does.
  */
-@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
-@Composable
-internal fun ReferenceTreeRow(row: ReferenceRow, startPadding: androidx.compose.ui.unit.Dp, state: PSD2LiveState, viewModel: PSD2LiveViewModel) {
-	val colors = LocalToolColors.current
-	val selectedImage = state.selectedReferenceId
-	val selected = when (val t = row.target) {
-		is ReferenceTarget.Image -> selectedImage == t.id
-		is ReferenceTarget.Layer -> state.selectedLayerId == t.layerId || t.layerId in state.selectedLayerIds
-	}
-	var hovered by remember { mutableStateOf(false) }
-	var menu by remember { mutableStateOf(false) }
-	var menuAt by remember { mutableStateOf(Offset.Zero) }
-	fun select() = when (val t = row.target) {
-		is ReferenceTarget.Image -> viewModel.selectReference(t.id)
-		is ReferenceTarget.Layer -> viewModel.selectLayer(t.layerId)
-	}
-	val text = when {
-		!row.visible -> colors.textDisabled
-		selected -> colors.selectionText
-		else -> colors.textPrimary
-	}
-	Box(Modifier.fillMaxWidth()) {
-		Row(Modifier.fillMaxWidth().height(20.dp)
-			.background(when { selected -> colors.selection; hovered -> colors.controlHover.copy(alpha = 0.3f); else -> androidx.compose.ui.graphics.Color.Transparent })
-			.onPointerEvent(androidx.compose.ui.input.pointer.PointerEventType.Enter) { hovered = true }
-			.onPointerEvent(androidx.compose.ui.input.pointer.PointerEventType.Exit) { hovered = false }
-			.onPointerEvent(androidx.compose.ui.input.pointer.PointerEventType.Press) { event ->
-				val change = event.changes.firstOrNull() ?: return@onPointerEvent
-				if (event.button == androidx.compose.ui.input.pointer.PointerButton.Secondary) {
-					menuAt = change.position
-					if (!selected) select()
-					menu = true
-					change.consume()
-				} else if (event.button == androidx.compose.ui.input.pointer.PointerButton.Primary) {
-					select(); change.consume()
-				}
-			}
-			.padding(start = startPadding, end = 6.dp),
-			verticalAlignment = Alignment.CenterVertically) {
-			Spacer(Modifier.width(1.dp))
-			IconReferenceImage(tint = if (selected) colors.selectionText else colors.accent, size = 12.dp)
-			Spacer(Modifier.width(14.dp))
-			Text(row.name, color = text, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-			Text(tr(row.mode.labelKey), color = if (selected) colors.selectionText else colors.textMuted, fontSize = 9.5.sp, maxLines = 1)
-			if (row.pinned) { Spacer(Modifier.width(4.dp)); IconPin(true, Modifier.size(11.dp), if (selected) colors.selectionText else colors.accent) }
-			if (row.locked) { Spacer(Modifier.width(4.dp)); IconLock(true, Modifier.size(11.dp), if (selected) colors.selectionText else colors.textMuted) }
-			Spacer(Modifier.width(4.dp))
-			Box(Modifier.size(16.dp).handCursor().clickable { viewModel.setReferenceVisible(row.target, !row.visible) }, contentAlignment = Alignment.Center) {
-				IconEye(row.visible, Modifier.size(12.dp), if (row.visible) (if (selected) colors.selectionText else colors.textMuted) else colors.textDisabled.copy(alpha = 0.5f))
-			}
-		}
-		PressMenu(expanded = menu, onDismissRequest = { menu = false }, press = menuAt) {
-			ReferenceMenu(row, state, viewModel) { menu = false }
-		}
-	}
-}
-
 /** Reference actions share the canvas menu's rows, continuous values and cascading pin panel. */
 @Composable
 internal fun ReferenceMenu(row: ReferenceRow, state: PSD2LiveState, viewModel: PSD2LiveViewModel, onAction: () -> Unit = {}, close: () -> Unit) {

@@ -5,7 +5,6 @@ import io.github.psd2live.core.*
 import io.github.psd2live.core.modifier.*
 import io.github.psd2live.project.*
 import kotlinx.serialization.json.*
-import io.github.psd2live.document.art.SourceArt
 
 /** Explicit semantic generation over the complete editable workspace, preserving existing mesh topology. */
 internal object WorkspaceGenerationEdits {
@@ -67,7 +66,6 @@ internal object WorkspaceGenerationEdits {
         val referenceIds = backed.layout.referenceLayerIds
         val priorMeshByLayer = priorScene.meshes.filter { it.layerId != null && it.layerId !in refreshed }
             .associateBy { requireNotNull(it.layerId) }
-        val genMeshByLayer = genScene.meshes.filter { it.layerId != null }.associateBy { requireNotNull(it.layerId) }
 
         val remappedMeshId = HashMap<String, String>()
         val mergedMeshes = ArrayList<io.github.psd2live.document.scene.ArtMeshNode>()

@@ -77,16 +77,6 @@ data class HistoryCompactionPreferences(
 		const val MAX_HOT_KEEP_STEPS = 100_000
 		const val MAX_REFLOG_RETENTION_DAYS = 3650
 		const val BYTES_PER_MB = 1024L * 1024L
-
-		fun fromDocumentSettings(settings: HistoryCompactionSettings): HistoryCompactionPreferences =
-			HistoryCompactionPreferences(
-				historyCompactionEnabled = settings.historyCompactionEnabled,
-				historyStepThreshold = settings.historyStepThreshold,
-				historySizeThresholdMb = settings.historySizeThresholdMb,
-				historyHotKeepSteps = settings.historyHotKeepSteps,
-				historyReflogRetentionDays = settings.historyReflogRetentionDays,
-				persistFullHistoryOnSave = settings.persistFullHistoryOnSave,
-			).normalized()
 	}
 }
 
@@ -98,9 +88,7 @@ data class HistoryCompactionAlert(
 	val exceedsSteps: Boolean,
 	val exceedsSize: Boolean,
 	val preferences: HistoryCompactionPreferences,
-) {
-	val estimatedSizeMb: Double get() = estimatedSizeBytes.toDouble() / HistoryCompactionPreferences.BYTES_PER_MB
-}
+)
 
 /** Four-ledger storage breakdown displayed by the docked Project Storage inspector. */
 @Immutable

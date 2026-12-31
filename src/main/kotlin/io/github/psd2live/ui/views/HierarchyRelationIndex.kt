@@ -1,19 +1,14 @@
 package io.github.psd2live.ui.views
 
-import io.github.psd2live.core.DepthSplit
 import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.core.SeeThroughLayers
 import io.github.psd2live.core.authoredMasksOf
 import io.github.psd2live.i18n.tr
-import io.github.psd2live.rig.model.DeformInfluence
 import io.github.psd2live.rig.model.Drawable
 import io.github.psd2live.rig.model.Glue
 import io.github.psd2live.rig.model.InfluenceBlendMode
 import io.github.psd2live.rig.model.InfluenceSource
 import io.github.psd2live.rig.model.SurfaceSlice
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonPrimitive
 
 internal data class MaskBinding(val maskIds: List<String>, val invert: Boolean)
 
@@ -30,7 +25,6 @@ internal data class DepthSplitPair(
 		else -> null
 	}
 
-	fun isFront(drawableId: String): Boolean = drawableId == frontDrawableId
 }
 
 internal data class GlueLink(
@@ -81,9 +75,6 @@ internal data class RelationHighlight(
 			maskedTargets.isEmpty() && invertedMaskedTargets.isEmpty() &&
 			depthPeers.isEmpty() && gluePeers.isEmpty()
 
-	val allMaskSources: Set<String> get() = maskSources + invertedMaskSources
-	val allMaskedTargets: Set<String> get() = maskedTargets + invertedMaskedTargets
-	val allRelated: Set<String> get() = maskSources + invertedMaskSources + maskedTargets + invertedMaskedTargets + depthPeers + gluePeers
 
 	companion object {
 		val Empty = RelationHighlight()

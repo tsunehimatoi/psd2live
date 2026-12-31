@@ -113,8 +113,6 @@ public class GltfTarget(private val evaluator: GeometryEvaluator) : ExportTarget
 				put(axis, axis.xKeys.indices.map { xi -> axis.yKeys.indices.map { yi -> session.evaluate(axis.pose(xi, yi)) } })
 			}
 		}
-		private val parameterIndex = ir.parameters.withIndex().associate { it.value.id to it.index }
-
 		/** Appends [bytes] aligned to 4 as a buffer view; returns its index. */
 		private fun view(bytes: ByteArray, target: Int? = null): Int {
 			while (binary.size() % 4 != 0) binary.write(0)

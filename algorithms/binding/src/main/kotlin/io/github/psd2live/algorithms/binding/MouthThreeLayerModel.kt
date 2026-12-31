@@ -5,7 +5,6 @@ import java.nio.ByteOrder
 import java.util.zip.InflaterInputStream
 import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
@@ -294,9 +293,6 @@ class MouthThreeLayerModel private constructor(
 		const val MODE_PUCKER_L = 12
 		const val MODE_PUCKER_R = 13
 		const val MODE_VOWEL_I = 14
-		const val MODE_VOWEL_U = 15
-		const val MODE_VOWEL_E = 16
-		const val MODE_VOWEL_O = 17
 		const val MODE_VOWEL_A = 18
 
 		fun jawCarryWeight(openY: Float): Float = when {

@@ -4,7 +4,6 @@ import io.github.psd2live.format.model.ParameterNode
 import io.github.psd2live.format.model.RigIR
 import io.github.psd2live.targets.cubism.ExportNotice
 import io.github.psd2live.targets.cubism.ExportReport
-import io.github.psd2live.targets.cubism.FileKind
 import io.github.psd2live.targets.cubism.RuntimeTarget
 import io.github.psd2live.targets.cubism.moc3.export.CanvasToParentSpace
 import io.github.psd2live.targets.cubism.moc3.export.Moc3Export
@@ -27,6 +26,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import io.github.psd2live.targets.cubism.FileKind
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.JsonUnquotedLiteral
 
@@ -36,14 +36,6 @@ import kotlinx.serialization.json.JsonUnquotedLiteral
  */
 public object Moc3Sidecars {
 	private val MOC3_EXTENSION: String = ".${FileKind.Moc3.extension}"
-
-	/** The family base name for a moc file called [fileName] - every sibling is named off this. */
-	public fun basenameFor(fileName: String): String =
-		if (fileName.endsWith(MOC3_EXTENSION, ignoreCase = true)) {
-			fileName.dropLast(MOC3_EXTENSION.length)
-		} else {
-			fileName
-		}
 
 	private const val CDI3_VERSION: Int = 3
 	private const val USERDATA3_VERSION: Int = 3

@@ -11,10 +11,7 @@ import io.github.psd2live.project.*
 import kotlinx.serialization.json.*
 import io.github.psd2live.rig.model.Parameter
 import io.github.psd2live.document.ParameterKind
-import io.github.psd2live.application.atlas.WorkspaceImageFit
-import io.github.psd2live.application.atlas.WorkspaceTextureEdit
 import io.github.psd2live.application.atlas.WorkspaceTextureEdits
-import io.github.psd2live.application.atlas.WorkspaceTextureImage
 import io.github.psd2live.document.settings.WorkspaceSettingsCodec
 
 /** A request is a pure candidate edit; it has no paths, jobs, UI projection or history effects. */
@@ -57,11 +54,6 @@ internal object WorkspaceDocumentEdits {
         WorkspaceReferenceMeshes.ensure(
             applyGenerated(operation, document, model, simulationWork, physicsWork, rasterWork, assetResources, draftInputs,
                 bakeSourceClipId), model)
-
-    /** [layerId] showing [raster] over its unchanged rectangle, as `layer_replace_image` does. */
-    fun replaceImage(document: WorkspaceDocument, model: RigPreviewModel, layerId: String, raster: io.github.psd2live.document.art.LayerRaster,
-                     fit: WorkspaceImageFit = WorkspaceImageFit.STRETCH): WorkspaceDocument =
-        WorkspaceTextureEdits.apply(document, model, WorkspaceTextureEdit.ReplaceImage(layerId, WorkspaceTextureImage.Raster(raster), fit, false))
 
     private fun applyGenerated(operation: WorkspaceDocumentOperation, document: WorkspaceDocument, model: RigPreviewModel,
               simulationWork: WorkspaceSimulationWork, physicsWork: WorkspacePhysicsWork, rasterWork: WorkspaceRasterWork,

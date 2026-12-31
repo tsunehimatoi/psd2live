@@ -214,7 +214,6 @@ private class SpineBuilder(
 			?: surface.hostMesh.geometry!!.positions.shared()
 
 	private val ordered = surfaces.withIndex().sortedWith(compareBy({ rest.drawOrder[it.value.id] ?: it.value.drawOrder }, { it.index })).map { it.value }
-	private val orderedById = ordered.associateBy { it.id }
 	private val deformers = ir.deformers.associateBy { it.id }
 	private val nativeBones = ir.bones.filter { it.enabled }.associateBy { it.id }
 	private val frames = DeformerFrames(ir)

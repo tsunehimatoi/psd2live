@@ -326,54 +326,6 @@ internal class PageBitmaskGrid(val cols: Int, val rows: Int) {
 	}
 
 	/**
-	 * Finds the top-leftmost free core position `(coreCol, coreRow)` in `[minCoreCol..maxCoreCol] × [minCoreRow..maxCoreRow]`
-	 * where `probe` (dilated by [grow] cells around [coreMask]) does not collide with any placed tile.
-	 * Uses [coreMask]'s guaranteed in-bounds anchor cell for full L1 `coarseFull` + L2 run-skip acceleration.
-	 */
-	fun findFirstFreeCore(
-		coreMask: IslandMask,
-		probe: IslandMask,
-		grow: Int,
-		minCoreCol: Int,
-		maxCoreCol: Int,
-		minCoreRow: Int,
-		maxCoreRow: Int,
-	): Int? {
-		if (minCoreCol > maxCoreCol || minCoreRow > maxCoreRow) return null
-		val anchorY = coreMask.firstCheckRow
-		val anchorX = coreMask.firstCheckBit
-
-		var coreRow = max(minCoreRow, firstNonFullRow - anchorY)
-		while (coreRow <= maxCoreRow) {
-			val probeY = coreRow + anchorY
-			val probeCoarseRow = (probeY ushr 3) * coarseWordsPerRow
-			var coreCol = max(minCoreCol, rowFirstFree[probeY] - anchorX)
-			while (coreCol <= maxCoreCol) {
-				val probeX = coreCol + anchorX
-				val bx = probeX ushr 3
-				if ((coarseFull[probeCoarseRow + (bx ushr 6)] and (1L shl (bx and 63))) != 0L) {
-					coreCol = ((bx + 1) shl 3) - anchorX
-					continue
-				}
-				val pWord = fine[probeY * wordsPerRow + (probeX ushr 6)]
-				if ((pWord and (1L shl (probeX and 63))) != 0L) {
-					val shifted = pWord ushr (probeX and 63)
-					val inv = shifted.inv()
-					val skip = if (inv == 0L) 64 - (probeX and 63) else java.lang.Long.numberOfTrailingZeros(inv)
-					coreCol += max(1, skip)
-					continue
-				}
-				if (!collidesClipped(probe, coreCol - grow, coreRow - grow)) {
-					return (coreCol shl 16) or coreRow
-				}
-				coreCol++
-			}
-			coreRow++
-		}
-		return null
-	}
-
-	/**
 	 * Counts exact remaining free (`0`) cells inside `[x0, x1) × [y0, y1)` using word-level bit operations and
 	 * writes the tight enclosing free bounding box `[nx0, ny0, nx1, ny1]` into [outBox]. Used to shrink and prune
 	 * saturated hollow pockets in O(words).

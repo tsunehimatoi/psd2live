@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -17,7 +16,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -43,17 +41,11 @@ import androidx.compose.ui.input.pointer.isAltPressed
 import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Popup
-import androidx.compose.ui.window.PopupProperties
 import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.i18n.tr
-import kotlin.math.roundToInt
 import io.github.psd2live.rig.model.Drawable
-import io.github.psd2live.ui.components.AppMenuHeader
 import io.github.psd2live.ui.components.AppMenuItem
 import io.github.psd2live.ui.components.AppMenuPanel
 import io.github.psd2live.ui.components.ArtMeshPreview
@@ -385,110 +377,6 @@ internal fun DrawableMaskPopover(
 								if (checked) onRemoveMask(cand.id.raw)
 								else onApplyMask(cand.id.raw, false, null)
 							},
-						)
-					}
-				}
-			}
-		}
-	}
-}
-
-@Composable
-internal fun MaskSourceMembersPopover(
-	maskDrawable: Drawable,
-	members: List<MaskedMember>,
-	allDrawables: List<Drawable>,
-	relations: HierarchyRelationIndex,
-	editable: Boolean,
-	onAddMember: (targetDrawableId: String) -> Unit,
-	onRemoveMember: (targetDrawableId: String) -> Unit,
-	onRevealDrawable: (String) -> Unit,
-	onDismiss: () -> Unit,
-) {
-	val colors = LocalToolColors.current
-	val typography = LocalToolTypography.current
-	var filter by remember { mutableStateOf("") }
-	val memberIds = remember(members) { members.mapTo(HashSet()) { it.drawableId } }
-
-	AppMenuPanel(Modifier.width(268.dp).padding(6.dp)) {
-		Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-			Text(
-				text = tr("canvas.hierarchy.maskMembersTitle", maskDrawable.name, members.size),
-				style = typography.body.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
-				color = colors.textPrimary,
-				maxLines = 1,
-				overflow = TextOverflow.Ellipsis,
-			)
-			if (members.isNotEmpty()) {
-				Column(
-					modifier = Modifier.fillMaxWidth().heightIn(max = 150.dp).verticalScroll(rememberScrollState()),
-					verticalArrangement = Arrangement.spacedBy(2.dp),
-				) {
-					for (member in members) {
-						Row(
-							modifier = Modifier
-								.fillMaxWidth()
-								.background(colors.panelElevated, RoundedCornerShape(3.dp))
-								.padding(horizontal = 6.dp, vertical = 3.dp),
-							verticalAlignment = Alignment.CenterVertically,
-							horizontalArrangement = Arrangement.spacedBy(6.dp),
-						) {
-							if (member.invert) IconInvertMask(Modifier.size(11.dp), colors.warning)
-							else IconClipMask(Modifier.size(11.dp), colors.accent)
-							Text(
-								text = relations.nameOf(member.drawableId),
-								style = typography.body.copy(fontSize = 11.sp),
-								color = colors.textPrimary,
-								maxLines = 1,
-								overflow = TextOverflow.Ellipsis,
-								modifier = Modifier
-									.weight(1f)
-									.handCursor()
-									.clickable {
-										onRevealDrawable(member.drawableId)
-										onDismiss()
-									},
-							)
-							if (editable) {
-								Box(
-									modifier = Modifier
-										.size(16.dp)
-										.handCursor()
-										.clickable { onRemoveMember(member.drawableId) },
-									contentAlignment = Alignment.Center,
-								) {
-									IconClose(Modifier.size(9.dp), colors.textMuted)
-								}
-							}
-						}
-					}
-				}
-			}
-			if (editable) {
-				CompactTextField(
-					value = filter,
-					onValueChange = { filter = it },
-					placeholder = tr("canvas.hierarchy.maskAddMemberPlaceholder"),
-					modifier = Modifier.fillMaxWidth(),
-					height = 22.dp,
-				)
-				val candidates = remember(allDrawables, maskDrawable.id, memberIds, filter) {
-					val q = filter.trim()
-					allDrawables.filter { d ->
-						d.id != maskDrawable.id &&
-							d.mesh != null &&
-							d.id.raw !in memberIds &&
-							!relations.wouldCreateMaskCycle(d.id.raw, maskDrawable.id.raw) &&
-							(q.isEmpty() || d.name.contains(q, ignoreCase = true))
-					}
-				}
-				Column(
-					modifier = Modifier.fillMaxWidth().heightIn(max = 140.dp).verticalScroll(rememberScrollState()),
-				) {
-					for (cand in candidates) {
-						AppMenuItem(
-							text = cand.name,
-							onClick = { onAddMember(cand.id.raw) },
 						)
 					}
 				}
@@ -922,37 +810,6 @@ internal fun HierarchyRelationGutter(
 			}
 		}
 	}
-}
-
-/** Bracketed text tag matching the hierarchy's `[父级]` badge style, used in HYBRID and COMPACT rows. */
-@Composable
-internal fun HierarchyRelationPill(
-	text: String,
-	tint: Color,
-	background: Color,
-	tooltip: String? = null,
-	onClick: (() -> Unit)? = null,
-) {
-	val typography = LocalToolTypography.current
-	val chip: @Composable () -> Unit = {
-		Box(
-			modifier = Modifier
-				.background(background, RoundedCornerShape(2.dp))
-				.then(if (onClick != null) Modifier.handCursor().clickable(onClick = onClick) else Modifier)
-				.padding(horizontal = 3.dp, vertical = 0.5.dp),
-			contentAlignment = Alignment.Center,
-		) {
-			Text(
-				text = "[$text]",
-				style = typography.monoSmall.copy(fontSize = 9.sp, fontWeight = FontWeight.SemiBold),
-				color = tint,
-				maxLines = 1,
-				overflow = TextOverflow.Ellipsis,
-				modifier = Modifier.widthIn(max = 98.dp),
-			)
-		}
-	}
-	if (tooltip != null) HierarchyTooltip(tooltip) { chip() } else chip()
 }
 
 @OptIn(ExperimentalFoundationApi::class)

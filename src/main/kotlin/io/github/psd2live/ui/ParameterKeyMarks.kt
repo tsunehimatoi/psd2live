@@ -323,25 +323,6 @@ private fun mergeParameterKeyValues(primary: List<Float>, secondary: List<Float>
 	return merged
 }
 
-/** True when [value] sits on one of [keys] within the evaluator's [EPS_KEY] snap tolerance. */
-fun isOnParameterKey(value: Float, keys: FloatArray): Boolean =
-	keys.any { key -> abs(key - value) < EPS_KEY }
-
-/** The key in [keys] nearest to [value], or null when [keys] is empty. */
-fun nearestParameterKey(value: Float, keys: FloatArray): Float? {
-	if (keys.isEmpty()) return null
-	var best = keys[0]
-	var bestDistance = abs(keys[0] - value)
-	for (index in 1 until keys.size) {
-		val distance = abs(keys[index] - value)
-		if (distance < bestDistance) {
-			best = keys[index]
-			bestDistance = distance
-		}
-	}
-	return best
-}
-
 /**
  * For each axis in [axes], the nearest key to the current pose value when the pose is off-key.
  * Returns an empty map when every axis is already on-key (or has no keys).

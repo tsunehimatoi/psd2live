@@ -195,17 +195,6 @@ internal object RigIdConversion {
 		else edit.copy(inputs = edit.inputs.map { it.copy(parameter = renames[it.parameter] ?: it.parameter) },
 			outputs = edit.outputs.map { it.copy(parameter = renames[it.parameter] ?: it.parameter) })
 
-	fun forwardTargetRef(ref: RigTargetRef, meshes: Map<String, String>, deformers: Map<String, String>, parts: Map<String, String>): RigTargetRef = when (ref.kind) {
-		RigTargetKind.ART_MESH -> meshes[ref.id]?.let { ref.copy(id = it) } ?: ref
-		RigTargetKind.WARP_DEFORMER, RigTargetKind.ROTATION_DEFORMER -> deformers[ref.id]?.let { ref.copy(id = it) } ?: ref
-		RigTargetKind.PART -> parts[ref.id]?.let { ref.copy(id = it) } ?: ref
-		RigTargetKind.GLUE -> {
-			val nextA = meshes[ref.id] ?: ref.id
-			val nextB = ref.secondaryId?.let { meshes[it] ?: it }
-			if (nextA == ref.id && nextB == ref.secondaryId) ref else ref.copy(id = nextA, secondaryId = nextB)
-		}
-	}
-
 	fun forwardBake(bake: SimBakeResult, meshes: Map<String, String>, parameters: Map<String, String>): SimBakeResult {
 		if (meshes.isEmpty() && parameters.isEmpty()) return bake
 		fun remapMesh(id: String) = meshes[id] ?: id

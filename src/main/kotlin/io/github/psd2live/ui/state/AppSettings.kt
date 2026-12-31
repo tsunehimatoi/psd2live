@@ -383,10 +383,6 @@ object AppSettings {
 		val recommendedScale: Float,
 	)
 
-	val currentDisplayMetrics: DisplayMetrics by lazy {
-		detectDisplayMetrics()
-	}
-
 	var hasCustomUiScale: Boolean
 		get() = runCatching { preferences.getBoolean(KEY_CUSTOM_SCALE_SET, false) }.getOrDefault(false)
 		private set(value) {

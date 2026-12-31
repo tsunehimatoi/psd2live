@@ -44,11 +44,6 @@ internal class WorkspaceReadSession(
 
     private val projectSnapshot: WorkspaceProjectSnapshot by lazy { buildSnapshot() }
 
-    private companion object {
-        /** Read sessions are captured per call (every editor tick), while the committed document changes rarely. */
-        @Volatile var deletedCache: Triple<WorkspaceDocument, PipelineAnalysis, List<WorkspaceLayerSnapshot>>? = null
-        val deletedCacheLock = Any()
-    }
     override fun snapshot(): WorkspaceProjectSnapshot = projectSnapshot
     override fun stateToken(): String? = read.runtime.capture?.state
     override fun hasUnsavedChanges(): Boolean = read.runtime.capture?.dirty == true
@@ -470,13 +465,6 @@ internal class WorkspaceReadSession(
         return model.drawables.map { record("mesh",it.id.raw,it.name,it.parentDeformerId?.raw,rig.layerIdByDrawableId[it.id.raw]) } +
             model.deformers.map { record(if(it is Deformer.Warp) "warp" else "rotation",it.id.raw,it.name,it.parent?.raw) } +
             model.parts.map { p -> record("part",p.id.raw,p.name,model.parts.firstOrNull { io.github.psd2live.rig.model.OrgChild.Part(p.id) in it.children }?.id?.raw) }
-    }
-
-    fun listRigObjects(): List<WorkspaceKeyformTargetRef> {
-        val puppet = capture().model.rig.puppet
-        return puppet.drawables.map { WorkspaceKeyformTargetRef("mesh", it.id.raw) } +
-            puppet.deformers.map { WorkspaceKeyformTargetRef(if (it is Deformer.Warp) "warp" else "rotation", it.id.raw) } +
-            puppet.parts.map { WorkspaceKeyformTargetRef("part", it.id.raw) }
     }
 
     override fun proposeSkeleton(): SkeletonSpec {

@@ -480,25 +480,6 @@ private fun MutableList<ToolOption>.addRigMenuActions(editor: CanvasEditor) {
     }
 }
 
-private fun MutableList<ToolOption>.addObjectMode(editor: CanvasEditor) {
-    val target = editor.selectionTarget()
-    if (target?.kind == "mesh") addLayerActions(editor, editor.targetLayerId(target), target.id)
-    if (target?.kind == "mesh" || target?.kind == "warp") {
-        add(SectionOption("object.create", "editor.toolbar.create", OptionPlace.MENU, submenu = true, icon = OptionIcon.CREATE, alwaysFolds = true))
-        if (target.kind == "mesh") {
-            add(createAction("object.createWarp", "editor.createWarp", OptionIcon.WARP, CreatePlacementKind.WARP, CreateRelation.AS_PARENT))
-            add(createAction("object.createRotation", "editor.createRotation", OptionIcon.ROTATION, CreatePlacementKind.ROTATION, CreateRelation.AS_PARENT))
-            add(createAction("object.createPath", "editor.treeAddPath", OptionIcon.PATH, CreatePlacementKind.PATH, CreateRelation.AS_CHILD))
-            add(ActionOption("object.skeleton", if (editor.committedSkeleton == null) "skeleton.tree.create" else "skeleton.tree.edit",
-                { it.editable }, { if (it.committedSkeleton == null) it.createSkeleton() else it.beginSkeletonEdit() },
-                OptionIcon.SKELETON, place = OptionPlace.MENU))
-        }
-        add(ActionOption("object.swing", "swing.menu", { it.editable }, { it.viewModel.beginSwing(it.swingTargets()) },
-            OptionIcon.SWING, place = OptionPlace.MENU))
-    }
-    addSelectionActions(objectMode = true)
-}
-
 /**
  * What acts on layer [layerId] as a whole, each in a submenu: its meshes - made again from its pixels, split into one
  * layer per separate mesh, the front/back split of [meshId] where it covers another part - and the material it shows.
@@ -552,9 +533,6 @@ private fun MutableList<ToolOption>.addReferencePins(editor: CanvasEditor, layer
         e.viewModel.setReferencePin(target, emptyList())
     }, OptionIcon.CLEAR, place = OptionPlace.MENU))
 }
-
-private fun pinValue(value: Float): String =
-    if (value == kotlin.math.round(value)) value.toInt().toString() else "%.2f".format(java.util.Locale.ROOT, value).trimEnd('0').trimEnd('.')
 
 /** The tree's place-then-confirm create on the mesh in hand, the same entry as the hierarchy tree's Add menu. */
 private fun createAction(id: String, labelKey: String, icon: OptionIcon, kind: CreatePlacementKind, relation: CreateRelation) =

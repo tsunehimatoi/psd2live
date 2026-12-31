@@ -1139,20 +1139,6 @@ class XpbdSolver(
         return worst
     }
 
-    /** The smallest signed area over [triangles] as a share of its rest area (below 0 is turned over), for tests. */
-    fun minAreaRatio(): Float {
-        var least = Float.MAX_VALUE
-        val s = state
-        for (k in 0 until triangles.size) {
-            val rest = restArea[k]
-            if (rest * rest < 1e-8f) continue
-            val a = triangles.a[k]; val b = triangles.b[k]; val c = triangles.c[k]
-            val value = ((s.x[b] - s.x[a]) * (s.y[c] - s.y[a]) - (s.x[c] - s.x[a]) * (s.y[b] - s.y[a])) / 2f
-            least = minOf(least, value / rest)
-        }
-        return if (least == Float.MAX_VALUE) 1f else least
-    }
-
     /** Triangle [k]'s turn from rest and its gradient over corners a, b, c; for tests. */
     internal fun turnOf(k: Int): Pair<Float, FloatArray> {
         hasHeldRest = false

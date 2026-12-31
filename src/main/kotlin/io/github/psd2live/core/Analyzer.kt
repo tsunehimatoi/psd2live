@@ -2,8 +2,6 @@ package io.github.psd2live.core
 
 import io.github.psd2live.document.*
 import io.github.psd2live.i18n.tr
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonPrimitive
 import io.github.psd2live.document.art.SourceArt
 import io.github.psd2live.document.art.isEffectivelyVisible
 import kotlin.math.max
@@ -16,9 +14,6 @@ object CharacterAnalyzer {
 		val covered = if (config.alphaCoverageFor(layer.id.raw) && classified.opaquePixels == 0) LayerClassifier.classify(canvas, 1) else classified
 		return covered.withOverride(config.layerOverrides[layer.id.raw])
 	}
-
-	internal fun expandLayer(original: ClassifiedLayer, config: PipelineConfig, unitScale: Float = 1f): List<ClassifiedLayer> =
-		listOf(original)
 
 	/**
 	 * [source] classified and anchored under [config]. [preview] makes the analysis' composite; a caller that

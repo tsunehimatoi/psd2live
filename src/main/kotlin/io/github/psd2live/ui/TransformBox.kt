@@ -29,7 +29,6 @@ internal data class BoundingBox(val minX: Float, val minY: Float, val maxX: Floa
     val centerY get() = (minY + maxY) * 0.5f
     val width get() = maxX - minX
     val height get() = maxY - minY
-    val rotateHandlePos get() = rotateGrip(1f)
 
     /** The rotate grip off the middle of the top edge, [unit] scaling its reach as it scales every handle. */
     fun rotateGrip(unit: Float) = Offset(centerX, minY - 24f * unit)

@@ -269,29 +269,6 @@ fun drawableSpaceMapping(model: PuppetModel, parameters: Map<ParameterId, Float>
 }
 
 /**
- * The drawable's blended LOCAL posed positions at the given pose - base plus the multilinear keyform
- * blend, before any parent deformer. This is the local shape the renderer feeds the deformer chain, so
- * a display that projects it through [DrawableSpaceMapping.localToWorld] lands exactly on the rendered
- * art at ANY pose (including between keys, where a single cell's deltas would not).
- *
- * @param PuppetModel model The rig.
- * @param Map parameters Parameter id -> value (partial; the rest default).
- * @param DrawableId drawableId The drawable to sample.
- * @return FloatArray? The interleaved local posed positions, or null when the drawable / mesh / grid is
- *   missing or the pose hides it (out of range).
- */
-fun drawableLocalPosed(model: PuppetModel, parameters: Map<ParameterId, Float>, drawableId: DrawableId): FloatArray? {
-	val drawable = model.drawables.firstOrNull { it.id == drawableId } ?: return null
-	val mesh = drawable.mesh ?: return null
-	// An unkeyed drawable sits at its rest mesh, which is exactly the state a rigger needs the gizmo to
-	// show - returning null here would hide the vertices of the drawable they are about to key.
-	val grid = drawable.geometryGrid ?: return mesh.positions.copyOf()
-	val defaults = model.parameters.associate { it.id to it.default }
-	val paramValue: (ParameterId) -> Float = { parameters[it] ?: defaults[it] ?: 0f }
-	return sampleMeshLocal(grid, mesh.positions, paramValue)
-}
-
-/**
  * Closed-form inverse of the baked rotation affine `x' = c12*x + c15*y + ox, y' = c14*x + c13*y + oy`,
  * writing the solved local point to `local[coordIndex]`,`local[coordIndex+1]`. A near-zero determinant
  * (a zero-scale deformer) keeps the seed untouched.

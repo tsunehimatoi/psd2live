@@ -33,8 +33,6 @@ enum class AgentToolProfile(val key: String) {
     /** Every operation as its own tool, with the exact request and output schema. */
     FULL("full");
 
-    fun toShape(): AgentToolShape = AgentToolShape.fromProfile(this)
-
     companion object {
         fun fromKey(key: String?): AgentToolProfile? = when (key?.trim()?.lowercase()) {
             "core", "grouped" -> CORE

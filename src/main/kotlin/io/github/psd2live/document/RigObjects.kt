@@ -1,9 +1,7 @@
 package io.github.psd2live.document
 
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.io.IOException
 import java.nio.file.Files
@@ -122,13 +120,6 @@ internal object RigObjects {
     fun materializedHashes(index: JsonObject): List<String> = listOf(index.getValue("frame").jsonPrimitive.content) +
         index.getValue("deformers").jsonArray.map { it.jsonPrimitive.content } +
         index.getValue("meshes").jsonArray.map { it.jsonPrimitive.content }
-
-    /** Every object hash the `rig_checkpoint` records in [journal] name. */
-    fun checkpointHashes(journal: List<JsonObject>): List<String> =
-        journal.filter { it["op"]?.jsonPrimitive?.contentOrNull == "rig_checkpoint" }.flatMap { record ->
-            materializedHashes(record.getValue("authored").jsonObject) +
-                (record["generated"] as? JsonObject)?.let(::materializedHashes).orEmpty()
-        }
 
     private fun sha256(bytes: ByteArray): String =
         MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it.toInt() and 255) }

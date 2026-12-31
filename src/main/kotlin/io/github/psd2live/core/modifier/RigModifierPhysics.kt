@@ -66,10 +66,6 @@ internal object RigModifierPhysics {
         return next
     }
 
-    fun addExpressionInputs(rig: RigIR, owners: List<RigModifierInstance>, parameters: List<String>): RigIR =
-        io.github.psd2live.algorithms.binding.ExpressionAlgorithm.addPhysicsInputs(rig,
-            owners.filter { RigModifierChains.kinds(it.type).isNotEmpty() }, parameters)
-
     fun references(before: RigIR, after: RigIR, instance: RigModifierInstance) = entries(instance, after).mapNotNull { (slot, requested) ->
         reused(before, requested)?.let { ModifierContribution("physics", it.id, ModifierChange.REUSED, physicsSlot = slot) }
     }

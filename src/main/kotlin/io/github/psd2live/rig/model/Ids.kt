@@ -21,9 +21,6 @@ value class ParameterId(val raw: String)
 value class ParameterGroupId(val raw: String)
 
 @JvmInline
-value class KeyformId(val raw: String)
-
-@JvmInline
 value class AtlasTileId(val raw: String)
 
 @JvmInline

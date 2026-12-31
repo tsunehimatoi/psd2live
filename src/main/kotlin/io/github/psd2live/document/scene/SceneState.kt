@@ -483,7 +483,6 @@ data class SceneState(
 	fun reference(id: String): SceneReferenceNode? = referenceById[id]
 
 	fun meshesUsingAsset(assetId: AssetId): List<ArtMeshNode> = meshes.filter { it.assetId == assetId }
-	fun referencesUsingAsset(assetId: AssetId): List<SceneReferenceNode> = references.filter { it.assetId == assetId }
 
 	/** All deformer IDs in the subtree rooted at [rootDeformerId] (including [rootDeformerId]). */
 	fun deformerSubtreeIds(rootDeformerId: String): Set<String> {
@@ -539,22 +538,6 @@ data class SceneState(
 		val next = deformers.toMutableList()
 		next[idx] = updated
 		return copy(deformers = next)
-	}
-
-	/**
-	 * Translates [ArtMeshNode.assetUvs] on every mesh referencing [assetId] when that asset's canvas grows
-	 * toward the left or top. Untouched meshes keep their exact object identity.
-	 */
-	fun shiftAssetUvs(assetId: AssetId, dx: Float, dy: Float): SceneState {
-		if (dx == 0f && dy == 0f) return this
-		var changed = false
-		val nextMeshes = meshes.map { mesh ->
-			if (mesh.assetId == assetId) {
-				changed = true
-				mesh.shiftedAssetUvs(dx, dy)
-			} else mesh
-		}
-		return if (changed) copy(meshes = nextMeshes) else this
 	}
 
 	/**

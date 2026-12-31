@@ -287,10 +287,6 @@ object MotionGenerator {
 	/** A generated or authored track as a compiled IR curve, its keys' interpolations as segment types. */
 	fun curve(source: MotionCurve): IrCurve = MotionData.curve(source)
 
-	/** The IR clip of generated [tracks], or null when there are none. */
-	fun tracksClip(tracks: List<MotionTrack>, loop: Boolean, duration: Float): List<IrCurve>? =
-		tracks.takeIf { it.isNotEmpty() }?.map(::curve)
-
 	private val ALL_PARAMETERS = setOf(
 		"ParamBreath",
 		"ParamAngleX",

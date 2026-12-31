@@ -61,45 +61,6 @@ object GeometryResidual {
         io.github.psd2live.algorithms.binding.ChannelResidual.channels(current, actual, previous, desired, checkpoint)
 
     /**
-     * What the user changed on drawable [id]'s geometry: per cell, the [authored] local positions minus the [generated]
-     * drawable's world positions brought into the authored local frame, over the union of the authored grid's axes and
-     * the generated drawable's own and ancestor axes (parameters live in [authored]). [sources] moves the residual
-     * onto another vertex inventory (one entry per target vertex, [VertexSource.FromOld] or
-     * [VertexSource.BarycentricOf] into this drawable); null keeps this drawable's vertices. Null when nothing differs.
-     * Adding the result to a generated grid over the same frame gives back the authored shape.
-     */
-    fun geometryDelta(authored: RigIR, generated: RigIR, id: String, sources: List<VertexSource>? = null,
-                      checkpoint: () -> Unit = {}): KeyGrid<MeshOffsets>? {
-        val actual = authored.meshes.single { it.id == id }
-        val base = generated.meshes.single { it.id == id }
-        val mesh = requireNotNull(actual.geometry)
-        val vertexCount = mesh.positions.size / 2
-        require(base.geometry?.positions?.size?.div(2) == vertexCount) { "Generation residual needs the same vertices on both drawables" }
-        val live = authored.parameters.associate { it.id to it.default }
-        val branch = branch(generated, base)
-        val axes = unionAxes((actual.offsets?.axes.orEmpty() + geometryAxes(base, branch)).filter { it.parameter in live })
-        val projection = generated.copy(meshes = listOf(base), deformers = branch.asReversed())
-        val defaults = generated.parameters.associate { it.id to it.default }
-        val mapping = requireNotNull(meshSpaceMapping(authored, emptyMap(), id))
-        val indices = (0 until vertexCount).toSet()
-        val count = sources?.size ?: vertexCount
-        val basePositions = mesh.positions.shared()
-        var changed = false
-        val cells = coordinates(axes, count * 2).map { coordinate ->
-            checkpoint()
-            val pose = live + axes.indices.associate { axes[it].parameter to axes[it].keys[coordinate[it]] }
-            val before = world(projection, base, pose, defaults)
-            val generatedLocal = mapping.worldToLocalLinearized(before, basePositions, before, indices)
-            val own = local(actual, pose, live)
-            val delta = FloatArray(own.size) { own[it] - generatedLocal[it] }
-            val moved = if (sources == null) delta else transfer(delta, sources)
-            if (moved.any { abs(it) > 1e-6f }) changed = true
-            KeyCell(coordinate, MeshOffsets(Floats.wrap(moved)))
-        }
-        return if (changed) KeyGrid(axes, cells) else null
-    }
-
-    /**
      * What the user changed on a drawable's channels: per channel and cell, [actual] minus [generated] (scalars and
      * colours as differences; flags as `true` where the authored flag differs from the generated one, applied as an
      * exclusive or). Axes are the union of both drawables' channel axes that are parameters of [current]. Adding the

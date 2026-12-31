@@ -13,7 +13,6 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
@@ -21,14 +20,11 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import io.github.psd2live.ui.components.Divider
-import io.github.psd2live.ui.components.Surface
 import io.github.psd2live.ui.components.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
@@ -47,7 +43,6 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.translate
@@ -63,8 +58,6 @@ import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -74,19 +67,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlin.math.*
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Popup
-import androidx.compose.ui.window.PopupProperties
 import io.github.psd2live.core.*
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.document.SkeletonBone
 import io.github.psd2live.core.SkeletonRig
-import io.github.psd2live.core.SkeletonWeights
 import io.github.psd2live.ui.*
 import io.github.psd2live.ui.components.*
 import io.github.psd2live.document.asset.AssetId
@@ -99,8 +87,6 @@ import io.github.psd2live.ui.theme.LocalToolColors
 import io.github.psd2live.ui.theme.LocalToolTypography
 import io.github.psd2live.ui.theme.ToolColors
 import io.github.psd2live.ui.theme.frostedGlass
-import io.github.psd2live.ui.components.SwingSessionPanel
-import io.github.psd2live.ui.theme.frostedGlassTopBar
 import io.github.psd2live.ui.tutorial.TutorialTargetId
 import io.github.psd2live.ui.tutorial.tutorialTarget
 import io.github.psd2live.ui.views.texture.AccentButton
@@ -121,7 +107,6 @@ import io.github.psd2live.rig.model.DrawableId
 import io.github.psd2live.rig.edit.MeshTopology
 import io.github.psd2live.ui.theme.Motion
 import io.github.psd2live.ui.theme.handCursor
-import io.github.psd2live.ui.views.texture.canvasChrome
 import io.github.psd2live.ui.views.simulation.drawSimulationObstacles
 import io.github.psd2live.ui.views.simulation.drawSimulationCollisionPaint
 import io.github.psd2live.ui.views.simulation.drawSimulationTextureDirections
@@ -3779,59 +3764,6 @@ private val uniqueEdgeCache = java.util.WeakHashMap<IntArray, List<io.github.psd
 
 private fun cachedUniqueEdges(indices: IntArray): List<io.github.psd2live.rig.edit.MeshElement.Edge> =
     synchronized(uniqueEdgeCache) { uniqueEdgeCache.getOrPut(indices) { MeshTopology.uniqueEdges(indices) } }
-
-private class MeshBoundaryCache(
-    val boundaryVertexPairs: IntArray,
-    val shortTriangles: ShortArray?,
-    val maxVertexIndex: Int,
-)
-
-private val meshBoundaryCache = java.util.WeakHashMap<IntArray, MeshBoundaryCache>()
-
-/** Caches exterior boundary edges (incidence == 1) and 16-bit triangle indices by [indices] array identity. */
-private fun cachedMeshBoundary(indices: IntArray): MeshBoundaryCache = synchronized(meshBoundaryCache) {
-    meshBoundaryCache.getOrPut(indices) {
-        val counts = HashMap<Long, Int>(indices.size)
-        var maxIdx = -1
-        var canUseShorts = true
-        val triCount = indices.size / 3 * 3
-        var offset = 0
-        while (offset + 2 < triCount) {
-            val i0 = indices[offset]
-            val i1 = indices[offset + 1]
-            val i2 = indices[offset + 2]
-            if (i0 < 0 || i1 < 0 || i2 < 0) {
-                offset += 3
-                continue
-            }
-            val localMax = maxOf(i0, i1, i2)
-            if (localMax > maxIdx) maxIdx = localMax
-            if (localMax > Short.MAX_VALUE.toInt()) canUseShorts = false
-            val e0 = (minOf(i0, i1).toLong() shl 32) or (maxOf(i0, i1).toLong() and 0xFFFFFFFFL)
-            val e1 = (minOf(i1, i2).toLong() shl 32) or (maxOf(i1, i2).toLong() and 0xFFFFFFFFL)
-            val e2 = (minOf(i2, i0).toLong() shl 32) or (maxOf(i2, i0).toLong() and 0xFFFFFFFFL)
-            counts[e0] = (counts[e0] ?: 0) + 1
-            counts[e1] = (counts[e1] ?: 0) + 1
-            counts[e2] = (counts[e2] ?: 0) + 1
-            offset += 3
-        }
-        var singleCount = 0
-        for ((_, c) in counts) if (c == 1) singleCount++
-        val pairs = IntArray(singleCount * 2)
-        var out = 0
-        for ((packed, c) in counts) {
-            if (c == 1) {
-                pairs[out++] = (packed ushr 32).toInt()
-                pairs[out++] = packed.toInt()
-            }
-        }
-        val shorts = if (canUseShorts && triCount > 0 && maxIdx >= 0) {
-            ShortArray(triCount) { indices[it].toShort() }
-        } else null
-        MeshBoundaryCache(pairs, shorts, maxIdx)
-    }
-}
-
 
 /**
  * What Paint mode draws over the canvas: the shape being dragged out, the tip under the pointer (ring, core and, while

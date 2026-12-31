@@ -99,10 +99,4 @@ object PhysicsPresets {
 		}
 	}
 
-	fun listToJson(presets: List<Preset>): String = JsonArray(presets.filterNot { it.builtin }.map { it.toJson() }).toString()
-
-	/** The presets in [text]; unreadable entries are skipped so one bad preset does not lose the rest. */
-	fun listFromJson(text: String?): List<Preset> =
-		runCatching { Json.parseToJsonElement(text ?: return emptyList()).jsonArray }.getOrNull().orEmpty()
-			.mapNotNull { runCatching { Preset.fromJson(it.jsonObject) }.getOrNull() }
 }

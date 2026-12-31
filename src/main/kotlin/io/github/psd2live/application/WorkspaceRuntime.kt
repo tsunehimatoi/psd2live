@@ -111,8 +111,6 @@ internal class WorkspaceRuntime<M>(
     private val buildCacheOwners = java.util.Collections.newSetFromMap(
         java.util.IdentityHashMap<io.github.psd2live.core.ModifierBuildCacheOwner, Boolean>())
     private val mutableState = MutableStateFlow(WorkspaceRuntimeState<M>(token()))
-    /** For tests: runs between a commit's [commitPrepared] beforeCommit and its publication. */
-    @Volatile internal var beforePublish: (() -> Unit)? = null
     @Volatile private var publishedRead = WorkspaceReadCapture(mutableState.value, null)
     val state: StateFlow<WorkspaceRuntimeState<M>> = mutableState.asStateFlow()
 
@@ -311,7 +309,6 @@ internal class WorkspaceRuntime<M>(
             if (!documentChanged && auxiliary == before.auxiliary) return@commitModel WorkspaceCommit(before, false)
             // Projection validation is atomic and must fail before touching the authoritative history.
             beforeCommit(before, document, model)
-            beforePublish?.invoke()
             val head = if (documentChanged) {
                 val activeTree = requireNotNull(tree)
                 if (checkpoint) activeTree.commitMilestone(before.historyHead, document, revision, revision, summary, author.historyActor, taskId)

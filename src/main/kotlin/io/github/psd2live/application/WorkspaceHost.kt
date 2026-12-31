@@ -1,7 +1,5 @@
 package io.github.psd2live.application
 
-import io.github.psd2live.project.rawConfig
-import io.github.psd2live.document.settings.WorkspaceSettingsCodec
 import io.github.psd2live.project.preview
 
 import io.github.psd2live.project.MutationAuthor
@@ -18,7 +16,6 @@ import io.github.psd2live.project.WorkspaceRenderedView
 import io.github.psd2live.project.WorkspaceTaskSnapshot
 import io.github.psd2live.project.WorkspaceUpdateParameterRequest
 import io.github.psd2live.project.WorkspaceViewBackground
-import io.github.psd2live.project.WorkspaceViewFrame
 import io.github.psd2live.project.WorkspaceViewOutputSpec
 import io.github.psd2live.project.WorkspaceViewSpatialMetadata
 import io.github.psd2live.project.WorkspaceWorkflowResult
@@ -26,16 +23,10 @@ import io.github.psd2live.project.WorkspaceDocument
 import io.github.psd2live.project.WorkspaceMutationResult
 import io.github.psd2live.project.WorkspaceStore
 
-import io.github.psd2live.document.Bounds
 import io.github.psd2live.history.WorkspaceHistoryTree
-import io.github.psd2live.rig.model.Parameter
 import io.github.psd2live.rig.model.PuppetModel
 import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.float
 import kotlinx.serialization.json.boolean
-import kotlinx.serialization.json.decodeFromJsonElement
-import kotlinx.serialization.json.int
-import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
@@ -45,19 +36,14 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.add
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.drop
-import kotlinx.coroutines.async
-import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -546,9 +532,6 @@ internal class WorkspaceHost<V>(
         runtime.commitPrepared(capture.projectId, capture.state, summary, author, document, preview, taskId, checkpoint) { _, next, model ->
             showCommit(model, next, summary, current)
         }
-    /** For tests: runs [hook] inside each commit after the presentation was shown it and before its state is published. */
-    internal fun beforePublishingForTest(hook: (() -> Unit)?) { runtime.beforePublish = hook }
-
     internal fun projectSaved(capture: ProjectCapture<V>) = runtime.saved(capture.runtimeState).also {
         // Queued after the history writes before it, which may still record the marker.
         if (runtime.state.value.capture?.dirty != true) schedulePersistence {

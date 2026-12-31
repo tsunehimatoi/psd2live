@@ -94,30 +94,6 @@ private fun edgeSlot(triangle: List<Int>, a: Int, b: Int): Int {
 }
 
 object MeshRefinementOps {
-	fun insertPointOnEdge(mesh: DrawableMesh, edge: MeshElement.Edge, t: Float): TopologyOpResult? {
-		val a = edge.endpointLow
-		val b = edge.endpointHigh
-		if (a == b || a !in 0 until mesh.vertexCount || b !in 0 until mesh.vertexCount) return null
-		val triangles = mesh.indices.toList().chunked(3)
-		if (triangles.none { edgeSlot(it, a, b) >= 0 }) return null
-
-		val appender = MeshAppender(mesh)
-		val inserted = appender.appendLerp(a, b, t.coerceIn(EDGE_T_EPS, 1f - EDGE_T_EPS))
-		val rebuild = ArrayList<Int>(mesh.indices.size + 6)
-		for (triangle in triangles) {
-			val slot = edgeSlot(triangle, a, b)
-			if (slot < 0) {
-				rebuild += triangle
-				continue
-			}
-			val x = triangle[slot]
-			val y = triangle[(slot + 1) % 3]
-			val z = triangle[(slot + 2) % 3]
-			rebuild += listOf(x, inserted, z, inserted, y, z)
-		}
-		return TopologyOpResult(appender.build(rebuild.toIntArray()), setOf(MeshElement.Vertex(inserted)))
-	}
-
 	class FacePoint(val triangleIndex: Int, val wa: Float, val wb: Float, val wc: Float)
 
 	fun subdivideEdges(mesh: DrawableMesh, edges: Set<MeshElement.Edge>): TopologyOpResult? =

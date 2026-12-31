@@ -1,6 +1,5 @@
 package io.github.psd2live.algorithms.binding
 
-import io.github.psd2live.core.fit.FaceLandmarks
 import io.github.psd2live.core.modifier.ModifierEvaluationInput
 import io.github.psd2live.core.modifier.ModifierSourceInputs
 import io.github.psd2live.format.model.LandmarkRect
@@ -21,7 +20,6 @@ internal object BindingLandmarks {
     private const val MOUTH_POS_EPS = 1.5f
     private const val MOUTH_SCALE_EPS = 0.05f
     private const val HEAD_POS_EPS = 1.5f
-    private const val HEAD_SCALE_EPS = 0.05f
     private const val NECK_PIVOT_EPS = 1.5f
 
     /** Resolved jaw-drop fit parameters in aligned rig pixels. */
@@ -402,13 +400,6 @@ internal object BindingLandmarks {
         } else x to y
     }
 
-    /** Resolves live head bounds from [MetaRigLandmarks.headBounds], falling back to [captured]. */
-    fun resolveHeadBounds(captured: Bounds, landmarks: MetaRigLandmarks?): Bounds {
-        val head = landmarks?.headBounds ?: return captured
-        if (!head.isValidPositive()) return captured
-        return if (sameBounds(captured, head, HEAD_POS_EPS)) captured else head.toBounds()
-    }
-
     /** Resolves live [MouthFittedInputs.Head] turn shell parameters from [MetaRigLandmarks]. */
     fun resolveHeadTurn(captured: MouthFittedInputs.Head, landmarks: MetaRigLandmarks?): MouthFittedInputs.Head {
         if (landmarks == null) return captured
@@ -521,26 +512,6 @@ internal object BindingLandmarks {
         if (rects.isEmpty()) return fallback
         val union = unionRects(rects)
         return if (sameBounds(fallback, union, RECT_EPS)) fallback else union.toBounds()
-    }
-
-    /** Resolves live torso bounds from [MetaRigLandmarks.torsoBounds], falling back to [captured]. */
-    fun resolveTorsoBounds(captured: Bounds, landmarks: MetaRigLandmarks?): Bounds {
-        val torso = landmarks?.torsoBounds ?: return captured
-        if (!torso.isValidPositive()) return captured
-        return if (sameBounds(captured, torso, RECT_EPS)) captured else torso.toBounds()
-    }
-
-    /** Resolves live legs bounds from [MetaRigLandmarks.legsBounds], falling back to [captured]. */
-    fun resolveLegsBounds(captured: Bounds, landmarks: MetaRigLandmarks?): Bounds {
-        val legs = landmarks?.legsBounds ?: return captured
-        if (!legs.isValidPositive()) return captured
-        return if (sameBounds(captured, legs, RECT_EPS)) captured else legs.toBounds()
-    }
-
-    /** Resolves live standing floor Y from [MetaRigLandmarks.standingY], falling back to [captured]. */
-    fun resolveStandingY(captured: Float, landmarks: MetaRigLandmarks?): Float {
-        val standing = landmarks?.standingY?.takeIf { it.isFinite() } ?: return captured
-        return if (abs(standing - captured) > RECT_EPS) standing else captured
     }
 
     private fun LandmarkRect.isValidPositive(): Boolean =

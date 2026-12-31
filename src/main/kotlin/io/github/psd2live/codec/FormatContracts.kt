@@ -16,12 +16,6 @@ sealed interface FileKind {
 	val readable: Boolean
 	val writable: Boolean
 
-	data object Uma : FileKind {
-		override val extension = "uma"
-		override val readable = true
-		override val writable = true
-	}
-
 	data object Cmo3 : FileKind {
 		override val extension = "cmo3"
 		override val readable = true
@@ -136,11 +130,4 @@ object FormatRegistry {
 		}
 		return codecs.firstOrNull { codec -> codec.kind.extension == extension }
 	}
-
-	/** Returns the registered codec for [kind], or null when no codec is wired for it. */
-	fun forKind(kind: FileKind): FormatCodec<*>? = codecs.firstOrNull { codec -> codec.kind == kind }
-
-	/** The file extensions supported by the internalized codecs. */
-	fun readableExtensions(): List<String> =
-		codecs.filter { codec -> codec.kind.readable }.map { codec -> codec.kind.extension }.distinct()
 }

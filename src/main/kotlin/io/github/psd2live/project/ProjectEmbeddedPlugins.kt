@@ -3,11 +3,9 @@ package io.github.psd2live.project
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
@@ -158,12 +156,6 @@ internal object ProjectEmbeddedPlugins {
 		val normalized = sha256.lowercase()
 		require(isValidSha256(normalized)) { "Invalid plugin SHA-256: $sha256" }
 		return "$PLUGINS_PREFIX$normalized$PLUGIN_BLOB_EXTENSION"
-	}
-
-	fun sha256FromEntryPath(entryName: String): String? {
-		if (!entryName.startsWith(PLUGINS_PREFIX) || !entryName.endsWith(PLUGIN_BLOB_EXTENSION)) return null
-		val hash = entryName.removePrefix(PLUGINS_PREFIX).removeSuffix(PLUGIN_BLOB_EXTENSION).lowercase()
-		return hash.takeIf { isValidSha256(it) }
 	}
 
 	fun shouldEmbedBlob(

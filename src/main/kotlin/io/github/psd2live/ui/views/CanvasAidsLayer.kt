@@ -1,26 +1,14 @@
 package io.github.psd2live.ui.views
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
-import io.github.psd2live.ui.components.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -29,13 +17,10 @@ import androidx.compose.ui.graphics.PointMode
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.rotate
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.github.psd2live.document.CanvasViewport
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.project.CanvasGuide
@@ -49,7 +34,6 @@ import io.github.psd2live.ui.components.ICON_FINE
 import io.github.psd2live.ui.state.RandomPoseControls
 import io.github.psd2live.ui.theme.LocalToolColors
 import io.github.psd2live.ui.theme.ToolColors
-import io.github.psd2live.ui.views.texture.BarTooltip
 import io.github.psd2live.ui.views.texture.FloatingMenuDivider
 import io.github.psd2live.ui.views.texture.FloatingMenuRadio
 import io.github.psd2live.ui.views.texture.FloatingMenuRow
@@ -57,7 +41,6 @@ import io.github.psd2live.ui.views.texture.FloatingMenuSection
 import io.github.psd2live.ui.views.texture.FloatingMenuSlider
 import io.github.psd2live.ui.views.texture.FloatingMenuSwatches
 import io.github.psd2live.ui.views.texture.FloatingMenuSwitch
-import io.github.psd2live.ui.views.texture.glideItem
 import kotlin.math.floor
 import kotlin.math.roundToInt
 
@@ -348,12 +331,6 @@ internal fun IconRandomPose(tint: Color) = GridIcon(Modifier.size(14.dp), tint) 
 	dot(6f, 6f, 1.2f)
 	dot(9f, 9f, 1.2f)
 	dot(12f, 12f, 1.2f)
-}
-
-/** Restore the pose: an arrow turning back. */
-@Composable
-internal fun IconRestorePose(tint: Color) = GridIcon(Modifier.size(14.dp), tint) {
-	arcArrow(9f, 9.6f, 5.4f, 200f, -110f)
 }
 
 /** The aids' settings: three sliders. */

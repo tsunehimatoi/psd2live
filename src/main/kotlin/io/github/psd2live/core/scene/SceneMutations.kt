@@ -11,7 +11,6 @@ import io.github.psd2live.document.scene.ArtMeshNode
 import io.github.psd2live.document.scene.RotationDeformerNode
 import io.github.psd2live.document.scene.SceneDeformPathPoint
 import io.github.psd2live.document.scene.SceneGluePair
-import io.github.psd2live.document.scene.SceneKeyformEntry
 import io.github.psd2live.document.scene.SceneKeyformTargetKind
 import io.github.psd2live.document.scene.SceneState
 import io.github.psd2live.document.scene.WarpDeformerNode
@@ -335,18 +334,6 @@ internal object SceneMutations {
 
 	private fun isRestCoordinate(coordinate: Map<String, Float>, defaults: Map<String, Float>): Boolean =
 		coordinate.isEmpty() || coordinate.all { (pid, value) -> abs(value - (defaults[pid] ?: 0f)) <= 1e-4f }
-
-	/** Direct Immediate-Mode keyform upsert on [SceneState] with zero asset/mesh UV side effects. */
-	fun setKeyform(scene: SceneState, entry: SceneKeyformEntry): SceneState {
-		require(entry.coordinate.values.all(Float::isFinite)) { "Keyform coordinate values must be finite" }
-		entry.vertexDeltas?.let { require(it.all(Float::isFinite)) { "Keyform vertexDeltas must be finite" } }
-		entry.controlPoints?.let { require(it.all(Float::isFinite)) { "Keyform controlPoints must be finite" } }
-		val idx = scene.keyforms.indexOfFirst {
-			it.targetKind == entry.targetKind && it.targetId == entry.targetId && it.coordinate == entry.coordinate
-		}
-		val next = if (idx < 0) scene.keyforms + entry else scene.keyforms.toMutableList().also { it[idx] = entry }
-		return scene.copy(keyforms = next)
-	}
 
 	/**
 	 * Validates that [mesh] has matching finite vertex/UV pairs and in-range non-degenerate triangle indices.

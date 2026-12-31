@@ -44,7 +44,6 @@ data class ShadowWorldConfig(
 
     companion object {
         const val CONTEXT_KEY = "shadow.world"
-        const val SOURCES_CONTEXT_KEY = "shadow.sources"
         val Default = ShadowWorldConfig()
 
         fun fromJson(json: JsonObject): ShadowWorldConfig =
@@ -110,19 +109,6 @@ data class FormShadowConfig(
             if (json.isEmpty()) FormShadowConfig() else ShadowConfigJson.codec.decodeFromJsonElement(json)
     }
 }
-
-@Serializable
-data class ShadowSourceLayerInfo(
-    val meshId: String,
-    val layerKey: String,
-    val width: Int,
-    val height: Int,
-    val left: Float,
-    val top: Float,
-    val right: Float,
-    val bottom: Float,
-    val rgbaDigest: String,
-)
 
 internal object ShadowConfigJson {
     val codec = Json {

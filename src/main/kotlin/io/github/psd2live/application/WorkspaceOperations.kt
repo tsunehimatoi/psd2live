@@ -3,7 +3,6 @@ package io.github.psd2live.application
 import io.github.psd2live.application.WorkspaceBackend
 import kotlinx.serialization.json.*
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.withContext
 import io.github.psd2live.application.atlas.registerTextureOperations
 
 /** Process-owned operations and jobs are shared by all desktop MCP sessions. */
@@ -427,10 +426,6 @@ internal class WorkspaceOperations(private val workspace: WorkspaceBackend,
         require(it.isAbsolute) { "Provide an absolute local path" }
     }
     private fun output(job: WorkspaceJobSnapshot) = WorkspaceOperationOutput(job.toJson(), job.result?.images.orEmpty())
-    private fun firstSentence(text: String): String {
-        val end = Regex("\\. ").find(text)?.range?.first?.plus(1) ?: text.length
-        return text.take(minOf(end, 240)).trim()
-    }
     private fun JsonObject.text(key: String) = getValue(key).jsonPrimitive.content
     private fun string() = buildJsonObject { put("type", "string"); put("minLength", 1) }
     private fun integer(min: Int, max: Int) = buildJsonObject { put("type", "integer"); put("minimum", min); put("maximum", max) }

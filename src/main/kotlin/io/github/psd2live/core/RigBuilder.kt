@@ -9,12 +9,8 @@ import io.github.psd2live.algorithms.binding.MouthStrokeMesh
 import io.github.psd2live.algorithms.binding.BodyStance
 import io.github.psd2live.algorithms.binding.BindingProjection
 import io.github.psd2live.algorithms.binding.BrowSpringInputs
-import io.github.psd2live.algorithms.binding.EyeFittedInputs
 import io.github.psd2live.algorithms.binding.ExpressionChannels
-import io.github.psd2live.algorithms.binding.EyeSmileInputs
-import io.github.psd2live.algorithms.binding.EyeWideInputs
 import io.github.psd2live.core.modifier.ModifierSourceBounds
-import io.github.psd2live.core.modifier.RigSourceCapture
 import io.github.psd2live.algorithms.binding.BrowShapeInputs
 import io.github.psd2live.algorithms.binding.LegacyBodyMotion
 import io.github.psd2live.algorithms.binding.TorsoFrame
@@ -23,13 +19,8 @@ import io.github.psd2live.core.RigSourceMeasurements.framedLayers
 import io.github.psd2live.core.RigSourceMeasurements.faceTags
 
 import io.github.psd2live.algorithms.binding.ScaffoldArms
-import io.github.psd2live.algorithms.binding.ScaffoldBranchesContext
-import io.github.psd2live.algorithms.binding.ScaffoldFramesContext
 import io.github.psd2live.algorithms.binding.ScaffoldBody
 import io.github.psd2live.algorithms.binding.ScaffoldHead
-import io.github.psd2live.algorithms.binding.ScaffoldMesh
-import io.github.psd2live.algorithms.binding.NeckInputs
-import io.github.psd2live.algorithms.binding.ScaffoldMeshContext
 import io.github.psd2live.algorithms.binding.MouthOutlineOwner
 import io.github.psd2live.algorithms.binding.ScaffoldParts
 import io.github.psd2live.algorithms.binding.ScaffoldPairs
@@ -39,9 +30,6 @@ import io.github.psd2live.core.fit.moved
 import io.github.psd2live.rig.model.scalarAt
 import io.github.psd2live.rig.model.colorAt
 import io.github.psd2live.i18n.tr
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonPrimitive
 import io.github.psd2live.rig.edit.withDeformerDeleted
 import io.github.psd2live.rig.edit.withParameterDeleted
 import io.github.psd2live.document.art.LayerBlend
@@ -67,19 +55,15 @@ import io.github.psd2live.rig.model.ParameterGroupId
 import io.github.psd2live.rig.model.ParameterId
 import io.github.psd2live.rig.model.ParameterLink
 import io.github.psd2live.rig.model.ParameterNode
-import io.github.psd2live.rig.model.Part
-import io.github.psd2live.rig.model.PartGroupMode
 import io.github.psd2live.rig.model.PartId
 import io.github.psd2live.rig.model.PuppetModel
 import io.github.psd2live.rig.model.RotationPivotForm
-import io.github.psd2live.document.RuntimeTarget
 import io.github.psd2live.rig.model.DeformPath
 import io.github.psd2live.rig.model.DeformPathPoint
 import io.github.psd2live.rig.model.WarpLatticeForm
 import io.github.psd2live.rig.model.RigIrMapper
 import io.github.psd2live.rig.model.withDerivedRenderRoot
 import io.github.psd2live.rig.model.buildRigDeformerWorlds
-import java.util.UUID
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -778,73 +762,6 @@ object RigBuilder {
 	 * source inventory, in source order. Its identity lattices are discarded, not serialized as motion.
 	 * Only Spring v10, Cheek v5 and Gloom v5 source capture uses this path; ordinary rig contexts are unchanged.
 	 */
-	internal fun sourceSkinMeasurementContext(analysis: PipelineAnalysis, config: PipelineConfig, cache: PreviewMeshCache): RigContext {
-		require(!config.meshOnly && config.generateDeformers && config.parentOverrides.isEmpty() &&
-			config.rigEdits.skeleton?.enabled != true) {
-			"Source skin measurements require unedited native source framing"
-		}
-		val modules = io.github.psd2live.document.settings.RigModules
-		val subject = RecipeSubject.of(analysis)
-		require(listOf(modules.OUTFIT_SKIRT, modules.OUTFIT_RIBBONS, modules.OUTFIT_CREATURE).none {
-			modules.builds(it, config, subject)
-		}) { "Source skin measurements do not provide clothing or creature chain parents" }
-		RigBuildProfile.count("source skin: measurement contexts")
-		val context = rigContext(analysis, config.copy(generateDeformers = false), cache)
-		val faceRig = context.faceRig
-		val frames = linkedMapOf<String, Bounds>()
-		// These are exactly the IDs allocated before ScaffoldPairs in native buildDeformers.
-		// Hair chains and hanging arms are allocated afterwards and cannot rename an earlier pair.
-		val reserved = linkedSetOf(bodyWarpId.raw, BodyStance.leanWarpId, breathWarpId.raw, headRotationId.raw,
-			headWarpId.raw, faceWarpId.raw, faceContourId.raw)
-		if (context.stance.standing) reserved += BodyStance.legsWarpId
-		if (config.featureDisplacementEnabled) reserved += featureDisplacementId.raw
-		for ((feature, id) in listOf(FaceFeature.EYE to eyesWarpId, FaceFeature.BROW to browsWarpId,
-			FaceFeature.EAR to earsWarpId)) {
-			val left = faceRig.regions.firstOrNull { it.feature == feature && it.side == Side.LEFT }
-			val right = faceRig.regions.firstOrNull { it.feature == feature && it.side == Side.RIGHT }
-			if (left != null && right != null) {
-				reserved += id.raw
-				frames[id.raw] = left.bounds.union(right.bounds).expanded(0.04f)
-			}
-		}
-		for (region in faceRig.regions.filter { it.feature != FaceFeature.IRIS }) reserved += featureWarpId(region).raw
-		for (region in faceRig.regions.filter { it.feature == FaceFeature.IRIS }) {
-			if (faceRig.regionFor(FaceFeature.EYE, region.side) == null) continue
-			reserved += featureWarpId(region).raw
-			reserved += gazeWarpId(region).raw
-		}
-		if (context.frontHair != null) reserved += listOf(frontHairFollowWarpId.raw, frontHairPhysicsWarpId.raw)
-		if (context.backHair != null) reserved += listOf(backHairFollowWarpId.raw, backHairPhysicsWarpId.raw)
-		val candidates = context.analysis.layers.filter { layer ->
-			layer.opaquePixels > 0 && layer.semantic.side in setOf(Side.LEFT, Side.RIGHT) &&
-				!isHandledByFaceRegion(layer, faceRig)
-		}.map { layer ->
-			val (parent, frame) = defaultParentAndFrame(layer, faceRig, context.analysis.anchors, context.character,
-				context.head, context.face, context.frontHair, context.backHair, false, context.stance.legsFrame, context.bodyFrame)
-			val part = when {
-				layer.semantic.tag == SemanticTag.FRONT_HAIR -> PartId("PartHairFront")
-				layer.semantic.tag == SemanticTag.BACK_HAIR -> PartId("PartHairBack")
-				layer.semantic.tag in faceTags -> PartId("PartFace")
-				inferredGroup(layer, context.analysis.anchors) == LayerGroup.HEAD -> PartId("PartHeadAccessories")
-				inferredGroup(layer, context.analysis.anchors) == LayerGroup.EXTRA -> PartId("PartExtra")
-				else -> PartId("PartBody")
-			}
-			ScaffoldPairs.Layer(layer.source.id.raw, layer.source.name, layer.semantic.tag.name, layer.semantic.side,
-				context.rigLayer(layer).bounds, parent.raw, frame, part.raw)
-		}
-		val parents = linkedMapOf<String, Pair<DeformerId, Bounds>>()
-		val pairs = RigBuildProfile.stage("source skin: static pair frames") {
-			ScaffoldPairs.build(candidates, reserved, { tr("model.deformer.pair", it) })
-		}
-		for (pair in pairs) {
-			frames[pair.warp.id] = pair.bounds
-			for (id in pair.layerIds) parents[id] = DeformerId(pair.warp.id) to pair.bounds
-		}
-		// With clothing/creature modules excluded, later hair/arm branches cannot own skin targets. Do not
-		// expose this partial parent inventory as a general-purpose rig or lower other layer types.
-		return context.withSourceSkinFrames(frames, parents)
-	}
-
 	/**
 	 * What a rig derives from its mesh-framed analysis before any mesh: the frames, the face rig, the body's
 	 * stance and frame and the deformers. It reads only the layers' metadata (roles, names, order, footprints),
@@ -1567,32 +1484,6 @@ object RigBuilder {
 	 */
 	private fun splitStableDrawableIds(inputAnalysis: PipelineAnalysis, config: PipelineConfig): Map<String, DrawableId> = emptyMap()
 
-	internal fun buildPreservingDeformers(
-		inputAnalysis: PipelineAnalysis,
-		atlas: PackedAtlas,
-		config: PipelineConfig,
-		meshCache: PreviewMeshCache?,
-		previousAnalysis: PipelineAnalysis,
-		previousConfig: PipelineConfig,
-		stableDrawableIds: Map<String, DrawableId>,
-	): BuiltRig = buildWithContext(
-		inputAnalysis, atlas, config, meshCache,
-		rigContext(previousAnalysis, previousConfig, meshCache).withArtwork(resolvedArtwork(inputAnalysis, config, meshCache)), stableDrawableIds,
-	)
-
-	/**
-	 * [inputAnalysis] as the artwork of a kept context: without the generated mouth lips and - with version 2
-	 * records - without the layers they supersede (the drawable loop builds those as passengers), parts framed by
-	 * their pinned meshes. Without version 2 records, the mesh-framed layers as they always were.
-	 */
-	private fun resolvedArtwork(inputAnalysis: PipelineAnalysis, config: PipelineConfig, meshCache: PreviewMeshCache?): PipelineAnalysis {
-		val resolution = PrimitiveResolution.of(config.rigEdits)
-		return meshFramedAnalysis(inputAnalysis.copy(
-			layers = resolution.aggregates(inputAnalysis.layers.filter { it.source !is MouthLipLayer }),
-		), config, meshCache, resolution)
-	}
-
-	/** Allocate final semantic names before any split mesh can be referenced by an edit. */
 	internal fun assignSplitDrawableIds(analysis: PipelineAnalysis, existing: Map<String, DrawableId>): Map<String, DrawableId> {
 		val ids = existing.toMutableMap()
 		val reserved = existing.values.toMutableSet()
@@ -2237,62 +2128,6 @@ object RigBuilder {
 	 *                               deformer [context] cannot resolve, which is what an imported or
 	 *                               hand-authored rig parents its drawables to.
 	 */
-	internal fun rebuildDrawableMesh(
-		layer: ClassifiedLayer,
-		context: RigContext,
-		placement: AtlasPlacement,
-		pageWidth: Int,
-		pageHeight: Int,
-		config: PipelineConfig,
-		parentId: DeformerId?,
-		owner: Drawable,
-		atlas: PackedAtlas,
-		generatedLips: Map<String, ClassifiedLayer>,
-		previous: ReplacedMesh? = null,
-	): RebuiltDrawable {
-		val contextFrame = parentId?.let { context.resolveFrame(it, config) }
-		val canvasFrame = if (contextFrame == null) previous?.let(::meshNormalizationFrame) else null
-		val parentFrame = contextFrame ?: canvasFrame ?: context.character
-		// A frame read off the mesh is already in canvas space, so the layer must not be head-aligned
-		// on top of it; the rig's own frames only make sense together with the rig's own alignment.
-		val headSpace = if (canvasFrame == null) context.headSpaceFor(layer, config) else null
-		val parts = buildDrawableMesh(
-			layer,
-			context.rigLayer(layer),
-			context,
-			parentId,
-			parentFrame,
-			headSpace,
-			config,
-			meshCache = null,
-			useSeed = false,
-		)
-		val unboundLips = mouthLips(
-			owner,
-			layer,
-			parts.data,
-			parentFrame,
-			parts.mouthAperture,
-			headSpace,
-			atlas,
-			generatedLips,
-			config,
-		)
-		// The rebuilt pieces come out unbound; the commit splices them into a bound rig.
-		val lips = unboundLips.map { lip ->
-			val lipPlacement = atlas.placementByLayerId.getValue(lip.layer.source.id.raw)
-			val lipPage = atlas.pages[lipPlacement.page].image
-			val texture = LayerTexture.packed(lip.layer, lipPlacement, lipPage.width, lipPage.height)
-			val unbound = requireNotNull(lip.drawable.mesh)
-			val mesh = DrawableMesh(unbound.positions, texture.bind(unbound.uvs), unbound.indices)
-			MouthLip(lip.drawable.copy(mesh = mesh, texturePage = lipPlacement.page), lip.ownerId, lip.layer, lip.path, lip.neutralBounds,
-				texture.toCanvas(mesh.uvs))
-		}
-		val texture = LayerTexture.packed(layer, placement, pageWidth, pageHeight)
-		val mesh = DrawableMesh(parts.mesh.positions, texture.bind(parts.mesh.uvs), parts.mesh.indices)
-		return RebuiltDrawable(mesh, parts.geometryGrid, lips, texture.toCanvas(mesh.uvs))
-	}
-
 	/**
 	 * What a paint commit replaces on one layer: the drawable's own geometry, and the mouth-outline
 	 * ribbons that are drawn from the same contour.
@@ -2317,62 +2152,6 @@ object RigBuilder {
 		/** A rebuilt ribbon's texels on the canvas (see [RebuiltDrawable.canvas]); null for a generated one. */
 		val canvas: FloatArray? = null,
 	)
-
-	/**
-	 * The frame that reproduces the affine [previous] is already normalized by.
-	 *
-	 * Every vertex carries the source pixel its texture coordinate was sampled from, so the affine the
-	 * mesh was built with - `local = scale * canvas + offset`, per axis - is recoverable from the mesh
-	 * itself, and that affine is what its parent deformer expects. It is the only thing left to go on
-	 * when the parent is a deformer the analysis cannot describe, such as an imported rig's; the
-	 * alternative, normalizing against some default frame, moves and rescales the painted layer.
-	 *
-	 * @return The frame, or null when the mesh cannot pin one down. A mirrored parent space negates the
-	 *         slope and is reported as unresolved rather than as an inverted frame.
-	 */
-	private fun meshNormalizationFrame(previous: ReplacedMesh): Bounds? {
-		val texture = previous.texture ?: return null
-		val vertices = previous.mesh.positions.size / 2
-		if (vertices < 3 || previous.mesh.uvs.size < vertices * 2) return null
-		val canvas = texture.toCanvas(previous.mesh.uvs)
-		val canvasX = DoubleArray(vertices)
-		val canvasY = DoubleArray(vertices)
-		val localX = DoubleArray(vertices)
-		val localY = DoubleArray(vertices)
-		for (vertex in 0 until vertices) {
-			canvasX[vertex] = canvas[vertex * 2].toDouble()
-			canvasY[vertex] = canvas[vertex * 2 + 1].toDouble()
-			localX[vertex] = previous.mesh.positions[vertex * 2].toDouble()
-			localY[vertex] = previous.mesh.positions[vertex * 2 + 1].toDouble()
-		}
-		val (scaleX, offsetX) = fitAffine(canvasX, localX) ?: return null
-		val (scaleY, offsetY) = fitAffine(canvasY, localY) ?: return null
-		if (scaleX <= 1e-6 || scaleY <= 1e-6) return null
-		val left = (-offsetX / scaleX).toFloat()
-		val top = (-offsetY / scaleY).toFloat()
-		return Bounds(left, top, left + (1.0 / scaleX).toFloat(), top + (1.0 / scaleY).toFloat())
-			.takeIf { it.width.isFinite() && it.height.isFinite() && it.width > 1e-3f && it.height > 1e-3f }
-	}
-
-	/** Least-squares fit of `local = scale * canvas + offset`; null when [canvas] pins no slope. */
-	private fun fitAffine(canvas: DoubleArray, local: DoubleArray): Pair<Double, Double>? {
-		val count = canvas.size.toDouble()
-		var canvasSum = 0.0
-		var localSum = 0.0
-		var canvasSquareSum = 0.0
-		var productSum = 0.0
-		for (index in canvas.indices) {
-			canvasSum += canvas[index]
-			localSum += local[index]
-			canvasSquareSum += canvas[index] * canvas[index]
-			productSum += canvas[index] * local[index]
-		}
-		val determinant = count * canvasSquareSum - canvasSum * canvasSum
-		if (abs(determinant) < 1e-9) return null
-		val scale = (count * productSum - canvasSum * localSum) / determinant
-		val offset = (localSum - scale * canvasSum) / count
-		return if (scale.isFinite() && offset.isFinite()) scale to offset else null
-	}
 
 	/**
 	 * Stage `mesh:<layer>`: [buildDrawableMesh] through the pipeline's [RigStageCache], under a key of exactly what
@@ -2600,8 +2379,6 @@ object RigBuilder {
 		return TorsoFrame(centerX, shoulderY, waistY, halfWidth)
 	}
 
-
-	private fun smoothstep(t: Float) = t * t * (3f - 2f * t)
 
 	internal fun headContainerPoint(
 		head: Bounds,
@@ -3332,53 +3109,6 @@ object RigBuilder {
 		return stages.get("fitted mouth source mesh", maxOf(256, context.analysis.layers.size + 128), key, build)
 	}
 
-	/**
-	 * Rebuilds one skin mesh's ordinary forms before keyform allocation. [channels] supplies the
-	 * upstream static values and channel tracks used to neutralize the forms. Its geometry may
-	 * already be lowered, so none of that geometry participates in this capture.
-	 */
-	internal fun skinLoweringSource(layer: ClassifiedLayer, context: RigContext, config: PipelineConfig,
-	                                atlas: PackedAtlas, cache: PreviewMeshCache, channels: Drawable): Drawable {
-		require(layer.semantic.tag in setOf(SemanticTag.FACE, SemanticTag.NOSE, SemanticTag.FACE_DETAIL))
-		return meshLoweringSource(layer, context, config, atlas, cache, channels)
-	}
-
-	internal fun lidTurnLoweringSource(layer: ClassifiedLayer, context: RigContext, config: PipelineConfig,
-	                                   atlas: PackedAtlas, cache: PreviewMeshCache, channels: Drawable): Drawable {
-		require(layer.semantic.tag in setOf(SemanticTag.EYELASH, SemanticTag.EYEWHITE, SemanticTag.IRIDES))
-		return turnLoweringSource(layer, context, config, atlas, cache, channels)
-	}
-
-	internal fun browTurnLoweringSource(layer: ClassifiedLayer, context: RigContext, config: PipelineConfig,
-	                                    atlas: PackedAtlas, cache: PreviewMeshCache, channels: Drawable): Drawable {
-		require(layer.semantic.tag == SemanticTag.EYEBROW)
-		return turnLoweringSource(layer, context, config, atlas, cache, channels)
-	}
-
-	internal fun browBlinkLoweringSource(layer: ClassifiedLayer, context: RigContext, config: PipelineConfig,
-	                                     atlas: PackedAtlas, cache: PreviewMeshCache, channels: Drawable): Drawable {
-		require(layer.semantic.tag == SemanticTag.EYEBROW)
-		return meshLoweringSource(layer, context, config, atlas, cache, channels)
-	}
-
-	internal fun browTurnSourceBranch(context: RigContext, config: PipelineConfig, cache: PreviewMeshCache,
-	                                  parents: Set<DeformerId>): List<Deformer> {
-		val deformers = faceTurnAndLean(context, config, stagesOf(cache)).associateBy { it.id }
-		// Inferred frames may reference a synthetic parent not emitted into this context
-		// (for example the shared eye-shape frame when only left/right eye warps exist).
-		// Collect only actual deformers, stopping at the first absent ancestor.
-		return parents.flatMap { parent ->
-			generateSequence(deformers[parent]) { deformer -> deformer.parent?.let(deformers::get) }.toList()
-		}.distinctBy { it.id }
-	}
-
-	private fun turnLoweringSource(layer: ClassifiedLayer, context: RigContext, config: PipelineConfig,
-	                               atlas: PackedAtlas, cache: PreviewMeshCache, channels: Drawable): Drawable {
-		val source = meshLoweringSource(layer, context, config, atlas, cache, channels)
-		val angles = setOf(StandardParameters.ANGLE_X, StandardParameters.ANGLE_Y, StandardParameters.ANGLE_Z)
-		return source.copy(blendShapes = source.blendShapes.filter { it.parameterId in angles })
-	}
-
 	private fun meshLoweringSource(layer: ClassifiedLayer, context: RigContext, config: PipelineConfig,
 	                               atlas: PackedAtlas, cache: PreviewMeshCache, channels: Drawable): Drawable {
 		val aligned = context.rigLayer(layer)
@@ -3391,20 +3121,6 @@ object RigBuilder {
 			texturePage = placement.page)
 		return native.copy(blendShapes = neutralized(parts.blendShapes, native))
 	}
-
-    internal fun tongueTipTopology(layer: ClassifiedLayer, context: RigContext, config: PipelineConfig,
-                                   atlas: PackedAtlas, cache: PreviewMeshCache, material: Drawable): Pair<Drawable, Bounds> {
-        val (parent, frame) = context.parentAndFrame(layer, config)
-        val source = buildGridMesh(layer, frame, context.headSpaceFor(layer, config), config, cache,
-            MeshResolution.unitScale(config, context.analysis.source))
-        val positions = if (parent == null) source.rigPositions else source.mesh.positions
-        val placement = atlas.placementByLayerId.getValue(layer.source.id.raw)
-        val texture = LayerTexture.packed(layer, placement, atlas)
-        return material.copy(name = layer.source.name, parentDeformerId = parent,
-            mesh = DrawableMesh(positions, texture.bind(source.mesh.uvs), source.mesh.indices),
-            geometryGrid = null, blendShapes = emptyList(), channelGrids = ChannelGrids.Empty,
-            texturePage = placement.page) to frame
-    }
 
     /** Source meshes and frames needed by clothing attachment residuals. */
     internal fun attachmentBindingSource(analysis: PipelineAnalysis, atlas: PackedAtlas, config: PipelineConfig,
@@ -4443,21 +4159,6 @@ object RigBuilder {
 		val key = "ArtMesh$base$side"
 		val ordinal = counts.merge(key, 1, Int::plus) ?: 1
 		return DrawableId(if (ordinal == 1) key else "$key$ordinal")
-	}
-
-	private fun RigEditOverlay.referencesSplitDrawable(): Boolean =
-		skeleton?.bones.orEmpty().any { bone -> bone.drawableIds.any { it.startsWith(SPLIT_DRAWABLE_PREFIX) } }
-
-	private const val SPLIT_DRAWABLE_PREFIX = "ArtMeshSplit"
-
-	private fun stableSplitDrawableId(layerId: String, reserved: Collection<DrawableId>): DrawableId {
-		val hash = UUID.nameUUIDFromBytes(layerId.toByteArray(Charsets.UTF_8))
-			.toString().replace("-", "")
-		val base = "$SPLIT_DRAWABLE_PREFIX$hash"
-		var candidate = base
-		var suffix = 2
-		while (reserved.any { it.raw == candidate }) candidate = "$base${suffix++}"
-		return DrawableId(candidate)
 	}
 
 	/**

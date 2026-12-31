@@ -53,7 +53,6 @@ class DesktopStageWindowController(
     val mainWindowVisible: StateFlow<Boolean> = _mainWindowVisible.asStateFlow()
 
     private val _mainWindowFocused = MutableStateFlow(false)
-    val mainWindowFocused: StateFlow<Boolean> = _mainWindowFocused.asStateFlow()
 
     private val _focusMainRequests = MutableStateFlow(0L)
     val focusMainRequests: StateFlow<Long> = _focusMainRequests.asStateFlow()

@@ -101,7 +101,6 @@ object RigIrMapper {
 		)
 
 	fun parametersToIr(parameters: List<Parameter>): List<IrParameter> = parameters.map(::parameterToIr)
-	fun parametersFromIr(parameters: List<IrParameter>): List<Parameter> = parameters.map(::parameterFromIr)
 
 	fun meshBindingToIr(binding: BlendShapeBinding<MeshForm>): BlendBinding<MeshShape> =
 		cachedToIr(binding) { b ->
@@ -231,17 +230,7 @@ object RigIrMapper {
 	fun poseToIr(pose: Map<ParameterId, Float>): Map<String, Float> = pose.mapKeys { it.key.raw }
 	fun poseFromIr(pose: Map<String, Float>): Map<ParameterId, Float> = pose.mapKeys { ParameterId(it.key) }
 
-	fun orgChildToIr(child: OrgChild): ChildRef = child(child)
 	fun orgChildFromIr(child: ChildRef): OrgChild = orgChild(child)
-
-	fun colorToIr(color: ColorRgb): Rgb = rgb(color)
-	fun colorFromIr(rgb: Rgb): ColorRgb = color(rgb)
-
-	fun blendModeToIr(mode: BlendMode): ColorBlend = colorBlend(mode)
-	fun blendModeFromIr(mode: ColorBlend): BlendMode = blendMode(mode)
-
-	fun alphaBlendModeToIr(mode: AlphaBlendMode): AlphaBlend = alphaBlend(mode)
-	fun alphaBlendModeFromIr(mode: AlphaBlend): AlphaBlendMode = alphaBlendMode(mode)
 
 	fun parametersToIr(model: PuppetModel): List<IrParameter> = model.parameters.map(::parameterToIr)
 

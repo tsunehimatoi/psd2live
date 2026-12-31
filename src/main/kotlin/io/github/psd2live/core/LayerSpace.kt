@@ -59,10 +59,7 @@ data class LayerSpace(
 	fun layerUnitToCanvasX(u: Float): Float = left + u * width
 	fun layerUnitToCanvasY(v: Float): Float = top + v * height
 
-	fun canvasToRaster(x: Float, y: Float): Pair<Float, Float> = canvasToRasterX(x) to canvasToRasterY(y)
 	fun rasterToCanvas(x: Float, y: Float): Pair<Float, Float> = rasterToCanvasX(x) to rasterToCanvasY(y)
-	fun canvasToLayerUnit(x: Float, y: Float): Pair<Float, Float> = canvasToLayerUnitX(x) to canvasToLayerUnitY(y)
-	fun layerUnitToCanvas(u: Float, v: Float): Pair<Float, Float> = layerUnitToCanvasX(u) to layerUnitToCanvasY(v)
 
 	companion object {
 		/** The space of a layer whose rectangle is exactly its integer [bounds]. */

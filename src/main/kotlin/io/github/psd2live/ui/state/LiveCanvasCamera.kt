@@ -40,7 +40,6 @@ internal class LiveCanvasCamera(
 	@Volatile var fpsVersion: Long = 0L
 		private set
 	private val _fpsFlow = kotlinx.coroutines.flow.MutableStateFlow(0f)
-	val fpsFlow: kotlinx.coroutines.flow.StateFlow<Float> = _fpsFlow
 
 	/** Plain non-snapshot pointer session state — never read during Compose composition or draw. */
 	var lastDragPos: Offset = Offset.Zero

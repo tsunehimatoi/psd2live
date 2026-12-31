@@ -40,10 +40,7 @@ import io.github.psd2live.project.config
 import io.github.psd2live.rig.model.DrawableId
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.double
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -54,14 +51,6 @@ import kotlin.coroutines.CoroutineContext
 /** Immediate-Mode source partitions operating directly on `(AssetPool, SceneState, AtlasState)`. */
 internal object WorkspacePartitionEdits {
     val supported = setOf("source_split_polygon", "source_split_components", "source_split_curves")
-
-    fun wouldDiscardEdits(model: RigPreviewModel, id: String): Boolean {
-        val authored = model.authored.rig
-        val ids = authored.ownLayerIdByDrawableId.filterValues { it == id }.keys + id
-        val edits = model.config.rigEdits
-        return edits.simEdits.any { sim -> sim.targets.any { it in ids } } ||
-            authored.puppet.glues.any { it.meshA.raw in ids || it.meshB.raw in ids }
-    }
 
     fun authoredDrawable(model: RigPreviewModel, id: String): Pair<io.github.psd2live.rig.model.PuppetModel, io.github.psd2live.rig.model.Drawable>? {
         val authored = model.authored.rig

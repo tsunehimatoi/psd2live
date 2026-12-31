@@ -7,34 +7,24 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.rememberScrollbarAdapter
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import io.github.psd2live.ui.components.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import java.util.concurrent.atomic.AtomicLong
@@ -51,7 +41,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -66,91 +55,6 @@ import io.github.psd2live.ui.theme.Motion
 import io.github.psd2live.ui.theme.Spacing
 
 internal enum class GuideBannerTone { INFO, SUCCESS, WARNING, ERROR }
-
-/** Standard DCC panel module container matching [DockWorkspaceView]. */
-@Composable
-internal fun GuideModuleFrame(
-    modifier: Modifier = Modifier,
-    content: @Composable ColumnScope.() -> Unit,
-) {
-    val colors = LocalToolColors.current
-    val shape = RoundedCornerShape(Corners.Panel)
-    Column(
-        modifier = modifier
-            .clip(shape)
-            .background(colors.panelBackground, shape)
-            .border(1.dp, colors.divider, shape),
-        content = content,
-    )
-}
-
-/**
- * Independent right-hand inspector module with a standard DCC module title bar and optional
- * scrollable body with desktop [VerticalScrollbar].
- */
-@Composable
-internal fun GuideInspectorModule(
-    title: String,
-    modifier: Modifier = Modifier,
-    scrollable: Boolean = true,
-    headerTrailing: (@Composable RowScope.() -> Unit)? = null,
-    content: @Composable ColumnScope.() -> Unit,
-) {
-    val colors = LocalToolColors.current
-    val typography = LocalToolTypography.current
-    GuideModuleFrame(modifier) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(26.dp)
-                .background(colors.panelElevated)
-                .padding(horizontal = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(Spacing.Gap),
-        ) {
-            Text(
-                text = title,
-                style = typography.caption.copy(fontWeight = FontWeight.SemiBold),
-                color = colors.textPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            if (headerTrailing != null) {
-                headerTrailing()
-            }
-        }
-        Box(Modifier.fillMaxWidth().height(0.5.dp).background(colors.divider))
-        if (!scrollable) {
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                content = content,
-            )
-        } else {
-            val scroll = rememberScrollState()
-            Box(Modifier.weight(1f).fillMaxWidth()) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .verticalScroll(scroll)
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    content = content,
-                )
-                if (scroll.canScrollForward || scroll.canScrollBackward) {
-                    VerticalScrollbar(
-                        adapter = rememberScrollbarAdapter(scroll),
-                        modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(6.dp),
-                    )
-                }
-            }
-        }
-    }
-}
 
 /** Restrained 1-level DCC card for grouping related controls inside a guide module. */
 @Composable
@@ -170,47 +74,6 @@ internal fun GuideSectionCard(
         verticalArrangement = Arrangement.spacedBy(Spacing.Gap),
         content = content,
     )
-}
-
-/** Crisp section heading with optional trailing controls and muted subtitle. */
-@Composable
-internal fun GuideSectionHeader(
-    title: String,
-    subtitle: String? = null,
-    trailing: (@Composable RowScope.() -> Unit)? = null,
-) {
-    val colors = LocalToolColors.current
-    val typography = LocalToolTypography.current
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Text(
-                text = title,
-                style = typography.header.copy(fontWeight = FontWeight.Bold),
-                color = colors.textPrimary,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            if (trailing != null) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(Spacing.Gap),
-                    content = trailing,
-                )
-            }
-        }
-        if (!subtitle.isNullOrBlank()) {
-            Text(
-                text = subtitle,
-                style = typography.caption.copy(lineHeight = 14.sp),
-                color = colors.textMuted,
-            )
-        }
-    }
 }
 
 /** Muted helper caption inside guide panels. */

@@ -403,8 +403,6 @@ class PipelineAnalysis private constructor(
 		calibration: PipelineAnalysis? = this.calibration,
 	): PipelineAnalysis = PipelineAnalysis(source, layers, anchors, warnings, previewLazy, calibration)
 
-	internal fun sharePreviewLazy(): Lazy<BufferedImage> = previewLazy
-
 	override fun equals(other: Any?): Boolean {
 		if (this === other) return true
 		if (other !is PipelineAnalysis) return false
@@ -485,8 +483,6 @@ data class RigPreviewModel(
 	 */
 	val baseRig: BuiltRig get() = sources.base
 
-	val stableLayerIdByDrawableId: Map<String, String> get() = rig.ownLayerIdByDrawableId
-
 	/** The authored state of [config]'s edits ([AuthoredRig]). */
 	internal val authored: AuthoredRig get() = sources.authored(config.rigEdits)
 
@@ -525,9 +521,6 @@ class PreviewRigSources private constructor(
 	val bindingKey: String?,
 ) {
 	val base: BuiltRig by baseSource
-
-	/** Whether [base] is already at hand, so asking for it costs nothing. */
-	val baseKnown: Boolean get() = baseSource.isInitialized()
 
 	@Volatile private var replayed: Pair<RigEditOverlay, AuthoredRig>? = null
 

@@ -27,7 +27,6 @@ internal object RigInformationOverlay {
     private val MODIFIER_TAG_REGEX = Regex("\\s*\\[modifier:[^\\]]*\\]")
     private val DEFORMER_ACCENT_COLOR = Color(92, 168, 255)
     private val DEFORMER_HOVER_COLOR = Color(224, 236, 250, 215)
-    private val DEFORMER_OUTLINE_COLOR = Color(186, 198, 214, 142)
     private val DEFORMER_OUTLINE_DIMMED = Color(186, 198, 214, 76)
 
     /** Calm desaturated per-warp tint so overlapping warps stay distinct without neon clutter. */

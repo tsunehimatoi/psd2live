@@ -76,11 +76,6 @@ internal object ModifierPluginRuntimeDispatcher {
         ExternalServicePluginRuntime.shared.evict(reference)
     }
 
-    fun evictAllByPluginId(pluginId: String): Int =
-        InProcessPluginRuntime.shared.evictByPluginId(pluginId) +
-            WasmPluginRuntime.shared.evictByPluginId(pluginId) +
-            ExternalServicePluginRuntime.shared.evictByPluginId(pluginId)
-
     fun releaseAllCaches() {
         InProcessPluginRuntime.shared.releaseCaches()
         WasmPluginRuntime.shared.releaseCaches()

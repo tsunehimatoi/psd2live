@@ -212,18 +212,7 @@ internal class WindowCompositor(
 	@Volatile var active = false
 		private set
 
-	/** Current invalidation flag; exposed for unit testing. */
-	internal fun isInvalidated(): Boolean = invalidated.get()
-
 	internal fun consumeInvalidationForTest(): Boolean = invalidated.getAndSet(false)
-
-	internal fun partialReplayFramesForTest(): Long = partialReplayFrames.get()
-
-	internal fun skippedCleanFramesForTest(): Long = skippedCleanFrames.get()
-
-	internal fun incrementalLayerRepaintsForTest(): Long = incrementalLayerRepaints.get()
-
-	internal fun incrementalMemberPaintsForTest(): Long = incrementalMemberPaints.get()
 
 	internal fun viewForTest(viewId: String): CompositedView? = views[viewId]
 

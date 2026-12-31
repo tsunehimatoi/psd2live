@@ -63,10 +63,6 @@ class AssetBridgeRegistry(
 
     fun all(): List<ImageBridgeProvider> = byId.values.sortedBy { providerOrder(it.id) }
 
-    fun localProviders(): List<ImageBridgeProvider> = all().filter { it.isLocal }
-
-    fun cloudProviders(): List<ImageBridgeProvider> = all().filterNot { it.isLocal }
-
     private fun providerOrder(id: String): Int = when (id) {
         BuiltInNcnnProvider.ID -> 0
         ComfyUiProvider.ID -> 1

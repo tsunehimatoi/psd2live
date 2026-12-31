@@ -8,13 +8,6 @@ import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 
-/** Neutral target descriptor passed by [PreviewGpuResources.render] into preview draw callbacks. */
-internal interface PreviewRenderTarget {
-    val framebuffer: Int
-    val samples: Int
-    val scale: Int
-}
-
 /** Neutral context-bound GPU resource port consumed by `core` preview sessions. */
 interface PreviewGpuResources {
     val coreProfile: Boolean

@@ -16,15 +16,6 @@ private const val CENTRALITY_MAX_RADIUS_TEXELS = 64f
 private const val CENTRALITY_STEP_TEXELS = 2f
 
 /**
- * One opaque candidate under the cursor: the drawable, its front-rank (higher = drawn more in front),
- * and its centrality (0..1, higher = the click is deeper inside the opaque art). Used to build the
- * overlap-picker popup.
- *
- * カーソル下の不透明候補。前面ランクと中心度を持つ。
- */
-data class PickCandidate(val id: DrawableId, val frontRank: Float, val centrality: Float)
-
-/**
  * Reports whether a point lies inside (or on an edge of) a triangle, using the sign of the three edge
  * cross products. Works for either winding order; a point exactly on an edge counts as inside. A
  * degenerate (zero-area) triangle accepts only points lying on its collapsed span.
@@ -122,108 +113,6 @@ fun barycentricWeights(
 }
 
 /**
- * Finds the FRONT-MOST drawable whose deformed mesh contains the point AND whose texel there is opaque,
- * or null on a miss. Candidates are the drawables present in [worldPositions] (the evaluator's visible
- * set) that also have triangle [indices], [meshUvs], and a [frontRank] (so a drawable not actually drawn
- * this frame is skipped). For each, the first containing triangle's UV is barycentric-interpolated and
- * [sampleAlpha]d; a texel below [alphaThreshold] is rejected (the transparent overhang). Among the
- * opaque hits, the highest [frontRank] wins — the renderer's resolved paint order, which is correct
- * where the raw draw-order scalar (ignoring the group hierarchy) is not.
- *
- * 変形メッシュが点を含み、かつその位置のテクセルが不透明な最前面のドロウアブルを返す。前面ランクは
- * レンダラの解決済み描画順に基づく（生のドローオーダー値ではない）。
- *
- * @param Float worldX                               The point X in post-deform world space.
- * @param Float worldY                               The point Y in post-deform world space.
- * @param Map<DrawableId, FloatArray> worldPositions Interleaved (x,y) deformed vertices per drawable.
- * @param Map<DrawableId, IntArray> indices          Triangle index triples per drawable.
- * @param Map<DrawableId, FloatArray> meshUvs        Interleaved (u,v) per vertex per drawable.
- * @param Map<DrawableId, Float> frontRank           Front rank per drawn drawable (higher = more front).
- * @param Function sampleAlpha                        (id, u, v) -> texel alpha 0..1 (untextured = 1).
- * @param Float alphaThreshold                        Minimum alpha to count as a hit.
- * @return DrawableId The front-most opaque hit, or null on a miss.
- */
-fun pickDrawable(
-	worldX: Float,
-	worldY: Float,
-	worldPositions: Map<DrawableId, FloatArray>,
-	indices: Map<DrawableId, IntArray>,
-	meshUvs: Map<DrawableId, FloatArray>,
-	frontRank: Map<DrawableId, Float>,
-	sampleAlpha: (DrawableId, Float, Float) -> Float,
-	alphaThreshold: Float = PICK_ALPHA_THRESHOLD,
-): DrawableId? {
-	var bestId: DrawableId? = null
-	var bestRank = Float.NEGATIVE_INFINITY
-	for ((drawableId, positions) in worldPositions) {
-		val triangleIndices = indices[drawableId] ?: continue
-		val uvs = meshUvs[drawableId] ?: continue
-		val rank = frontRank[drawableId] ?: continue
-		val uv = hitUv(worldX, worldY, positions, triangleIndices, uvs) ?: continue
-		if (sampleAlpha(drawableId, uv[0], uv[1]) < alphaThreshold) {
-			continue
-		}
-		if (bestId == null || rank > bestRank) {
-			bestId = drawableId
-			bestRank = rank
-		}
-	}
-	return bestId
-}
-
-/**
- * All opaque candidates under the point, FRONT-TO-BACK (front first), each with its centrality. Uses the
- * same hit + alpha gate as [pickDrawable]; built for the overlap-picker popup. Centrality (how deep the
- * hit is inside the opaque art) is computed per survivor from its atlas size via [atlasSizeOf]; an
- * untextured drawable (null size) scores full centrality.
- *
- * 点の下の不透明候補すべてを前面順に返す（各々の中心度付き）。重なり選択ポップアップ用。
- *
- * @param Float worldX                               The point X in post-deform world space.
- * @param Float worldY                               The point Y in post-deform world space.
- * @param Map<DrawableId, FloatArray> worldPositions Interleaved (x,y) deformed vertices per drawable.
- * @param Map<DrawableId, IntArray> indices          Triangle index triples per drawable.
- * @param Map<DrawableId, FloatArray> meshUvs        Interleaved (u,v) per vertex per drawable.
- * @param Map<DrawableId, Float> frontRank           Front rank per drawn drawable (higher = more front).
- * @param Function atlasSizeOf                        (id) -> the drawable's atlas (width, height), or null if untextured.
- * @param Function sampleAlpha                        (id, u, v) -> texel alpha 0..1 (untextured = 1).
- * @param Float alphaThreshold                        Minimum alpha to count as a hit.
- * @return List the opaque candidates, front-to-back.
- */
-fun pickAllDrawables(
-	worldX: Float,
-	worldY: Float,
-	worldPositions: Map<DrawableId, FloatArray>,
-	indices: Map<DrawableId, IntArray>,
-	meshUvs: Map<DrawableId, FloatArray>,
-	frontRank: Map<DrawableId, Float>,
-	atlasSizeOf: (DrawableId) -> Pair<Int, Int>?,
-	sampleAlpha: (DrawableId, Float, Float) -> Float,
-	alphaThreshold: Float = PICK_ALPHA_THRESHOLD,
-): List<PickCandidate> {
-	val candidates = mutableListOf<PickCandidate>()
-	for ((drawableId, positions) in worldPositions) {
-		val triangleIndices = indices[drawableId] ?: continue
-		val uvs = meshUvs[drawableId] ?: continue
-		val rank = frontRank[drawableId] ?: continue
-		val uv = hitUv(worldX, worldY, positions, triangleIndices, uvs) ?: continue
-		if (sampleAlpha(drawableId, uv[0], uv[1]) < alphaThreshold) {
-			continue
-		}
-		val atlasSize = atlasSizeOf(drawableId)
-		val centrality =
-			if (atlasSize == null) {
-				1f
-			} else {
-				centralityAt(drawableId, uv[0], uv[1], atlasSize.first, atlasSize.second, sampleAlpha, alphaThreshold)
-			}
-		candidates += PickCandidate(drawableId, rank, centrality)
-	}
-	candidates.sortByDescending { candidate -> candidate.frontRank }
-	return candidates
-}
-
-/**
  * Approximate "depth inside the opaque region" at a UV hit, in 0..1. Casts [CENTRALITY_RAY_COUNT] rays
  * outward in texture space (stepping [CENTRALITY_STEP_TEXELS]) up to [CENTRALITY_MAX_RADIUS_TEXELS],
  * finds the nearest texel where alpha drops below [alphaThreshold], and returns that min distance
@@ -274,56 +163,4 @@ fun centralityAt(
 		}
 	}
 	return (minRadius / CENTRALITY_MAX_RADIUS_TEXELS).coerceIn(0f, 1f)
-}
-
-/**
- * The barycentric-interpolated (u, v) at the first triangle of a drawable's mesh that contains the point,
- * or null when no triangle does. Index triples address vertices in the interleaved [positions] and [uvs]
- * arrays (vertex n at index 2n, 2n+1). Shared by [pickDrawable] and [pickAllDrawables].
- *
- * 点を含む最初の三角形での補間 UV を返す（無ければ null）。
- *
- * @param Float worldX             The point X.
- * @param Float worldY             The point Y.
- * @param FloatArray positions     Interleaved (x,y) deformed vertices.
- * @param IntArray triangleIndices Triangle index triples.
- * @param FloatArray uvs           Interleaved (u,v) per vertex.
- * @return FloatArray (u, v) at the hit, or null.
- */
-private fun hitUv(
-	worldX: Float,
-	worldY: Float,
-	positions: FloatArray,
-	triangleIndices: IntArray,
-	uvs: FloatArray,
-): FloatArray? {
-	var triangleStart = 0
-	while (triangleStart + 2 < triangleIndices.size) {
-		val firstVertex = triangleIndices[triangleStart] * 2
-		val secondVertex = triangleIndices[triangleStart + 1] * 2
-		val thirdVertex = triangleIndices[triangleStart + 2] * 2
-		if (
-			firstVertex + 1 < positions.size &&
-			secondVertex + 1 < positions.size &&
-			thirdVertex + 1 < positions.size &&
-			firstVertex + 1 < uvs.size &&
-			secondVertex + 1 < uvs.size &&
-			thirdVertex + 1 < uvs.size
-		) {
-			val ax = positions[firstVertex]
-			val ay = positions[firstVertex + 1]
-			val bx = positions[secondVertex]
-			val by = positions[secondVertex + 1]
-			val cx = positions[thirdVertex]
-			val cy = positions[thirdVertex + 1]
-			if (pointInTriangle(worldX, worldY, ax, ay, bx, by, cx, cy)) {
-				val weights = barycentricWeights(worldX, worldY, ax, ay, bx, by, cx, cy)
-				val hitU = weights[0] * uvs[firstVertex] + weights[1] * uvs[secondVertex] + weights[2] * uvs[thirdVertex]
-				val hitV = weights[0] * uvs[firstVertex + 1] + weights[1] * uvs[secondVertex + 1] + weights[2] * uvs[thirdVertex + 1]
-				return floatArrayOf(hitU, hitV)
-			}
-		}
-		triangleStart += 3
-	}
-	return null
 }

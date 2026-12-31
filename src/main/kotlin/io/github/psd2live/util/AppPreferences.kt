@@ -123,8 +123,6 @@ object AppPreferences {
 		return userRoot().node(path)
 	}
 
-	fun backendInfo(): BackendInfo = resolved.info
-
 	fun storageFile(): Path? = resolved.info.file
 
 	fun storageLocationDescription(
@@ -453,21 +451,6 @@ object AppPreferences {
 		return imported
 	}
 
-	/**
-	 * Copies PSD2Live's legacy Java Preferences subtrees (`io/github/psd2live` and `io.github.psd2live*`)
-	 * into [store]. Never modifies or deletes legacy entries, and safely ignores `SecurityException` or
-	 * any other failure when the platform preference store is inaccessible.
-	 */
-	internal fun migrateLegacyPreferencesInto(
-		store: FilePreferencesStore,
-		legacyRootProvider: () -> Preferences = { Preferences.userRoot() },
-		logger: (String) -> Unit = { System.err.println(it) },
-	): Boolean {
-		val imported = readLegacyPreferences(legacyRootProvider, logger) ?: return false
-		store.importNodes(imported)
-		return true
-	}
-
 	private fun explicitPreferencesFile(fileOverride: String?, dirOverride: String?): Path? {
 		fileOverride?.trim()?.takeIf { it.isNotEmpty() }?.let { raw ->
 			return Path.of(raw).toAbsolutePath().normalize()
@@ -615,34 +598,6 @@ internal class FilePreferencesStore(rawFile: Path) {
 				pendingMutations.clear()
 				dirty = false
 				!imported.isNullOrEmpty()
-			}
-		}
-	}
-
-	/** Writes the initial file immediately so first-run migration is recorded on disk. */
-	fun persistInitialFile() {
-		synchronized(lock) {
-			flushScheduled.set(false)
-			withFileLock {
-				if (Files.isRegularFile(file)) {
-					val diskNodes = readNodesFromDisk()
-					if (diskNodes != null) {
-						nodes.clear()
-						nodes.putAll(diskNodes)
-					}
-					pendingMutations.clear()
-					dirty = false
-					return@withFileLock
-				}
-				val merged = deepCopy(nodes)
-				for (mutation in pendingMutations) {
-					applyMutationLocked(merged, mutation)
-				}
-				writeSnapshotLocked(merged)
-				pendingMutations.clear()
-				nodes.clear()
-				nodes.putAll(merged)
-				dirty = false
 			}
 		}
 	}

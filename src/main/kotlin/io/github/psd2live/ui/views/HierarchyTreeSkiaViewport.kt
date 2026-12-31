@@ -2091,31 +2091,6 @@ internal fun HierarchyTreeSkiaViewport(
 		}
 	}
 
-	fun hitTestLayoutAt(localY: Float, includeRoot: Boolean): ItemLayoutInfo? {
-		val dragging = treeDragState.isDragging
-		if (includeRoot && dragging && localY in 0f..rootBannerHeightPx) {
-			return ItemLayoutInfo(
-				id = "ROOT",
-				targetId = "ROOT",
-				selectId = "ROOT",
-				name = tr("canvas.hierarchy.root"),
-				isDeformer = true,
-				currentParentId = null,
-				top = 0f,
-				bottom = rootBannerHeightPx,
-			)
-		}
-		val activeTopPad = hierarchyEffectiveTopPadPx(topPadPx, rootBannerHeightPx, dragging)
-		val idx = HierarchyFixedRowMath.rowIndexAt(
-			localY = localY,
-			rowCount = displayModelNow.rows.size,
-			topPadPx = activeTopPad,
-			rowHeightPx = rowHeightPx,
-			scrollOffsetPx = scrollController.offsetPx.toFloat(),
-		)
-		return itemLayoutForRow(idx, activeTopPadPx = activeTopPad)
-	}
-
 	fun visibleDragBoundsSnapshot(includeRoot: Boolean = treeDragState.isDragging): List<ItemLayoutInfo> {
 		val rows = displayModelNow.rows
 		val activeTopPad = hierarchyEffectiveTopPadPx(topPadPx, rootBannerHeightPx, includeRoot)

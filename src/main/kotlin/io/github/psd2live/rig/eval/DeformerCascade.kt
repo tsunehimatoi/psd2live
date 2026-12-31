@@ -17,8 +17,6 @@ import io.github.psd2live.rig.model.KeyformGrid
 import io.github.psd2live.rig.model.KeyformOwner
 import io.github.psd2live.rig.model.MeshDeltaForm
 import io.github.psd2live.rig.model.ParameterId
-import kotlin.math.abs
-import kotlin.math.atan2
 
 /**
  * A deformer's baked world transform - a warp lattice or a rotation affine - through which child
@@ -465,30 +463,9 @@ fun buildRotationWorld(
 }
 
 /**
- * Deforms a deformer-parented mesh: blend its local vertices, push each through the parent deformer's
- * world transform, then negate Y (reverse-coordinate). Returns null when the mesh is hidden.
- *
- * @param KeyformGrid    grid       The mesh's keyform grid.
- * @param FloatArray     base       The mesh's rest-pose positions (interleaved x,y).
- * @param DeformerWorld  parent     The mesh's parent deformer's world transform.
- * @param Function       paramValue Current value for a given parameter id.
- * @return FloatArray? World positions (interleaved x,y), or null when hidden.
- */
-internal fun deformMeshThroughParent(grid: KeyformGrid<MeshDeltaForm>, base: FloatArray, parent: DeformerWorld, paramValue: (ParameterId) -> Float): FloatArray? {
-	val local = sampleMeshLocal(grid, base, paramValue) ?: return null
-	val world = FloatArray(local.size)
-	val vertexCount = local.size / 2
-	for (vertexIndex in 0 until vertexCount) {
-		parent.apply(local[vertexIndex * 2], local[vertexIndex * 2 + 1], world, vertexIndex * 2)
-		world[vertexIndex * 2 + 1] = -world[vertexIndex * 2 + 1]
-	}
-	return world
-}
-
-/**
  * Deforms a mesh to world positions from precomputed corners: blend `base + Σ wᵢ·Δᵢ`, push each vertex
  * through [parent] (or pass through when null - a direct, deformer-less mesh), then negate Y. This is the
- * corners-first union of [deformMeshThroughParent] and `evalDirectMeshWorld`, fed by `preparePose`'s
+ * corners-first mesh evaluation, fed by `preparePose`'s
  * backend-neutral corner set; output is identical to the parameter-driven path.
  *
  * @param KeyformGrid        grid    The mesh's keyform grid.

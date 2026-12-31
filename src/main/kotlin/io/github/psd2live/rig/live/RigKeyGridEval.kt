@@ -706,11 +706,4 @@ internal fun writeRotationXform(
 	outOy[index] = oy
 }
 
-internal fun wrapRadians(angle: Float): Float {
-	var a = angle
-	while (a > PI_F) a -= 2f * PI_F
-	while (a < -PI_F) a += 2f * PI_F
-	return a
-}
-
 internal fun atan2f(y: Float, x: Float): Float = atan2(y.toDouble(), x.toDouble()).toFloat()

@@ -157,10 +157,7 @@ internal class RigModifierSource(
         )
     }
 
-    /** Frozen Host ABI v1 read-only snapshot of the document's source artwork (zero host-internal types). */
-    fun sourceArtworkViewV1(): SourceArtworkViewV1 = sourceArtworkSnapshotV1
-
-    /** Packages [sourceArtworkViewV1] as a standalone [ModifierAlgorithmContext] under `source_artwork/1`. */
+    /** Packages [sourceArtworkSnapshotV1] as a standalone [ModifierAlgorithmContext] under `source_artwork/1`. */
     fun sourceArtworkContext(): ModifierAlgorithmContext = sourceArtworkSnapshotV1.toContext()
 
     // Stage-scoped source_artwork/1 snapshot reflecting live upstream stageIr geometry and landmarks.
@@ -959,19 +956,6 @@ internal class RigModifierSource(
         }
         error("Unmigrated binding type without worker context: ${instance.type}")
     }
-
-    fun outlineShellSource(context: RigBuilder.RigContext, config: PipelineConfig, layers: Map<String, ClassifiedLayer>,
-                           parameters: Set<ParameterId>, includeFaceLean: Boolean = false,
-                           projectedMeshes: Set<String> = layers.keys,
-                           chains: List<io.github.psd2live.core.fit.HairChain> = emptyList(),
-                           parameterAliases: Map<ParameterId, ParameterId> = emptyMap(),
-                           includeMouthShading: Boolean = false,
-                           includeLayeredTongueKeys: Boolean = false, lowerShapes: Boolean = true): ModifierAlgorithmResource =
-        ModifierAlgorithmResource(io.github.psd2live.format.compile.RigIrBinary.encode(RigIrMapper.toIr(
-            RigBuilder.closedMouthShellProjection(context, config, atlas, meshCache, materialBase, layers, parameters,
-                includeFaceLean, chains, includeMouthShading, includeLayeredTongueKeys, lowerShapes)
-                .let { projection -> if (parameterAliases.isEmpty()) projection else RigModelIdRemap(parameters = parameterAliases).model(projection) }
-                .let { projection -> projection.copy(drawables = projection.drawables.filter { it.id.raw in projectedMeshes }) })))
 
     private val scaffoldTorsos = HashMap<RigModifierInstance, io.github.psd2live.algorithms.binding.TorsoFrame>()
     private val scaffoldContexts = HashMap<RigModifierInstance, ModifierAlgorithmContext>()

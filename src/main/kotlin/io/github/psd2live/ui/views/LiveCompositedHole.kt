@@ -50,12 +50,6 @@ internal value class ArgbColor(val raw: Int) {
 	inline fun over(bg: ArgbColor): ArgbColor = ArgbColor(compositeOverArgb(raw, bg.raw))
 }
 
-/** Packed parameter slot index value class (`-1` when unbound) for zero-boxing array lookups. */
-@JvmInline
-internal value class ParamSlot(val index: Int) {
-	inline val isValid: Boolean get() = index >= 0
-}
-
 /** Resolves the current window's [WindowGpu] once per panel without per-row snapshot subscriptions. */
 @Composable
 internal fun rememberWindowGpu(): WindowGpu? {
@@ -851,8 +845,6 @@ internal class SkiaAxisFontCache(
 		entries[text] = created
 		return created
 	}
-
-	internal fun cachedCountForTest(): Int = entries.size
 
 	private fun ensureFont(qSize: Int, sizePx: Float): Font {
 		val existing = font

@@ -352,75 +352,12 @@ public class AtlasTilePlacement(
 }
 
 /**
- * Composes atlas pages from placements given as affines - [composeAtlasPages] for tiles that may sit
- * rotated, scaled, off the pixel grid, or partly off the page.
- *
- * A placement that is an exact integer translation, or an exact counter-clockwise quarter turn on
- * integer pixels, with room for its extrusion takes the packer's own blit and edge extrusion, so a
- * page composed here from a repack's placements is byte-identical to the page the packer composed,
- * turned tiles included.  Every other placement is resampled: each page pixel inside the
- * tile's footprint (its trim rectangle through the affine) reads the tile bilinearly at the pixel
- * center's pre-image, and each page pixel within [extrude] pixels outside the footprint reads the
- * nearest edge of the trim - the packer's edge replication, expressed so it holds under rotation.
- * Pixels that fall off the page are dropped rather than refused: the placement is a rigger's authored
- * choice, and clipping is what the page would show.
- *
- * Unlike the packer's placements, hand-authored footprints may overlap; they paint in list order
- * under the content-preserving rule (a later transparent sample never erases an earlier tile, a later
- * opaque one wins).
- *
- * @param IntArray pageWidths  Page widths in pixels, indexed by [AtlasTilePlacement.pageIndex].
- * @param IntArray pageHeights Page heights in pixels, index-parallel to [pageWidths].
- * @param List     items       The tiles' pixels; every placement's key must resolve here.
- * @param List     placements  Where each tile goes.
- * @param Int      extrude     How many pixels of each tile's edge color are replicated outward.
- * @return List The composed pages, RGBA8888 straight alpha, in page-index order.
- */
-public fun composeAtlasPagesAffine(
-	pageWidths: IntArray,
-	pageHeights: IntArray,
-	items: List<AtlasPackItem>,
-	placements: List<AtlasTilePlacement>,
-	extrude: Int,
-): List<RasterImage> {
-	require(pageWidths.size == pageHeights.size) {
-		"page width and height lists must be index-parallel: ${pageWidths.size} vs ${pageHeights.size}"
-	}
-	require(extrude >= 0) { "extrude must be non-negative: $extrude" }
-	val itemByKey = items.associateBy { item -> item.key }
-	require(itemByKey.size == items.size) { "atlas pack item keys must be unique" }
-	val pageBuffers = List(pageWidths.size) { pageIndex -> ByteArray(pageWidths[pageIndex] * pageHeights[pageIndex] * 4) }
-	for (placement in placements) {
-		val item = requireNotNull(itemByKey[placement.key]) { "placement '${placement.key}' has no item" }
-		val trim = placement.trim
-		require(
-			trim.left >= 0 &&
-				trim.top >= 0 &&
-				trim.left + trim.width <= item.width &&
-				trim.top + trim.height <= item.height,
-		) {
-			"placement '${placement.key}' trims outside its ${item.width}x${item.height} raster"
-		}
-		val pageWidth = pageWidths.getOrNull(placement.pageIndex)
-		val pageHeight = pageHeights.getOrNull(placement.pageIndex)
-		require(pageWidth != null && pageHeight != null) {
-			"placement '${placement.key}' names page ${placement.pageIndex} of ${pageWidths.size}"
-		}
-		if (trim.width <= 0 || trim.height <= 0) {
-			continue
-		}
-		paintTilePlacement(pageBuffers[placement.pageIndex], pageWidth, pageHeight, item, trim, placement.tileToPage, extrude)
-	}
-	return pageBuffers.mapIndexed { pageIndex, buffer -> RasterImage(pageWidths[pageIndex], pageHeights[pageIndex], buffer) }
-}
-
-/**
  * Paints one tile onto a page through its affine: the packer's own blit and edge extrusion when the
  * affine is one of the packer's exact placements with room for the band, else the resampling blit.
  *
- * The ONE path a hand-authored placement takes, whether [composeAtlasPagesAffine] derives it from a
- * model or [packAtlas] keeps it as a fixed tile beside the tiles it packed, so a page the packer
- * composed and the page a derivation composes from the same placement cannot differ.
+ * The ONE path a hand-authored placement takes, whether derived from a model or kept by [packAtlas]
+ * as a fixed tile beside the tiles it packed, so a page the packer composed and the page a derivation
+ * composes from the same placement cannot differ.
  *
  * @param ByteArray     page       The destination page, RGBA8888 row-major from the top.
  * @param Int           pageWidth  The page width in pixels.

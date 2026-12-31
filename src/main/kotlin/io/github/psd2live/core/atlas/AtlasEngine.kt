@@ -18,31 +18,7 @@ internal data class AtlasBuildOutput(
 	val plan: AtlasLayoutPlan,
 	val islands: List<UvIsland>,
 	val pages: List<BakedAtlasPage>,
-) {
-	/**
-	 * Projects [mesh]'s invariant asset-pixel-space [ArtMeshNode.assetUvs] onto normalized `[0..1]` atlas page UVs
-	 * without mutating [mesh] or any [SceneState] node.
-	 */
-	fun projectMeshPageUvs(mesh: ArtMeshNode): FloatArray {
-		val placement = requireNotNull(plan.placementForMesh(mesh.id)) {
-			"Mesh ${mesh.id} has no placement in atlas plan"
-		}
-		val page = plan.pages[placement.page]
-		val invW = 1f / page.width.toFloat()
-		val invH = 1f / page.height.toFloat()
-		val uvs = mesh.assetUvs
-		val out = FloatArray(uvs.size)
-		val pt = FloatArray(2)
-		var i = 0
-		while (i + 1 < uvs.size) {
-			placement.assetPixelToPagePixel(uvs[i], uvs[i + 1], pt)
-			out[i] = pt[0] * invW
-			out[i + 1] = pt[1] * invH
-			i += 2
-		}
-		return out
-	}
-}
+)
 
 /**
  * Single authoritative entry point for PSD2Live's unified hollow-aware texture atlas engine.

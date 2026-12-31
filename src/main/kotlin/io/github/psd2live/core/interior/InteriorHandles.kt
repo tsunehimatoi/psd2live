@@ -67,7 +67,6 @@ internal enum class InteriorHandle(val labelKey: String) {
 	val surface get() = this in SURFACE
 	companion object {
 		val SURFACE = listOf(BULGE, PRESS, HORIZONTAL, VERTICAL)
-		val PROPAGATION = listOf(FROM, TO, DIRECTION)
 	}
 }
 

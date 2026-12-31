@@ -43,13 +43,6 @@ internal object ProjectCapabilities {
 		JOURNAL_CHUNKED_V1,
 		BINARY_FLOAT_V1,
 	)
-
-	val SUPPORTED_OPTIONAL: Set<String> = setOf(
-		CACHE_HEAD_V1,
-		INDEX_HISTORY_V1,
-		REFS_GIT_V1,
-		EMBEDDED_PLUGINS_V1,
-	)
 }
 
 internal object ProjectSchemaRegistry {

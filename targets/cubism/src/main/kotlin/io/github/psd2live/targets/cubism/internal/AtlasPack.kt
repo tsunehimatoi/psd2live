@@ -239,32 +239,7 @@ public class AtlasPackResult(
 	public val placements: List<AtlasPackPlacement>,
 	public val skipped: List<AtlasPackSkip>,
 	public val fixed: List<AtlasPackFixedPlacement> = emptyList(),
-) {
-	/**
-	 * The fraction of a page's area covered by tile pixels, ignoring gutters and extrusion.  A packed
-	 * tile covers its trim; a fixed tile covers its trim through its affine's area scale.
-	 *
-	 * @param Int pageIndex The page to measure.
-	 * @return Float The covered fraction, in 0.0..1.0.
-	 */
-	public fun pageOccupancy(pageIndex: Int): Float {
-		val page = pages[pageIndex]
-		var covered = 0.0
-		for (placement in placements) {
-			if (placement.pageIndex == pageIndex) {
-				covered += placement.trimWidth.toDouble() * placement.trimHeight.toDouble()
-			}
-		}
-		for (kept in fixed) {
-			if (kept.pageIndex == pageIndex) {
-				val affine = kept.tileToPage
-				val areaScale = kotlin.math.abs(affine[0] * affine[4] - affine[1] * affine[3])
-				covered += kept.trimWidth.toDouble() * kept.trimHeight.toDouble() * areaScale
-			}
-		}
-		return (covered / (page.width.toDouble() * page.height.toDouble())).toFloat()
-	}
-}
+)
 
 /**
  * A fixed tile's page footprint before the pack decides a page side: its trim widened by its reserve,

@@ -1,50 +1,5 @@
 package io.github.psd2live.rig.model
 
-fun PuppetModel.pickableIndicesByDrawable(): Map<DrawableId, IntArray> =
-	visibleDrawableIds().let { shownIds ->
-		drawables
-			.filter { drawable -> drawable.id in shownIds }
-			.mapNotNull { drawable ->
-				drawable.mesh?.takeIf { it.indices.isNotEmpty() }?.let { drawable.id to it.indices }
-			}
-			.toMap()
-	}
-
-fun PuppetModel.pickableUvsByDrawable(): Map<DrawableId, FloatArray> =
-	visibleDrawableIds().let { shownIds ->
-		drawables
-			.filter { drawable -> drawable.id in shownIds }
-			.mapNotNull { drawable ->
-				drawable.mesh?.takeIf { it.indices.isNotEmpty() }?.let { drawable.id to it.uvs }
-			}
-			.toMap()
-	}
-
-fun PuppetModel.partNameByDrawable(): Map<DrawableId, String> =
-	parts.associate { part -> part.id to part.name }.let { partNameById ->
-		val ownerByDrawable = partByDrawable()
-		drawables
-			.mapNotNull { drawable ->
-				ownerByDrawable[drawable.id]?.let { partId -> partNameById[partId]?.let { name -> drawable.id to name } }
-			}
-			.toMap()
-	}
-
-fun PuppetModel.atlasKeyByDrawable(): Map<DrawableId, String> =
-	drawables.associate { drawable -> drawable.id to (drawable.textureSourceId ?: drawable.id).raw }
-
-fun PuppetModel.atlasBindingFor(drawable: Drawable): DrawableLayerBinding? =
-	drawable.atlasTileId?.let { tileId -> atlasBindingForTile(tileId) }
-
-fun PuppetModel.drawableIdsByAtlasTile(): Map<AtlasTileId, List<DrawableId>> {
-	val byTile = LinkedHashMap<AtlasTileId, MutableList<DrawableId>>()
-	for (drawable in drawables) {
-		val tileId = drawable.atlasTileId ?: continue
-		byTile.getOrPut(tileId) { ArrayList() }.add(drawable.id)
-	}
-	return byTile
-}
-
 fun PuppetModel.atlasBindingForTile(tileId: AtlasTileId): DrawableLayerBinding? = atlas.bindingForTile(tileId)
 
 fun PuppetAtlas.bindingForTile(tileId: AtlasTileId): DrawableLayerBinding? {
@@ -167,7 +122,3 @@ fun PuppetModel.withPartMasksFlattened(): PuppetModel {
 		}
 	return copy(parts = flattened).withDerivedRenderRoot()
 }
-
-fun Drawable.displayMultiplyColor(): ColorRgb = multiplyColor
-
-fun Drawable.displayScreenColor(): ColorRgb = screenColor

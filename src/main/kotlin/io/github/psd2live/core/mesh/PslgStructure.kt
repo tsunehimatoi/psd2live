@@ -128,8 +128,6 @@ internal class PslgExtraction private constructor(
 		return list
 	}
 
-	internal fun fieldsForTests(params: PslgParameters) = fields(params)
-
 	/**
 	 * Stage 3.1: Decimate all outer island and inner lake loops together in one global min-heap
 	 * with zero-clipping collapse operators and resolution-invariant Kneedle auto-budgeting.

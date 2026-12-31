@@ -40,7 +40,6 @@ internal class PrimitiveResolution private constructor(
 
 	fun isStubLayer(id: String): Boolean = false
 	fun isPartLayer(id: String): Boolean = false
-	fun feedsAggregates(id: String): Boolean = true
 	fun aggregates(layers: List<ClassifiedLayer>): List<ClassifiedLayer> = layers
 	fun baseStandIn(id: DrawableId, base: Set<DrawableId>): DrawableId = id
 	fun classify(layer: ClassifiedLayer, config: PipelineConfig): ClassifiedLayer = layer

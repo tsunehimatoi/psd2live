@@ -30,7 +30,6 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -376,21 +375,6 @@ private fun countFittingToolLabels(labelWidths: List<Dp>, iconCount: Int, maxWid
 		shown++
 	}
 	return shown
-}
-
-/**
- * How many of a toolbar's [labels] fit beside its [iconCount] 22dp buttons in [maxWidth]: labels appear in
- * order as the panel widens, each only once everything before it fits.
- */
-@Composable
-internal fun shownToolLabels(labels: List<String>, iconCount: Int, maxWidth: Dp): Int {
-	val labelStyle = LocalToolTypography.current.caption.copy(fontSize = 10.5.sp)
-	val measurer = rememberTextMeasurer()
-	val density = LocalDensity.current
-	val widths = remember(labels, labelStyle, density) {
-		labels.map { label -> with(density) { measurer.measure(label, labelStyle).size.width.toDp() } + PanelToolLabelGap }
-	}
-	return countFittingToolLabels(widths, iconCount, maxWidth)
 }
 
 /** Icon button that slides its text label in beside the icon when the toolbar has room. */

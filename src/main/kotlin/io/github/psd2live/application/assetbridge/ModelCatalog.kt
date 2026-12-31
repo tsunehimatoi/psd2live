@@ -361,9 +361,6 @@ object ModelCatalog {
     fun find(providerId: String, modelId: String): BridgeModelDescriptor? =
         byProvider[providerId]?.firstOrNull { it.modelId.equals(modelId, ignoreCase = true) }
 
-    fun findByModelId(modelId: String): BridgeModelDescriptor? =
-        descriptors.firstOrNull { it.modelId.equals(modelId, ignoreCase = true) }
-
     fun defaultForProvider(providerId: String): BridgeModelDescriptor? =
         byProvider[providerId]?.firstOrNull()
 

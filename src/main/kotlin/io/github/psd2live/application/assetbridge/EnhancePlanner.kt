@@ -4,7 +4,6 @@ import io.github.psd2live.application.WorkspaceLayoutState
 import io.github.psd2live.document.art.LayerRaster
 import io.github.psd2live.document.art.isFullyTransparent
 import io.github.psd2live.document.asset.AssetKind
-import io.github.psd2live.project.WorkspaceDocument
 import kotlin.math.floor
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
@@ -151,37 +150,6 @@ data class EnhancePlan(
  * tiered/custom scale assignment, and strict 16 MP output clamping before any provider runs.
  */
 object EnhancePlanner {
-    fun planFromDocument(
-        document: WorkspaceDocument,
-        scope: EnhanceScope = EnhanceScope.AllBitmapLayers,
-        config: EnhanceRuleConfig = EnhanceRuleConfig(),
-        capabilities: BridgeCapabilities? = null,
-        cacheHitCheck: ((EnhancePlanItem) -> Boolean)? = null,
-    ): EnhancePlan {
-        val state = WorkspaceLayoutState(
-            layout = document.layout,
-            layers = document.source.layers,
-            pendingLayerIds = document.layout.generation.pendingLayerIds,
-            canvasWidth = document.source.widthPx,
-            canvasHeight = document.source.heightPx,
-            references = document.scene.references,
-        )
-        val semanticTagsByLayer = document.layerOverrides.mapValues { (_, ov) ->
-            buildSet {
-                add(ov.tag.canonicalName.lowercase())
-                add(ov.tag.name.lowercase())
-                add(ov.tag.group.name.lowercase())
-            }
-        }
-        return planFromLayoutState(
-            state = state,
-            scope = scope,
-            config = config,
-            capabilities = capabilities,
-            extraLayerTags = semanticTagsByLayer,
-            cacheHitCheck = cacheHitCheck,
-        )
-    }
 
     fun planFromLayoutState(
         state: WorkspaceLayoutState,

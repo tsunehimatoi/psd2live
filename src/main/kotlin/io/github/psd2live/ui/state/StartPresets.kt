@@ -117,7 +117,3 @@ internal enum class StartQuickPreset(val key: String, val choices: StartPresetCh
  * empty-state Get Started tiles), release updates, help, and settings.
  */
 internal enum class StartSection { RECENT, UPDATES, HELP, SETTINGS }
-
-/** Canvas sizes a Layout project accepts: each side up to 8192, at most 16M pixels. */
-internal fun validLayoutCanvasSize(width: Int?, height: Int?): Boolean =
-	width != null && height != null && width in 1..8192 && height in 1..8192 && width.toLong() * height <= 16_777_216

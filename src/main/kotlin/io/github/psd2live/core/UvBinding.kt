@@ -269,10 +269,6 @@ internal object UvBinding {
 		return { drawable -> drawable.atlasTileId?.let { tiles[it]?.source?.layerKey }?.let(layers::get) }
 	}
 
-	/** Binds one unbound mesh of [layer] to its [placement]. */
-	fun bindMesh(mesh: DrawableMesh, layer: ClassifiedLayer, placement: AtlasPlacement, pageWidth: Int, pageHeight: Int): DrawableMesh =
-		DrawableMesh(mesh.positions, LayerTexture.packed(layer, placement, pageWidth, pageHeight).bind(mesh.uvs), mesh.indices)
-
 	/**
 	 * The part of a bound model the binding decides for [drawables] (all when null): each one's page and
 	 * its tile's placement and page size. Together with a hash of the unbound model it identifies the

@@ -17,8 +17,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
@@ -45,7 +43,6 @@ import io.github.psd2live.render.GpuThumbKey
 import io.github.psd2live.render.GpuThumbRequest
 import io.github.psd2live.render.GpuThumbSlot
 import io.github.psd2live.render.GpuThumbnailService
-import io.github.psd2live.render.SkiaGpu
 import io.github.psd2live.rig.model.Deformer
 import io.github.psd2live.rig.model.DeformerId
 import io.github.psd2live.rig.model.Drawable
@@ -55,7 +52,6 @@ import io.github.psd2live.rig.model.PuppetModel
 import io.github.psd2live.rig.model.RigDeformationEvaluator
 import io.github.psd2live.ui.theme.Corners
 import io.github.psd2live.ui.theme.LocalToolColors
-import io.github.psd2live.ui.views.LocalAwtWindow
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -863,8 +859,6 @@ internal object ArtMeshThumbnailCache {
 		synchronized(pageLock) { pageCache.clear() }
 		synchronized(puppetLock) { puppetCache.clear() }
 	}
-
-	internal fun cachedEntryCountForTesting(): Int = synchronized(lruLock) { lru.size }
 
 	private fun puppetEntry(puppet: PuppetModel): PuppetEntry = synchronized(puppetLock) {
 		puppetCache.getOrPut(puppet) { PuppetEntry(puppet) }

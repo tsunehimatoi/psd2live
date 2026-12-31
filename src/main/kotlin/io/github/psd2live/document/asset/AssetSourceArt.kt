@@ -149,9 +149,6 @@ class AssetBackedSourceArt(
 	fun withRecords(nextRecords: List<SceneLayerRecord>): AssetBackedSourceArt =
 		if (nextRecords === records) this else AssetBackedSourceArt(widthPx, heightPx, assets, nextRecords, groups, spatialMetadataByLayerId)
 
-	fun withGroups(nextGroups: List<SourceGroup>): AssetBackedSourceArt =
-		if (nextGroups == groups) this else AssetBackedSourceArt(widthPx, heightPx, assets, records, nextGroups, spatialMetadataByLayerId)
-
 	fun record(layerId: String): SceneLayerRecord? = records.firstOrNull { it.id.raw == layerId }
 
 	fun assetIdOf(layerId: String): AssetId? = record(layerId)?.assetId

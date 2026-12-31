@@ -76,30 +76,3 @@ class PartRenderState(
 	val multiplyColor: ColorRgb,
 	val screenColor: ColorRgb,
 )
-
-/**
- * Evaluates a direct (deformer-less) art mesh into world positions: the keyform-blended local
- * vertices with the Y component negated (`vp = (x, −y)`; only Y flips). This matches the CMO3/MOC3
- * world-space convention, which is Y-down relative to the local mesh space Umamo blends in - required for
- * preview parity with the official Cubism Editor. Returns null when the mesh is hidden at these
- * parameters. Deformer-parented meshes go through the cascade instead, which applies the same negation
- * after composing through the parent transform.
- *
- * @param KeyformGrid grid       The mesh's keyform grid.
- * @param FloatArray  base       The mesh's rest-pose positions (interleaved x,y).
- * @param Function    paramValue Current value for a given parameter id.
- * @return FloatArray? World positions (interleaved x,y), or null when hidden.
- */
-internal fun evalDirectMeshWorld(
-	grid: KeyformGrid<MeshDeltaForm>,
-	base: FloatArray,
-	paramValue: (ParameterId) -> Float,
-): FloatArray? {
-	val world = sampleMeshLocal(grid, base, paramValue) ?: return null
-	var yIndex = 1
-	while (yIndex < world.size) {
-		world[yIndex] = -world[yIndex]
-		yIndex += 2
-	}
-	return world
-}

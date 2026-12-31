@@ -65,7 +65,6 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import io.github.psd2live.ui.state.RecentFileKind
 import io.github.psd2live.ui.state.rememberExistingRecentFiles
-import io.github.psd2live.ui.views.SettingsIcon
 import io.github.psd2live.ui.tutorial.LocalTutorialTargets
 import io.github.psd2live.ui.tutorial.TutorialId
 import io.github.psd2live.ui.tutorial.TutorialOverlay
@@ -77,7 +76,6 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.awt.ComposeWindow
-import androidx.compose.ui.zIndex
 import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.geometry.Offset
@@ -106,14 +104,12 @@ import io.github.psd2live.i18n.AppLanguage
 import io.github.psd2live.i18n.I18n
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.theme.LocalToolColors
-import io.github.psd2live.ui.state.AppPage
 import io.github.psd2live.ui.state.AppSettings
 import io.github.psd2live.ui.state.WindowMode
 import io.github.psd2live.ui.utils.LocalNativeTitleBar
 import io.github.psd2live.ui.utils.MainWindowModes
 import io.github.psd2live.ui.utils.NativeTitleBar
 import androidx.compose.ui.input.pointer.PointerEventPass
-import io.github.psd2live.ui.views.PageIcon
 import io.github.psd2live.ui.state.Keymap
 import io.github.psd2live.ui.state.ShortcutAction
 import io.github.psd2live.ui.theme.LocalToolTypography
@@ -1751,47 +1747,4 @@ private fun WindowControlButton(
 	}
 }
 
-/** The settings page as a cog beside the language and theme buttons; pressed while the page is shown. */
-@OptIn(ExperimentalComposeUiApi::class, ExperimentalFoundationApi::class)
-@Composable
-private fun TitleBarSettingsButton(shown: Boolean, onClick: () -> Unit) {
-	val colors = LocalToolColors.current
-	val typography = LocalToolTypography.current
-	var isHovered by remember { mutableStateOf(false) }
-	TooltipArea(
-		tooltip = {
-			Surface(
-				color = colors.panelElevated,
-				shape = RoundedCornerShape(3.dp),
-				border = BorderStroke(1.dp, colors.border),
-				elevation = 4.dp,
-			) {
-				Text(
-					text = tr("menu.settings"),
-					style = typography.caption.copy(fontSize = 10.sp),
-					color = colors.textPrimary,
-					modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
-				)
-			}
-		},
-		delayMillis = Motion.TooltipDelay,
-	) {
-		Box(
-			modifier = Modifier
-				.width(30.dp)
-				.fillMaxHeight()
-				.pressScale()
-				.background(if (shown) colors.selection else Color.Transparent)
-				.handCursor()
-				.onPointerEvent(PointerEventType.Enter) { isHovered = true }
-				.onPointerEvent(PointerEventType.Exit) { isHovered = false }
-				.clickable(onClick = onClick),
-			contentAlignment = Alignment.Center,
-		) {
-			SettingsIcon(
-				tint = if (shown) colors.selectionText else colors.textPrimary.copy(alpha = if (isHovered) 1f else 0.85f),
-				modifier = Modifier.size(14.dp),
-			)
-		}
-	}
-}
+

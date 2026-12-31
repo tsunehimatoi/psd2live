@@ -2,13 +2,9 @@ package io.github.psd2live.core.atlas
 
 import io.github.psd2live.document.art.LayerRaster
 import io.github.psd2live.document.asset.AssetId
-import io.github.psd2live.document.asset.AssetKind
-import io.github.psd2live.document.asset.AssetOrigin
 import io.github.psd2live.document.asset.AssetPixelData
 import io.github.psd2live.document.asset.AssetPixelDigests
 import io.github.psd2live.document.asset.AssetPool
-import io.github.psd2live.document.asset.DirectRasterPixelData
-import io.github.psd2live.document.asset.ImageAsset
 import io.github.psd2live.document.atlas.AtlasIslandKind
 import io.github.psd2live.document.atlas.AtlasIslandOverride
 import io.github.psd2live.document.atlas.AtlasIslandPlacement
@@ -382,45 +378,6 @@ internal object UvIslandExtractor {
 		var suffix = 2
 		while ("$baseId#$suffix" in used) suffix++
 		return "$baseId#$suffix"
-	}
-
-	/**
-	 * Extracts islands directly from raw `(id, raster)` entries (when no ArtMesh geometry is provided, e.g.
-	 * layer-level packing before meshing). Still applies empty/solid collapse & tight alpha cropping!
-	 */
-	fun extractFromRasters(
-		entries: List<Pair<String, LayerRaster>>,
-		config: AtlasPackConfig,
-		overrides: Map<String, AtlasIslandOverride> = emptyMap(),
-		existingPlacements: Map<String, AtlasIslandPlacement> = emptyMap(),
-		checkCancelled: () -> Unit = {},
-	): List<UvIsland> {
-		val assets = AssetPool(
-			assets = entries.map { (id, raster) ->
-				ImageAsset(
-					id = AssetId(id),
-					name = id,
-					folderId = null,
-					kind = AssetKind.BITMAP,
-					origin = AssetOrigin.PSD_LAYER,
-					pixels = DirectRasterPixelData(raster),
-				)
-			},
-		)
-		val meshes = entries.map { (id, raster) ->
-			val w = raster.width.toFloat()
-			val h = raster.height.toFloat()
-			ArtMeshNode(
-				id = id,
-				name = id,
-				assetId = AssetId(id),
-				layerId = id,
-				restPositions = floatArrayOf(0f, 0f, w, 0f, w, h, 0f, h),
-				assetUvs = floatArrayOf(0f, 0f, w, 0f, w, h, 0f, h),
-				indices = intArrayOf(0, 1, 2, 0, 2, 3),
-			)
-		}
-		return extractFromMeshes(assets, meshes, config, overrides, existingPlacements, cache = null, checkCancelled = checkCancelled)
 	}
 
 	private enum class UniformState { EMPTY, SOLID, VARIED }

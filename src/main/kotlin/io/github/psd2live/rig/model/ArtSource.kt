@@ -52,18 +52,3 @@ data class ArtworkAdditions(
 	val rootChildren: List<OrgChild>,
 	val insertions: List<OrgInsertion> = emptyList(),
 )
-
-data class ReplacedTile(
-	val oldId: AtlasTileId,
-	val tile: AtlasTile,
-)
-
-data class ArtworkReload(
-	val source: ArtSource,
-	val replacedTiles: List<ReplacedTile>,
-	val drawableMeshes: Map<DrawableId, DrawableMesh>,
-	val additions: ArtworkAdditions?,
-	val outgrown: List<DrawableId>,
-	val retiredTiles: List<AtlasTileId> = emptyList(),
-	val drawableVisibility: Map<DrawableId, Boolean> = emptyMap(),
-)
