@@ -92,6 +92,7 @@ internal object AtlasEngine {
 		checkAtlasCancelled(checkCancelled)
 		reportProgress(0.05f, onProgress, emitGlobal)
 		val existing = if (mode == AtlasMode.MANUAL) existingPlan?.placements.orEmpty() else emptyMap()
+		val existingPages = if (mode == AtlasMode.MANUAL) existingPlan?.pages.orEmpty() else emptyList()
 		val islands = UvIslandExtractor.extractFromMeshes(
 			assets = assets,
 			meshes = meshes,
@@ -106,7 +107,7 @@ internal object AtlasEngine {
 			reportProgress(1.0f, onProgress, emitGlobal)
 			return existingPlan to islands
 		}
-		val plan = HollowBitmaskPacker.pack(islands, config, mode, existing, repackOnlyIds, checkCancelled)
+		val plan = HollowBitmaskPacker.pack(islands, config, mode, existing, existingPages, repackOnlyIds, checkCancelled)
 		reportProgress(0.95f, onProgress, emitGlobal)
 		recordPlanTopologies(plan, islands)
 		reportProgress(1.0f, onProgress, emitGlobal)

@@ -421,7 +421,7 @@ internal object WorkspaceSettingsCodec {
             rotationMode = rot,
             compressUniformRegions = bool("compressUniformRegions", true),
             allowHollowNesting = bool("allowHollowNesting", true),
-            shrinkTailPage = bool("shrinkTailPage", false),
+            shrinkTailPage = bool("shrinkTailPage", true),
         )
     }
 

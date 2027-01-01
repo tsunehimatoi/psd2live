@@ -31,6 +31,7 @@ internal class PageBitmaskGrid(val cols: Int, val rows: Int) {
 	private val coarseFull = LongArray(coarseRows * coarseWordsPerRow)
 	private val rowFirstFree = IntArray(rows)
 	private var firstNonFullRow = 0
+	private var maxOccupiedRow = -1
 
 	fun collides(mask: IslandMask, cx: Int, cy: Int): Boolean {
 		if (cx < 0 || cy < 0 || cx + mask.maskCellsW > cols || cy + mask.maskCellsH > rows) return true
@@ -45,39 +46,71 @@ internal class PageBitmaskGrid(val cols: Int, val rows: Int) {
 	 * by up to `n - 1`, so none of those positions needs a check of its own.
 	 */
 	private fun blockedShifts(mask: IslandMask, cx: Int, cy: Int): Int {
-		// L1 coarseAny fast-accept: if every overlapping 8x8 superblock is completely empty, zero collision!
-		val bx0 = cx ushr 3
-		val bx1 = (cx + mask.maskCellsW - 1) ushr 3
-		val by0 = cy ushr 3
-		val by1 = (cy + mask.maskCellsH - 1) ushr 3
-		var anyOccupiedBlock = false
-		blockLoop@ for (by in by0..by1) {
-			val cOff = by * coarseWordsPerRow
-			var bx = bx0
-			while (bx <= bx1) {
-				val wIdx = bx ushr 6
-				val bitStart = bx and 63
-				val endInWord = min(63, bitStart + (bx1 - bx))
-				val spanBits = endInWord - bitStart + 1
-				val bitMask = if (spanBits >= 64) -1L else ((1L shl spanBits) - 1L) shl bitStart
-				if ((coarseAny[cOff + wIdx] and bitMask) != 0L) {
-					anyOccupiedBlock = true
-					break@blockLoop
-				}
-				bx += spanBits
-			}
-		}
-		if (!anyOccupiedBlock) return 0
+		// O(1) below-watermark fast accept: rows past maxOccupiedRow are guaranteed empty.
+		val maxOcc = maxOccupiedRow
+		if (cy > maxOcc) return 0
 
-		// L2 fine word-shifted bitmask intersection (64 cells tested per CPU instruction).
+		val checkOrder = mask.checkOrder
+		if (checkOrder.isEmpty()) return 0
+
 		val wordShift = cx ushr 6
 		val bitShift = cx and 63
 		val invShift = 64 - bitShift
 		val mwpr = mask.wordsPerRow
 		val mWords = mask.words
 
-		for (my in mask.checkOrder) {
-			val pRowOff = (cy + my) * wordsPerRow + wordShift
+		// Probe checkOrder[0] (densest / boundary row) directly before touching coarseAny;
+		// eliminates L1 superblock scan overhead on ~90% of dense collision rejections.
+		val firstMy = checkOrder[0]
+		val firstPy = cy + firstMy
+		if (firstPy <= maxOcc) {
+			val pRowOff = firstPy * wordsPerRow + wordShift
+			val mRowOff = firstMy * mwpr
+			for (w in 0 until mwpr) {
+				val mw = mWords[mRowOff + w]
+				if (mw == 0L) continue
+				var page = fine[pRowOff + w] ushr bitShift
+				if (bitShift != 0 && wordShift + w + 1 < wordsPerRow) page = page or (fine[pRowOff + w + 1] shl invShift)
+				val hit = mw and page
+				if (hit != 0L) {
+					return java.lang.Long.numberOfLeadingZeros((mw shl java.lang.Long.numberOfLeadingZeros(hit)).inv())
+				}
+			}
+		}
+		if (checkOrder.size == 1) return 0
+
+		// L1 coarseAny fast-accept for taller masks in open space (clamped to occupied rows).
+		if (checkOrder.size >= 4) {
+			val bx0 = cx ushr 3
+			val bx1 = (cx + mask.maskCellsW - 1) ushr 3
+			val by0 = cy ushr 3
+			val by1 = min((cy + mask.maskCellsH - 1) ushr 3, maxOcc ushr 3)
+			var anyOccupiedBlock = false
+			blockLoop@ for (by in by0..by1) {
+				val cOff = by * coarseWordsPerRow
+				var bx = bx0
+				while (bx <= bx1) {
+					val wIdx = bx ushr 6
+					val bitStart = bx and 63
+					val endInWord = min(63, bitStart + (bx1 - bx))
+					val spanBits = endInWord - bitStart + 1
+					val bitMask = if (spanBits >= 64) -1L else ((1L shl spanBits) - 1L) shl bitStart
+					if ((coarseAny[cOff + wIdx] and bitMask) != 0L) {
+						anyOccupiedBlock = true
+						break@blockLoop
+					}
+					bx += spanBits
+				}
+			}
+			if (!anyOccupiedBlock) return 0
+		}
+
+		// L2 fine word-shifted bitmask intersection (64 cells tested per CPU instruction).
+		for (idx in 1 until checkOrder.size) {
+			val my = checkOrder[idx]
+			val py = cy + my
+			if (py > maxOcc) continue
+			val pRowOff = py * wordsPerRow + wordShift
 			val mRowOff = my * mwpr
 			for (w in 0 until mwpr) {
 				val mw = mWords[mRowOff + w]
@@ -224,6 +257,8 @@ internal class PageBitmaskGrid(val cols: Int, val rows: Int) {
 			}
 		}
 
+		if (y1 > maxOccupiedRow) maxOccupiedRow = y1
+
 		while (firstNonFullRow < rows && rowFirstFree[firstNonFullRow] >= cols) {
 			firstNonFullRow++
 		}
@@ -293,26 +328,32 @@ internal class PageBitmaskGrid(val cols: Int, val rows: Int) {
 
 		val firstCheckRow = mask.firstCheckRow
 		val firstBitInRow = mask.firstCheckBit
+		val maxOcc = maxOccupiedRow
 
 		var cy = max(startCy, firstNonFullRow - firstCheckRow)
 		while (cy <= endCy) {
+			if (cy > maxOcc) {
+				return (startCx shl 16) or cy
+			}
 			val probeY = cy + firstCheckRow
 			val probeCoarseRow = (probeY ushr 3) * coarseWordsPerRow
 			var cx = max(startCx, rowFirstFree[probeY] - firstBitInRow)
 			while (cx <= endCx) {
-				val probeX = cx + firstBitInRow
-				val bx = probeX ushr 3
-				if ((coarseFull[probeCoarseRow + (bx ushr 6)] and (1L shl (bx and 63))) != 0L) {
-					cx = ((bx + 1) shl 3) - firstBitInRow
-					continue
-				}
-				val pWord = fine[probeY * wordsPerRow + (probeX ushr 6)]
-				if ((pWord and (1L shl (probeX and 63))) != 0L) {
-					val shifted = pWord ushr (probeX and 63)
-					val inv = shifted.inv()
-					val skip = if (inv == 0L) 64 - (probeX and 63) else java.lang.Long.numberOfTrailingZeros(inv)
-					cx += max(1, skip)
-					continue
+				if (probeY <= maxOcc) {
+					val probeX = cx + firstBitInRow
+					val bx = probeX ushr 3
+					if ((coarseFull[probeCoarseRow + (bx ushr 6)] and (1L shl (bx and 63))) != 0L) {
+						cx = ((bx + 1) shl 3) - firstBitInRow
+						continue
+					}
+					val pWord = fine[probeY * wordsPerRow + (probeX ushr 6)]
+					if ((pWord and (1L shl (probeX and 63))) != 0L) {
+						val shifted = pWord ushr (probeX and 63)
+						val inv = shifted.inv()
+						val skip = if (inv == 0L) 64 - (probeX and 63) else java.lang.Long.numberOfTrailingZeros(inv)
+						cx += max(1, skip)
+						continue
+					}
 				}
 				val blocked = blockedShifts(mask, cx, cy)
 				if (blocked == 0) {

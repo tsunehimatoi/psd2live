@@ -1054,4 +1054,87 @@ class AtlasEnginePackingTest {
 			assertFalse(lazyPng.hasDecodedRaster, "PSD2LivePipeline.buildPreviewFromScene must keep 0 pages decoded (${asset.id.raw})")
 		}
 	}
+
+	@Test
+	fun cubismAdaptiveSizingSelectsOptimalPageTiersAndCounts() {
+		fun makeScene(specs: List<Pair<Int, Int>>): Pair<AssetPool, List<ArtMeshNode>> {
+			val assets = ArrayList<ImageAsset>(specs.size)
+			val meshes = ArrayList<ArtMeshNode>(specs.size)
+			specs.forEachIndexed { idx, (w, h) ->
+				val aid = AssetId("adapt_$idx")
+				assets += ImageAsset(aid, "P$idx", null, AssetKind.BITMAP, AssetOrigin.PSD_LAYER, DirectRasterPixelData(patternedRaster(w, h, idx + 1)))
+				meshes += quadMesh("mesh_$idx", aid, w.toFloat(), h.toFloat())
+			}
+			return AssetPool(assets = assets) to meshes
+		}
+
+		val defaultCfg = AtlasPackConfig(pageSize = 4096, maxPages = 8, safetyMarginPx = 2, compressUniformRegions = false)
+		assertTrue(defaultCfg.shrinkTailPage, "Adaptive Cubism page sizing must be enabled by default")
+
+		// 1. Tiny model (4x 80x80 = ~25k px^2) under 4096 cap -> 1 x 256x256 (0.25 MB instead of 64 MB!).
+		run {
+			val (pool, meshes) = makeScene(List(4) { 80 to 80 })
+			val (plan, _) = AtlasEngine.solve(pool, meshes, defaultCfg, AtlasMode.AUTO)
+			assertEquals(1f, plan.fit, 0f)
+			assertEquals(1, plan.pages.size)
+			assertEquals(256 to 256, plan.pages.single().width to plan.pages.single().height)
+		}
+
+		// 2. Typical 28-layer character (~2.2M px^2, tall hair 600x1200) under 4096 cap -> 1 x 2048x2048 (16 MB vs 64 MB!).
+		run {
+			val specs = listOf(600 to 1200, 500 to 900, 420 to 620, 380 to 520) + List(24) { 180 to 160 }
+			val (pool, meshes) = makeScene(specs)
+			val (plan, _) = AtlasEngine.solve(pool, meshes, defaultCfg, AtlasMode.AUTO)
+			assertEquals(1f, plan.fit, 0f)
+			assertEquals(1, plan.pages.size)
+			assertEquals(2048 to 2048, plan.pages.single().width to plan.pages.single().height)
+			// Fixed mode (shrinkTailPage=false) must strictly allocate 4096x4096.
+			val (fixedPlan, _) = AtlasEngine.solve(pool, meshes, defaultCfg.copy(shrinkTailPage = false), AtlasMode.AUTO)
+			assertEquals(4096 to 4096, fixedPlan.pages.single().width to fixedPlan.pages.single().height)
+		}
+
+		// 3. Slightly-over-2048 model (~5.1M px^2, every piece <= 2048) under 4096/8 cap -> 2048 + 1024 or 2 x 2048 (<=32 MB vs 64 MB!).
+		run {
+			val specs = List(8) { 800 to 800 } // 5.12M px^2 -> 4 fit on 2048 (16 MB) + 4 fit on 2048 (16 MB) = 32 MB < 64 MB!
+			val (pool, meshes) = makeScene(specs)
+			val (plan, _) = AtlasEngine.solve(pool, meshes, defaultCfg, AtlasMode.AUTO)
+			assertEquals(1f, plan.fit, 0f)
+			assertEquals(2, plan.pages.size)
+			assertTrue(plan.pages.all { it.width <= 2048 && it.height <= 2048 }, "Expected <=2048 pages, got ${plan.pages}")
+			val totalTexels = plan.pages.sumOf { it.width.toLong() * it.height.toLong() }
+			assertTrue(totalTexels <= 2L * 2048L * 2048L, "Total VRAM texels must beat 1x4096, got $totalTexels")
+		}
+
+		// 4. Dense HD model (~11.5M px^2) under 4096/8 cap -> 1 x 4096x4096 (single bind beats 3-4 pages of 2048!).
+		run {
+			val specs = List(18) { 800 to 800 } // 11.52M px^2 -> fits on 1 x 4096 (64 MB, 1 bind) instead of 3-4 x 2048!
+			val (pool, meshes) = makeScene(specs)
+			val (plan, _) = AtlasEngine.solve(pool, meshes, defaultCfg, AtlasMode.AUTO)
+			assertEquals(1f, plan.fit, 0f)
+			assertEquals(1, plan.pages.size)
+			assertEquals(4096 to 4096, plan.pages.single().width to plan.pages.single().height)
+		}
+
+		// 5. Multi-page HD model (~17.5M px^2) -> Page 0 = 4096x4096, Page 1 tightly repacked to <= 2048x2048!
+		run {
+			val specs = List(16) { 1000 to 1000 } + List(6) { 450 to 450 }
+			val (pool, meshes) = makeScene(specs)
+			val (plan, _) = AtlasEngine.solve(pool, meshes, defaultCfg, AtlasMode.AUTO)
+			assertEquals(1f, plan.fit, 0f)
+			assertEquals(2, plan.pages.size)
+			assertEquals(4096 to 4096, plan.pages[0].width to plan.pages[0].height)
+			assertTrue(plan.pages[1].width <= 2048 && plan.pages[1].height <= 2048, "Tail page must tightly repack to <=2048, got ${plan.pages[1]}")
+		}
+
+		// 6. Cubism 8192 cap with ~24M px^2 model (pieces <= 4096) -> prefers 2 x 4096 (128 MB, Cubism-safe) over 1 x 8192 (256 MB)!
+		run {
+			val specs = List(24) { 1000 to 1000 }
+			val (pool, meshes) = makeScene(specs)
+			val cfg8k = defaultCfg.copy(pageSize = 8192, maxPages = 8)
+			val (plan, _) = AtlasEngine.solve(pool, meshes, cfg8k, AtlasMode.AUTO)
+			assertEquals(1f, plan.fit, 0f)
+			assertEquals(2, plan.pages.size)
+			assertTrue(plan.pages.all { it.width <= 4096 && it.height <= 4096 }, "Should prefer 2x4096 over 1x8192, got ${plan.pages}")
+		}
+	}
 }

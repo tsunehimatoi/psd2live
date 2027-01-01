@@ -113,7 +113,7 @@ internal object AtlasStateCodec {
 			rotationMode = rotationMode,
 			compressUniformRegions = obj["compressUniformRegions"]?.jsonPrimitive?.boolean ?: true,
 			allowHollowNesting = obj["allowHollowNesting"]?.jsonPrimitive?.boolean ?: true,
-			shrinkTailPage = obj["shrinkTailPage"]?.jsonPrimitive?.boolean ?: false,
+			shrinkTailPage = obj["shrinkTailPage"]?.jsonPrimitive?.boolean ?: true,
 			cellSizePx = obj["cellSizePx"]?.jsonPrimitive?.int ?: AtlasPackConfig.DEFAULT_CELL_SIZE_PX,
 		)
 	}

@@ -214,7 +214,10 @@ class TextureAndPaintUiInteractionTest {
 		assertEquals(2, snapshot.atlas.tiles.size, "Mesh ID aliases must not double-count tiles")
 		assertEquals(2, snapshot.atlas.pages.single().tileCount, "Page tileCount must match canonical layer count")
 		assertTrue(snapshot.matches(model.atlas), "TextureSnapshot.matches must remain true after deduplicating mesh aliases")
-		assertTrue(snapshot.atlas.pages.single().occupancy < 0.1f, "Occupancy must not double-count area")
+		val page0 = snapshot.atlas.pages.single()
+		assertEquals(256, page0.width, "Small 2-tile scene must adaptively shrink from 512 to 256")
+		val expectedOccupancy = snapshot.atlas.tiles.sumOf { it.width.toDouble() * it.height } / (page0.width.toDouble() * page0.height)
+		assertTrue(abs(page0.occupancy - expectedOccupancy) < 1e-3, "Occupancy must match non-duplicated tile area (${page0.occupancy} vs $expectedOccupancy)")
 
 		// Moving layer_a by 1px must not falsely collide with its own mesh_a alias.
 		val tileA = snapshot.tilesByLayer.getValue("layer_a")

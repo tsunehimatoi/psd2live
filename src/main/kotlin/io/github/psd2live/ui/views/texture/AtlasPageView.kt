@@ -43,8 +43,8 @@ import io.github.psd2live.ui.views.rememberWindowGpu
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/** Page sizes the budget offers; the command accepts any power of two from 256. */
-internal val ATLAS_PAGE_SIZES = listOf(1024, 2048, 4096, 8192, 16384)
+/** Standard Cubism power-of-two page size tiers the budget offers (`256..16384`). */
+internal val ATLAS_PAGE_SIZES = listOf(256, 512, 1024, 2048, 4096, 8192, 16384)
 
 /** The committed texture snapshot the texture views read, captured again after every commit, undo or rebuild. */
 @Composable

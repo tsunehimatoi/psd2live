@@ -1048,9 +1048,11 @@ internal object WorkspaceTextureEdits {
                         )
                     }
                 }
+                val nextPages = expandAdaptivePagesForPlacements(basePlan.pages, updatedPlacements.values, config)
                 val candidatePlan = basePlan.copy(
                     mode = AtlasMode.MANUAL,
                     config = config,
+                    pages = nextPages,
                     placements = updatedPlacements,
                     lockedConflicts = emptyList(),
                 )
@@ -1160,11 +1162,13 @@ internal object WorkspaceTextureEdits {
                 )
             } else placement
         }
-        val nextPages = if (pin.page >= basePlan.pages.size) {
+        val rawPages = if (pin.page >= basePlan.pages.size) {
             basePlan.pages + (basePlan.pages.size..pin.page).map { idx ->
-                AtlasPageSpec(idx, config.pageSize, config.pageSize)
+                val defaultDim = if (config.shrinkTailPage) AtlasPackConfig.MIN_PAGE_SIZE else config.pageSize
+                AtlasPageSpec(idx, defaultDim, defaultDim)
             }
         } else basePlan.pages
+        val nextPages = expandAdaptivePagesForPlacements(rawPages, updatedPlacements.values, config)
         val candidatePlan = basePlan.copy(
             mode = AtlasMode.MANUAL,
             config = config,
@@ -1175,6 +1179,39 @@ internal object WorkspaceTextureEdits {
         val validatedPlan = validateManualPlanConflicts(candidatePlan, islands, config, movedIslandIds, checkCancelled)
         val nextAtlas = AtlasState(mode = AtlasMode.MANUAL, config = config, overrides = overrides, plan = validatedPlan)
         return document.withAtlas(nextAtlas)
+    }
+
+    /**
+     * When adaptive page sizing ([AtlasPackConfig.shrinkTailPage]) is active in `MANUAL` mode, grows any
+     * adaptively shrunk page up to the smallest Cubism power-of-two tier (`<= config.pageSize`) enclosing a
+     * manually moved or upscaled placement so valid edits within the page budget ceiling succeed cleanly.
+     */
+    private fun expandAdaptivePagesForPlacements(
+        pages: List<AtlasPageSpec>,
+        placements: Collection<AtlasIslandPlacement>,
+        config: AtlasPackConfig,
+    ): List<AtlasPageSpec> {
+        if (!config.shrinkTailPage || pages.isEmpty()) return pages
+        val next = pages.toMutableList()
+        var changed = false
+        for (p in placements) {
+            if (p.page !in next.indices) continue
+            val spec = next[p.page]
+            if (p.x < 0 || p.y < 0) continue
+            val reqW = p.x + p.width
+            val reqH = p.y + p.height
+            if (reqW <= spec.width && reqH <= spec.height) continue
+            val needed = maxOf(reqW, reqH)
+            if (needed > config.pageSize) continue
+            var dim = maxOf(spec.width, spec.height, AtlasPackConfig.MIN_PAGE_SIZE)
+            while (dim < needed && dim < config.pageSize) dim = dim shl 1
+            dim = dim.coerceAtMost(config.pageSize)
+            if (dim != spec.width || dim != spec.height) {
+                next[p.page] = AtlasPageSpec(spec.index, dim, dim)
+                changed = true
+            }
+        }
+        return if (changed) next else pages
     }
 
     private data class RotatedPlacementGeometry(

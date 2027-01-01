@@ -42,8 +42,12 @@ data class AtlasPackConfig(
 	val compressUniformRegions: Boolean = true,
 	/** Allow smaller islands to nest cleanly inside hollow interior cavities of larger ArtMeshes. */
 	val allowHollowNesting: Boolean = true,
-	/** Optionally shrink the final page to the smallest power-of-two (>= 256) enclosing its placed islands. */
-	val shrinkTailPage: Boolean = false,
+	/**
+	 * Cubism-aware adaptive page sizing: automatically selects the smallest Cubism power-of-two page tier(s)
+	 * (`256..pageSize`) and page count (`1..maxPages`) at full resolution and shrinks the tail page tightly.
+	 * When false, every page uses fixed `pageSize × pageSize` dimensions.
+	 */
+	val shrinkTailPage: Boolean = true,
 	/** Internal collision grid granularity in pixels (4px gives 128 KB L2-resident bitmask on 4096x4096). */
 	val cellSizePx: Int = DEFAULT_CELL_SIZE_PX,
 ) {
