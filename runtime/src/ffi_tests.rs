@@ -579,7 +579,8 @@ fn rivals() -> Rig {
 
 #[test]
 fn the_expression_of_higher_priority_wins_whichever_started_later() {
-    for (priorities, winner) in [([1, 2], 2.0), ([2, 1], 1.0)] {
+    // The last two pairs would change places if priorities were cut short, capped or signed.
+    for (priorities, winner) in [([1, 2], 2.0), ([2, 1], 1.0), ([0xFFFF, 0x10000], 2.0), ([u32::MAX, 1], 1.0)] {
         for started in [[0u32, 1], [1, 0]] {
             for set_first in [true, false] {
                 let handle = rig_on(rivals());
@@ -598,8 +599,9 @@ fn the_expression_of_higher_priority_wins_whichever_started_later() {
                     }
                     p2l_update(handle, 0.1);
                     assert_eq!(current(handle), winner, "{priorities:?} {started:?} {set_first}");
-                    // The priorities outlast the expressions.
+                    // The priorities outlast the expressions, also through updates with none on.
                     p2l_expression(handle, -1);
+                    p2l_update(handle, 0.1);
                     p2l_update(handle, 0.1);
                     assert_eq!(current(handle), 4.0);
                     assert!(p2l_expression_add(handle, started[0]) && p2l_expression_add(handle, started[1]));
@@ -807,6 +809,7 @@ fn priorities_leave_the_order_expressions_started_in_alone() {
         // There is no expression 2, and no rig.
         assert!(!p2l_set_expression_priority(handle, 2, 1));
         assert!(!p2l_set_expression_priority(handle, u32::MAX, 1));
+        assert!(p2l_rig_failure(handle).is_null());
         assert!(!p2l_set_expression_priority(ptr::null_mut(), 0, 1));
         p2l_rig_free(handle);
     }
