@@ -121,11 +121,13 @@ Exit codes: 0 success, 1 failure, 2 usage error."""
 						put("path", pathMode.wire)
 						put("backup", result.backupFile?.let { JsonPrimitive(it.toString()) } ?: JsonNull)
 						put("reasons", JsonArray(result.reasons.map(::JsonPrimitive)))
+						put("skipped_edits", JsonArray(result.skippedEdits.map(::JsonPrimitive)))
 					}
 					println(kotlinx.serialization.json.Json.encodeToString(JsonElement.serializer(), payload))
 				} else if (result.converted) {
 					println("Converted $normalized (v${result.sourceContainerVersion} -> v3, path=${pathMode.wire})")
 					result.backupFile?.let { println("Backup preserved at: $it") }
+					result.skippedEdits.forEach { println("Left out: $it") }
 				} else {
 					println("No conversion needed: $normalized is already a clean single-source v3 archive.")
 				}
