@@ -38,7 +38,7 @@
   - `modules: {<模块>: {on, values}}`（`null` 恢复开启与默认数值）；
   - `moves`（特征手柄像素位移）与 `eyeParts`（眼部结构纠正）。
   - 未知 ID、越界数值或非法键在提交时拒绝；读取旧/新工程时跳过未知字段并将数值钳制到合法范围。
-- **重建与重放**：配方属于生成设置，进入 `RigBuilder.stageConfig` 与 `RigGenerationChange`。修改配方会触发基础 Rig 再生成并与当前作者态三方合并、写入 `rig_checkpoint`。
+- **重建**：配方属于生成设置，`RigBuilder` 据此构建基础 Rig。带修改器栈的工程会拒绝 `changes.rig`，请改用修改器操作编辑其预设。
 
 ## 部位与模块清单
 

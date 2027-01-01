@@ -38,7 +38,7 @@ This page specifies how automatic rig generation is organized per area into **ba
   - `modules: {<module>: {on, values}}` (`null` resets to enabled with defaults);
   - `moves` (feature handle pixel offsets) and `eyeParts` (eye structure corrections).
   - Unknown IDs, out-of-range values, or invalid keys are rejected on commit; loading older/newer projects skips unknown fields and clamps values to valid ranges.
-- **Rebuild and replay**: The recipe is part of generation settings (`RigBuilder.stageConfig` and `RigGenerationChange`). Editing it triggers base-rig regeneration, three-way merge with the current authored state, and a `rig_checkpoint`.
+- **Rebuild**: The recipe is one of the generation settings `RigBuilder` builds the base rig from. A project with a modifier stack rejects `changes.rig`: edit its presets through modifier operations instead.
 
 ## Areas and Module Catalog
 
