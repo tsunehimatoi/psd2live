@@ -26,9 +26,9 @@ public interface FormInterpolator<F> {
 	public fun isExactlyEqual(left: F, right: F): Boolean
 }
 
-internal fun blendScalar(lower: Float, upper: Float, fraction: Float): Float = (1f - fraction) * lower + fraction * upper
+public fun blendScalar(lower: Float, upper: Float, fraction: Float): Float = (1f - fraction) * lower + fraction * upper
 
-internal fun blendComponents(lower: Floats, upper: Floats, fraction: Float): Floats {
+public fun blendComponents(lower: Floats, upper: Floats, fraction: Float): Floats {
 	val length = minOf(lower.size, upper.size)
 	val blended = FloatArray(length)
 	for (i in 0 until length) {
@@ -120,13 +120,13 @@ public val KeyGrid<*>.isDense: Boolean
 /** The index of the axis keying on [parameter], or -1 when absent. */
 public fun KeyGrid<*>.axisIndexOf(parameter: String): Int = axes.indexOfFirst { it.parameter == parameter }
 
-/** The index of the key on [parameter]'s axis within [EPS_KEY] of [value], or -1. */
-public fun KeyGrid<*>.keyIndexAt(parameter: String, value: Float): Int {
+/** The index of the key on [parameter]'s axis within [epsKey] of [value], or -1. */
+public fun KeyGrid<*>.keyIndexAt(parameter: String, value: Float, epsKey: Float = EPS_KEY): Int {
 	val axisIndex = axisIndexOf(parameter)
 	if (axisIndex < 0) return -1
 	val keys = axes[axisIndex].keys
 	for (i in 0 until keys.size) {
-		if (abs(keys[i] - value) < EPS_KEY) return i
+		if (abs(keys[i] - value) < epsKey) return i
 	}
 	return -1
 }
@@ -162,16 +162,18 @@ public fun <F> KeyGrid<F>.withKeyInserted(
 	keyValue: Float,
 	interpolator: FormInterpolator<F>,
 	outOfSpan: OutOfSpanKeyPolicy = OutOfSpanKeyPolicy.Extend,
+	epsKey: Float = EPS_KEY,
+	epsSpan: Float = EPS_SPAN,
 ): KeyGrid<F> {
 	val axisIndex = axisIndexOf(parameter)
 	if (axisIndex < 0 || !isDense) return this
 	val oldKeys = axes[axisIndex].keys.shared()
-	if (oldKeys.isEmpty() || keyIndexAt(parameter, keyValue) >= 0) return this
+	if (oldKeys.isEmpty() || keyIndexAt(parameter, keyValue, epsKey) >= 0) return this
 	val insertPosition = oldKeys.count { it < keyValue }
 	val isBelowSpan = insertPosition == 0
 	val isAboveSpan = insertPosition == oldKeys.size
 	if ((isBelowSpan || isAboveSpan) && outOfSpan == OutOfSpanKeyPolicy.Reject) return this
-	if (!spansStayResolvable(oldKeys, keyValue, insertPosition)) return this
+	if (!spansStayResolvable(oldKeys, keyValue, insertPosition, epsSpan)) return this
 
 	val newKeys = FloatArray(oldKeys.size + 1)
 	oldKeys.copyInto(newKeys, destinationOffset = 0, startIndex = 0, endIndex = insertPosition)
@@ -189,7 +191,7 @@ public fun <F> KeyGrid<F>.withKeyInserted(
 			0f
 		} else {
 			val span = oldKeys[upperSourceKeyIndex] - oldKeys[lowerSourceKeyIndex]
-			if (span >= EPS_SPAN) (keyValue - oldKeys[lowerSourceKeyIndex]) / span else 0f
+			if (span >= epsSpan) (keyValue - oldKeys[lowerSourceKeyIndex]) / span else 0f
 		}
 
 	val newCells = ArrayList<KeyCell<F>>(cells.size + cells.size / maxOf(1, oldKeys.size) + 1)
@@ -462,6 +464,8 @@ public fun <F> KeyGrid<F>.refinedToUnion(
 	unionKeysByParameter: Map<String, FloatArray>,
 	parameterRanges: Map<String, ClosedFloatingPointRange<Float>>,
 	interpolator: FormInterpolator<F>,
+	epsKey: Float = EPS_KEY,
+	epsSpan: Float = EPS_SPAN,
 ): KeyGrid<F> {
 	if (!isDense) return this
 	var working = this
@@ -474,12 +478,12 @@ public fun <F> KeyGrid<F>.refinedToUnion(
 			val spanEnd = ownKeys[ownKeys.size - 1]
 			for (unionKey in unionKeys.sortedArray()) {
 				if (unionKey > spanStart && unionKey < spanEnd) {
-					working = working.withKeyInserted(parameter, unionKey, interpolator, OutOfSpanKeyPolicy.Reject)
+					working = working.withKeyInserted(parameter, unionKey, interpolator, OutOfSpanKeyPolicy.Reject, epsKey, epsSpan)
 				}
 			}
 		} else {
 			val range = parameterRanges[parameter] ?: continue
-			val appendedKeys = distinctSortedKeys(unionKeys + range.start + range.endInclusive)
+			val appendedKeys = distinctSortedKeys(unionKeys + range.start + range.endInclusive, epsKey)
 			if (appendedKeys.size < 2) continue
 			val newAxis = KeyAxis(parameter, Floats.wrap(appendedKeys))
 			val replicated = buildList {
@@ -506,6 +510,8 @@ public fun <F> KeyGrid<F>.compacted(
 	interpolator: FormInterpolator<F>,
 	isFlag: Boolean = false,
 	axisSpansRange: (KeyAxis) -> Boolean = { true },
+	epsKey: Float = EPS_KEY,
+	epsSpan: Float = EPS_SPAN,
 ): CompactionResult<F> {
 	if (!isDense) return CompactionResult.Reduced(this)
 	var working = this
@@ -526,23 +532,50 @@ public fun <F> KeyGrid<F>.compacted(
 		return CompactionResult.Constant(soleForm)
 	}
 	if (isFlag) return CompactionResult.Reduced(working)
-	return CompactionResult.Reduced(working.withVerifiedInteriorKeyDrops(interpolator))
+	return CompactionResult.Reduced(working.withVerifiedInteriorKeyDrops(interpolator, epsKey, epsSpan))
+}
+
+/**
+ * Finds redundant interior key indices across a dense multi-axis grid while verifying exact
+ * round-trip interpolation. Returns per-axis keep masks, or null when no key can be dropped.
+ */
+public fun <F> compactDenseGridKeys(
+	keys: List<FloatArray>,
+	strides: IntArray,
+	forms: Array<Any?>,
+	interpolate: (F, F, Float) -> F,
+	isExactlyEqual: (F, F) -> Boolean,
+	epsKey: Float = EPS_KEY,
+	epsSpan: Float = EPS_SPAN,
+): List<BooleanArray>? {
+	val dense = DenseKeyforms<F>(keys, strides, forms, epsKey, epsSpan)
+	val mustKeep = keys.map { BooleanArray(it.size) }
+	while (true) {
+		val kept = dense.greedyKeptKeys(interpolate, isExactlyEqual, mustKeep)
+		if (kept.all { mask -> mask.all { it } }) return null
+		val restored = dense.restoredForms(kept, interpolate)
+		when (dense.keepMismatchedKeys(restored, kept, mustKeep, isExactlyEqual)) {
+			Verification.Restored -> return kept
+			Verification.Retry -> continue
+			Verification.Stuck -> return null
+		}
+	}
 }
 
 private enum class Verification { Restored, Retry, Stuck }
 
-private class DenseKeyforms<F>(grid: KeyGrid<F>) {
-	val keys: List<FloatArray> = grid.axes.map { it.keys.shared() }
-	val strides: IntArray = grid.strides()
-	private val forms: Array<Any?> = arrayOfNulls(grid.cells.size)
-
-	init {
-		for (cell in grid.cells) {
-			forms[grid.linearIndexOf(cell.coordinate)] = cell.form
-		}
-	}
-
-	fun greedyKeptKeys(interpolator: FormInterpolator<F>, mustKeep: List<BooleanArray>): List<BooleanArray> {
+private class DenseKeyforms<F>(
+	private val keys: List<FloatArray>,
+	private val strides: IntArray,
+	private val forms: Array<Any?>,
+	private val epsKey: Float,
+	private val epsSpan: Float,
+) {
+	fun greedyKeptKeys(
+		interpolate: (F, F, Float) -> F,
+		isExactlyEqual: (F, F) -> Boolean,
+		mustKeep: List<BooleanArray>,
+	): List<BooleanArray> {
 		val kept = keys.map { axisKeys -> BooleanArray(axisKeys.size) { true } }
 		for (axisIndex in keys.indices) {
 			val axisKeys = keys[axisIndex]
@@ -550,7 +583,7 @@ private class DenseKeyforms<F>(grid: KeyGrid<F>) {
 			val starts = lineStarts(axisIndex, List(keys.size) { other -> if (other < axisIndex) kept[other] else null })
 			var lowerKeyIndex = 0
 			for (keyIndex in 1 until axisKeys.size - 1) {
-				if (!mustKeep[axisIndex][keyIndex] && isPlateau(axisIndex, starts, lowerKeyIndex, keyIndex, interpolator)) {
+				if (!mustKeep[axisIndex][keyIndex] && isPlateau(axisIndex, starts, lowerKeyIndex, keyIndex, interpolate, isExactlyEqual)) {
 					kept[axisIndex][keyIndex] = false
 				} else {
 					lowerKeyIndex = keyIndex
@@ -560,7 +593,7 @@ private class DenseKeyforms<F>(grid: KeyGrid<F>) {
 		return kept
 	}
 
-	fun restoredForms(kept: List<BooleanArray>, interpolator: FormInterpolator<F>): Array<Any?> {
+	fun restoredForms(kept: List<BooleanArray>, interpolate: (F, F, Float) -> F): Array<Any?> {
 		val restored = arrayOfNulls<Any?>(forms.size)
 		forEachCell { linearIndex, coordinate ->
 			if (coordinate.indices.all { axisIndex -> kept[axisIndex][coordinate[axisIndex]] }) {
@@ -581,14 +614,14 @@ private class DenseKeyforms<F>(grid: KeyGrid<F>) {
 				val upperKeyIndex = (keyIndex + 1 until axisKeys.size).first { axisPresent[it] }
 				val lowerKey = axisKeys[lowerKeyIndex]
 				val upperKey = axisKeys[upperKeyIndex]
-				if (abs(lowerKey - keyValue) < EPS_KEY || abs(upperKey - keyValue) < EPS_KEY) continue
-				if (keyValue - lowerKey < EPS_SPAN || upperKey - keyValue < EPS_SPAN) continue
+				if (abs(lowerKey - keyValue) < epsKey || abs(upperKey - keyValue) < epsKey) continue
+				if (keyValue - lowerKey < epsSpan || upperKey - keyValue < epsSpan) continue
 				val span = upperKey - lowerKey
-				val fraction = if (span >= EPS_SPAN) (keyValue - lowerKey) / span else 0f
+				val fraction = if (span >= epsSpan) (keyValue - lowerKey) / span else 0f
 				for (start in starts) {
 					val lowerForm = restored.formAt(start + lowerKeyIndex * stride) ?: continue
 					val upperForm = restored.formAt(start + upperKeyIndex * stride) ?: continue
-					restored[start + keyIndex * stride] = interpolator.interpolate(lowerForm, upperForm, fraction)
+					restored[start + keyIndex * stride] = interpolate(lowerForm, upperForm, fraction)
 				}
 				axisPresent[keyIndex] = true
 			}
@@ -600,13 +633,13 @@ private class DenseKeyforms<F>(grid: KeyGrid<F>) {
 		restored: Array<Any?>,
 		kept: List<BooleanArray>,
 		mustKeep: List<BooleanArray>,
-		interpolator: FormInterpolator<F>,
+		isExactlyEqual: (F, F) -> Boolean,
 	): Verification {
 		var mismatched = false
 		var keptADroppedKey = false
 		forEachCell { linearIndex, coordinate ->
 			val restoredForm = restored.formAt(linearIndex)
-			if (restoredForm == null || !interpolator.isExactlyEqual(restoredForm, forms.formAt(linearIndex)!!)) {
+			if (restoredForm == null || !isExactlyEqual(restoredForm, forms.formAt(linearIndex)!!)) {
 				mismatched = true
 				for (axisIndex in coordinate.indices) {
 					val keyIndex = coordinate[axisIndex]
@@ -629,21 +662,22 @@ private class DenseKeyforms<F>(grid: KeyGrid<F>) {
 		starts: IntArray,
 		lowerKeyIndex: Int,
 		keyIndex: Int,
-		interpolator: FormInterpolator<F>,
+		interpolate: (F, F, Float) -> F,
+		isExactlyEqual: (F, F) -> Boolean,
 	): Boolean {
 		val axisKeys = keys[axisIndex]
 		val upperKeyIndex = keyIndex + 1
 		val span = axisKeys[upperKeyIndex] - axisKeys[lowerKeyIndex]
-		if (span < EPS_SPAN) return false
+		if (span < epsSpan) return false
 		val fraction = (axisKeys[keyIndex] - axisKeys[lowerKeyIndex]) / span
 		val stride = strides[axisIndex]
 		for (start in starts) {
 			val form = forms.formAt(start + keyIndex * stride)!!
 			val lowerForm = forms.formAt(start + lowerKeyIndex * stride)!!
 			val upperForm = forms.formAt(start + upperKeyIndex * stride)!!
-			if (!interpolator.isExactlyEqual(lowerForm, form) ||
-				!interpolator.isExactlyEqual(upperForm, form) ||
-				!interpolator.isExactlyEqual(interpolator.interpolate(lowerForm, upperForm, fraction), form)
+			if (!isExactlyEqual(lowerForm, form) ||
+				!isExactlyEqual(upperForm, form) ||
+				!isExactlyEqual(interpolate(lowerForm, upperForm, fraction), form)
 			) {
 				return false
 			}
@@ -688,22 +722,28 @@ private class DenseKeyforms<F>(grid: KeyGrid<F>) {
 	private fun Array<Any?>.formAt(linearIndex: Int): F? = this[linearIndex] as F?
 }
 
-private fun <F> KeyGrid<F>.withVerifiedInteriorKeyDrops(interpolator: FormInterpolator<F>): KeyGrid<F> {
+private fun <F> KeyGrid<F>.withVerifiedInteriorKeyDrops(
+	interpolator: FormInterpolator<F>,
+	epsKey: Float,
+	epsSpan: Float,
+): KeyGrid<F> {
 	if (axes.distinctBy { it.parameter }.size != axes.size || axes.any { !it.keys.shared().isStrictlyAscending() }) {
 		return this
 	}
-	val dense = DenseKeyforms(this)
-	val mustKeep = axes.map { BooleanArray(it.keys.size) }
-	while (true) {
-		val kept = dense.greedyKeptKeys(interpolator, mustKeep)
-		if (kept.all { mask -> mask.all { it } }) return this
-		val restored = dense.restoredForms(kept, interpolator)
-		when (dense.keepMismatchedKeys(restored, kept, mustKeep, interpolator)) {
-			Verification.Restored -> return withOnlyKeptKeys(kept)
-			Verification.Retry -> continue
-			Verification.Stuck -> return this
-		}
+	val forms = arrayOfNulls<Any?>(cells.size)
+	for (cell in cells) {
+		forms[linearIndexOf(cell.coordinate)] = cell.form
 	}
+	val kept = compactDenseGridKeys(
+		keys = axes.map { it.keys.shared() },
+		strides = strides(),
+		forms = forms,
+		interpolate = interpolator::interpolate,
+		isExactlyEqual = interpolator::isExactlyEqual,
+		epsKey = epsKey,
+		epsSpan = epsSpan,
+	) ?: return this
+	return withOnlyKeptKeys(kept)
 }
 
 private fun FloatArray.isStrictlyAscending(): Boolean = (0 until size - 1).all { this[it] < this[it + 1] }
@@ -784,37 +824,37 @@ public fun Channels.withAxisCollapsedLifting(parameter: String, keepKeyValue: Fl
 	return if (changed) CollapsedChannels(scrubbed, lifted) else CollapsedChannels(this, emptyMap())
 }
 
-internal fun Map<Channel, ChannelValue>.scalarOr(channel: Channel, fallback: Float): Float =
+public fun Map<Channel, ChannelValue>.scalarOr(channel: Channel, fallback: Float): Float =
 	(this[channel] as? ChannelValue.Scalar)?.value ?: fallback
 
-internal fun Map<Channel, ChannelValue>.colorOr(channel: Channel, fallback: Rgb): Rgb =
+public fun Map<Channel, ChannelValue>.colorOr(channel: Channel, fallback: Rgb): Rgb =
 	(this[channel] as? ChannelValue.Color)?.color ?: fallback
 
-internal fun Map<Channel, ChannelValue>.flagOr(channel: Channel, fallback: Boolean): Boolean =
+public fun Map<Channel, ChannelValue>.flagOr(channel: Channel, fallback: Boolean): Boolean =
 	(this[channel] as? ChannelValue.Flag)?.value ?: fallback
 
-internal fun Map<Channel, ChannelValue>.integralDrawOrderOrNull(): Int? {
+public fun Map<Channel, ChannelValue>.integralDrawOrderOrNull(): Int? {
 	val lifted = (this[Channel.DRAW_ORDER] as? ChannelValue.Scalar) ?: return null
 	return lifted.value.toInt().takeIf { candidate -> candidate.toFloat() == lifted.value }
 }
 
-internal fun Map<Channel, ChannelValue>.hasFractionalDrawOrder(): Boolean =
+public fun Map<Channel, ChannelValue>.hasFractionalDrawOrder(): Boolean =
 	this[Channel.DRAW_ORDER] is ChannelValue.Scalar && integralDrawOrderOrNull() == null
 
-private fun distinctSortedKeys(candidates: FloatArray): FloatArray {
+private fun distinctSortedKeys(candidates: FloatArray, epsKey: Float = EPS_KEY): FloatArray {
 	val sorted = candidates.sortedArray()
 	val kept = ArrayList<Float>(sorted.size)
 	for (candidate in sorted) {
-		if (kept.isEmpty() || abs(kept.last() - candidate) >= EPS_KEY) {
+		if (kept.isEmpty() || abs(kept.last() - candidate) >= epsKey) {
 			kept.add(candidate)
 		}
 	}
 	return kept.toFloatArray()
 }
 
-private fun spansStayResolvable(existingKeys: FloatArray, keyValue: Float, insertPosition: Int): Boolean {
-	if (insertPosition > 0 && keyValue - existingKeys[insertPosition - 1] < EPS_SPAN) return false
-	if (insertPosition < existingKeys.size && existingKeys[insertPosition] - keyValue < EPS_SPAN) return false
+private fun spansStayResolvable(existingKeys: FloatArray, keyValue: Float, insertPosition: Int, epsSpan: Float = EPS_SPAN): Boolean {
+	if (insertPosition > 0 && keyValue - existingKeys[insertPosition - 1] < epsSpan) return false
+	if (insertPosition < existingKeys.size && existingKeys[insertPosition] - keyValue < epsSpan) return false
 	return true
 }
 

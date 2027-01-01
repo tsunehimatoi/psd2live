@@ -1,18 +1,39 @@
 /** Export target lowering a [RigIR] to a Unity `.p2lunity` folder with textures and self-removing importer setup. */
 package io.github.psd2live.targets.unity
 
-import io.github.psd2live.format.compile.*
+import io.github.psd2live.format.compile.BakeAxis
+import io.github.psd2live.format.compile.CapabilityProfile
+import io.github.psd2live.format.compile.CapabilityScan
+import io.github.psd2live.format.compile.ClipSampler
+import io.github.psd2live.format.compile.ExportOptions
+import io.github.psd2live.format.compile.ExportSceneIndex
+import io.github.psd2live.format.compile.ExportTarget
+import io.github.psd2live.format.compile.Feature
+import io.github.psd2live.format.compile.GeometryEvaluator
+import io.github.psd2live.format.compile.GeometrySession
+import io.github.psd2live.format.compile.Handling
+import io.github.psd2live.format.compile.KeyReduction
+import io.github.psd2live.format.compile.LossEntry
+import io.github.psd2live.format.compile.LoweredExport
+import io.github.psd2live.format.compile.OutputSink
+import io.github.psd2live.format.compile.ParameterBake
+import io.github.psd2live.format.compile.PoseGeometry
+import io.github.psd2live.format.compile.TargetFamily
+import io.github.psd2live.format.compile.TargetSetting
 import io.github.psd2live.format.eval.IrRotationWorld
 import io.github.psd2live.format.eval.buildBoneWorld
 import io.github.psd2live.format.eval.buildDeformerWorlds
 import io.github.psd2live.format.eval.restInfluenceIntensity
 import io.github.psd2live.format.eval.rotationXform
-import io.github.psd2live.format.model.*
+import io.github.psd2live.format.model.Clip
+import io.github.psd2live.format.model.InfluenceSource
+import io.github.psd2live.format.model.Mesh
+import io.github.psd2live.format.model.Rgb
+import io.github.psd2live.format.model.RigIR
+import io.github.psd2live.format.model.SurfaceSlice
 import java.math.BigDecimal
 import java.security.MessageDigest
 import kotlin.math.abs
-import kotlin.math.atan2
-import kotlin.math.hypot
 
 /**
  * A Unity folder: `.p2lunity`, texture pages, and a one-time importer setup. Drop the folder into
@@ -45,34 +66,18 @@ public class UnityTarget(private val evaluator: GeometryEvaluator) : ExportTarge
 		val fps = options.setting("clip_fps")?.toFloatOrNull()?.takeIf { it > 0f } ?: 30f
 		val losses = ArrayList(CapabilityScan.scan(ir, capabilities, options, defaults = mapOf(
 			Feature.WARP_LATTICE to Handling.BAKED, Feature.BLEND_SHAPES to Handling.BAKED, Feature.GLUE to Handling.BAKED)))
-		val allVisibleSlicesByHost = ir.surfaceSlices.filter { it.visible }.groupBy { it.meshId }
-		val meshById = ir.meshes.associateBy { it.id }
-		val slicesByHost = allVisibleSlicesByHost.mapValues { (meshId, slices) ->
-			val host = meshById[meshId] ?: return@mapValues emptyList()
-			slices.filter { slicePage(ir, host, it) in ir.textures.pages.indices }
-		}.filterValues { it.isNotEmpty() }
-		val explicitRenderIds = HashSet<String>().also { collectRenderRootIds(ir.renderRoot, it) }
-		val keepHostWithSlices = HashSet<String>()
-		val meshes = ir.meshes.filter { mesh ->
-			if (mesh.geometry == null) return@filter false
-			val allSlices = allVisibleSlicesByHost[mesh.id].orEmpty()
-			val hostTextured = mesh.visible && (ir.textures.bindings[mesh.id] ?: mesh.page) in ir.textures.pages.indices
-			if (allSlices.isNotEmpty()) {
-				val keepHost = hostTextured && explicitRenderIds.isNotEmpty() && mesh.id in explicitRenderIds
-				if (keepHost) keepHostWithSlices += mesh.id
-				keepHost || slicesByHost[mesh.id].orEmpty().isNotEmpty()
-			} else {
-				hostTextured
-			}
-		}
+		val scene = ExportSceneIndex.build(ir)
+		val meshes = scene.meshes
+		val slicesByHost = scene.slicesByHost
+		val keepHostWithSlices = scene.keepHostWithSlices
 		require(meshes.isNotEmpty()) { "No textured meshes to export" }
 		val pages = buildList {
 			for (mesh in meshes) {
 				val slices = slicesByHost[mesh.id].orEmpty()
 				if (slices.isEmpty() || mesh.id in keepHostWithSlices) {
-					(ir.textures.bindings[mesh.id] ?: mesh.page).takeIf { it in ir.textures.pages.indices }?.let(::add)
+					scene.meshPage(mesh).takeIf { it in ir.textures.pages.indices }?.let(::add)
 				}
-				for (slice in slices) slicePage(ir, mesh, slice).takeIf { it in ir.textures.pages.indices }?.let(::add)
+				for (slice in slices) scene.slicePage(mesh, slice).takeIf { it in ir.textures.pages.indices }?.let(::add)
 			}
 		}.distinct().sorted()
 		require(pages.all { it in ir.textures.pages.indices && ir.textures.pages[it].png.size > 0 }) { "Texture pages have no pixels" }
@@ -87,7 +92,7 @@ public class UnityTarget(private val evaluator: GeometryEvaluator) : ExportTarge
 			if (opacityVaries(meshes, bake)) losses += LossEntry("*", Feature.TIMELINE, Handling.DROPPED,
 				note = "Opacity curves are not written; each mesh keeps its rest opacity")
 			val clips = if (options.flag("clips", true)) ir.clips else emptyList()
-			Document(options.baseName, ir, meshes, slicesByHost, keepHostWithSlices, pages, bake, session, scale, fps, clips, losses)
+			Document(options.baseName, scene, pages, bake, session, scale, fps, clips, losses)
 		}
 		val script = UnityTarget::class.java.getResourceAsStream("/unity/Psd2LiveUnityImporter.cs")?.readBytes()
 			?: error("Unity importer script is missing from resources")
@@ -113,19 +118,6 @@ public class UnityTarget(private val evaluator: GeometryEvaluator) : ExportTarge
 		} } }
 	}
 
-	private fun slicePage(ir: RigIR, host: Mesh, slice: SurfaceSlice): Int =
-		ir.textures.bindings[slice.id]
-			?: slice.page.takeIf { it >= 0 }
-			?: ir.textures.bindings[host.id]
-			?: host.page
-
-	private fun collectRenderRootIds(node: RenderNode, out: MutableSet<String>) {
-		when (node) {
-			is RenderMesh -> out += node.id
-			is RenderGroup -> node.children.forEach { collectRenderRootIds(it, out) }
-		}
-	}
-
 	private class BoneExport(
 		val id: String,
 		val name: String,
@@ -142,15 +134,18 @@ public class UnityTarget(private val evaluator: GeometryEvaluator) : ExportTarge
 	private class MeshSkin(val indices: IntArray, val weights: FloatArray)
 
 	private class Document(
-		val name: String, val ir: RigIR, val meshes: List<Mesh>, val slicesByHost: Map<String, List<SurfaceSlice>>,
-		val keepHostWithSlices: Set<String>,
+		val name: String, val scene: ExportSceneIndex,
 		val pages: List<Int>, val bake: ParameterBake, val session: GeometrySession,
 		val scale: Float, val fps: Float, val clips: List<Clip>,
 		val losses: MutableList<LossEntry>,
 	) {
+		val ir: RigIR = scene.ir
+		val meshes: List<Mesh> = scene.meshes
+		val slicesByHost: Map<String, List<SurfaceSlice>> = scene.slicesByHost
+		val keepHostWithSlices: Set<String> = scene.keepHostWithSlices
 		private val pageIndex = pages.withIndex().associate { it.value to it.index }
 		private val rest = bake.rest
-		private val axes: List<BakeAxis> = bake.axes + extraUnityAxes(ir, bake.axes)
+		private val axes: List<BakeAxis> = bake.axes + ParameterBake.extraAxes(ir, bake.axes)
 		private val allSamples: Map<BakeAxis, List<List<PoseGeometry>>> = buildMap {
 			putAll(bake.samples)
 			for (axis in axes) if (axis !in this) {
@@ -172,73 +167,34 @@ public class UnityTarget(private val evaluator: GeometryEvaluator) : ExportTarge
 		}
 
 		private fun buildBones(): List<BoneExport> {
-			val enabled = ir.bones.filter { it.enabled }
-			if (enabled.isEmpty()) return emptyList()
-			val byId = enabled.associateBy { it.id }
-			val ordered = buildList {
-				val seen = HashSet<String>()
-				fun visit(b: Bone, path: Set<String>) {
-					if (b.id in seen || b.id in path) return
-					b.parent?.let { byId[it] }?.let { visit(it, path + b.id) }
-					if (seen.add(b.id)) add(b)
-				}
-				enabled.forEach { visit(it, emptySet()) }
-			}
+			val ordered = scene.bones
+			if (ordered.isEmpty()) return emptyList()
 			// World rest transforms evaluated through the full deformer + bone hierarchy in Unity space (Y up).
-			class Affine2D(val m00: Float, val m01: Float, val m10: Float, val m11: Float, val tx: Float, val ty: Float) {
-				fun inverse(): Affine2D {
-					val det = m00 * m11 - m01 * m10
-					if (abs(det) <= 1e-8f) return Affine2D(1f, 0f, 0f, 1f, 0f, 0f)
-					val ia = m11 / det; val ib = -m01 / det; val ic = -m10 / det; val id = m00 / det
-					return Affine2D(ia, ib, ic, id, -(ia * tx + ib * ty), -(ic * tx + id * ty))
-				}
-				operator fun times(o: Affine2D): Affine2D = Affine2D(
-					m00 * o.m00 + m01 * o.m10, m00 * o.m01 + m01 * o.m11,
-					m10 * o.m00 + m11 * o.m10, m10 * o.m01 + m11 * o.m11,
-					m00 * o.tx + m01 * o.ty + tx, m10 * o.tx + m11 * o.ty + ty,
-				)
-			}
 			val evalWorlds = buildDeformerWorlds(ir)
-			val worlds = HashMap<String, Affine2D>(ordered.size)
+			val worlds = HashMap<String, ExportSceneIndex.Affine2D>(ordered.size)
 			for (b in ordered) {
 				val xf = (evalWorlds[b.id] as? IrRotationWorld)?.xform
 					?: buildBoneWorld(b.copy(pivot = null), { 0f }, { 0f }, b.parent?.let { evalWorlds[it] })?.xform
 					?: rotationXform(b.restAngle, 1f, b.flipX, b.flipY, b.restX, b.restY)
-				worlds[b.id] = Affine2D(
+				worlds[b.id] = ExportSceneIndex.Affine2D(
 					m00 = xf.c12, m01 = -xf.c15,
 					m10 = -xf.c14, m11 = xf.c13,
 					tx = (xf.ox - ir.canvas.width / 2f) * scale,
 					ty = (ir.canvas.height - xf.oy) * scale,
 				)
 			}
-			fun clean(v: Float): Float = if (abs(v) < 1e-7f) 0f else v
 			return ordered.map { b ->
 				val w = worlds.getValue(b.id)
 				val parentId = b.parent?.takeIf { it in worlds }
 				val inv = w.inverse()
 				val bindpose = floatArrayOf(inv.m00, inv.m01, 0f, inv.tx, inv.m10, inv.m11, 0f, inv.ty, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f)
 				val local = if (parentId == null) w else worlds.getValue(parentId).inverse() * w
-				val lenX = hypot(local.m00.toDouble(), local.m10.toDouble()).toFloat()
-				val lenY = hypot(local.m01.toDouble(), local.m11.toDouble()).toFloat()
-				val det = local.m00 * local.m11 - local.m01 * local.m10
-				val sx: Float; val sy: Float; val rotRad: Double
-				if (det >= 0f) {
-					if (b.flipX && b.flipY) {
-						sx = -lenX; sy = -lenY; rotRad = atan2(-local.m10.toDouble(), -local.m00.toDouble())
-					} else {
-						sx = lenX; sy = lenY; rotRad = atan2(local.m10.toDouble(), local.m00.toDouble())
-					}
-				} else {
-					if (b.flipX && !b.flipY) {
-						sx = -lenX; sy = lenY; rotRad = atan2(-local.m01.toDouble(), local.m11.toDouble())
-					} else {
-						sx = lenX; sy = -lenY; rotRad = atan2(local.m10.toDouble(), local.m00.toDouble())
-					}
-				}
+				val dec = ExportSceneIndex.decomposeBoneLocal(local, b.flipX, b.flipY)
 				BoneExport(
 					id = b.id, name = b.name, parent = parentId,
-					x = clean(local.tx), y = clean(local.ty), rotation = clean(Math.toDegrees(rotRad).toFloat()),
-					scaleX = clean(sx), scaleY = clean(sy),
+					x = ExportSceneIndex.cleanZero(dec.tx), y = ExportSceneIndex.cleanZero(dec.ty),
+					rotation = ExportSceneIndex.cleanZero(Math.toDegrees(dec.rotationRad).toFloat()),
+					scaleX = ExportSceneIndex.cleanZero(dec.scaleX), scaleY = ExportSceneIndex.cleanZero(dec.scaleY),
 					length = b.length * scale, bindpose = bindpose,
 				)
 			}
@@ -300,7 +256,7 @@ public class UnityTarget(private val evaluator: GeometryEvaluator) : ExportTarge
 		}
 
 		private fun offsetsOf(axis: BakeAxis, key: Int, meshId: String): FloatArray {
-			val restPos = rest.positions[meshId] ?: ir.meshes.first { it.id == meshId }.geometry!!.positions.shared()
+			val restPos = rest.positions[meshId] ?: scene.meshById.getValue(meshId).geometry!!.positions.shared()
 			val posed = allSamples.getValue(axis)[key][0].positions[meshId] ?: restPos
 			return FloatArray(restPos.size) { posed[it] - restPos[it] }
 		}
@@ -315,7 +271,7 @@ public class UnityTarget(private val evaluator: GeometryEvaluator) : ExportTarge
 					var name = unityShapeName(axis.x.id, axis.xKeys[key])
 					var suffix = 2
 					while (!used.add(name)) name = unityShapeName(axis.x.id, axis.xKeys[key]) + "_" + suffix++
-					ShapeKey(parameter, key, name, delta(offsets))
+					ShapeKey(parameter, key, name, scene.delta(offsets, scale))
 				}
 			}
 		}
@@ -370,32 +326,7 @@ public class UnityTarget(private val evaluator: GeometryEvaluator) : ExportTarge
 		private fun weights(keys: List<ShapeKey>, values: Map<String, Float>): FloatArray = FloatArray(keys.size) { index ->
 			val key = keys[index]
 			val axis = axes[key.parameter]
-			val samples = axis.xKeys
-			val value = (values[axis.x.id] ?: axis.x.default).coerceIn(samples.first(), samples.last())
-			val at = key.key
-			when {
-				samples[at] == value -> 1f
-				at > 0 && value > samples[at - 1] && value < samples[at] -> (value - samples[at - 1]) / (samples[at] - samples[at - 1])
-				at < samples.size - 1 && value > samples[at] && value < samples[at + 1] -> (samples[at + 1] - value) / (samples[at + 1] - samples[at])
-				else -> 0f
-			}
-		}
-
-		private fun place(points: FloatArray, z: Float): FloatArray = FloatArray(points.size / 2 * 3) { index ->
-			val vertex = index / 3
-			when (index % 3) {
-				0 -> (points[vertex * 2] - ir.canvas.width / 2f) * scale
-				1 -> (ir.canvas.height - points[vertex * 2 + 1]) * scale
-				else -> z
-			}
-		}
-
-		private fun delta(offsets: FloatArray): FloatArray = FloatArray(offsets.size / 2 * 3) { index ->
-			when (index % 3) {
-				0 -> offsets[index / 3 * 2] * scale
-				1 -> -offsets[index / 3 * 2 + 1] * scale
-				else -> 0f
-			}
+			ExportSceneIndex.keyWeight(axis, key.key, values[axis.x.id] ?: axis.x.default)
 		}
 
 		fun json(): String = buildString {
@@ -440,10 +371,10 @@ public class UnityTarget(private val evaluator: GeometryEvaluator) : ExportTarge
 					.map { it.value }
 				val primaryPage = if (slices.isNotEmpty()) {
 					slices.firstNotNullOfOrNull { s ->
-						(ir.textures.bindings[s.id] ?: s.page.takeIf { it >= 0 } ?: ir.textures.bindings[mesh.id] ?: mesh.page).takeIf { it >= 0 }
+						scene.slicePage(mesh, s).takeIf { it >= 0 }
 					} ?: pages.first()
 				} else {
-					ir.textures.bindings[mesh.id] ?: mesh.page
+					scene.meshPage(mesh)
 				}
 				val triangles = if (slices.isNotEmpty() && geometry.indices.size == 0) {
 					slices.flatMap { s -> (0 until s.indices.size).map { s.indices[it] } }.toIntArray()
@@ -457,7 +388,7 @@ public class UnityTarget(private val evaluator: GeometryEvaluator) : ExportTarge
 				append(",\"g\":").append(jsonFloat(color[1]))
 				append(",\"b\":").append(jsonFloat(color[2]))
 				append(",\"a\":").append(jsonFloat(color[3])).append('}')
-				append(",\"vertices\":").append(jsonFloats(place(positions, -index * 0.0001f)))
+				append(",\"vertices\":").append(jsonFloats(scene.place(positions, -index * 0.0001f, scale)))
 				append(",\"uvs\":").append(jsonFloats(flipped))
 				append(",\"triangles\":").append(triangles.joinToString(",", "[", "]"))
 				val skin = skins[index]
@@ -469,7 +400,7 @@ public class UnityTarget(private val evaluator: GeometryEvaluator) : ExportTarge
 					append(",\"subMeshes\":[")
 					var emitted = 0
 					if (mesh.id in keepHostWithSlices) {
-						val hPage = ir.textures.bindings[mesh.id] ?: mesh.page
+						val hPage = scene.meshPage(mesh)
 						append("{\"id\":").append(jsonString(mesh.id))
 						append(",\"texture\":").append(pageIndex.getValue(hPage))
 						append(",\"sortingOrder\":").append(emitted++)
@@ -482,10 +413,7 @@ public class UnityTarget(private val evaluator: GeometryEvaluator) : ExportTarge
 					}
 					slices.forEachIndexed { _, slice ->
 						if (emitted > 0) append(',')
-						val sPage = ir.textures.bindings[slice.id]
-							?: slice.page.takeIf { it >= 0 }
-							?: ir.textures.bindings[mesh.id]
-							?: mesh.page
+						val sPage = scene.slicePage(mesh, slice)
 						val sOpacity = rest.opacity[slice.id] ?: slice.opacity
 						append("{\"id\":").append(jsonString(slice.id))
 						append(",\"texture\":").append(pageIndex.getValue(sPage))
@@ -543,38 +471,6 @@ public class UnityTarget(private val evaluator: GeometryEvaluator) : ExportTarge
 internal fun unityToken(text: String): String = buildString {
 	for (character in text) append(if (character.isLetterOrDigit() || character == '_') character else '_')
 }.ifEmpty { "param" }
-
-private fun extraUnityAxes(ir: RigIR, base: List<BakeAxis>): List<BakeAxis> {
-	val existing = base.mapTo(HashSet()) { it.x.id }
-	val keys = HashMap<String, MutableSet<Float>>()
-	fun grid(grid: KeyGrid<*>?) {
-		grid?.axes?.forEach { axis ->
-			val set = keys.getOrPut(axis.parameter) { HashSet() }
-			for (i in 0 until axis.keys.size) set += axis.keys[i]
-		}
-	}
-	fun channels(channels: Channels) = channels.values.forEach(::grid)
-	fun shapes(bindings: List<BlendBinding<*>>) = bindings.forEach { b ->
-		val set = keys.getOrPut(b.parameter) { HashSet() }
-		for (i in 0 until b.keys.size) set += b.keys[i]
-		b.limits.forEach { lim ->
-			val lset = keys.getOrPut(lim.parameter) { HashSet() }
-			lim.points.forEach { pt -> lset += pt.value }
-		}
-	}
-	for (bone in ir.bones) { grid(bone.pivot); shapes(bone.shapes) }
-	for (mesh in ir.meshes) for (inf in mesh.influences) {
-		inf.intensityChannels.forEach(::grid)
-		inf.intensityModulators.forEach { mod -> grid(mod.track); shapes(mod.shapes) }
-		grid(inf.localOffsets)
-		shapes(inf.localShapes)
-	}
-	for (slice in ir.surfaceSlices) { channels(slice.channels); shapes(slice.shapes) }
-	return ir.parameters.filter { it.id !in existing && it.id in keys && it.max > it.min }.map { p ->
-		val ks = (keys[p.id].orEmpty() + listOf(p.min, p.default, p.max)).filter { it in p.min..p.max }.distinct().sorted()
-		BakeAxis(p, ks, null, listOf(p.default))
-	}
-}
 
 internal fun unityShapeName(parameterId: String, key: Float): String = unityToken(parameterId) + "_" + keyToken(key)
 

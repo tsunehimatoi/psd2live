@@ -1,189 +1,66 @@
 /** Modifier plugin binding animal ears, tails, and wings to chain warps and physics groups. */
 package io.github.psd2live.algorithms.binding
 
-import io.github.psd2live.algorithms.physics.PhysicsGroups
-import io.github.psd2live.algorithms.physics.RigPhysicsEdit
-import io.github.psd2live.core.modifier.*
-import io.github.psd2live.format.model.ChildRef
-import io.github.psd2live.format.model.Deformer
-import io.github.psd2live.format.model.Floats
-import io.github.psd2live.format.model.Mesh
-import io.github.psd2live.format.model.MeshGeometry
-import io.github.psd2live.format.model.Parameter
-import io.github.psd2live.format.model.Part
-import io.github.psd2live.format.model.PhysicsGroup
-import io.github.psd2live.format.model.RigIR
-import kotlinx.serialization.json.*
+import io.github.psd2live.core.modifier.ModifierEvaluationInput
+import io.github.psd2live.core.modifier.ModifierModelChanges
+import io.github.psd2live.core.modifier.ReadingModifierAlgorithmPlugin
+import io.github.psd2live.core.modifier.RigModifierInstance
 
 /** Binds animal ears, tails and wings using their native roots, lattice motion and pendulum inputs. */
 class CreatureAlgorithm : ReadingModifierAlgorithmPlugin {
     override fun changes(input: ModifierEvaluationInput, instance: RigModifierInstance, checkpoint: () -> Unit): ModifierModelChanges {
-        require(instance.version == VERSION && instance.targets.all { it.kind == "mesh" })
         val source = CreatureInputs.decode(input.context)
-        val dependencies = instance.config["dependencies"]?.jsonObject.orEmpty()
-        val providers = dependencies + ("rig.scaffold" to instance.config.getValue("scaffold"))
-        require(providers.keys == setOf("rig.scaffold", "body/legacy", "face/legacy"))
-        val upstream = providers.mapValues { (capability, owner) ->
-            input.providers(capability).singleOrNull {
-                it.instanceId == owner.jsonPrimitive.content && it.targets.containsAll(instance.targets)
-            } ?: error("Missing creature provider: $capability")
-        }
-        val structure = upstream.getValue("rig.scaffold")
-        val scaffold = RigModifierInstance(requireNotNull(structure.instanceId), structure.type, structure.version,
-            structure.targets, config = structure.config, outputAliases = structure.outputAliases, plugin = structure.plugin)
-        val values = instance.config["values"]?.jsonObject.orEmpty()
-        require(values.keys.all { it == "swing" })
-        val swing = values["swing"]?.jsonPrimitive?.float ?: 100f
-        require(swing in 30f..200f)
-        val layers = source.layers.flatMap { layer -> layer.meshes.map { it to layer } }.toMap()
-        val selected = instance.targets.filter { it.id in layers }
-        val chains = ChainMotion.plan(source.layers.map {
-            ChainMotion.Layer(it.id, it.tag, CreatureInputs.bounds(it.bounds), it.pixels, it.kind)
-        }, Float.MAX_VALUE, { kind, frame ->
-            if (kind == ChainKind.EAR) frame.bottom - frame.height * .15f
-            else frame.top + frame.height * .1f
-        }, swing / 100f, .5f).associateBy { it.layerId }
-        if (selected.isEmpty()) {
-            require(instance.config["physicsEnabled"]?.jsonPrimitive?.booleanOrNull == false ||
-                instance.config["physics"]?.jsonObject.orEmpty().isEmpty()) { "Unavailable creature physics group" }
-            return ModifierModelChanges()
-        }
-        val raw = ScaffoldMeshContext.decodeRawMeshes(input.context.resources.getValue("source_meshes"), checkpoint)
-        val beforeParameters = input.parameters
-        val parameters = linkedMapOf<String, Parameter>()
-        val warps = linkedMapOf<String, Deformer>()
-        val active = linkedMapOf<String, ChainMotion>()
-        val parts = input.parts.associateBy { it.id }
-        val addedParts = linkedMapOf<String, Part>()
-        val updatedParts = linkedMapOf<String, Part>()
-        val meshes = buildList {
-            for (target in selected) {
-                checkpoint()
-                val id = target.id
-                val layer = layers.getValue(id)
-                val chain = chains.getValue(layer.id)
-                val aliases = chain.aliases(instance)
-                val prior = active.putIfAbsent(chain.key, chain)
-                require(prior == null || prior == chain) { "Conflicting creature chain order for ${layer.id}" }
-                for ((native, alias) in aliases) parameters.putIfAbsent(alias, Parameter(alias,
-                    layer.parameterName.replace(TOKEN, ChainLabels.parameter(input.context, chain, native)), -1f, 1f, 0f,
-                    blend = true, keys = Floats.values(-1f, 0f, 1f)))
-                val before = requireNotNull(input.mesh(id)) { "Missing creature mesh: $id" }
-                val branch = input.parentsOfMesh(id)
-                val model = RigIR(input.canvas, beforeParameters, deformers = branch, meshes = listOf(before))
-                val attachment = requireNotNull(layer.attachment)
-                val frame = CreatureInputs.bounds(attachment.frame)
-                val anchor = attachment.deformers.asSequence().map { ScaffoldBinding.deformerId(scaffold, id, it) }
-                    .firstOrNull { candidate -> branch.any { it.id == candidate } }
-                    ?: error("Creature part $id requires its source attachment")
-                val part = if (attachment.accessoryName == null) {
-                    ScaffoldBinding.partId(scaffold, id, attachment.part)
-                } else {
-                    // Ear art can live in the face part while its carrier belongs to the head accessories.
-                    val accessory = ScaffoldBinding.partId(instance, id, attachment.part, scaffold.version >= 2)
-                    require(accessory !in parts) { "Creature accessory part ID collision: $accessory" }
-                    val head = ScaffoldBinding.partId(scaffold, id, "PartHead")
-                    val parent = updatedParts[head] ?: parts.getValue(head)
-                    val child = ChildRef.PartRef(accessory)
-                    if (child !in parent.children) updatedParts[head] = parent.copy(children = parent.children + child)
-                    addedParts.putIfAbsent(accessory, Part(accessory, attachment.accessoryName, emptyList()))
-                    accessory
-                }
-                val warpId = ScaffoldBinding.deformerId(instance, id, "SourceChain:${chain.key}", scaffold.version >= 2)
-                val native = warp(chain, warpId, layer.warpName, anchor, frame, part, aliases)
-                val carrier = if (before.parent == anchor) native else BindingFrames.reparent(model, before, native, anchor,
-                    before.parent, instance.outputId("$id/carrier-frame"), checkpoint)
-                val existing = warps.putIfAbsent(carrier.id, carrier)
-                require(existing == null || existing == carrier) { "Conflicting shared creature carrier: $warpId" }
-                val sourceMesh = raw.getValue(layer.id)
-                val moved = move(model, before, carrier, anchor, frame, chain.frame, sourceMesh, checkpoint)
-                add(ModifierObjectUpdate(before, before.copy(parent = moved.parent, geometry = moved.geometry,
-                    offsets = moved.offsets, shapes = moved.shapes)))
-            }
-        }
-        val added = parameters.values.filter { candidate ->
-            val existing = beforeParameters.firstOrNull { it.id == candidate.id } ?: return@filter true
-            require(existing.copy(name = candidate.name) == candidate) { "Incompatible creature parameter: ${candidate.id}" }
-            false
-        }
-        val tree = input.parameterTree
-        val parameterView = RigIR(input.canvas, beforeParameters, parameterTree = tree)
-        val nextTree = if (added.isEmpty()) tree else HairChainsParameterTree.append(parameterView,
-            ModifierParameterGroups.resolveId(instance, ModifierParameterGroups.PHYSICS), source.folder, added.map { it.id })
-        val physics = physics(input, instance, active.values, (beforeParameters.map { it.id } + parameters.keys).toSet(), source, checkpoint)
-        return ModifierModelChanges(parameters = ModifierObjectChanges(added = added), meshes = ModifierObjectChanges(updated = meshes),
-            deformers = ModifierObjectChanges(added = warps.values.toList()), physicsGroups = physics,
-            parts = ModifierObjectChanges(added = addedParts.values.toList(), updated = updatedParts.map { (id, part) ->
-                ModifierObjectUpdate(parts.getValue(id), part)
-            }),
-            parameterTree = nextTree.takeIf { it != tree }?.let { ModifierFieldChange(tree, it) })
-    }
-
-    private fun move(model: RigIR, mesh: Mesh, carrier: Deformer.Warp, anchor: String, parentFrame: Bounds,
-                     frame: Bounds, raw: ScaffoldMesh.RawMesh, checkpoint: () -> Unit): Mesh {
-        val geometry = requireNotNull(mesh.geometry)
-        val next = mesh.copy(parent = carrier.id)
-        fun normalized(bounds: Bounds) = Floats.wrap(FloatArray(raw.rigPositions.size) { i ->
-            if (i % 2 == 0) (raw.rigPositions[i] - bounds.left) / bounds.width.coerceAtLeast(1e-4f)
-            else (raw.rigPositions[i] - bounds.top) / bounds.height.coerceAtLeast(1e-4f)
-        })
-        if (mesh.parent == anchor && geometry.positions == normalized(parentFrame) &&
-            mesh.shapes.isEmpty() && mesh.offsets?.cells.orEmpty().all { it.form.deltas.shared().all { delta -> delta == 0f } }) {
-            return next.copy(geometry = MeshGeometry(normalized(frame), geometry.uvs, geometry.indices))
-        }
-        val staged = model.copy(deformers = model.deformers + carrier, meshes = listOf(next))
-        return BindingFrames.carriedToParent(model, staged, mesh.id, checkpoint).meshes.single()
-    }
-
-    private fun warp(chain: ChainMotion, id: String, name: String, parent: String, parentFrame: Bounds, part: String,
-                     aliases: Map<String, String>): Deformer.Warp {
-        val rows = ChainMotion.ROWS
-        val columns = ChainMotion.COLUMNS
-        val frame = chain.frame
-        val carrier = ScaffoldPairs.identityWarp(id, name, parent, frame, parentFrame, part, rows, columns)
-        val rest = FloatArray((rows + 1) * (columns + 1) * 2)
-        var i = 0
-        for (row in 0..rows) for (column in 0..columns) {
-            rest[i++] = frame.left + frame.width * column / columns
-            rest[i++] = frame.top + frame.height * row / rows
-        }
-        val shapes = chain.shapes(rest, rows, columns) { points -> FloatArray(points.size) { index ->
-            if (index % 2 == 0) (points[index] - parentFrame.left) / parentFrame.width.coerceAtLeast(1e-4f)
-            else (points[index] - parentFrame.top) / parentFrame.height.coerceAtLeast(1e-4f)
-        } }.map { it.copy(parameter = aliases.getValue(it.parameter)) }
-        return carrier.copy(shapes = shapes)
-    }
-
-    private fun physics(input: ModifierEvaluationInput, instance: RigModifierInstance, active: Collection<ChainMotion>,
-                        available: Set<String>, source: CreatureInputs.Measurements, checkpoint: () -> Unit):
-        ModifierObjectChanges<PhysicsGroup> {
-        if (instance.config["physicsEnabled"]?.jsonPrimitive?.booleanOrNull == false) return ModifierObjectChanges()
-        val rules = linkedMapOf<String, RigPhysicsEdit>()
-        for (chain in active) {
-            checkpoint()
-            val aliases = chain.aliases(instance)
-            for (rule in ChainMotion.physics(available + aliases.keys, .5f) { key, name ->
-                (if (key == "model.physics.partChain") source.swayLabel else source.bounceLabel).replace(TOKEN, ChainLabels.physics(input.context, name))
-            }.filter { rule -> rule.outputs.all { it.parameter in aliases } }) {
-                val slot = "chain:${chain.key}:${chain.suffix(rule.outputs.first().parameter)}"
-                rules[slot] = rule.copy(outputs = rule.outputs.map { it.copy(parameter = aliases.getValue(it.parameter)) })
-            }
-        }
-        val overrides = instance.config["physics"]?.jsonObject.orEmpty()
-        require(overrides.keys.all { it in rules }) { "Unavailable creature physics group" }
-        val before = input.physics
-        val groups = rules.map { (slot, native) ->
-            val edit = overrides[slot]?.jsonObject?.let(RigPhysicsEdit::fromJson) ?: native
-            require(edit.inputs.isNotEmpty() && edit.outputs.isNotEmpty() && edit.parameters.all { it in available } &&
-                edit.inputs.none { source -> edit.outputs.any { it.parameter == source.parameter } }) { "Invalid creature physics $slot" }
-            PhysicsGroups.fromSetting(edit.copy(id = instance.outputId("physics:$slot")))
-        }
-        val reused = groups.mapNotNull { group -> before.groups.firstOrNull { it.copy(id = group.id, name = group.name) == group } }
-        val additions = groups.filter { group -> reused.none { it.copy(id = group.id, name = group.name) == group } }
-        val impulses = ExpressionAlgorithm.addPhysicsInputs(RigIR(input.canvas, input.parameters,
-            physics = before.copy(groups = additions)), listOf(instance), source.impulses).physics.groups
-        PhysicsGroups.validateAppend(before, impulses)
-        return ModifierObjectChanges(added = impulses, reused = reused.distinct())
+        return ChainBindingRunner.run(
+            input = input,
+            instance = instance,
+            request = ChainBindingRunner.Request(
+                label = "creature",
+                accessoryCollisionLabel = "Creature",
+                expectedVersion = VERSION,
+                layers = source.layers.map { layer ->
+                    val attachment = layer.attachment
+                    ChainBindingRunner.LayerSpec(
+                        id = layer.id,
+                        meshes = layer.meshes,
+                        parameterName = layer.parameterName,
+                        warpName = layer.warpName,
+                        attachmentFrame = attachment?.let { CreatureInputs.bounds(it.frame) },
+                        attachmentPart = attachment?.part,
+                        accessoryName = attachment?.accessoryName,
+                        resolveAnchor = { scaffold, id, branch, _ ->
+                            requireNotNull(attachment).deformers.asSequence()
+                                .map { ScaffoldBinding.deformerId(scaffold, id, it) }
+                                .firstOrNull { candidate -> branch.any { it.id == candidate } }
+                                ?: error("Creature part $id requires its source attachment")
+                        },
+                    )
+                },
+                physics = ChainBindingRunner.PhysicsConfig(
+                    folder = source.folder,
+                    swayKey = "model.physics.partChain",
+                    swayLabel = source.swayLabel,
+                    bounceLabel = source.bounceLabel,
+                    impulses = source.impulses,
+                ),
+                planChains = { swingFactor ->
+                    val chains = ChainMotion.plan(
+                        source.layers.map {
+                            ChainMotion.Layer(it.id, it.tag, CreatureInputs.bounds(it.bounds), it.pixels, it.kind)
+                        },
+                        Float.MAX_VALUE,
+                        { kind, frame ->
+                            if (kind == ChainKind.EAR) frame.bottom - frame.height * .15f
+                            else frame.top + frame.height * .1f
+                        },
+                        swingFactor,
+                        .5f,
+                    ).associateBy { it.layerId }
+                    val lookup: (String, String) -> ChainMotion = { _, layerId -> chains.getValue(layerId) }
+                    lookup
+                },
+            ),
+            checkpoint = checkpoint,
+        )
     }
 
     companion object {

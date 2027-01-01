@@ -1,9 +1,51 @@
 /** Internal RigIR helpers for render-root derivation, UV affines, KeyGrid indexing, interpolation, and channel compaction. */
 package io.github.psd2live.targets.cubism.internal
 
-import io.github.psd2live.format.model.*
+import io.github.psd2live.format.eval.CompactionResult
+import io.github.psd2live.format.eval.activeComposite as irActiveComposite
+import io.github.psd2live.format.eval.axisIndexOf as irAxisIndexOf
+import io.github.psd2live.format.eval.cellCount as irCellCount
+import io.github.psd2live.format.eval.colorOr as irColorOr
+import io.github.psd2live.format.eval.compacted as irCompacted
+import io.github.psd2live.format.eval.deriveRenderRoot as irDeriveRenderRoot
+import io.github.psd2live.format.eval.flagOr as irFlagOr
+import io.github.psd2live.format.eval.flattenedMasks as irFlattenedMasks
+import io.github.psd2live.format.eval.hasFractionalDrawOrder as irHasFractionalDrawOrder
+import io.github.psd2live.format.eval.integralDrawOrderOrNull as irIntegralDrawOrderOrNull
+import io.github.psd2live.format.eval.inversePlacementAffine as irInversePlacementAffine
+import io.github.psd2live.format.eval.isDense as irIsDense
+import io.github.psd2live.format.eval.keyIndexAt as irKeyIndexAt
+import io.github.psd2live.format.eval.linearIndexOf as irLinearIndexOf
+import io.github.psd2live.format.eval.meshesByPartSubtree as irMeshesByPartSubtree
+import io.github.psd2live.format.eval.refinedToUnion as irRefinedToUnion
+import io.github.psd2live.format.eval.scalarOr as irScalarOr
+import io.github.psd2live.format.eval.strides as irStrides
+import io.github.psd2live.format.eval.withDerivedRenderRoot as irWithDerivedRenderRoot
+import io.github.psd2live.format.eval.withKeyInserted as irWithKeyInserted
+import io.github.psd2live.format.model.Channel
+import io.github.psd2live.format.model.ChannelValue
+import io.github.psd2live.format.model.Channels
+import io.github.psd2live.format.model.ChildRef
+import io.github.psd2live.format.model.ColorBlend
+import io.github.psd2live.format.model.Composite
+import io.github.psd2live.format.model.Deformer
+import io.github.psd2live.format.model.Floats
+import io.github.psd2live.format.model.GroupMode
+import io.github.psd2live.format.model.Ints
+import io.github.psd2live.format.model.KeyAxis
+import io.github.psd2live.format.model.KeyCell
+import io.github.psd2live.format.model.KeyGrid
+import io.github.psd2live.format.model.LatticePoints
+import io.github.psd2live.format.model.Mesh
+import io.github.psd2live.format.model.MeshOffsets
+import io.github.psd2live.format.model.Part
+import io.github.psd2live.format.model.Pivot
+import io.github.psd2live.format.model.RenderGroup
+import io.github.psd2live.format.model.Rgb
+import io.github.psd2live.format.model.RigIR
+import io.github.psd2live.format.model.Textures
+import io.github.psd2live.format.model.TilePlacement
 import kotlin.math.PI
-import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -28,7 +70,7 @@ internal val Mesh.vertexCount: Int get() = geometry?.let { it.positions.size / 2
 
 internal val Part.isIsolated: Boolean get() = groupMode == GroupMode.ISOLATED
 
-internal val Part.activeComposite: Composite? get() = composite.takeIf { isIsolated }
+internal val Part.activeComposite: Composite? get() = irActiveComposite
 
 internal fun RigIR.partByMesh(): Map<String, String> {
 	val ownerByMesh = HashMap<String, String>()
@@ -40,34 +82,10 @@ internal fun RigIR.partByMesh(): Map<String, String> {
 	return ownerByMesh
 }
 
-internal fun RigIR.drawablesByPartSubtree(): Map<String, List<String>> {
-	val partById = parts.associateBy { it.id }
-	val collected = HashMap<String, List<String>>(parts.size)
-	fun collect(partId: String, guard: MutableSet<String>): List<String> {
-		collected[partId]?.let { return it }
-		if (!guard.add(partId)) return emptyList()
-		val part = partById[partId]
-		val gathered = if (part == null) emptyList() else buildList {
-			for (child in part.children) {
-				when (child) {
-					is ChildRef.MeshRef -> add(child.id)
-					is ChildRef.PartRef -> addAll(collect(child.id, guard))
-				}
-			}
-		}
-		guard.remove(partId)
-		collected[partId] = gathered
-		return gathered
-	}
-	for (part in parts) collect(part.id, mutableSetOf())
-	return collected
-}
+internal fun RigIR.drawablesByPartSubtree(): Map<String, List<String>> = irMeshesByPartSubtree()
 
-internal fun flattenedMasks(composite: Composite, subtrees: Map<String, List<String>>): List<String> {
-	if (composite.maskedByParts.isEmpty()) return composite.maskedBy
-	val expanded = composite.maskedByParts.flatMap { subtrees[it].orEmpty() }
-	return (composite.maskedBy + expanded).distinct()
-}
+internal fun flattenedMasks(composite: Composite, subtrees: Map<String, List<String>>): List<String> =
+	irFlattenedMasks(composite, subtrees)
 
 internal fun RigIR.withPartMasksFlattened(): RigIR {
 	if (parts.none { it.composite.maskedByParts.isNotEmpty() }) return this
@@ -80,57 +98,9 @@ internal fun RigIR.withPartMasksFlattened(): RigIR {
 	return copy(parts = flattened).withDerivedRenderRoot()
 }
 
-internal fun RigIR.withDerivedRenderRoot(): RigIR = copy(renderRoot = deriveRenderRoot())
+internal fun RigIR.withDerivedRenderRoot(): RigIR = irWithDerivedRenderRoot()
 
-internal fun RigIR.deriveRenderRoot(): RenderGroup {
-	val partById = parts.associateBy { it.id }
-	val meshIds = HashSet<String>(meshes.size + surfaceSlices.size).apply {
-		meshes.forEach { add(it.id) }
-		surfaceSlices.forEach { add(it.id) }
-	}
-	val maskSubtrees by lazy { drawablesByPartSubtree() }
-
-	fun resolvedComposite(part: Part): Composite? {
-		val composite = part.activeComposite ?: return null
-		if (composite.maskedByParts.isEmpty()) return composite
-		return composite.copy(maskedBy = flattenedMasks(composite, maskSubtrees), maskedByParts = emptyList())
-	}
-
-	fun collect(children: List<ChildRef>, into: ArrayList<RenderNode>) {
-		for (child in children.asReversed()) {
-			when (child) {
-				is ChildRef.MeshRef -> if (child.id in meshIds) into.add(RenderMesh(child.id))
-				is ChildRef.PartRef -> {
-					val part = partById[child.id] ?: continue
-					if (part.groupMode == GroupMode.PASS_THROUGH) {
-						collect(part.children, into)
-					} else {
-						val groupChildren = ArrayList<RenderNode>()
-						collect(part.children, groupChildren)
-						into.add(RenderGroup(part.id, part.drawOrder, groupChildren, part.channels, resolvedComposite(part)))
-					}
-				}
-			}
-		}
-	}
-
-	val rootNodes = ArrayList<RenderNode>()
-	collect(rootChildren, rootNodes)
-	val root = RenderGroup(null, RigIR.DEFAULT_DRAW_ORDER, rootNodes)
-	val placed = HashSet<String>()
-	fun collectPlaced(node: RenderNode) {
-		when (node) {
-			is RenderMesh -> placed.add(node.id)
-			is RenderGroup -> node.children.forEach(::collectPlaced)
-		}
-	}
-	collectPlaced(root)
-	val slicedHosts = surfaceSlices.mapTo(HashSet()) { it.meshId }
-	val missingMeshes = meshes.map { it.id }.filter { it !in placed && it !in slicedHosts }.map { RenderMesh(it) }
-	val missingSlices = surfaceSlices.map { it.id }.filter { it !in placed }.map { RenderMesh(it) }
-	val missing = missingMeshes + missingSlices
-	return if (missing.isEmpty()) root else root.copy(children = root.children + missing)
-}
+internal fun RigIR.deriveRenderRoot(): RenderGroup = irDeriveRenderRoot()
 
 internal fun tileLineageRoot(tileId: String): String {
 	val separator = tileId.lastIndexOf('~')
@@ -159,20 +129,7 @@ internal fun Textures.storedToArtAffineForTile(tileId: String): FloatArray? {
 	return layerUvAffineOf(binding, tile.width, tile.height)
 }
 
-internal fun inversePlacementAffine(placement: TilePlacement): FloatArray? {
-	if (placement.scaleX == 0f || placement.scaleY == 0f) return null
-	val radians = placement.rotation.toDouble() * PI / 180.0
-	val cosine = cos(radians)
-	val sine = sin(radians)
-	val m00 = (cosine / placement.scaleX).toFloat()
-	val m01 = (sine / placement.scaleX).toFloat()
-	val m10 = (-sine / placement.scaleY).toFloat()
-	val m11 = (cosine / placement.scaleY).toFloat()
-	return floatArrayOf(
-		m00, m01, -(m00 * placement.x + m01 * placement.y),
-		m10, m11, -(m10 * placement.x + m11 * placement.y),
-	)
-}
+internal fun inversePlacementAffine(placement: TilePlacement): FloatArray? = irInversePlacementAffine(placement)
 
 internal fun placementAffine(placement: TilePlacement): FloatArray {
 	val radians = placement.rotation.toDouble() * PI / 180.0
@@ -237,50 +194,21 @@ internal fun applyUvAffine(uvs: FloatArray, affine: FloatArray): FloatArray {
 	return mapped
 }
 
-// --- KeyGrid shape & linear index ---
+// --- KeyGrid shape & linear index (delegating to MIT :format-eval) ---
 
-internal fun KeyGrid<*>.strides(): IntArray {
-	val strides = IntArray(axes.size)
-	var stride = 1
-	for (i in axes.indices) {
-		strides[i] = stride
-		stride *= axes[i].keys.size
-	}
-	return strides
-}
+internal fun KeyGrid<*>.strides(): IntArray = irStrides()
 
-internal fun KeyGrid<*>.linearIndexOf(coordinate: Ints): Int = linearIndexOf(coordinate.shared())
+internal fun KeyGrid<*>.linearIndexOf(coordinate: Ints): Int = irLinearIndexOf(coordinate)
 
-internal fun KeyGrid<*>.linearIndexOf(coordinate: IntArray): Int {
-	val strides = strides()
-	var index = 0
-	val count = minOf(coordinate.size, strides.size)
-	for (i in 0 until count) index += coordinate[i] * strides[i]
-	return index
-}
+internal fun KeyGrid<*>.linearIndexOf(coordinate: IntArray): Int = irLinearIndexOf(coordinate)
 
-internal val KeyGrid<*>.cellCount: Int get() = axes.fold(1) { count, axis -> count * axis.keys.size }
+internal val KeyGrid<*>.cellCount: Int get() = irCellCount
 
-internal val KeyGrid<*>.isDense: Boolean
-	get() {
-		val expected = cellCount
-		if (expected <= 0 || cells.size != expected) return false
-		val seen = HashSet<Int>(cells.size)
-		for (cell in cells) {
-			if (cell.coordinate.size != axes.size) return false
-			val index = linearIndexOf(cell.coordinate)
-			if (index < 0 || index >= expected || !seen.add(index)) return false
-		}
-		return true
-	}
+internal val KeyGrid<*>.isDense: Boolean get() = irIsDense
 
-internal fun KeyGrid<*>.axisIndexOf(parameter: String): Int = axes.indexOfFirst { it.parameter == parameter }
+internal fun KeyGrid<*>.axisIndexOf(parameter: String): Int = irAxisIndexOf(parameter)
 
-internal fun KeyGrid<*>.keyIndexAt(parameter: String, value: Float): Int {
-	val axisIndex = axisIndexOf(parameter)
-	if (axisIndex < 0) return -1
-	return axes[axisIndex].keys.shared().indexOfFirst { abs(it - value) < EPS_KEY }
-}
+internal fun KeyGrid<*>.keyIndexAt(parameter: String, value: Float): Int = irKeyIndexAt(parameter, value, epsKey = EPS_KEY)
 
 internal fun <F> cellsByLinearIndex(grid: KeyGrid<F>): Map<Int, KeyCell<F>> {
 	val byIndex = HashMap<Int, KeyCell<F>>(grid.cells.size)
@@ -292,163 +220,31 @@ internal fun <F> cellsByLinearIndex(grid: KeyGrid<F>): Map<Int, KeyCell<F>> {
 	return byIndex
 }
 
-// --- FormInterpolators & KeyGrid algebra ---
+// --- FormInterpolators & KeyGrid algebra (delegating to MIT :format-eval) ---
 
-internal interface FormInterpolator<F> {
-	fun interpolate(lower: F, upper: F, fraction: Float): F
-	fun isExactlyEqual(left: F, right: F): Boolean
-}
-
-internal fun blendScalar(lower: Float, upper: Float, fraction: Float): Float = (1f - fraction) * lower + fraction * upper
-
-internal fun blendComponents(lower: FloatArray, upper: FloatArray, fraction: Float): FloatArray {
-	val length = minOf(lower.size, upper.size)
-	return FloatArray(length) { blendScalar(lower[it], upper[it], fraction) }
-}
-
-internal object MeshOffsetsInterpolator : FormInterpolator<MeshOffsets> {
-	override fun interpolate(lower: MeshOffsets, upper: MeshOffsets, fraction: Float): MeshOffsets =
-		MeshOffsets(Floats.wrap(blendComponents(lower.deltas.shared(), upper.deltas.shared(), fraction)))
-
-	override fun isExactlyEqual(left: MeshOffsets, right: MeshOffsets): Boolean = left == right
-}
-
-internal object LatticePointsInterpolator : FormInterpolator<LatticePoints> {
-	override fun interpolate(lower: LatticePoints, upper: LatticePoints, fraction: Float): LatticePoints =
-		LatticePoints(Floats.wrap(blendComponents(lower.points.shared(), upper.points.shared(), fraction)))
-
-	override fun isExactlyEqual(left: LatticePoints, right: LatticePoints): Boolean = left == right
-}
-
-internal object PivotInterpolator : FormInterpolator<Pivot> {
-	override fun interpolate(lower: Pivot, upper: Pivot, fraction: Float): Pivot = Pivot(
-		x = blendScalar(lower.x, upper.x, fraction),
-		y = blendScalar(lower.y, upper.y, fraction),
-		angle = blendScalar(lower.angle, upper.angle, fraction),
-		scale = blendScalar(lower.scale, upper.scale, fraction),
-	)
-
-	override fun isExactlyEqual(left: Pivot, right: Pivot): Boolean = left == right
-}
-
-internal object ChannelValueInterpolator : FormInterpolator<ChannelValue> {
-	override fun interpolate(lower: ChannelValue, upper: ChannelValue, fraction: Float): ChannelValue = when (lower) {
-		is ChannelValue.Scalar -> if (upper is ChannelValue.Scalar) ChannelValue.Scalar(blendScalar(lower.value, upper.value, fraction)) else lower
-		is ChannelValue.Color -> if (upper is ChannelValue.Color) ChannelValue.Color(
-			Rgb(
-				blendScalar(lower.color.red, upper.color.red, fraction),
-				blendScalar(lower.color.green, upper.color.green, fraction),
-				blendScalar(lower.color.blue, upper.color.blue, fraction),
-			),
-		) else lower
-		is ChannelValue.Flag -> lower
-	}
-
-	override fun isExactlyEqual(left: ChannelValue, right: ChannelValue): Boolean = left == right
-}
-
-internal enum class OutOfSpanKeyPolicy { Extend, Reject }
-
-private fun spansStayResolvable(existingKeys: FloatArray, keyValue: Float, insertPosition: Int): Boolean {
-	if (insertPosition > 0 && keyValue - existingKeys[insertPosition - 1] < EPS_SPAN) return false
-	if (insertPosition < existingKeys.size && existingKeys[insertPosition] - keyValue < EPS_SPAN) return false
-	return true
-}
-
-private fun distinctSortedKeys(candidates: FloatArray): FloatArray {
-	val sorted = candidates.sortedArray()
-	val kept = ArrayList<Float>(sorted.size)
-	for (candidate in sorted) {
-		if (kept.isEmpty() || abs(kept.last() - candidate) >= EPS_KEY) kept.add(candidate)
-	}
-	return kept.toFloatArray()
-}
+internal typealias FormInterpolator<F> = io.github.psd2live.format.eval.FormInterpolator<F>
+internal val MeshOffsetsInterpolator: io.github.psd2live.format.eval.MeshOffsetsInterpolator
+	get() = io.github.psd2live.format.eval.MeshOffsetsInterpolator
+internal val LatticePointsInterpolator: io.github.psd2live.format.eval.LatticePointsInterpolator
+	get() = io.github.psd2live.format.eval.LatticePointsInterpolator
+internal val PivotInterpolator: io.github.psd2live.format.eval.PivotInterpolator
+	get() = io.github.psd2live.format.eval.PivotInterpolator
+internal val ChannelValueInterpolator: io.github.psd2live.format.eval.ChannelValueInterpolator
+	get() = io.github.psd2live.format.eval.ChannelValueInterpolator
+internal typealias OutOfSpanKeyPolicy = io.github.psd2live.format.eval.OutOfSpanKeyPolicy
 
 internal fun <F> KeyGrid<F>.withKeyInserted(
 	parameter: String,
 	keyValue: Float,
 	interpolator: FormInterpolator<F>,
 	outOfSpan: OutOfSpanKeyPolicy = OutOfSpanKeyPolicy.Extend,
-): KeyGrid<F> {
-	val axisIndex = axisIndexOf(parameter)
-	if (axisIndex < 0 || !isDense) return this
-	val oldKeys = axes[axisIndex].keys.shared()
-	if (oldKeys.isEmpty() || keyIndexAt(parameter, keyValue) >= 0) return this
-	val insertPosition = oldKeys.count { it < keyValue }
-	val isBelowSpan = insertPosition == 0
-	val isAboveSpan = insertPosition == oldKeys.size
-	if ((isBelowSpan || isAboveSpan) && outOfSpan == OutOfSpanKeyPolicy.Reject) return this
-	if (!spansStayResolvable(oldKeys, keyValue, insertPosition)) return this
-
-	val newKeys = FloatArray(oldKeys.size + 1)
-	oldKeys.copyInto(newKeys, 0, 0, insertPosition)
-	newKeys[insertPosition] = keyValue
-	oldKeys.copyInto(newKeys, insertPosition + 1, insertPosition, oldKeys.size)
-
-	val formByOldIndex = cells.associate { linearIndexOf(it.coordinate) to it.form }
-	val newAxes = axes.toMutableList()
-	newAxes[axisIndex] = KeyAxis(parameter, Floats.wrap(newKeys))
-
-	val lowerSource = if (isBelowSpan) 0 else insertPosition - 1
-	val upperSource = if (isAboveSpan) oldKeys.size - 1 else insertPosition
-	val fraction = if (isBelowSpan || isAboveSpan) 0f else {
-		val span = oldKeys[upperSource] - oldKeys[lowerSource]
-		if (span >= EPS_SPAN) (keyValue - oldKeys[lowerSource]) / span else 0f
-	}
-
-	val newCells = ArrayList<KeyCell<F>>(cells.size + cells.size / maxOf(1, oldKeys.size) + 1)
-	for (cell in cells) {
-		val shifted = cell.coordinate.toArray()
-		if (shifted[axisIndex] >= insertPosition) shifted[axisIndex] += 1
-		newCells.add(KeyCell(Ints.wrap(shifted), cell.form))
-	}
-	for (cell in cells) {
-		if (cell.coordinate[axisIndex] != 0) continue
-		val lowerCoord = cell.coordinate.toArray().also { it[axisIndex] = lowerSource }
-		val upperCoord = cell.coordinate.toArray().also { it[axisIndex] = upperSource }
-		val lowerForm = formByOldIndex[linearIndexOf(lowerCoord)] ?: continue
-		val upperForm = formByOldIndex[linearIndexOf(upperCoord)] ?: continue
-		val insertedForm = if (lowerSource == upperSource) lowerForm else interpolator.interpolate(lowerForm, upperForm, fraction)
-		val insertedCoord = cell.coordinate.toArray().also { it[axisIndex] = insertPosition }
-		newCells.add(KeyCell(Ints.wrap(insertedCoord), insertedForm))
-	}
-	return KeyGrid(newAxes.toList(), newCells)
-}
+): KeyGrid<F> = irWithKeyInserted(parameter, keyValue, interpolator, outOfSpan, epsKey = EPS_KEY, epsSpan = EPS_SPAN)
 
 internal fun <F> KeyGrid<F>.refinedToUnion(
 	unionKeysByParameter: Map<String, FloatArray>,
 	parameterRanges: Map<String, ClosedFloatingPointRange<Float>>,
 	interpolator: FormInterpolator<F>,
-): KeyGrid<F> {
-	if (!isDense) return this
-	var working = this
-	for ((parameter, unionKeys) in unionKeysByParameter) {
-		val axisIndex = working.axisIndexOf(parameter)
-		if (axisIndex >= 0) {
-			val ownKeys = working.axes[axisIndex].keys.shared()
-			if (ownKeys.isEmpty()) continue
-			val spanStart = ownKeys.first()
-			val spanEnd = ownKeys.last()
-			for (unionKey in unionKeys.sortedArray()) {
-				if (unionKey > spanStart && unionKey < spanEnd) {
-					working = working.withKeyInserted(parameter, unionKey, interpolator, OutOfSpanKeyPolicy.Reject)
-				}
-			}
-		} else {
-			val range = parameterRanges[parameter] ?: continue
-			val appendedKeys = distinctSortedKeys(unionKeys + range.start + range.endInclusive)
-			if (appendedKeys.size < 2) continue
-			val newAxis = KeyAxis(parameter, Floats.wrap(appendedKeys))
-			val replicated = buildList {
-				for (keyIndex in appendedKeys.indices) {
-					for (cell in working.cells) add(KeyCell(Ints.wrap(cell.coordinate.toArray() + keyIndex), cell.form))
-				}
-			}
-			working = KeyGrid(working.axes + newAxis, replicated)
-		}
-	}
-	return working
-}
+): KeyGrid<F> = irRefinedToUnion(unionKeysByParameter, parameterRanges, interpolator, epsKey = EPS_KEY, epsSpan = EPS_SPAN)
 
 // --- Fan-out & compaction ---
 
@@ -536,266 +332,33 @@ internal fun Channels.without(channel: Channel): Channels =
 	if (channel !in this) this else this - channel
 
 internal fun Map<Channel, ChannelValue>.scalarOr(channel: Channel, fallback: Float): Float =
-	(this[channel] as? ChannelValue.Scalar)?.value ?: fallback
+	irScalarOr(channel, fallback)
 
 internal fun Map<Channel, ChannelValue>.colorOr(channel: Channel, fallback: Rgb): Rgb =
-	(this[channel] as? ChannelValue.Color)?.color ?: fallback
+	irColorOr(channel, fallback)
 
 internal fun Map<Channel, ChannelValue>.flagOr(channel: Channel, fallback: Boolean): Boolean =
-	(this[channel] as? ChannelValue.Flag)?.value ?: fallback
+	irFlagOr(channel, fallback)
 
-internal fun Map<Channel, ChannelValue>.integralDrawOrderOrNull(): Int? {
-	val lifted = (this[Channel.DRAW_ORDER] as? ChannelValue.Scalar) ?: return null
-	return lifted.value.toInt().takeIf { it.toFloat() == lifted.value }
-}
+internal fun Map<Channel, ChannelValue>.integralDrawOrderOrNull(): Int? =
+	irIntegralDrawOrderOrNull()
 
 internal fun Map<Channel, ChannelValue>.hasFractionalDrawOrder(): Boolean =
-	this[Channel.DRAW_ORDER] is ChannelValue.Scalar && integralDrawOrderOrNull() == null
+	irHasFractionalDrawOrder()
 
-// --- Channel compaction ---
-
-internal sealed interface CompactionResult<F> {
-	class Constant<F>(val form: F) : CompactionResult<F>
-	class Reduced<F>(val grid: KeyGrid<F>) : CompactionResult<F>
-}
+// --- Channel compaction (delegating to MIT :format-eval) ---
 
 internal fun <F> KeyGrid<F>.compacted(
 	interpolator: FormInterpolator<F>,
 	valueKind: ChannelValueKind? = null,
 	axisSpansRange: (KeyAxis) -> Boolean = { true },
-): CompactionResult<F> {
-	if (!isDense) return CompactionResult.Reduced(this)
-	val allowsInteriorKeyDrop = valueKind != ChannelValueKind.FLAG
-	var working = this
-	var axisIndex = 0
-	while (axisIndex < working.axes.size) {
-		if (working.axes.size > 1 && axisSpansRange(working.axes[axisIndex]) && working.isConstantAlong(axisIndex, interpolator)) {
-			working = working.withAxisDropped(axisIndex)
-		} else {
-			axisIndex++
-		}
-	}
-	if (working.axes.size == 1 && axisSpansRange(working.axes[0]) && working.isConstantAlong(0, interpolator)) {
-		val sole = working.cells.firstOrNull()?.form ?: return CompactionResult.Reduced(working)
-		return CompactionResult.Constant(sole)
-	}
-	if (working.axes.isEmpty()) {
-		val sole = working.cells.firstOrNull()?.form ?: return CompactionResult.Reduced(working)
-		return CompactionResult.Constant(sole)
-	}
-	if (!allowsInteriorKeyDrop) return CompactionResult.Reduced(working)
-	return CompactionResult.Reduced(working.withVerifiedInteriorKeyDrops(interpolator))
-}
-
-private fun <F> KeyGrid<F>.isConstantAlong(axisIndex: Int, interpolator: FormInterpolator<F>): Boolean {
-	val keyCount = axes[axisIndex].keys.size
-	if (keyCount <= 1) return true
-	val formByIndex = cells.associate { linearIndexOf(it.coordinate) to it.form }
-	for (cell in cells) {
-		if (cell.coordinate[axisIndex] == 0) continue
-		val baseCoord = cell.coordinate.toArray().also { it[axisIndex] = 0 }
-		val baseForm = formByIndex[linearIndexOf(baseCoord)] ?: return false
-		if (!interpolator.isExactlyEqual(baseForm, cell.form)) return false
-	}
-	return true
-}
-
-private fun <F> KeyGrid<F>.withAxisDropped(axisIndex: Int): KeyGrid<F> {
-	val newAxes = axes.filterIndexed { index, _ -> index != axisIndex }
-	val newCells = cells.filter { it.coordinate[axisIndex] == 0 }.map { cell ->
-		val reduced = IntArray(cell.coordinate.size - 1)
-		var w = 0
-		for (r in 0 until cell.coordinate.size) {
-			if (r != axisIndex) reduced[w++] = cell.coordinate[r]
-		}
-		KeyCell(Ints.wrap(reduced), cell.form)
-	}
-	return KeyGrid(newAxes, newCells)
-}
-
-private enum class Verification { Restored, Retry, Stuck }
-
-private fun <F> KeyGrid<F>.withVerifiedInteriorKeyDrops(interpolator: FormInterpolator<F>): KeyGrid<F> {
-	if (axes.distinctBy { it.parameter }.size != axes.size || axes.any { !it.keys.shared().isStrictlyAscending() }) {
-		return this
-	}
-	val dense = DenseKeyforms(this)
-	val mustKeep = axes.map { BooleanArray(it.keys.size) }
-	while (true) {
-		val kept = dense.greedyKeptKeys(interpolator, mustKeep)
-		if (kept.all { mask -> mask.all { it } }) return this
-		val restored = dense.restoredForms(kept, interpolator)
-		when (dense.keepMismatchedKeys(restored, kept, mustKeep, interpolator)) {
-			Verification.Restored -> return withOnlyKeptKeys(kept)
-			Verification.Retry -> continue
-			Verification.Stuck -> return this
-		}
-	}
-}
-
-private fun FloatArray.isStrictlyAscending(): Boolean = (0 until size - 1).all { this[it] < this[it + 1] }
-
-private fun <F> KeyGrid<F>.withOnlyKeptKeys(kept: List<BooleanArray>): KeyGrid<F> {
-	val newKeyIndex = kept.map { mask ->
-		var next = 0
-		IntArray(mask.size) { if (mask[it]) next++ else -1 }
-	}
-	val newAxes = axes.mapIndexed { axisIndex, axis ->
-		KeyAxis(axis.parameter, Floats.wrap(axis.keys.shared().filterIndexed { k, _ -> kept[axisIndex][k] }.toFloatArray()))
-	}
-	val newCells = cells.mapNotNull { cell ->
-		val coord = IntArray(cell.coordinate.size) { a -> newKeyIndex[a][cell.coordinate[a]] }
-		when {
-			coord.any { it < 0 } -> null
-			coord.contentEquals(cell.coordinate.shared()) -> cell
-			else -> KeyCell(Ints.wrap(coord), cell.form)
-		}
-	}
-	return KeyGrid(newAxes, newCells)
-}
-
-private class DenseKeyforms<F>(grid: KeyGrid<F>) {
-	val keys: List<FloatArray> = grid.axes.map { it.keys.shared() }
-	val strides: IntArray = grid.strides()
-	private val forms: Array<Any?> = arrayOfNulls(grid.cells.size)
-
-	init {
-		for (cell in grid.cells) forms[grid.linearIndexOf(cell.coordinate)] = cell.form
-	}
-
-	fun greedyKeptKeys(interpolator: FormInterpolator<F>, mustKeep: List<BooleanArray>): List<BooleanArray> {
-		val kept = keys.map { BooleanArray(it.size) { true } }
-		for (axisIndex in keys.indices) {
-			val axisKeys = keys[axisIndex]
-			if (axisKeys.size < 3) continue
-			val starts = lineStarts(axisIndex, List(keys.size) { other -> if (other < axisIndex) kept[other] else null })
-			var lowerKeyIndex = 0
-			for (keyIndex in 1 until axisKeys.size - 1) {
-				if (!mustKeep[axisIndex][keyIndex] && isPlateau(axisIndex, starts, lowerKeyIndex, keyIndex, interpolator)) {
-					kept[axisIndex][keyIndex] = false
-				} else {
-					lowerKeyIndex = keyIndex
-				}
-			}
-		}
-		return kept
-	}
-
-	fun restoredForms(kept: List<BooleanArray>, interpolator: FormInterpolator<F>): Array<Any?> {
-		val restored = arrayOfNulls<Any?>(forms.size)
-		forEachCell { linearIndex, coordinate ->
-			if (coordinate.indices.all { kept[it][coordinate[it]] }) restored[linearIndex] = forms[linearIndex]
-		}
-		val present = kept.map { it.copyOf() }
-		for (axisIndex in keys.indices) {
-			val axisKeys = keys[axisIndex]
-			val axisPresent = present[axisIndex]
-			if (axisPresent.all { it }) continue
-			val starts = lineStarts(axisIndex, present)
-			val stride = strides[axisIndex]
-			for (keyIndex in axisKeys.indices) {
-				if (axisPresent[keyIndex]) continue
-				val keyValue = axisKeys[keyIndex]
-				val lowerKeyIndex = (keyIndex - 1 downTo 0).first { axisPresent[it] }
-				val upperKeyIndex = (keyIndex + 1 until axisKeys.size).first { axisPresent[it] }
-				val lowerKey = axisKeys[lowerKeyIndex]
-				val upperKey = axisKeys[upperKeyIndex]
-				if (abs(lowerKey - keyValue) < EPS_KEY || abs(upperKey - keyValue) < EPS_KEY) continue
-				if (keyValue - lowerKey < EPS_SPAN || upperKey - keyValue < EPS_SPAN) continue
-				val span = upperKey - lowerKey
-				val fraction = if (span >= EPS_SPAN) (keyValue - lowerKey) / span else 0f
-				for (start in starts) {
-					val lowerForm = restored.formAt(start + lowerKeyIndex * stride) ?: continue
-					val upperForm = restored.formAt(start + upperKeyIndex * stride) ?: continue
-					restored[start + keyIndex * stride] = interpolator.interpolate(lowerForm, upperForm, fraction)
-				}
-				axisPresent[keyIndex] = true
-			}
-		}
-		return restored
-	}
-
-	fun keepMismatchedKeys(
-		restored: Array<Any?>,
-		kept: List<BooleanArray>,
-		mustKeep: List<BooleanArray>,
-		interpolator: FormInterpolator<F>,
-	): Verification {
-		var mismatched = false
-		var keptADroppedKey = false
-		forEachCell { linearIndex, coordinate ->
-			val restoredForm = restored.formAt(linearIndex)
-			if (restoredForm == null || !interpolator.isExactlyEqual(restoredForm, forms.formAt(linearIndex)!!)) {
-				mismatched = true
-				for (axisIndex in coordinate.indices) {
-					val keyIndex = coordinate[axisIndex]
-					if (!mustKeep[axisIndex][keyIndex]) {
-						mustKeep[axisIndex][keyIndex] = true
-						keptADroppedKey = keptADroppedKey || !kept[axisIndex][keyIndex]
-					}
-				}
-			}
-		}
-		return when {
-			!mismatched -> Verification.Restored
-			keptADroppedKey -> Verification.Retry
-			else -> Verification.Stuck
-		}
-	}
-
-	private fun isPlateau(axisIndex: Int, starts: IntArray, lowerKeyIndex: Int, keyIndex: Int, interpolator: FormInterpolator<F>): Boolean {
-		val axisKeys = keys[axisIndex]
-		val upperKeyIndex = keyIndex + 1
-		val span = axisKeys[upperKeyIndex] - axisKeys[lowerKeyIndex]
-		if (span < EPS_SPAN) return false
-		val fraction = (axisKeys[keyIndex] - axisKeys[lowerKeyIndex]) / span
-		val stride = strides[axisIndex]
-		for (start in starts) {
-			val form = forms.formAt(start + keyIndex * stride)!!
-			val lowerForm = forms.formAt(start + lowerKeyIndex * stride)!!
-			val upperForm = forms.formAt(start + upperKeyIndex * stride)!!
-			if (!interpolator.isExactlyEqual(lowerForm, form) ||
-				!interpolator.isExactlyEqual(upperForm, form) ||
-				!interpolator.isExactlyEqual(interpolator.interpolate(lowerForm, upperForm, fraction), form)
-			) return false
-		}
-		return true
-	}
-
-	private fun lineStarts(axisIndex: Int, allowed: List<BooleanArray?>): IntArray {
-		var starts = intArrayOf(0)
-		for (otherAxis in keys.indices) {
-			if (otherAxis == axisIndex) continue
-			val mask = allowed[otherAxis]
-			val keyIndices = keys[otherAxis].indices.filter { mask == null || mask[it] }
-			val next = IntArray(starts.size * keyIndices.size)
-			var writeIndex = 0
-			for (keyIndex in keyIndices) {
-				val offset = keyIndex * strides[otherAxis]
-				for (start in starts) next[writeIndex++] = start + offset
-			}
-			starts = next
-		}
-		return starts
-	}
-
-	private inline fun forEachCell(action: (Int, IntArray) -> Unit) {
-		val coordinate = IntArray(keys.size)
-		for (linearIndex in forms.indices) {
-			action(linearIndex, coordinate)
-			var axisIndex = 0
-			while (axisIndex < coordinate.size) {
-				coordinate[axisIndex]++
-				if (coordinate[axisIndex] < keys[axisIndex].size) break
-				coordinate[axisIndex] = 0
-				axisIndex++
-			}
-		}
-	}
-
-	@Suppress("UNCHECKED_CAST")
-	private fun Array<Any?>.formAt(linearIndex: Int): F? = this[linearIndex] as F?
-}
+): CompactionResult<F> = irCompacted(
+	interpolator = interpolator,
+	isFlag = valueKind == ChannelValueKind.FLAG,
+	axisSpansRange = axisSpansRange,
+	epsKey = EPS_KEY,
+	epsSpan = EPS_SPAN,
+)
 
 private class CompactedChannels(val channels: Channels, val constants: Map<Channel, ChannelValue>)
 

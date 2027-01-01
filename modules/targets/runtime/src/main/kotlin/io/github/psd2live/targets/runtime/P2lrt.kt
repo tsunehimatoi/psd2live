@@ -1,8 +1,60 @@
 /** Compiled `.p2lrt` v1/v2 runtime rig encoder and export target. */
 package io.github.psd2live.targets.runtime
 
-import io.github.psd2live.format.compile.*
-import io.github.psd2live.format.model.*
+import io.github.psd2live.format.compile.CapabilityProfile
+import io.github.psd2live.format.compile.CapabilityScan
+import io.github.psd2live.format.compile.Compiler
+import io.github.psd2live.format.compile.ExportOptions
+import io.github.psd2live.format.compile.ExportTarget
+import io.github.psd2live.format.compile.Feature
+import io.github.psd2live.format.compile.Handling
+import io.github.psd2live.format.compile.LossEntry
+import io.github.psd2live.format.compile.LoweredExport
+import io.github.psd2live.format.compile.MaskSupport
+import io.github.psd2live.format.compile.OutputSink
+import io.github.psd2live.format.compile.PhysicsSupport
+import io.github.psd2live.format.compile.RigIrVisibility
+import io.github.psd2live.format.compile.TargetFamily
+import io.github.psd2live.format.compile.TargetSetting
+import io.github.psd2live.format.eval.liftLegacyGlues as irLiftLegacyGlues
+import io.github.psd2live.format.model.BlendBinding
+import io.github.psd2live.format.model.Bone
+import io.github.psd2live.format.model.Channel
+import io.github.psd2live.format.model.ChannelValue
+import io.github.psd2live.format.model.Channels
+import io.github.psd2live.format.model.ChildRef
+import io.github.psd2live.format.model.Clip
+import io.github.psd2live.format.model.ClipEvent
+import io.github.psd2live.format.model.ColorBlend
+import io.github.psd2live.format.model.Composite
+import io.github.psd2live.format.model.Curve
+import io.github.psd2live.format.model.CurveSegment
+import io.github.psd2live.format.model.CurveTarget
+import io.github.psd2live.format.model.DeformInfluence
+import io.github.psd2live.format.model.Deformer
+import io.github.psd2live.format.model.Floats
+import io.github.psd2live.format.model.Glue
+import io.github.psd2live.format.model.GraphOpIR
+import io.github.psd2live.format.model.GroupLabel
+import io.github.psd2live.format.model.InfluenceSource
+import io.github.psd2live.format.model.Ints
+import io.github.psd2live.format.model.KeyCell
+import io.github.psd2live.format.model.KeyGrid
+import io.github.psd2live.format.model.Mesh
+import io.github.psd2live.format.model.MeshOffsets
+import io.github.psd2live.format.model.ParameterNode
+import io.github.psd2live.format.model.Part
+import io.github.psd2live.format.model.PhysicsGroup
+import io.github.psd2live.format.model.PhysicsSource
+import io.github.psd2live.format.model.PoseEntry
+import io.github.psd2live.format.model.PoseIR
+import io.github.psd2live.format.model.RenderGroup
+import io.github.psd2live.format.model.RenderMesh
+import io.github.psd2live.format.model.Rgb
+import io.github.psd2live.format.model.RigIR
+import io.github.psd2live.format.model.SimulationIR
+import io.github.psd2live.format.model.SurfaceSlice
+import io.github.psd2live.format.model.TargetCurve
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -96,300 +148,21 @@ public object P2lrt {
 			Writer(prepared, Out(Strings(), options.compactFloats), options.stripNames, options.compactFloats).v2(options)
 		}
 
-	private const val LEGACY_LIFT_WEIGHT_EPS: Float = 1e-7f
 	/** Safe upper bound on symbolic terms per vertex when lifting chained dynamic glues. */
 	internal const val MAX_LEGACY_LIFT_TERMS_PER_VERTEX: Int = 256
 	/** Safe upper bound on total symbolic terms across all vertices when lifting legacy glues. */
 	internal const val MAX_LEGACY_LIFT_TOTAL_TERMS: Int = 262_144
 
-	private data class LegacyLiftTermKey(
-		val originMesh: String,
-		val originVertex: Int,
-		val channelIds: List<Int>,
-	)
-
-	private data class LegacyLiftTermMeta(
-		val weight: Float,
-		val groupId: String?,
-		val order: Int,
-	)
-
-	private data class LegacyLiftBucketKey(
-		val originMesh: String,
-		val channelIds: List<Int>,
-		val groupId: String?,
-		val order: Int,
-	)
-
-	private data class LegacyLiftVertexEntry(
-		val targetVertex: Int,
-		val originVertex: Int,
-		val weight: Float,
-	)
-
 	/**
 	 * Lifts unlifted legacy cross-mesh bindings (`ir.glues`) into per-mesh independent
 	 * [DeformInfluence] (`WEIGHTED_SUM`) entries before v2 encoding so v2 emits zero `GLUE` chunks
-	 * without silently dropping glue deformation (matching `IrDeformEval.kt` and `rig.rs`).
+	 * without silently dropping glue deformation (delegating to MIT `:format-eval`).
 	 */
-	internal fun liftLegacyGlues(ir: RigIR): RigIR {
-		if (ir.glues.isEmpty()) return ir
-		val meshById = ir.meshes.associateBy { it.id }
-		val dynamicChannels = ArrayList<KeyGrid<ChannelValue>>()
-		val state = HashMap<String, HashMap<Int, MutableMap<LegacyLiftTermKey, LegacyLiftTermMeta>>>()
-		var totalTerms = 0
-
-		fun exprOf(meshId: String, vertex: Int): MutableMap<LegacyLiftTermKey, LegacyLiftTermMeta> {
-			val byVertex = state.getOrPut(meshId) { HashMap() }
-			return byVertex.getOrPut(vertex) {
-				totalTerms++
-				LinkedHashMap<LegacyLiftTermKey, LegacyLiftTermMeta>().apply {
-					put(LegacyLiftTermKey(meshId, vertex, emptyList()), LegacyLiftTermMeta(1f, null, -1))
-				}
-			}
-		}
-
-		fun mergeInto(
-			target: MutableMap<LegacyLiftTermKey, LegacyLiftTermMeta>,
-			key: LegacyLiftTermKey,
-			deltaWeight: Float,
-			groupId: String?,
-			order: Int,
-			targetMesh: String,
-			targetVertex: Int,
-			activeGlueId: String,
-			activeGlueIndex: Int,
-			prevVertexTerms: Int,
-		) {
-			if (abs(deltaWeight) < LEGACY_LIFT_WEIGHT_EPS) return
-			val prev = target[key]
-			if (prev == null) {
-				if (target.size >= MAX_LEGACY_LIFT_TERMS_PER_VERTEX) {
-					throw IllegalStateException(
-						"Legacy glue lifting exceeded maximum $MAX_LEGACY_LIFT_TERMS_PER_VERTEX symbolic terms on mesh '$targetMesh' vertex $targetVertex " +
-							"while lifting glue '$activeGlueId' (index $activeGlueIndex); chained dynamic glues cause exponential expansion",
-					)
-				}
-				if (totalTerms - prevVertexTerms + target.size >= MAX_LEGACY_LIFT_TOTAL_TERMS) {
-					throw IllegalStateException(
-						"Legacy glue lifting exceeded maximum $MAX_LEGACY_LIFT_TOTAL_TERMS total symbolic terms while lifting glue '$activeGlueId' " +
-							"(index $activeGlueIndex) on mesh '$targetMesh' vertex $targetVertex",
-					)
-				}
-				target[key] = LegacyLiftTermMeta(deltaWeight, groupId, order)
-			} else {
-				val nextWeight = prev.weight + deltaWeight
-				if (abs(nextWeight) < LEGACY_LIFT_WEIGHT_EPS) {
-					target.remove(key)
-				} else {
-					target[key] = LegacyLiftTermMeta(nextWeight, prev.groupId ?: groupId, if (prev.order >= 0) prev.order else order)
-				}
-			}
-		}
-
-		for ((glueIndex, glue) in ir.glues.withIndex()) {
-			val meshA = meshById[glue.meshA] ?: continue
-			val meshB = meshById[glue.meshB] ?: continue
-			val vertCountA = (meshA.geometry?.positions?.size ?: 0) / 2
-			val vertCountB = (meshB.geometry?.positions?.size ?: 0) / 2
-			if (vertCountA == 0 || vertCountB == 0 || glue.pairs.isEmpty()) continue
-
-			val groupId = glue.id?.takeIf { it.isNotEmpty() } ?: "Seam_${glue.meshA}_${glue.meshB}_$glueIndex"
-			val dynamicTrack = glue.channels[Channel.GLUE_INTENSITY]
-			val dynamicChannelId = if (dynamicTrack != null) {
-				dynamicChannels.add(dynamicTrack)
-				dynamicChannels.lastIndex
-			} else {
-				-1
-			}
-			val staticIntensity = if (dynamicTrack == null) glue.intensity else 1f
-			if (dynamicTrack == null && abs(staticIntensity) < LEGACY_LIFT_WEIGHT_EPS) continue
-
-			for (pair in glue.pairs) {
-				if (pair.a !in 0 until vertCountA || pair.b !in 0 until vertCountB) continue
-				if (abs(pair.weightA) < LEGACY_LIFT_WEIGHT_EPS && abs(pair.weightB) < LEGACY_LIFT_WEIGHT_EPS) continue
-
-				val snapA = exprOf(glue.meshA, pair.a).toMap()
-				val snapB = exprOf(glue.meshB, pair.b).toMap()
-
-				fun applyUpdate(
-					targetMesh: String,
-					targetVertex: Int,
-					selfSnap: Map<LegacyLiftTermKey, LegacyLiftTermMeta>,
-					otherSnap: Map<LegacyLiftTermKey, LegacyLiftTermMeta>,
-					weight: Float,
-				) {
-					if (abs(weight) < LEGACY_LIFT_WEIGHT_EPS) return
-					val byVertex = state.getOrPut(targetMesh) { HashMap() }
-					val prevVertexTerms = byVertex[targetVertex]?.size ?: 0
-					val next = LinkedHashMap<LegacyLiftTermKey, LegacyLiftTermMeta>()
-					if (dynamicChannelId < 0) {
-						val f = weight * staticIntensity
-						val invF = 1f - f
-						for ((k, meta) in selfSnap) mergeInto(next, k, meta.weight * invF, meta.groupId, meta.order, targetMesh, targetVertex, groupId, glueIndex, prevVertexTerms)
-						for ((k, meta) in otherSnap) {
-							mergeInto(next, k, meta.weight * f, meta.groupId ?: groupId, if (meta.order >= 0) meta.order else glueIndex, targetMesh, targetVertex, groupId, glueIndex, prevVertexTerms)
-						}
-					} else {
-						for ((k, meta) in selfSnap) mergeInto(next, k, meta.weight, meta.groupId, meta.order, targetMesh, targetVertex, groupId, glueIndex, prevVertexTerms)
-						for ((k, meta) in otherSnap) {
-							val nextCh = (k.channelIds + dynamicChannelId).sorted()
-							mergeInto(next, LegacyLiftTermKey(k.originMesh, k.originVertex, nextCh), meta.weight * weight, meta.groupId ?: groupId, if (meta.order >= 0) meta.order else glueIndex, targetMesh, targetVertex, groupId, glueIndex, prevVertexTerms)
-						}
-						for ((k, meta) in selfSnap) {
-							val nextCh = (k.channelIds + dynamicChannelId).sorted()
-							mergeInto(next, LegacyLiftTermKey(k.originMesh, k.originVertex, nextCh), -meta.weight * weight, meta.groupId ?: groupId, if (meta.order >= 0) meta.order else glueIndex, targetMesh, targetVertex, groupId, glueIndex, prevVertexTerms)
-						}
-					}
-					byVertex[targetVertex] = next
-					totalTerms = totalTerms - prevVertexTerms + next.size
-				}
-
-				applyUpdate(glue.meshA, pair.a, snapA, snapB, pair.weightA)
-				applyUpdate(glue.meshB, pair.b, snapB, snapA, pair.weightB)
-			}
-		}
-
-		if (state.isEmpty()) return ir.copy(glues = emptyList())
-
-		val liftedMeshes = ir.meshes.map { mesh ->
-			val byVertex = state[mesh.id] ?: return@map mesh
-			val buckets = LinkedHashMap<LegacyLiftBucketKey, ArrayList<LegacyLiftVertexEntry>>()
-			for (v in byVertex.keys.sorted()) {
-				val terms = byVertex[v] ?: continue
-				for ((key, meta) in terms) {
-					if (key.originMesh == mesh.id && key.originVertex == v) continue
-					if (abs(meta.weight) < LEGACY_LIFT_WEIGHT_EPS) continue
-					val bucketKey = LegacyLiftBucketKey(
-						originMesh = key.originMesh,
-						channelIds = key.channelIds,
-						groupId = meta.groupId,
-						order = if (meta.order >= 0) meta.order else 0,
-					)
-					buckets.getOrPut(bucketKey) { ArrayList() }.add(LegacyLiftVertexEntry(v, key.originVertex, meta.weight))
-				}
-			}
-			if (buckets.isEmpty()) return@map mesh
-
-			val lifted = ArrayList<DeformInfluence>(buckets.size)
-			for ((bucketKey, allEntries) in buckets) {
-				val srcMesh = meshById[bucketKey.originMesh] ?: continue
-				val srcBase = srcMesh.geometry?.positions?.shared() ?: continue
-				val tracks = bucketKey.channelIds.map { dynamicChannels[it] }
-				val layers = partitionUniqueLiftVertices(allEntries)
-				for ((layerIdx, entries) in layers.withIndex()) {
-					val count = entries.size
-					val vertexIndices = IntArray(count)
-					val weights = FloatArray(count)
-					val restPositions = FloatArray(count * 2)
-					val originVertices = IntArray(count)
-					for (i in 0 until count) {
-						val e = entries[i]
-						vertexIndices[i] = e.targetVertex
-						weights[i] = e.weight
-						originVertices[i] = e.originVertex
-						val srcIdx = e.originVertex * 2
-						if (srcIdx + 1 < srcBase.size) {
-							restPositions[i * 2] = srcBase[srcIdx]
-							restPositions[i * 2 + 1] = srcBase[srcIdx + 1]
-						}
-					}
-					val slicedOffsets = sliceLiftOffsets(srcMesh.offsets, originVertices)
-					val slicedShapes = sliceLiftShapes(srcMesh.shapes, originVertices)
-					val idSuffix = if (layerIdx == 0) "" else "_$layerIdx"
-					val infId = bucketKey.groupId?.let { "${it}_${mesh.id}$idSuffix" }
-					lifted.add(
-						DeformInfluence(
-							source = InfluenceSource.DeformerChain(srcMesh.parent),
-							weights = Floats.wrap(weights),
-							blendMode = InfluenceBlendMode.WEIGHTED_SUM,
-							vertexIndices = Ints.wrap(vertexIndices),
-							intensity = 1f,
-							intensityChannels = tracks,
-							sourceRestPositions = Floats.wrap(restPositions),
-							localOffsets = slicedOffsets,
-							localShapes = slicedShapes,
-							id = infId,
-							groupId = bucketKey.groupId,
-							order = bucketKey.order,
-						),
-					)
-				}
-			}
-			if (lifted.isEmpty()) mesh else mesh.copy(influences = mesh.influences + lifted)
-		}
-		return ir.copy(meshes = liftedMeshes, glues = emptyList())
-	}
-
-	private fun partitionUniqueLiftVertices(entries: List<LegacyLiftVertexEntry>): List<List<LegacyLiftVertexEntry>> {
-		val layers = ArrayList<ArrayList<LegacyLiftVertexEntry>>()
-		val seenPerLayer = ArrayList<HashSet<Int>>()
-		for (entry in entries) {
-			var placed = false
-			for (i in layers.indices) {
-				if (seenPerLayer[i].add(entry.targetVertex)) {
-					layers[i].add(entry)
-					placed = true
-					break
-				}
-			}
-			if (!placed) {
-				layers.add(arrayListOf(entry))
-				seenPerLayer.add(hashSetOf(entry.targetVertex))
-			}
-		}
-		return layers
-	}
-
-	private fun sliceLiftOffsets(grid: KeyGrid<MeshOffsets>?, originVertices: IntArray): KeyGrid<MeshOffsets>? {
-		if (grid == null || originVertices.isEmpty()) return null
-		var anyNonZero = false
-		val slicedCells = ArrayList<KeyCell<MeshOffsets>>(grid.cells.size)
-		for (cell in grid.cells) {
-			val srcDeltas = cell.form.deltas.shared()
-			val out = FloatArray(originVertices.size * 2)
-			for (i in originVertices.indices) {
-				val srcIdx = originVertices[i] * 2
-				if (srcIdx + 1 < srcDeltas.size) {
-					val dx = srcDeltas[srcIdx]
-					val dy = srcDeltas[srcIdx + 1]
-					out[i * 2] = dx
-					out[i * 2 + 1] = dy
-					if (dx != 0f || dy != 0f) anyNonZero = true
-				}
-			}
-			slicedCells.add(KeyCell(cell.coordinate, MeshOffsets(Floats.wrap(out))))
-		}
-		return if (anyNonZero) KeyGrid(grid.axes, slicedCells) else null
-	}
-
-	private fun sliceLiftShapes(bindings: List<BlendBinding<MeshShape>>, originVertices: IntArray): List<BlendBinding<MeshShape>> {
-		if (bindings.isEmpty() || originVertices.isEmpty()) return emptyList()
-		val result = ArrayList<BlendBinding<MeshShape>>()
-		for (binding in bindings) {
-			var anyNonZero = false
-			val slicedShapes = binding.shapes.map { shape ->
-				if (shape == null) null
-				else {
-					val srcDeltas = shape.deltas.shared()
-					val out = FloatArray(originVertices.size * 2)
-					for (i in originVertices.indices) {
-						val srcIdx = originVertices[i] * 2
-						if (srcIdx + 1 < srcDeltas.size) {
-							val dx = srcDeltas[srcIdx]
-							val dy = srcDeltas[srcIdx + 1]
-							out[i * 2] = dx
-							out[i * 2 + 1] = dy
-							if (dx != 0f || dy != 0f) anyNonZero = true
-						}
-					}
-					shape.copy(deltas = Floats.wrap(out))
-				}
-			}
-			if (anyNonZero) result.add(binding.copy(shapes = slicedShapes))
-		}
-		return result
-	}
+	internal fun liftLegacyGlues(ir: RigIR): RigIR = irLiftLegacyGlues(
+		ir = ir,
+		maxTermsPerVertex = MAX_LEGACY_LIFT_TERMS_PER_VERTEX,
+		maxTotalTerms = MAX_LEGACY_LIFT_TOTAL_TERMS,
+	)
 
 	/** Version 2's string table: each distinct string once, in first-use order; empty strings are not stored. */
 	private class Strings {

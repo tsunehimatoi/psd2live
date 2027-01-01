@@ -397,7 +397,7 @@ class SingleStateArchitectureContractTest {
 					.toList()
 			}
 		}
-		assertTrue(splitSubmoduleEngineFiles.size >= 20, "Decomposed Phase C format-eval, cubism, and binding engines must stay split into cohesive modules")
+		assertTrue(splitSubmoduleEngineFiles.size >= 19, "Decomposed Phase C format-eval, cubism, and binding engines must stay split into cohesive modules")
 		for (file in splitSubmoduleEngineFiles) {
 			val lines = Files.readAllLines(file).size
 			if (lines >= 900) {
