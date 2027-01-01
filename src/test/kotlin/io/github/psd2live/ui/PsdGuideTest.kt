@@ -69,10 +69,11 @@ import io.github.psd2live.ui.views.GUIDE_DIMMED_ALPHA
 import io.github.psd2live.ui.views.GUIDE_HOVERED_ALPHA
 import io.github.psd2live.ui.views.GuideRigCanvas
 import io.github.psd2live.ui.views.GuideRigRenderers
+import io.github.psd2live.ui.views.GuideViewport
 import io.github.psd2live.ui.views.MaterialThumbnails
 import io.github.psd2live.ui.views.MeshBudgetCodec
 import io.github.psd2live.ui.views.MeshGuideLayerGeometry
-import io.github.psd2live.ui.views.MeshGuideViewport
+import io.github.psd2live.ui.views.MeshGuidePreview
 import io.github.psd2live.ui.views.ModifierCountTier
 import io.github.psd2live.ui.views.ModifierPresetCategory
 import io.github.psd2live.ui.views.ModifierPresetSelection
@@ -101,6 +102,7 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -623,6 +625,33 @@ class PsdGuideTest {
 		}
 	}
 
+	@Test fun tuningTheMeshLeavesAMovedViewAlone() = editor { vm, _ ->
+		// A glow beside the figure that only a low alpha threshold counts as artwork.
+		val figure = Characters.figure().source
+		val glow = WorkspaceSourceLayer(LayerId("glow"), "glow", "", SourceLayerKind.Raster, true, 9, LayerBounds(10, 300, 40, 40), 1f,
+			false, LayerBlend.Normal, ChannelMask.ALL, LayerRaster(40, 40, ByteArray(40 * 40 * 4) { if (it % 4 == 3) 20 else 90 }), null, null, false)
+		val psd = PsdWriter.write(figure.widthPx, figure.heightPx, figure.layers + glow, figure.groups)
+		vm.openExternalFile(Files.write(temp.resolve("glow.psd"), psd).toString())
+		val guide = vm.psdGuide
+		settled(guide)
+		fun source() = assertNotNull(guide.source)
+		SceneProbe(840, 600, currentCoroutineContext()) { MeshGuidePreview(guide, source(), vm.state.value.keymap) }.use { probe ->
+			probe.pixels()
+			probe.drag(Offset(530f, 300f), Offset(70f, -30f))
+			probe.wheel(Offset(530f, 300f), -2f)
+			probe.move(Offset(800f, 560f)) // Beside the artwork, where nothing lights up.
+			val artwork = arrayOf(600 to 230, 620 to 330, 570 to 520)
+			val before = probe.pixels(*artwork)
+
+			val character = source().model.analysis.anchors.character
+			guide.applyGlobalMesh(assertNotNull(guide.guide).globalMeshSettings(source()).copy(alphaThreshold = 30))
+			settled(guide)
+			assertNotEquals(character, source().model.analysis.anchors.character, "What the overview shows must have changed")
+			repeat(3) { probe.pixels() }
+			assertEquals(before, probe.pixels(*artwork))
+		}
+	}
+
 	@Test fun everyTabOfTheBindingStepShowsLayerThumbnails() = editor { vm, _ ->
 		// The two eye whites get their sides by themselves; the hair, legs and closed eyes are left to review.
 		val eyed = Characters.eyed().source
@@ -744,7 +773,7 @@ class PsdGuideTest {
 		val backSmall = makeQuadLayer("back", order = 1, left = 40f, top = 40f, w = 80, h = 80) { _, _ -> true }
 		val frontArch = makeQuadLayer("front", order = 5, left = 10f, top = 10f, w = 140, h = 140) { x, y -> y < 40 || x < 35 || x >= 105 }
 		val layers = listOf(backSmall, frontArch)
-		val vp = MeshGuideViewport(androidx.compose.ui.unit.IntSize(800, 600), centerX = 100f, centerY = 90f, scale = 0.45f)
+		val vp = GuideViewport(androidx.compose.ui.unit.IntSize(800, 600), centerX = 100f, centerY = 90f, scale = 0.45f)
 		assertEquals(listOf("back"), hitTestMeshLayers(vp.toCanvas(80f, 80f), vp, layers).map { it.layerId })
 		assertEquals(listOf("front", "back"), hitTestMeshLayers(vp.toCanvas(42f, 45f), vp, layers).map { it.layerId })
 		assertTrue(hitTestMeshLayers(vp.toCanvas(5f, 5f), vp, layers).isEmpty())
@@ -845,6 +874,20 @@ class PsdGuideTest {
 			move(point)
 			scene.sendPointerEvent(PointerEventType.Press, point, button = PointerButton.Primary)
 			scene.sendPointerEvent(PointerEventType.Release, point, button = PointerButton.Primary)
+		}
+
+		/** Drags from [from] by [by], in steps as a hand does. */
+		fun drag(from: Offset, by: Offset, button: PointerButton = PointerButton.Primary) {
+			move(from)
+			scene.sendPointerEvent(PointerEventType.Press, from, button = button)
+			for (step in 1..10) move(from + by * (step / 10f))
+			scene.sendPointerEvent(PointerEventType.Release, from + by, button = button)
+		}
+
+		/** Turns the wheel by [notches], positive ones towards the user. */
+		fun wheel(at: Offset, notches: Float) {
+			move(at)
+			scene.sendPointerEvent(PointerEventType.Scroll, at, scrollDelta = Offset(0f, notches))
 		}
 
 		fun click(text: String) {
