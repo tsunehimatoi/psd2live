@@ -783,12 +783,17 @@ internal class CanvasEditor(
     var geometryEditStage by mutableStateOf("final")
         internal set
     internal var capturedEditStage: String? = null
-    internal var editSourceOwner: RigPreviewModel? = null
-    internal var editSourceKey: String? = null
-    internal var editSourcePuppet: PuppetModel? = null
-    internal var stageSourceOwner: RigPreviewModel? = null
-    internal var stageSourceKey: String? = null
-    internal var stageSourcePuppet: PuppetModel? = null
+    internal var stageCacheOwner: RigPreviewModel? = null
+    internal val stagePuppetByKey = HashMap<String, PuppetModel?>(4)
+    private fun cachedStagePuppet(current: RigPreviewModel, stage: String): PuppetModel? {
+        if (stageCacheOwner !== current) {
+            stageCacheOwner = current
+            stagePuppetByKey.clear()
+        }
+        return stagePuppetByKey.getOrPut(stage) {
+            runCatching { GeometryEditStages.resolve(current, stage).puppet }.getOrNull()
+        }
+    }
     internal val effectiveEditStage get() = if (hierarchyMode == EditHierarchyMode.DEFORM) capturedEditStage ?: geometryEditStage else "auto"
     internal val previewEditStage get() = if (hierarchyMode == EditHierarchyMode.PAINT) "final" else capturedEditStage ?: geometryEditStage
     internal val editSource: PuppetModel?
@@ -796,11 +801,7 @@ internal class CanvasEditor(
             val current = state.previewModel ?: return null
             val stage = effectiveEditStage
             if (stage == "auto" || stage == "final") return current.rig.puppet
-            if (editSourceOwner !== current || editSourceKey != stage) {
-                editSourceOwner = current; editSourceKey = stage
-                editSourcePuppet = runCatching { GeometryEditStages.resolve(current, stage).puppet }.getOrNull()
-            }
-            return editSourcePuppet
+            return cachedStagePuppet(current, stage)
         }
     /** Static edit-stage puppet (non-live); reflects the stack cursor across Edit/Deform/Select modes. */
     internal val stagePuppet: PuppetModel?
@@ -808,11 +809,7 @@ internal class CanvasEditor(
             val current = state.previewModel ?: return null
             val stage = previewEditStage
             if (stage == "auto" || stage == "final") return null
-            if (stageSourceOwner !== current || stageSourceKey != stage) {
-                stageSourceOwner = current; stageSourceKey = stage
-                stageSourcePuppet = runCatching { GeometryEditStages.resolve(current, stage).puppet }.getOrNull()
-            }
-            return stageSourcePuppet
+            return cachedStagePuppet(current, stage)
         }
     /** The renderer and tools use the same selected stage, including while no gesture is active. */
     val displayPuppet: PuppetModel? get() { flushPendingDrag(); return gesturePuppet ?: preview ?: stagePuppet }
