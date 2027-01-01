@@ -486,45 +486,9 @@ impl GpuBackend for SoftwareBackend {
         for op in ops {
             match *op {
                 LowOp::BeginPass { pass, clear_color, clear_stencil } => {
-                    self.active_pass = pass;
-                    match pass {
-                        PassTarget::Root => {
-                            if let Some(rect) = clear_color {
-                                target.draw_surface.clear_color_rect(rect);
-                            }
-                            if clear_stencil {
-                                target.draw_surface.clear_stencil_all();
-                            }
-                        }
-                        PassTarget::Layer(d) => {
-                            self.ensure_layer(d as usize, draw_w, draw_h);
-                            let surf = &mut self.layers[d as usize];
-                            if let Some(rect) = clear_color {
-                                surf.clear_color_rect(rect);
-                            }
-                            if clear_stencil {
-                                surf.clear_stencil_all();
-                            }
-                        }
-                        PassTarget::Mask => {
-                            if let Some(rect) = clear_color {
-                                self.mask_surface.clear_color_rect(rect);
-                            }
-                            if clear_stencil {
-                                self.mask_surface.clear_stencil_all();
-                            }
-                        }
-                    }
+                    self.begin_pass(target, draw_w, draw_h, pass, clear_color, clear_stencil);
                 }
-                LowOp::ClearStencil => match self.active_pass {
-                    PassTarget::Root => target.draw_surface.clear_stencil_all(),
-                    PassTarget::Layer(d) => {
-                        if let Some(s) = self.layers.get_mut(d as usize) {
-                            s.clear_stencil_all();
-                        }
-                    }
-                    PassTarget::Mask => self.mask_surface.clear_stencil_all(),
-                },
+                LowOp::ClearStencil => self.clear_active_stencil(target),
                 LowOp::DrawTriangles {
                     source,
                     transform,
@@ -541,324 +505,23 @@ impl GpuBackend for SoftwareBackend {
                     color_write,
                     scissor,
                 } => {
-                    if let PassTarget::Layer(d) = self.active_pass {
-                        self.ensure_layer(d as usize, draw_w, draw_h);
-                    }
-                    let Self {
-                        textures,
-                        meshes,
-                        layers,
-                        mask_surface,
-                        active_pass,
-                        ..
-                    } = self;
-
-                    let (positions, uvs, indices): (&[f32], &[f32], &[u32]) = match source {
-                        TriSource::CachedMesh(id) => {
-                            let Some(m) = meshes.get(&id) else { continue };
-                            (&m.positions, &m.uvs, &m.indices)
-                        }
-                        TriSource::Inline {
-                            pos_offset,
-                            pos_len,
-                            uv_offset,
-                            uv_len,
-                            idx_offset,
-                            idx_len,
-                        } => (
-                            &scratch.floats[pos_offset..pos_offset + pos_len],
-                            &scratch.floats[uv_offset..uv_offset + uv_len],
-                            &scratch.indices[idx_offset..idx_offset + idx_len],
-                        ),
+                    let params = DrawTriParams {
+                        source,
+                        transform,
+                        texture_id,
+                        shader,
+                        blend,
+                        multiply,
+                        screen,
+                        opacity,
+                        mask,
+                        cull,
+                        nearest_mag,
+                        stencil,
+                        color_write,
+                        scissor,
                     };
-                    let tex_opt = if texture_id != 0 {
-                        textures.get(&texture_id)
-                    } else {
-                        None
-                    };
-                    let surf_tex_opt = if let MeshShaderMode::DynamicSurface { surface_tex, .. } = shader {
-                        textures.get(&(surface_tex as u32))
-                    } else {
-                        None
-                    };
-                    if matches!(shader, MeshShaderMode::Textured | MeshShaderMode::MaskAlpha) && tex_opt.is_none() {
-                        continue;
-                    }
-                    let [sx, tx, sy, ty] = transform;
-                    let [sc_x, sc_y, sc_w, sc_h] = scissor;
-                    let sc_x1 = (sc_x + sc_w).min(draw_w) as i64;
-                    let sc_y1 = (sc_y + sc_h).min(draw_h) as i64;
-                    let sc_x0 = sc_x.min(draw_w) as i64;
-                    let sc_y0 = sc_y.min(draw_h) as i64;
-                    if sc_x0 >= sc_x1 || sc_y0 >= sc_y1 {
-                        continue;
-                    }
-
-                    let (dst_surf, mask_ref): (&mut SwSurface, Option<&SwSurface>) = match *active_pass {
-                        PassTarget::Root => (&mut target.draw_surface, Some(&*mask_surface)),
-                        PassTarget::Layer(d) => (&mut layers[d as usize], Some(&*mask_surface)),
-                        PassTarget::Mask => (mask_surface, None),
-                    };
-                    let surf_stride = dst_surf.width as usize;
-                    let mask_stride = mask_ref.map_or(0, |m| m.width as usize);
-
-                    for tri in indices.chunks_exact(3) {
-                        let (ia, ib, ic) = (tri[0] as usize, tri[1] as usize, tri[2] as usize);
-                        if ia * 2 + 1 >= positions.len()
-                            || ib * 2 + 1 >= positions.len()
-                            || ic * 2 + 1 >= positions.len()
-                        {
-                            continue;
-                        }
-                        let (raw_ax, raw_ay) = (positions[ia * 2], positions[ia * 2 + 1]);
-                        let (mut raw_bx, mut raw_by) = (positions[ib * 2], positions[ib * 2 + 1]);
-                        let (mut raw_cx, mut raw_cy) = (positions[ic * 2], positions[ic * 2 + 1]);
-                        let (ax, ay) = (sx * raw_ax + tx, sy * raw_ay + ty);
-                        let (mut bx, mut by) = (sx * raw_bx + tx, sy * raw_by + ty);
-                        let (mut cx, mut cy) = (sx * raw_cx + tx, sy * raw_cy + ty);
-                        let mut area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
-                        if area.abs() < 1e-12 || !area.is_finite() {
-                            continue;
-                        }
-                        match cull {
-                            CullMode::None => {}
-                            CullMode::BackCcwFront => {
-                                if area > 0.0 {
-                                    continue;
-                                }
-                            }
-                            CullMode::FrontCwFront => {
-                                if area < 0.0 {
-                                    continue;
-                                }
-                            }
-                        }
-                        let mut ib_eff = ib;
-                        let mut ic_eff = ic;
-                        // Canonicalize non-culled CW triangles to area < 0 so top-left edge tie-breaking is water-tight.
-                        if area > 0.0 {
-                            std::mem::swap(&mut bx, &mut cx);
-                            std::mem::swap(&mut by, &mut cy);
-                            std::mem::swap(&mut raw_bx, &mut raw_cx);
-                            std::mem::swap(&mut raw_by, &mut raw_cy);
-                            std::mem::swap(&mut ib_eff, &mut ic_eff);
-                            area = -area;
-                        }
-
-                        let x0 = ((ax.min(bx).min(cx) - 0.5).floor() as i64).max(sc_x0);
-                        let x1 = ((ax.max(bx).max(cx) - 0.5).ceil() as i64).min(sc_x1 - 1);
-                        let y0 = ((ay.min(by).min(cy) - 0.5).floor() as i64).max(sc_y0);
-                        let y1 = ((ay.max(by).max(cy) - 0.5).ceil() as i64).min(sc_y1 - 1);
-                        if x0 > x1 || y0 > y1 {
-                            continue;
-                        }
-
-                        let inv = 1.0 / area;
-                        let (dy0, dx0) = (by - cy, cx - bx);
-                        let (dy1, dx1) = (cy - ay, ax - cx);
-                        let (dy2, dx2) = (ay - by, bx - ax);
-
-                        let has_uvs = ia * 2 + 1 < uvs.len()
-                            && ib_eff * 2 + 1 < uvs.len()
-                            && ic_eff * 2 + 1 < uvs.len();
-                        let (ua, va, ub, vb, uc, vc) = if has_uvs {
-                            (
-                                uvs[ia * 2],
-                                uvs[ia * 2 + 1],
-                                uvs[ib_eff * 2],
-                                uvs[ib_eff * 2 + 1],
-                                uvs[ic_eff * 2],
-                                uvs[ic_eff * 2 + 1],
-                            )
-                        } else {
-                            (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
-                        };
-
-                        // Estimate mipmap LOD across triangle from screen-space UV gradients.
-                        let lod = if let Some(tex) = tex_opt {
-                            if tex.mips.len() > 1 && has_uvs {
-                                let m0 = &tex.mips[0];
-                                let dw0_dx = (cy - by) * inv;
-                                let dw1_dx = (ay - cy) * inv;
-                                let dw2_dx = -dw0_dx - dw1_dx;
-                                let dw0_dy = (bx - cx) * inv;
-                                let dw1_dy = (cx - ax) * inv;
-                                let dw2_dy = -dw0_dy - dw1_dy;
-                                let du_dx = (dw0_dx * ua + dw1_dx * ub + dw2_dx * uc) * m0.width as f32;
-                                let dv_dx = (dw0_dx * va + dw1_dx * vb + dw2_dx * vc) * m0.height as f32;
-                                let du_dy = (dw0_dy * ua + dw1_dy * ub + dw2_dy * uc) * m0.width as f32;
-                                let dv_dy = (dw0_dy * va + dw1_dy * vb + dw2_dy * vc) * m0.height as f32;
-                                let rho2 = (du_dx * du_dx + dv_dx * dv_dx)
-                                    .max(du_dy * du_dy + dv_dy * dv_dy);
-                                if rho2 > 1.0 {
-                                    0.5 * rho2.log2()
-                                } else {
-                                    0.0
-                                }
-                            } else {
-                                0.0
-                            }
-                        } else {
-                            0.0
-                        };
-
-                        for y in y0..=y1 {
-                            let py = y as f32 + 0.5;
-                            let cy_py = cy - py;
-                            let by_py = by - py;
-                            let ay_py = ay - py;
-                            let dst_row = y as usize * surf_stride;
-                            let mask_row = y as usize * mask_stride;
-                            for x in x0..=x1 {
-                                let px = x as f32 + 0.5;
-                                // Since area < 0, points inside have negative cross products; negate so inside >= 0.
-                                let e0 = -((bx - px) * cy_py - by_py * (cx - px));
-                                let e1 = -((cx - px) * ay_py - cy_py * (ax - px));
-                                let e2 = -((ax - px) * by_py - ay_py * (bx - px));
-                                if !inside_top_left(e0, dy0, dx0)
-                                    || !inside_top_left(e1, dy1, dx1)
-                                    || !inside_top_left(e2, dy2, dx2)
-                                {
-                                    continue;
-                                }
-                                let w0 = -e0 * inv;
-                                let w1 = -e1 * inv;
-                                let w2 = 1.0 - w0 - w1;
-                                let p_idx = dst_row + x as usize;
-                                match stencil {
-                                    StencilMode::Disabled => {}
-                                    StencilMode::WriteOne => {
-                                        dst_surf.stencil[p_idx] = 1;
-                                    }
-                                    StencilMode::TestEqualOne => {
-                                        if dst_surf.stencil[p_idx] != 1 {
-                                            continue;
-                                        }
-                                    }
-                                }
-                                if !color_write {
-                                    continue;
-                                }
-
-                                let u = w0 * ua + w1 * ub + w2 * uc;
-                                let v = w0 * va + w1 * vb + w2 * vc;
-                                let frag = match shader {
-                                    MeshShaderMode::SolidColor(rgba) => rgba,
-                                    MeshShaderMode::MaskAlpha => {
-                                        let tex = tex_opt.unwrap();
-                                        let a = sample_texture(tex, u, v, lod, nearest_mag)[3];
-                                        if a <= 0.0 {
-                                            continue;
-                                        }
-                                        [0.0, 0.0, 0.0, a]
-                                    }
-                                    MeshShaderMode::Textured => {
-                                        let tex = tex_opt.unwrap();
-                                        let s = sample_texture(tex, u, v, lod, nearest_mag);
-                                        if s[3] <= 0.0 {
-                                            continue;
-                                        }
-                                        let mut rgb = [
-                                            s[0] * multiply[0],
-                                            s[1] * multiply[1],
-                                            s[2] * multiply[2],
-                                        ];
-                                        for k in 0..3 {
-                                            rgb[k] += screen[k] * (s[3] - rgb[k]);
-                                        }
-                                        let mut scale_a = opacity;
-                                        match mask {
-                                            MaskSampling::None => {}
-                                            MaskSampling::Normal => {
-                                                let m = mask_ref.map_or(1.0, |ms| ms.color[(mask_row + x as usize) * 4 + 3]);
-                                                scale_a *= m;
-                                            }
-                                            MaskSampling::Inverted => {
-                                                let m = mask_ref.map_or(1.0, |ms| ms.color[(mask_row + x as usize) * 4 + 3]);
-                                                scale_a *= 1.0 - m;
-                                            }
-                                        }
-                                        if scale_a <= 0.0 {
-                                            continue;
-                                        }
-                                        [
-                                            rgb[0] * scale_a,
-                                            rgb[1] * scale_a,
-                                            rgb[2] * scale_a,
-                                            s[3] * scale_a,
-                                        ]
-                                    }
-                                    MeshShaderMode::DynamicSurface {
-                                        homography_inv,
-                                        flip_y,
-                                        ..
-                                    } => {
-                                        let Some(art_tex) = tex_opt else { continue };
-                                        let Some(ext_tex) = surf_tex_opt else { continue };
-                                        let art_a =
-                                            sample_texture(art_tex, u, v, lod, nearest_mag)[3];
-                                        if art_a <= 0.001 {
-                                            continue;
-                                        }
-                                        let cx_raw = w0 * raw_ax + w1 * raw_bx + w2 * raw_cx;
-                                        let cy_raw = w0 * raw_ay + w1 * raw_by + w2 * raw_cy;
-                                        let Some((su, mut sv)) =
-                                            project_mat3(homography_inv, cx_raw, cy_raw)
-                                        else {
-                                            continue;
-                                        };
-                                        if flip_y {
-                                            sv = 1.0 - sv;
-                                        }
-                                        let ext = sample_texture(
-                                            ext_tex,
-                                            su.clamp(0.0, 1.0),
-                                            sv.clamp(0.0, 1.0),
-                                            0.0,
-                                            false,
-                                        );
-                                        if ext[3] <= 0.0 {
-                                            continue;
-                                        }
-                                        let mut rgb = [
-                                            ext[0] * multiply[0],
-                                            ext[1] * multiply[1],
-                                            ext[2] * multiply[2],
-                                        ];
-                                        for k in 0..3 {
-                                            rgb[k] += screen[k] * (ext[3] - rgb[k]);
-                                        }
-                                        let mut scale_a = art_a * opacity;
-                                        match mask {
-                                            MaskSampling::None => {}
-                                            MaskSampling::Normal => {
-                                                let m = mask_ref.map_or(1.0, |ms| ms.color[(mask_row + x as usize) * 4 + 3]);
-                                                scale_a *= m;
-                                            }
-                                            MaskSampling::Inverted => {
-                                                let m = mask_ref.map_or(1.0, |ms| ms.color[(mask_row + x as usize) * 4 + 3]);
-                                                scale_a *= 1.0 - m;
-                                            }
-                                        }
-                                        if scale_a <= 0.0 {
-                                            continue;
-                                        }
-                                        [
-                                            rgb[0] * scale_a,
-                                            rgb[1] * scale_a,
-                                            rgb[2] * scale_a,
-                                            ext[3] * scale_a,
-                                        ]
-                                    }
-                                };
-                                hw_blend_apply(
-                                    blend,
-                                    &mut dst_surf.color[p_idx * 4..p_idx * 4 + 4],
-                                    frag,
-                                );
-                            }
-                        }
-                    }
+                    self.execute_draw_triangles(target, draw_w, draw_h, scratch, params);
                 }
                 LowOp::CompositeLayer {
                     src_depth,
@@ -871,171 +534,572 @@ impl GpuBackend for SoftwareBackend {
                     screen,
                     mask,
                 } => {
-                    self.active_pass = dst;
-                    let [rx, ry, rw, rh] = scissor;
-                    let x0 = (rx as usize).min(draw_w as usize);
-                    let y0 = (ry as usize).min(draw_h as usize);
-                    let x1 = ((rx + rw) as usize).min(draw_w as usize);
-                    let y1 = ((ry + rh) as usize).min(draw_h as usize);
-                    if x0 >= x1 || y0 >= y1 || src_depth as usize >= self.layers.len() {
-                        continue;
-                    }
-                    let mask_stride = self.mask_surface.width as usize;
-                    match dst {
-                        PassTarget::Root => {
-                            let src_layer = &self.layers[src_depth as usize];
-                            let src_stride = src_layer.width as usize;
-                            let dst_stride = target.draw_surface.width as usize;
-                            for y in y0..y1 {
-                                for x in x0..x1 {
-                                    let s_off = (y * src_stride + x) * 4;
-                                    let la = src_layer.color[s_off + 3];
-                                    if la <= 0.0 {
-                                        continue;
-                                    }
-                                    let mut k = opacity;
-                                    match mask {
-                                        MaskSampling::None => {}
-                                        MaskSampling::Normal => {
-                                            k *= self.mask_surface.color
-                                                [(y * mask_stride + x) * 4 + 3];
-                                        }
-                                        MaskSampling::Inverted => {
-                                            k *= 1.0
-                                                - self.mask_surface.color
-                                                    [(y * mask_stride + x) * 4 + 3];
-                                        }
-                                    }
-                                    let a = la * k;
-                                    if a <= 0.0 {
-                                        continue;
-                                    }
-                                    let inv_la = 1.0 / la;
-                                    let mut c = [0.0f32; 3];
-                                    for i in 0..3 {
-                                        c[i] = (src_layer.color[s_off + i] * inv_la)
-                                            .clamp(0.0, 1.0)
-                                            * multiply[i];
-                                        c[i] += screen[i] - c[i] * screen[i];
-                                    }
-                                    let d_off = (y * dst_stride + x) * 4;
-                                    composite(
-                                        color_mode,
-                                        alpha_mode,
-                                        &mut target.draw_surface.color[d_off..d_off + 4],
-                                        [c[0] * a, c[1] * a, c[2] * a, a],
-                                    );
-                                }
-                            }
-                        }
-                        PassTarget::Layer(dst_d) => {
-                            if dst_d == src_depth || dst_d as usize >= self.layers.len() {
-                                continue;
-                            }
-                            // Copy source region into snapshot_color to satisfy disjoint mutable borrow.
-                            let rect_w = x1 - x0;
-                            let rect_h = y1 - y0;
-                            self.snapshot_color.resize(rect_w * rect_h * 4, 0.0);
-                            {
-                                let src_layer = &self.layers[src_depth as usize];
-                                let src_stride = src_layer.width as usize;
-                                for ry_i in 0..rect_h {
-                                    let s_off = ((y0 + ry_i) * src_stride + x0) * 4;
-                                    let b_off = ry_i * rect_w * 4;
-                                    self.snapshot_color[b_off..b_off + rect_w * 4].copy_from_slice(
-                                        &src_layer.color[s_off..s_off + rect_w * 4],
-                                    );
-                                }
-                            }
-                            let dst_layer = &mut self.layers[dst_d as usize];
-                            let dst_stride = dst_layer.width as usize;
-                            for ry_i in 0..rect_h {
-                                let y = y0 + ry_i;
-                                for rx_i in 0..rect_w {
-                                    let x = x0 + rx_i;
-                                    let b_off = (ry_i * rect_w + rx_i) * 4;
-                                    let la = self.snapshot_color[b_off + 3];
-                                    if la <= 0.0 {
-                                        continue;
-                                    }
-                                    let mut k = opacity;
-                                    match mask {
-                                        MaskSampling::None => {}
-                                        MaskSampling::Normal => {
-                                            k *= self.mask_surface.color
-                                                [(y * mask_stride + x) * 4 + 3];
-                                        }
-                                        MaskSampling::Inverted => {
-                                            k *= 1.0
-                                                - self.mask_surface.color
-                                                    [(y * mask_stride + x) * 4 + 3];
-                                        }
-                                    }
-                                    let a = la * k;
-                                    if a <= 0.0 {
-                                        continue;
-                                    }
-                                    let inv_la = 1.0 / la;
-                                    let mut c = [0.0f32; 3];
-                                    for i in 0..3 {
-                                        c[i] = (self.snapshot_color[b_off + i] * inv_la)
-                                            .clamp(0.0, 1.0)
-                                            * multiply[i];
-                                        c[i] += screen[i] - c[i] * screen[i];
-                                    }
-                                    let d_off = (y * dst_stride + x) * 4;
-                                    composite(
-                                        color_mode,
-                                        alpha_mode,
-                                        &mut dst_layer.color[d_off..d_off + 4],
-                                        [c[0] * a, c[1] * a, c[2] * a, a],
-                                    );
-                                }
-                            }
-                        }
-                        PassTarget::Mask => {}
-                    }
+                    let params = CompositeParams {
+                        src_depth,
+                        dst,
+                        scissor,
+                        color_mode,
+                        alpha_mode,
+                        opacity,
+                        multiply,
+                        screen,
+                        mask,
+                    };
+                    self.execute_composite_layer(target, draw_w, draw_h, params);
                 }
             }
         }
 
-        // Resolve or convert premultiplied float surface -> `target.resolved_rgba8` (`0..width x 0..height`).
-        let w = width.max(1) as usize;
-        let h = height.max(1) as usize;
-        let cap_w = target.capacity_width as usize;
-        let src_stride = target.draw_surface.width as usize;
-        if scale == 2 {
-            for y in 0..h {
-                let r0 = (y * 2) * src_stride;
-                let r1 = (y * 2 + 1) * src_stride;
-                let dst_row = y * cap_w * 4;
-                for x in 0..w {
-                    let c00 = (r0 + x * 2) * 4;
-                    let c10 = (r0 + x * 2 + 1) * 4;
-                    let c01 = (r1 + x * 2) * 4;
-                    let c11 = (r1 + x * 2 + 1) * 4;
-                    let d = dst_row + x * 4;
-                    for ch in 0..4 {
-                        let avg = 0.25
-                            * (target.draw_surface.color[c00 + ch]
-                                + target.draw_surface.color[c10 + ch]
-                                + target.draw_surface.color[c01 + ch]
-                                + target.draw_surface.color[c11 + ch]);
-                        target.resolved_rgba8[d + ch] = (avg.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+        resolve_target_rgba8(target, width, height, scale);
+        true
+    }
+}
+
+struct DrawTriParams {
+    source: TriSource,
+    transform: [f32; 4],
+    texture_id: u32,
+    shader: MeshShaderMode,
+    blend: HwBlend,
+    multiply: [f32; 3],
+    screen: [f32; 3],
+    opacity: f32,
+    mask: MaskSampling,
+    cull: CullMode,
+    nearest_mag: bool,
+    stencil: StencilMode,
+    color_write: bool,
+    scissor: [u32; 4],
+}
+
+struct CompositeParams {
+    src_depth: u32,
+    dst: PassTarget,
+    scissor: [u32; 4],
+    color_mode: u8,
+    alpha_mode: u8,
+    opacity: f32,
+    multiply: [f32; 3],
+    screen: [f32; 3],
+    mask: MaskSampling,
+}
+
+impl SoftwareBackend {
+    fn begin_pass(
+        &mut self,
+        target: &mut SoftwareTarget,
+        draw_w: u32,
+        draw_h: u32,
+        pass: PassTarget,
+        clear_color: Option<[u32; 4]>,
+        clear_stencil: bool,
+    ) {
+        self.active_pass = pass;
+        let surf = match pass {
+            PassTarget::Root => &mut target.draw_surface,
+            PassTarget::Layer(d) => {
+                self.ensure_layer(d as usize, draw_w, draw_h);
+                &mut self.layers[d as usize]
+            }
+            PassTarget::Mask => &mut self.mask_surface,
+        };
+        if let Some(rect) = clear_color {
+            surf.clear_color_rect(rect);
+        }
+        if clear_stencil {
+            surf.clear_stencil_all();
+        }
+    }
+
+    fn clear_active_stencil(&mut self, target: &mut SoftwareTarget) {
+        match self.active_pass {
+            PassTarget::Root => target.draw_surface.clear_stencil_all(),
+            PassTarget::Layer(d) => {
+                if let Some(s) = self.layers.get_mut(d as usize) {
+                    s.clear_stencil_all();
+                }
+            }
+            PassTarget::Mask => self.mask_surface.clear_stencil_all(),
+        }
+    }
+
+    fn execute_draw_triangles(
+        &mut self,
+        target: &mut SoftwareTarget,
+        draw_w: u32,
+        draw_h: u32,
+        scratch: &FrameScratch,
+        p: DrawTriParams,
+    ) {
+        if let PassTarget::Layer(d) = self.active_pass {
+            self.ensure_layer(d as usize, draw_w, draw_h);
+        }
+        let Self {
+            textures,
+            meshes,
+            layers,
+            mask_surface,
+            active_pass,
+            ..
+        } = self;
+
+        let (positions, uvs, indices): (&[f32], &[f32], &[u32]) = match p.source {
+            TriSource::CachedMesh(id) => {
+                let Some(m) = meshes.get(&id) else { return };
+                (&m.positions, &m.uvs, &m.indices)
+            }
+            TriSource::Inline {
+                pos_offset,
+                pos_len,
+                uv_offset,
+                uv_len,
+                idx_offset,
+                idx_len,
+            } => (
+                &scratch.floats[pos_offset..pos_offset + pos_len],
+                &scratch.floats[uv_offset..uv_offset + uv_len],
+                &scratch.indices[idx_offset..idx_offset + idx_len],
+            ),
+        };
+        let tex_opt = (p.texture_id != 0).then(|| textures.get(&p.texture_id)).flatten();
+        let surf_tex_opt = if let MeshShaderMode::DynamicSurface { surface_tex, .. } = p.shader {
+            textures.get(&(surface_tex as u32))
+        } else {
+            None
+        };
+        if matches!(p.shader, MeshShaderMode::Textured | MeshShaderMode::MaskAlpha) && tex_opt.is_none() {
+            return;
+        }
+        let [sx, tx, sy, ty] = p.transform;
+        let [sc_x, sc_y, sc_w, sc_h] = p.scissor;
+        let sc_x1 = (sc_x + sc_w).min(draw_w) as i64;
+        let sc_y1 = (sc_y + sc_h).min(draw_h) as i64;
+        let sc_x0 = sc_x.min(draw_w) as i64;
+        let sc_y0 = sc_y.min(draw_h) as i64;
+        if sc_x0 >= sc_x1 || sc_y0 >= sc_y1 {
+            return;
+        }
+
+        let (dst_surf, mask_ref): (&mut SwSurface, Option<&SwSurface>) = match *active_pass {
+            PassTarget::Root => (&mut target.draw_surface, Some(&*mask_surface)),
+            PassTarget::Layer(d) => (&mut layers[d as usize], Some(&*mask_surface)),
+            PassTarget::Mask => (mask_surface, None),
+        };
+        let surf_stride = dst_surf.width as usize;
+        let mask_stride = mask_ref.map_or(0, |m| m.width as usize);
+
+        for tri in indices.chunks_exact(3) {
+            let (ia, ib, ic) = (tri[0] as usize, tri[1] as usize, tri[2] as usize);
+            if ia * 2 + 1 >= positions.len()
+                || ib * 2 + 1 >= positions.len()
+                || ic * 2 + 1 >= positions.len()
+            {
+                continue;
+            }
+            let (raw_ax, raw_ay) = (positions[ia * 2], positions[ia * 2 + 1]);
+            let (mut raw_bx, mut raw_by) = (positions[ib * 2], positions[ib * 2 + 1]);
+            let (mut raw_cx, mut raw_cy) = (positions[ic * 2], positions[ic * 2 + 1]);
+            let (ax, ay) = (sx * raw_ax + tx, sy * raw_ay + ty);
+            let (mut bx, mut by) = (sx * raw_bx + tx, sy * raw_by + ty);
+            let (mut cx, mut cy) = (sx * raw_cx + tx, sy * raw_cy + ty);
+            let mut area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+            if area.abs() < 1e-12 || !area.is_finite() {
+                continue;
+            }
+            match p.cull {
+                CullMode::None => {}
+                CullMode::BackCcwFront => {
+                    if area > 0.0 {
+                        continue;
+                    }
+                }
+                CullMode::FrontCwFront => {
+                    if area < 0.0 {
+                        continue;
                     }
                 }
             }
-        } else {
-            for y in 0..h {
-                let src_row = y * src_stride * 4;
-                let dst_row = y * cap_w * 4;
-                crate::render::to_rgba8(
-                    &target.draw_surface.color[src_row..src_row + w * 4],
-                    false,
-                    &mut target.resolved_rgba8[dst_row..dst_row + w * 4],
-                );
+            let mut ib_eff = ib;
+            let mut ic_eff = ic;
+            // Canonicalize non-culled CW triangles to area < 0 so top-left edge tie-breaking is water-tight.
+            if area > 0.0 {
+                std::mem::swap(&mut bx, &mut cx);
+                std::mem::swap(&mut by, &mut cy);
+                std::mem::swap(&mut raw_bx, &mut raw_cx);
+                std::mem::swap(&mut raw_by, &mut raw_cy);
+                std::mem::swap(&mut ib_eff, &mut ic_eff);
+                area = -area;
+            }
+
+            let x0 = ((ax.min(bx).min(cx) - 0.5).floor() as i64).max(sc_x0);
+            let x1 = ((ax.max(bx).max(cx) - 0.5).ceil() as i64).min(sc_x1 - 1);
+            let y0 = ((ay.min(by).min(cy) - 0.5).floor() as i64).max(sc_y0);
+            let y1 = ((ay.max(by).max(cy) - 0.5).ceil() as i64).min(sc_y1 - 1);
+            if x0 > x1 || y0 > y1 {
+                continue;
+            }
+
+            let inv = 1.0 / area;
+            let (dy0, dx0) = (by - cy, cx - bx);
+            let (dy1, dx1) = (cy - ay, ax - cx);
+            let (dy2, dx2) = (ay - by, bx - ax);
+
+            let has_uvs = ia * 2 + 1 < uvs.len()
+                && ib_eff * 2 + 1 < uvs.len()
+                && ic_eff * 2 + 1 < uvs.len();
+            let tri_uvs = if has_uvs {
+                [
+                    uvs[ia * 2],
+                    uvs[ia * 2 + 1],
+                    uvs[ib_eff * 2],
+                    uvs[ib_eff * 2 + 1],
+                    uvs[ic_eff * 2],
+                    uvs[ic_eff * 2 + 1],
+                ]
+            } else {
+                [0.0; 6]
+            };
+            let lod = compute_triangle_lod(tex_opt, has_uvs, ax, ay, bx, by, cx, cy, inv, tri_uvs);
+
+            for y in y0..=y1 {
+                let py = y as f32 + 0.5;
+                let cy_py = cy - py;
+                let by_py = by - py;
+                let ay_py = ay - py;
+                let dst_row = y as usize * surf_stride;
+                let mask_row = y as usize * mask_stride;
+                for x in x0..=x1 {
+                    let px = x as f32 + 0.5;
+                    // Since area < 0, points inside have negative cross products; negate so inside >= 0.
+                    let e0 = -((bx - px) * cy_py - by_py * (cx - px));
+                    let e1 = -((cx - px) * ay_py - cy_py * (ax - px));
+                    let e2 = -((ax - px) * by_py - ay_py * (bx - px));
+                    if !inside_top_left(e0, dy0, dx0)
+                        || !inside_top_left(e1, dy1, dx1)
+                        || !inside_top_left(e2, dy2, dx2)
+                    {
+                        continue;
+                    }
+                    let w0 = -e0 * inv;
+                    let w1 = -e1 * inv;
+                    let w2 = 1.0 - w0 - w1;
+                    let p_idx = dst_row + x as usize;
+                    match p.stencil {
+                        StencilMode::Disabled => {}
+                        StencilMode::WriteOne => {
+                            dst_surf.stencil[p_idx] = 1;
+                        }
+                        StencilMode::TestEqualOne => {
+                            if dst_surf.stencil[p_idx] != 1 {
+                                continue;
+                            }
+                        }
+                    }
+                    if !p.color_write {
+                        continue;
+                    }
+
+                    let u = w0 * tri_uvs[0] + w1 * tri_uvs[2] + w2 * tri_uvs[4];
+                    let v = w0 * tri_uvs[1] + w1 * tri_uvs[3] + w2 * tri_uvs[5];
+                    let raw_pos = [
+                        w0 * raw_ax + w1 * raw_bx + w2 * raw_cx,
+                        w0 * raw_ay + w1 * raw_by + w2 * raw_cy,
+                    ];
+                    let Some(frag) = shade_fragment(
+                        &p,
+                        tex_opt,
+                        surf_tex_opt,
+                        u,
+                        v,
+                        lod,
+                        raw_pos,
+                        mask_ref,
+                        mask_row + x as usize,
+                    ) else {
+                        continue;
+                    };
+                    hw_blend_apply(p.blend, &mut dst_surf.color[p_idx * 4..p_idx * 4 + 4], frag);
+                }
             }
         }
-        true
+    }
+
+    fn execute_composite_layer(
+        &mut self,
+        target: &mut SoftwareTarget,
+        draw_w: u32,
+        draw_h: u32,
+        p: CompositeParams,
+    ) {
+        self.active_pass = p.dst;
+        let [rx, ry, rw, rh] = p.scissor;
+        let x0 = (rx as usize).min(draw_w as usize);
+        let y0 = (ry as usize).min(draw_h as usize);
+        let x1 = ((rx + rw) as usize).min(draw_w as usize);
+        let y1 = ((ry + rh) as usize).min(draw_h as usize);
+        if x0 >= x1 || y0 >= y1 || p.src_depth as usize >= self.layers.len() {
+            return;
+        }
+        match p.dst {
+            PassTarget::Root => {
+                let src_layer = &self.layers[p.src_depth as usize];
+                composite_region(
+                    &src_layer.color,
+                    src_layer.width as usize,
+                    (x0, y0),
+                    &mut target.draw_surface,
+                    &self.mask_surface,
+                    (x0, y0, x1, y1),
+                    &p,
+                );
+            }
+            PassTarget::Layer(dst_d) => {
+                if dst_d == p.src_depth || dst_d as usize >= self.layers.len() {
+                    return;
+                }
+                // Copy source region into snapshot_color to satisfy disjoint mutable borrow.
+                let rect_w = x1 - x0;
+                let rect_h = y1 - y0;
+                self.snapshot_color.resize(rect_w * rect_h * 4, 0.0);
+                {
+                    let src_layer = &self.layers[p.src_depth as usize];
+                    let src_stride = src_layer.width as usize;
+                    for ry_i in 0..rect_h {
+                        let s_off = ((y0 + ry_i) * src_stride + x0) * 4;
+                        let b_off = ry_i * rect_w * 4;
+                        self.snapshot_color[b_off..b_off + rect_w * 4]
+                            .copy_from_slice(&src_layer.color[s_off..s_off + rect_w * 4]);
+                    }
+                }
+                composite_region(
+                    &self.snapshot_color,
+                    rect_w,
+                    (0, 0),
+                    &mut self.layers[dst_d as usize],
+                    &self.mask_surface,
+                    (x0, y0, x1, y1),
+                    &p,
+                );
+            }
+            PassTarget::Mask => {}
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn compute_triangle_lod(
+    tex_opt: Option<&SwTexture>,
+    has_uvs: bool,
+    ax: f32,
+    ay: f32,
+    bx: f32,
+    by: f32,
+    cx: f32,
+    cy: f32,
+    inv: f32,
+    tri_uvs: [f32; 6],
+) -> f32 {
+    let Some(tex) = tex_opt else { return 0.0 };
+    if tex.mips.len() <= 1 || !has_uvs {
+        return 0.0;
+    }
+    let m0 = &tex.mips[0];
+    let dw0_dx = (cy - by) * inv;
+    let dw1_dx = (ay - cy) * inv;
+    let dw2_dx = -dw0_dx - dw1_dx;
+    let dw0_dy = (bx - cx) * inv;
+    let dw1_dy = (cx - ax) * inv;
+    let dw2_dy = -dw0_dy - dw1_dy;
+    let [ua, va, ub, vb, uc, vc] = tri_uvs;
+    let du_dx = (dw0_dx * ua + dw1_dx * ub + dw2_dx * uc) * m0.width as f32;
+    let dv_dx = (dw0_dx * va + dw1_dx * vb + dw2_dx * vc) * m0.height as f32;
+    let du_dy = (dw0_dy * ua + dw1_dy * ub + dw2_dy * uc) * m0.width as f32;
+    let dv_dy = (dw0_dy * va + dw1_dy * vb + dw2_dy * vc) * m0.height as f32;
+    let rho2 = (du_dx * du_dx + dv_dx * dv_dx).max(du_dy * du_dy + dv_dy * dv_dy);
+    if rho2 > 1.0 {
+        0.5 * rho2.log2()
+    } else {
+        0.0
+    }
+}
+
+#[inline]
+fn mask_factor(mask: MaskSampling, mask_surface: Option<&SwSurface>, pixel_idx: usize) -> f32 {
+    match mask {
+        MaskSampling::None => 1.0,
+        MaskSampling::Normal => mask_surface.map_or(1.0, |ms| ms.color[pixel_idx * 4 + 3]),
+        MaskSampling::Inverted => mask_surface.map_or(0.0, |ms| 1.0 - ms.color[pixel_idx * 4 + 3]),
+    }
+}
+
+#[inline]
+fn apply_tinted_mask_opacity(
+    sample: [f32; 4],
+    multiply: [f32; 3],
+    screen: [f32; 3],
+    base_opacity: f32,
+    mask: MaskSampling,
+    mask_surface: Option<&SwSurface>,
+    mask_pixel_idx: usize,
+) -> Option<[f32; 4]> {
+    let mut rgb = [
+        sample[0] * multiply[0],
+        sample[1] * multiply[1],
+        sample[2] * multiply[2],
+    ];
+    for k in 0..3 {
+        rgb[k] += screen[k] * (sample[3] - rgb[k]);
+    }
+    let scale_a = base_opacity * mask_factor(mask, mask_surface, mask_pixel_idx);
+    if scale_a <= 0.0 {
+        return None;
+    }
+    Some([
+        rgb[0] * scale_a,
+        rgb[1] * scale_a,
+        rgb[2] * scale_a,
+        sample[3] * scale_a,
+    ])
+}
+
+#[allow(clippy::too_many_arguments)]
+fn shade_fragment(
+    p: &DrawTriParams,
+    tex_opt: Option<&SwTexture>,
+    surf_tex_opt: Option<&SwTexture>,
+    u: f32,
+    v: f32,
+    lod: f32,
+    raw_pos: [f32; 2],
+    mask_ref: Option<&SwSurface>,
+    mask_pixel_idx: usize,
+) -> Option<[f32; 4]> {
+    match p.shader {
+        MeshShaderMode::SolidColor(rgba) => Some(rgba),
+        MeshShaderMode::MaskAlpha => {
+            let tex = tex_opt?;
+            let a = sample_texture(tex, u, v, lod, p.nearest_mag)[3];
+            (a > 0.0).then_some([0.0, 0.0, 0.0, a])
+        }
+        MeshShaderMode::Textured => {
+            let tex = tex_opt?;
+            let s = sample_texture(tex, u, v, lod, p.nearest_mag);
+            if s[3] <= 0.0 {
+                return None;
+            }
+            apply_tinted_mask_opacity(s, p.multiply, p.screen, p.opacity, p.mask, mask_ref, mask_pixel_idx)
+        }
+        MeshShaderMode::DynamicSurface {
+            homography_inv,
+            flip_y,
+            ..
+        } => {
+            let art_tex = tex_opt?;
+            let ext_tex = surf_tex_opt?;
+            let art_a = sample_texture(art_tex, u, v, lod, p.nearest_mag)[3];
+            if art_a <= 0.001 {
+                return None;
+            }
+            let (su, mut sv) = project_mat3(homography_inv, raw_pos[0], raw_pos[1])?;
+            if flip_y {
+                sv = 1.0 - sv;
+            }
+            let ext = sample_texture(ext_tex, su.clamp(0.0, 1.0), sv.clamp(0.0, 1.0), 0.0, false);
+            if ext[3] <= 0.0 {
+                return None;
+            }
+            apply_tinted_mask_opacity(
+                ext,
+                p.multiply,
+                p.screen,
+                art_a * p.opacity,
+                p.mask,
+                mask_ref,
+                mask_pixel_idx,
+            )
+        }
+    }
+}
+
+fn composite_region(
+    src_color: &[f32],
+    src_stride: usize,
+    src_origin: (usize, usize),
+    dst_surf: &mut SwSurface,
+    mask_surface: &SwSurface,
+    rect: (usize, usize, usize, usize),
+    p: &CompositeParams,
+) {
+    let (x0, y0, x1, y1) = rect;
+    let (sx0, sy0) = src_origin;
+    let dst_stride = dst_surf.width as usize;
+    let mask_stride = mask_surface.width as usize;
+    for y in y0..y1 {
+        let sy = sy0 + (y - y0);
+        for x in x0..x1 {
+            let sx = sx0 + (x - x0);
+            let s_off = (sy * src_stride + sx) * 4;
+            let la = src_color[s_off + 3];
+            if la <= 0.0 {
+                continue;
+            }
+            let k = p.opacity * mask_factor(p.mask, Some(mask_surface), y * mask_stride + x);
+            let a = la * k;
+            if a <= 0.0 {
+                continue;
+            }
+            let inv_la = 1.0 / la;
+            let mut c = [0.0f32; 3];
+            for i in 0..3 {
+                c[i] = (src_color[s_off + i] * inv_la).clamp(0.0, 1.0) * p.multiply[i];
+                c[i] += p.screen[i] - c[i] * p.screen[i];
+            }
+            let d_off = (y * dst_stride + x) * 4;
+            composite(
+                p.color_mode,
+                p.alpha_mode,
+                &mut dst_surf.color[d_off..d_off + 4],
+                [c[0] * a, c[1] * a, c[2] * a, a],
+            );
+        }
+    }
+}
+
+fn resolve_target_rgba8(target: &mut SoftwareTarget, width: u32, height: u32, scale: u32) {
+    let w = width.max(1) as usize;
+    let h = height.max(1) as usize;
+    let cap_w = target.capacity_width as usize;
+    let src_stride = target.draw_surface.width as usize;
+    if scale == 2 {
+        for y in 0..h {
+            let r0 = (y * 2) * src_stride;
+            let r1 = (y * 2 + 1) * src_stride;
+            let dst_row = y * cap_w * 4;
+            for x in 0..w {
+                let c00 = (r0 + x * 2) * 4;
+                let c10 = (r0 + x * 2 + 1) * 4;
+                let c01 = (r1 + x * 2) * 4;
+                let c11 = (r1 + x * 2 + 1) * 4;
+                let d = dst_row + x * 4;
+                for ch in 0..4 {
+                    let avg = 0.25
+                        * (target.draw_surface.color[c00 + ch]
+                            + target.draw_surface.color[c10 + ch]
+                            + target.draw_surface.color[c01 + ch]
+                            + target.draw_surface.color[c11 + ch]);
+                    target.resolved_rgba8[d + ch] = (avg.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+                }
+            }
+        }
+    } else {
+        for y in 0..h {
+            let src_row = y * src_stride * 4;
+            let dst_row = y * cap_w * 4;
+            crate::render::to_rgba8(
+                &target.draw_surface.color[src_row..src_row + w * 4],
+                false,
+                &mut target.resolved_rgba8[dst_row..dst_row + w * 4],
+            );
+        }
     }
 }

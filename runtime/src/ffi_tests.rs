@@ -3,6 +3,7 @@
 use super::*;
 use crate::rig::*;
 use crate::tests::{mesh, parameter, rig};
+use std::ffi::CStr;
 use std::sync::Arc;
 
 fn triangle(parent: Option<usize>) -> Rig {
@@ -110,7 +111,14 @@ fn a_panic_in_the_first_evaluation_fails_the_load_with_its_message() {
 #[test]
 fn the_header_declares_every_exported_function_and_this_abi_version() {
     let header = include_str!("../include/p2l_runtime.h");
-    let source = include_str!("ffi.rs");
+    let source = concat!(
+        include_str!("ffi/mod.rs"),
+        include_str!("ffi/rig_api.rs"),
+        include_str!("ffi/motion_api.rs"),
+        include_str!("ffi/surface_api.rs"),
+        include_str!("ffi/render_api.rs"),
+        include_str!("ffi/gpu_api.rs"),
+    );
     let exported: Vec<&str> = source.split("extern \"C\" fn ").skip(1).map(|s| &s[..s.find('(').unwrap()]).collect();
     // Declarations: the first p2l_ name followed by a parenthesis on each line outside comments and macros.
     let declared: Vec<&str> = header.lines()
