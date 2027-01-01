@@ -391,24 +391,6 @@ internal val VERTEX_TOOLS = setOf(
     CanvasTool.BRUSH, CanvasTool.SMOOTH, CanvasTool.INFLATE,
 )
 
-/**
- * Every tool the left toolbar can show, in the order it shows them: each mode shows the tools of its palette, and
- * object mode the creation tools after them ([toolbarRows]).
- */
-internal val TOOLBAR_TOOL_ORDER = listOf(
-    CanvasTool.SELECT, CanvasTool.TRANSFORM, CanvasTool.LASSO_SELECT, CanvasTool.BRUSH_SELECT,
-    CanvasTool.BRUSH, CanvasTool.SMOOTH, CanvasTool.INFLATE,
-    CanvasTool.SKELETON_POSE, CanvasTool.SKELETON_EDIT,
-    CanvasTool.MESH_POINT, CanvasTool.MESH_DELETE, CanvasTool.MESH_KNIFE,
-    CanvasTool.SUBDIVIDE, CanvasTool.GLUE, CanvasTool.ARTMESH_SPLIT,
-    CanvasTool.INTERIOR, CanvasTool.FEATURE,
-    CanvasTool.WEIGHT_PAINT, CanvasTool.WEIGHT_GRADIENT, CanvasTool.SIM_OBSTACLE, CanvasTool.SIM_COLLISION_PAINT, CanvasTool.SIM_TEXTURE_DIRECTION,
-    CanvasTool.PAINT_BRUSH, CanvasTool.PAINT_PENCIL, CanvasTool.PAINT_ERASER, CanvasTool.PAINT_BLUR,
-    CanvasTool.PAINT_BUCKET, CanvasTool.PAINT_GRADIENT, CanvasTool.PAINT_EYEDROPPER,
-    CanvasTool.PAINT_SHAPE, CanvasTool.PAINT_SELECT, CanvasTool.PAINT_TRANSFORM,
-    CanvasTool.CREATE_WARP, CanvasTool.CREATE_ROTATION, CanvasTool.CREATE_DEFORM_PATH,
-)
-
 /** The rows of [mode]'s toolbar in the groups it separates with rules: the palette, then the creation tools where offered. */
 internal fun toolbarRows(mode: EditHierarchyMode): List<List<CanvasTool>> =
     toolbarGroups(mode) + listOfNotNull(CREATE_GROUP_TOOLS.takeIf { createGroupOffered(mode) })

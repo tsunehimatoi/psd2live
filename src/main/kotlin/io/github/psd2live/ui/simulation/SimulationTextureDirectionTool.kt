@@ -12,7 +12,6 @@ import io.github.psd2live.algorithms.simulation.SimKind
 import io.github.psd2live.core.sim.SimMeshTextureDirections
 import io.github.psd2live.core.sim.SimTextureDirections
 import io.github.psd2live.core.sim.SimTriangleDirection
-import io.github.psd2live.core.sim.SimulationCatalog
 import io.github.psd2live.document.CanvasViewport
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.render.SkiaGpu
@@ -108,24 +107,7 @@ internal class SimulationTextureDirectionTool(private val editor: CanvasEditor) 
 		topologyCache.getOrPut(mesh) { SimTextureDirections.topology(RigIrMapper.drawableMeshToIr(mesh)) }
 
 	/** Resolves the active simulation, preferring the selected simulation or a cloth body on the selected layer. */
-	fun activeSimulation(): RigSimEdit? {
-		val state = editor.state
-		val sims = SimulationCatalog.entries(state.rigEdits)
-		if (sims.isEmpty()) return null
-		editor.viewModel.selectedSimulationId?.let { id ->
-			sims.firstOrNull { it.id == id }?.let { return it }
-		}
-		val model = state.previewModel
-		val layerId = state.selectedLayerId
-		if (model != null && layerId != null) {
-			val meshIds = model.rig.puppet.drawables
-				.filter { (model.rig.ownLayerIdByDrawableId[it.id.raw] ?: it.id.raw) == layerId }
-				.mapTo(HashSet()) { it.id.raw }
-			sims.firstOrNull { it.kind == SimKind.CLOTH && it.targets.any { m -> m in meshIds } }?.let { return it }
-			sims.firstOrNull { it.targets.any { m -> m in meshIds } }?.let { return it }
-		}
-		return sims.firstOrNull { it.kind == SimKind.CLOTH } ?: sims.first()
-	}
+	fun activeSimulation(): RigSimEdit? = resolveActiveSimulation(editor, preferKind = SimKind.CLOTH)
 
 	fun scene(): Scene? {
 		val state = editor.state

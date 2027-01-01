@@ -42,7 +42,7 @@ internal object DirectClothShapes {
             val dy = (state.y[b] - state.y[a]).toDouble()
             dx * (state.y[c] - state.y[a]) - dy * (state.x[c] - state.x[a])
         }
-        private val parent = IntArray(state.count) { it }
+        private val parent = DisjointSet(state.count)
         private val pinned = BooleanArray(state.count)
         private val row = IntArray(state.count) { -1 }
         private val horizontal = DoubleArray(state.count)
@@ -67,17 +67,17 @@ internal object DirectClothShapes {
             for (edge in 0 until welds.size) {
                 if (edge % 256 == 0) check()
                 if (welds.weightA[edge] <= 0f && welds.weightB[edge] <= 0f) continue
-                join(parent, welds.a[edge], welds.b[edge])
+                parent.join(welds.a[edge], welds.b[edge])
             }
-            for (p in parent.indices) {
+            for (p in 0 until state.count) {
                 val held = solver.pinWeight[p] >= 0.999f ||
                     (scene.anchorOf(p) != null && solver.pinWeight[p] >= 0.5f)
-                if (held) pinned[root(parent, p)] = true
+                if (held) pinned[parent.root(p)] = true
             }
 
             var free = 0
-            for (p in parent.indices) if (root(parent, p) == p && !pinned[p]) row[p] = free++
-            for (p in parent.indices) row[p] = row[root(parent, p)]
+            for (p in 0 until state.count) if (parent.root(p) == p && !pinned[p]) row[p] = free++
+            for (p in 0 until state.count) row[p] = row[parent.root(p)]
             representative = IntArray(free)
             for (p in row.indices) if (row[p] >= 0) representative[row[p]] = p
             val particleMass = DoubleArray(state.count) { 1.0 / state.invMass[it].coerceAtLeast(1e-9f) }
@@ -101,12 +101,12 @@ internal object DirectClothShapes {
             val stretch = solver.stretch
             // Two panels welded into one garment rotate about the same waist, while disconnected
             // garments and islands retain their own roots.
-            val connected = parent.copyOf()
+            val connected = parent.copy()
             for (edge in 0 until stretch.size) {
                 if (edge % 256 == 0) check()
-                join(connected, stretch.a[edge], stretch.b[edge])
+                connected.join(stretch.a[edge], stretch.b[edge])
             }
-            val island = IntArray(state.count) { root(connected, it) }
+            val island = IntArray(state.count) { connected.root(it) }
             val top = DoubleArray(state.count) { Double.NEGATIVE_INFINITY }
             val bottom = DoubleArray(state.count) { Double.POSITIVE_INFINITY }
             val pinMass = DoubleArray(state.count)
@@ -244,24 +244,6 @@ internal object DirectClothShapes {
                 grainX[p] = sx[j] / length
                 grainY[p] = sy[j] / length
             }
-        }
-
-        private fun join(parent: IntArray, a: Int, b: Int) {
-            val first = root(parent, a)
-            val second = root(parent, b)
-            parent[maxOf(first, second)] = minOf(first, second)
-        }
-
-        private fun root(parent: IntArray, particle: Int): Int {
-            var canonical = particle
-            while (parent[canonical] != canonical) canonical = parent[canonical]
-            var p = particle
-            while (p != canonical) {
-                val next = parent[p]
-                parent[p] = canonical
-                p = next
-            }
-            return canonical
         }
 
         fun displace(kind: DirectMotionKind, key: Float, check: () -> Unit, sway: FloatArray? = null): FloatArray {

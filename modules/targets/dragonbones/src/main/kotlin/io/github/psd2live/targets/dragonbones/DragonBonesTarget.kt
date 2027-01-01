@@ -4,6 +4,7 @@
 package io.github.psd2live.targets.dragonbones
 
 import io.github.psd2live.format.compile.*
+import io.github.psd2live.format.compile.ExportJson as J
 import io.github.psd2live.format.eval.IrRotationWorld
 import io.github.psd2live.format.eval.buildBoneWorld
 import io.github.psd2live.format.eval.buildDeformerWorlds
@@ -160,7 +161,7 @@ public class DragonBonesTarget(private val evaluator: GeometryEvaluator) : Expor
 		val frameRate: Int, val losses: MutableList<LossEntry>,
 	) {
 		val rest = bake.rest
-		val allAxes: List<BakeAxis> = bake.axes + extraDbAxes(ir, bake.axes)
+		val allAxes: List<BakeAxis> = bake.axes + ParameterBake.extraAxes(ir, bake.axes)
 		val allSamples: Map<BakeAxis, List<List<PoseGeometry>>> = buildMap {
 			putAll(bake.samples)
 			for (axis in allAxes) if (axis !in this) {
@@ -491,37 +492,5 @@ public class DragonBonesTarget(private val evaluator: GeometryEvaluator) : Expor
 			)
 			return StringBuilder().also(document::write).toString()
 		}
-	}
-}
-
-private fun extraDbAxes(ir: RigIR, base: List<BakeAxis>): List<BakeAxis> {
-	val existing = base.mapTo(HashSet()) { it.x.id }
-	val keys = HashMap<String, MutableSet<Float>>()
-	fun grid(grid: KeyGrid<*>?) {
-		grid?.axes?.forEach { axis ->
-			val set = keys.getOrPut(axis.parameter) { HashSet() }
-			for (i in 0 until axis.keys.size) set += axis.keys[i]
-		}
-	}
-	fun channels(channels: Channels) = channels.values.forEach(::grid)
-	fun shapes(bindings: List<BlendBinding<*>>) = bindings.forEach { b ->
-		val set = keys.getOrPut(b.parameter) { HashSet() }
-		for (i in 0 until b.keys.size) set += b.keys[i]
-		b.limits.forEach { lim ->
-			val lset = keys.getOrPut(lim.parameter) { HashSet() }
-			lim.points.forEach { pt -> lset += pt.value }
-		}
-	}
-	for (bone in ir.bones) { grid(bone.pivot); shapes(bone.shapes) }
-	for (mesh in ir.meshes) for (inf in mesh.influences) {
-		inf.intensityChannels.forEach(::grid)
-		inf.intensityModulators.forEach { mod -> grid(mod.track); shapes(mod.shapes) }
-		grid(inf.localOffsets)
-		shapes(inf.localShapes)
-	}
-	for (slice in ir.surfaceSlices) { channels(slice.channels); shapes(slice.shapes) }
-	return ir.parameters.filter { it.id !in existing && it.id in keys && it.max > it.min }.map { p ->
-		val ks = (keys[p.id].orEmpty() + listOf(p.min, p.default, p.max)).filter { it in p.min..p.max }.distinct().sorted()
-		BakeAxis(p, ks, null, listOf(p.default))
 	}
 }

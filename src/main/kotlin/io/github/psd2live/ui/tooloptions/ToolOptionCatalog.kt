@@ -216,22 +216,6 @@ internal val SKELETON_WEIGHT_VALUE = SliderOption("skeleton.weightValue", "skele
 internal val BRUSH_TIP = ChoiceOption("variant.brushTip", "editor.brushShape", { BrushShape.entries }, { _, s -> tr(s.labelKey) },
     { it.brushShape }, { e, s -> e.brushShape = s }, variant = true, place = OptionPlace.MENU)
 
-internal val MESH_POINT_MODE = ChoiceOption("variant.meshPoint", "editor.tool.mesh_point", { io.github.psd2live.ui.MeshPointMode.entries },
-    { _, m -> tr(m.labelKey) }, { it.meshPointMode }, { e, m -> e.selectMeshPointMode(m) }, variant = true, place = OptionPlace.MENU)
-
-internal val PAINT_SHAPE_KIND = ChoiceOption("variant.paintShape", "editor.tool.paint_shape", { io.github.psd2live.ui.PaintShape.entries },
-    { _, s -> tr(s.labelKey) }, { it.paintShape }, { e, s -> e.selectPaintShape(s) }, variant = true, place = OptionPlace.MENU)
-
-internal val GLUE_SUB = ChoiceOption("variant.glue", "editor.tool.glue", { GlueSubTool.entries },
-    { _, s -> tr(io.github.psd2live.ui.GLUE_SUB_TOOL_LABELS.first { it.first == s }.second) }, { it.glueSubTool }, { e, s -> e.glueSubTool = s },
-    variant = true, place = OptionPlace.MENU)
-
-internal val SKELETON_EDIT_SUB = ChoiceOption("variant.skeletonEdit", "editor.tool.skeleton_edit", { SkeletonEditSubTool.entries },
-    { _, s -> tr(s.labelKey) }, { it.skeletonEditSubTool }, { e, s -> e.skeletonEditSubTool = s }, variant = true, place = OptionPlace.MENU)
-
-internal val SKELETON_POSE_SUB = ChoiceOption("variant.skeletonPose", "editor.tool.skeleton_pose", { SkeletonPoseSubTool.entries },
-    { _, s -> tr(s.labelKey) }, { it.skeletonPoseSubTool }, { e, s -> e.skeletonPoseSubTool = s }, variant = true, place = OptionPlace.MENU)
-
 internal val WEIGHT_KIND = ChoiceOption("variant.weightKind", "editor.weightKind", { io.github.psd2live.ui.PAINTED_GROUP_KINDS },
     { _, k -> tr("sim.group.${k.jsonName}") }, { it.weightGroupKind }, { e, k -> e.weightGroupKind = k }, variant = true, place = OptionPlace.MENU)
 
@@ -268,9 +252,6 @@ internal val PAINT_SYMMETRY = ChoiceOption("paint.symmetry", "editor.paint.symme
 internal val PAINT_LOCK_ALPHA = ToggleOption("paint.lockAlpha", "editor.paint.lockAlpha", { it.paintLockAlpha }, { e, on -> e.paintLockAlpha = on }, advanced = true)
 
 internal val PAINT_CONTIGUOUS = ToggleOption("paint.contiguous", "editor.paint.contiguous", { it.paintContiguous }, { e, on -> e.paintContiguous = on })
-
-internal val PAINT_SELECT_KIND = ChoiceOption("variant.paintSelect", "editor.tool.paint_select", { io.github.psd2live.ui.PaintSelectShape.entries },
-    { _, s -> tr(s.labelKey) }, { it.paintSelectShape }, { e, s -> e.paintSelectShape = s }, variant = true, place = OptionPlace.MENU)
 
 internal val PAINT_SELECT_OP = ChoiceOption("paint.selectOp", "editor.paintSelect.op", { io.github.psd2live.ui.PAINT_SELECT_OP_LABELS.map { it.first } },
     { _, op -> tr(io.github.psd2live.ui.PAINT_SELECT_OP_LABELS.first { it.first == op }.second) }, { it.paintSelectOp },

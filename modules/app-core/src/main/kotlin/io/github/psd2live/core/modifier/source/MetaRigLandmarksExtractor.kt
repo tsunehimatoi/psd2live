@@ -453,25 +453,42 @@ object MetaRigLandmarksExtractor {
 		return LandmarkRect(minX, minY, maxX, maxY)
 	}
 
+	private class SideEyeRegions(
+		val side: String,
+		val lashes: List<MeshLandmark>,
+		val whiteBounds: LandmarkRect?,
+		val lashBounds: LandmarkRect?,
+		val irisBounds: LandmarkRect?,
+		val centroidX: Float,
+		val centroidY: Float,
+	)
+
+	private fun classifySideEye(meshes: List<MeshLandmark>, side: String): SideEyeRegions? {
+		val sideEyes = meshes.filter { it.side == side && it.semanticTag in EYE_TAGS }
+		if (sideEyes.isEmpty()) return null
+		val whites = sideEyes.filter { it.semanticTag == SemanticTag.EYEWHITE.name }
+		val lashes = sideEyes.filter { it.semanticTag == SemanticTag.EYELASH.name || it.semanticTag == SemanticTag.EYE_CLOSE.name }
+		val irides = sideEyes.filter { it.semanticTag == SemanticTag.IRIDES.name && it.role != PartRole.HIGHLIGHT.name }
+		val anchorGroup = irides.ifEmpty { whites.ifEmpty { sideEyes } }
+		return SideEyeRegions(
+			side = side,
+			lashes = lashes,
+			whiteBounds = whites.takeIf { it.isNotEmpty() }?.let { unionRects(it.map { m -> m.restBounds }) },
+			lashBounds = lashes.takeIf { it.isNotEmpty() }?.let { unionRects(it.map { m -> m.restBounds }) },
+			irisBounds = irides.takeIf { it.isNotEmpty() }?.let { unionRects(it.map { m -> m.restBounds }) },
+			centroidX = anchorGroup.map { it.centroidX }.average().toFloat(),
+			centroidY = anchorGroup.map { it.centroidY }.average().toFloat(),
+		)
+	}
+
 	private fun buildEyeLandmarks(
 		meshes: List<MeshLandmark>,
 		layersById: Map<String, ClassifiedLayer>,
 		rigCtx: RigBuilder.RigContext?,
-	): List<EyeLandmark> {
-		val sides = listOf(Side.LEFT.name, Side.RIGHT.name)
-		return sides.mapNotNull { side ->
-			val sideEyes = meshes.filter { it.side == side && it.semanticTag in EYE_TAGS }
-			if (sideEyes.isEmpty()) return@mapNotNull null
-			val whites = sideEyes.filter { it.semanticTag == SemanticTag.EYEWHITE.name }
-			val lashes = sideEyes.filter { it.semanticTag == SemanticTag.EYELASH.name || it.semanticTag == SemanticTag.EYE_CLOSE.name }
-			val irides = sideEyes.filter { it.semanticTag == SemanticTag.IRIDES.name && it.role != PartRole.HIGHLIGHT.name }
-			val whiteRect = whites.takeIf { it.isNotEmpty() }?.let { unionRects(it.map { m -> m.restBounds }) }
-			val lashRect = lashes.takeIf { it.isNotEmpty() }?.let { unionRects(it.map { m -> m.restBounds }) }
-			val irisRect = irides.takeIf { it.isNotEmpty() }?.let { unionRects(it.map { m -> m.restBounds }) }
-			val anchorGroup = irides.ifEmpty { whites.ifEmpty { sideEyes } }
-			val cx = anchorGroup.map { it.centroidX }.average().toFloat()
-			val cy = anchorGroup.map { it.centroidY }.average().toFloat()
-			val primaryLashLayer = lashes.firstNotNullOfOrNull { it.layer?.let(layersById::get) }
+	): List<EyeLandmark> =
+		listOf(Side.LEFT.name, Side.RIGHT.name).mapNotNull { side ->
+			val regions = classifySideEye(meshes, side) ?: return@mapNotNull null
+			val primaryLashLayer = regions.lashes.firstNotNullOfOrNull { it.layer?.let(layersById::get) }
 			val centerline = if (rigCtx != null && primaryLashLayer != null && rigCtx.faceRig.initialAngleZ == 0f) {
 				runCatching {
 					val cl = RigBuilder.eyelashCenterline(rigCtx.rigLayer(primaryLashLayer))
@@ -479,16 +496,15 @@ object MetaRigLandmarksExtractor {
 				}.getOrNull()
 			} else null
 			EyeLandmark(
-				side = side,
-				whiteBounds = whiteRect,
-				lashBounds = lashRect,
-				irisBounds = irisRect,
-				centroidX = cx,
-				centroidY = cy,
+				side = regions.side,
+				whiteBounds = regions.whiteBounds,
+				lashBounds = regions.lashBounds,
+				irisBounds = regions.irisBounds,
+				centroidX = regions.centroidX,
+				centroidY = regions.centroidY,
 				centerline = centerline,
 			)
 		}
-	}
 
 	private fun buildMouthLandmark(
 		meshes: List<MeshLandmark>,
@@ -514,19 +530,14 @@ object MetaRigLandmarksExtractor {
 	): List<EyeLandmark> {
 		val prevBySide = previous.associateBy { it.side }
 		return listOf(Side.LEFT.name, Side.RIGHT.name).mapNotNull { side ->
-			val sideEyes = meshes.filter { it.side == side && it.semanticTag in EYE_TAGS }
-			if (sideEyes.isEmpty()) return@mapNotNull prevBySide[side]
-			val whites = sideEyes.filter { it.semanticTag == SemanticTag.EYEWHITE.name }
-			val lashes = sideEyes.filter { it.semanticTag == SemanticTag.EYELASH.name || it.semanticTag == SemanticTag.EYE_CLOSE.name }
-			val irides = sideEyes.filter { it.semanticTag == SemanticTag.IRIDES.name && it.role != PartRole.HIGHLIGHT.name }
-			val anchorGroup = irides.ifEmpty { whites.ifEmpty { sideEyes } }
+			val regions = classifySideEye(meshes, side) ?: return@mapNotNull prevBySide[side]
 			EyeLandmark(
-				side = side,
-				whiteBounds = whites.takeIf { it.isNotEmpty() }?.let { unionRects(it.map { m -> m.restBounds }) },
-				lashBounds = lashes.takeIf { it.isNotEmpty() }?.let { unionRects(it.map { m -> m.restBounds }) },
-				irisBounds = irides.takeIf { it.isNotEmpty() }?.let { unionRects(it.map { m -> m.restBounds }) },
-				centroidX = anchorGroup.map { it.centroidX }.average().toFloat(),
-				centroidY = anchorGroup.map { it.centroidY }.average().toFloat(),
+				side = regions.side,
+				whiteBounds = regions.whiteBounds,
+				lashBounds = regions.lashBounds,
+				irisBounds = regions.irisBounds,
+				centroidX = regions.centroidX,
+				centroidY = regions.centroidY,
 				centerline = prevBySide[side]?.centerline,
 			)
 		}

@@ -4,6 +4,7 @@
 package io.github.psd2live.targets.gltf
 
 import io.github.psd2live.format.compile.*
+import io.github.psd2live.format.compile.ExportJson as J
 import io.github.psd2live.format.eval.IrRotationWorld
 import io.github.psd2live.format.eval.buildBoneWorld
 import io.github.psd2live.format.eval.buildDeformerWorlds
@@ -109,7 +110,7 @@ public class GltfTarget(private val evaluator: GeometryEvaluator) : ExportTarget
 		private val binary = ByteArrayOutputStream()
 		private val bufferViews = ArrayList<J>()
 		private val accessors = ArrayList<J>()
-		private val axes: List<BakeAxis> = bake.axes + extraGltfAxes(ir, bake.axes)
+		private val axes: List<BakeAxis> = bake.axes + ParameterBake.extraAxes(ir, bake.axes)
 		private val allSamples: Map<BakeAxis, List<List<PoseGeometry>>> = buildMap {
 			putAll(bake.samples)
 			for (axis in axes) if (axis !in this) {
@@ -533,37 +534,5 @@ public class GltfTarget(private val evaluator: GeometryEvaluator) : ExportTarget
 		out.putInt(jsonLength); out.putInt(0x4E4F534A); out.put(json); repeat(jsonLength - json.size) { out.put(' '.code.toByte()) }
 		if (binLength > 0) { out.putInt(binLength); out.putInt(0x004E4942); out.put(bin); repeat(binLength - bin.size) { out.put(0) } }
 		return out.array()
-	}
-}
-
-private fun extraGltfAxes(ir: RigIR, base: List<BakeAxis>): List<BakeAxis> {
-	val existing = base.mapTo(HashSet()) { it.x.id }
-	val keys = HashMap<String, MutableSet<Float>>()
-	fun grid(grid: KeyGrid<*>?) {
-		grid?.axes?.forEach { axis ->
-			val set = keys.getOrPut(axis.parameter) { HashSet() }
-			for (i in 0 until axis.keys.size) set += axis.keys[i]
-		}
-	}
-	fun channels(channels: Channels) = channels.values.forEach(::grid)
-	fun shapes(bindings: List<BlendBinding<*>>) = bindings.forEach { b ->
-		val set = keys.getOrPut(b.parameter) { HashSet() }
-		for (i in 0 until b.keys.size) set += b.keys[i]
-		b.limits.forEach { lim ->
-			val lset = keys.getOrPut(lim.parameter) { HashSet() }
-			lim.points.forEach { pt -> lset += pt.value }
-		}
-	}
-	for (bone in ir.bones) { grid(bone.pivot); shapes(bone.shapes) }
-	for (mesh in ir.meshes) for (inf in mesh.influences) {
-		inf.intensityChannels.forEach(::grid)
-		inf.intensityModulators.forEach { mod -> grid(mod.track); shapes(mod.shapes) }
-		grid(inf.localOffsets)
-		shapes(inf.localShapes)
-	}
-	for (slice in ir.surfaceSlices) { channels(slice.channels); shapes(slice.shapes) }
-	return ir.parameters.filter { it.id !in existing && it.id in keys && it.max > it.min }.map { p ->
-		val ks = (keys[p.id].orEmpty() + listOf(p.min, p.default, p.max)).filter { it in p.min..p.max }.distinct().sorted()
-		BakeAxis(p, ks, null, listOf(p.default))
 	}
 }

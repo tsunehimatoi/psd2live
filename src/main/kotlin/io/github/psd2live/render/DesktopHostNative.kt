@@ -56,8 +56,7 @@ internal class DesktopHostNative private constructor(private val native: Binding
 		): Boolean
 	}
 
-	private object PrimaryBindings : Bindings {
-		private val lookup: SymbolLookup = checkNotNull(pendingPrimaryLookup) { "Primary DesktopHostNative lookup not initialized" }
+	private class SymbolBindings(private val lookup: SymbolLookup) : Bindings {
 		private val linker = Linker.nativeLinker()
 
 		private fun downcall(name: String, descriptor: FunctionDescriptor): MethodHandle {
@@ -152,100 +151,9 @@ internal class DesktopHostNative private constructor(private val native: Binding
 		) as Byte).toInt() != 0
 	}
 
-	private class InstanceBindings(private val lookup: SymbolLookup) : Bindings {
-		private val linker = Linker.nativeLinker()
-
-		private fun downcall(name: String, descriptor: FunctionDescriptor): MethodHandle {
-			val symbol = lookup.find(name).orElseThrow { UnsatisfiedLinkError("Missing desktop-host native symbol: $name") }
-			return linker.downcallHandle(symbol, descriptor)
-		}
-
-		private val probeMetal = downcall("psd2live_skiko_probe_metal", FunctionDescriptor.of(BYTE, LONG, ADDRESS, ADDRESS))
-		private val probeD3d12 = downcall("psd2live_skiko_probe_d3d12", FunctionDescriptor.of(BYTE, LONG, LONG, ADDRESS, ADDRESS))
-		private val enableD3d12Tearing = downcall("psd2live_skiko_enable_d3d12_tearing", FunctionDescriptor.of(BYTE, LONG, LONG))
-		private val createD3d12 = downcall("psd2live_overlay_create_d3d12", FunctionDescriptor.of(ADDRESS, LONG, LONG, ADDRESS, LONG))
-		private val createMetal = downcall("psd2live_overlay_create_metal", FunctionDescriptor.of(ADDRESS, LONG, LONG, ADDRESS, LONG))
-		private val createOpenGl = downcall("psd2live_overlay_create_opengl_current", FunctionDescriptor.of(ADDRESS, ADDRESS, LONG))
-		private val destroyOverlay = downcall("psd2live_overlay_destroy", FunctionDescriptor.ofVoid(ADDRESS))
-		private val drawOverlay = downcall(
-			"psd2live_overlay_draw",
-			FunctionDescriptor.of(BYTE, ADDRESS, LONG, INT, INT, INT, INT, INT, ADDRESS, ADDRESS, LONG),
-		)
-		private val notifyD3d12State = downcall(
-			"psd2live_overlay_notify_d3d12_state",
-			FunctionDescriptor.ofVoid(ADDRESS, LONG, INT),
-		)
-		private val drawSoftware = downcall(
-			"psd2live_overlay_draw_software",
-			FunctionDescriptor.of(BYTE, ADDRESS, INT, INT, ADDRESS, ADDRESS, LONG),
-		)
-
-		override fun skikoProbeMetal(metalDeviceObj: Long, outDevice: MemorySegment, outQueue: MemorySegment): Boolean =
-			(probeMetal.invokeExact(metalDeviceObj, outDevice, outQueue) as Byte).toInt() != 0
-
-		override fun skikoProbeD3d12(directXDevicePtr: Long, expectedHwnd: Long, outDevice: MemorySegment, outQueue: MemorySegment): Boolean =
-			(probeD3d12.invokeExact(directXDevicePtr, expectedHwnd, outDevice, outQueue) as Byte).toInt() != 0
-
-		override fun skikoEnableD3d12Tearing(directXDevicePtr: Long, expectedHwnd: Long): Boolean =
-			(enableD3d12Tearing.invokeExact(directXDevicePtr, expectedHwnd) as Byte).toInt() != 0
-
-		override fun overlayCreateD3d12(d3d12Device: Long, d3d12Queue: Long, error: MemorySegment, errorCapacity: Long): MemorySegment =
-			createD3d12.invokeExact(d3d12Device, d3d12Queue, error, errorCapacity) as MemorySegment
-
-		override fun overlayCreateMetal(mtlDevice: Long, mtlQueue: Long, error: MemorySegment, errorCapacity: Long): MemorySegment =
-			createMetal.invokeExact(mtlDevice, mtlQueue, error, errorCapacity) as MemorySegment
-
-		override fun overlayCreateOpenGlCurrent(error: MemorySegment, errorCapacity: Long): MemorySegment =
-			createOpenGl.invokeExact(error, errorCapacity) as MemorySegment
-
-		override fun overlayDestroy(overlay: MemorySegment) {
-			destroyOverlay.invokeExact(overlay)
-		}
-
-		override fun overlayDraw(
-			overlay: MemorySegment,
-			nativeTargetHandle: Long,
-			targetCapacityW: Int,
-			targetCapacityH: Int,
-			nativeFormat: Int,
-			logicalW: Int,
-			logicalH: Int,
-			pixelTransform4: MemorySegment,
-			commands: MemorySegment,
-			commandWords: Long,
-		): Boolean = (drawOverlay.invokeExact(
-			overlay,
-			nativeTargetHandle,
-			targetCapacityW,
-			targetCapacityH,
-			nativeFormat,
-			logicalW,
-			logicalH,
-			pixelTransform4,
-			commands,
-			commandWords,
-		) as Byte).toInt() != 0
-
-		override fun overlayNotifyD3d12State(overlay: MemorySegment, nativeTargetHandle: Long, resourceState: Int) {
-			notifyD3d12State.invokeExact(overlay, nativeTargetHandle, resourceState)
-		}
-
-		override fun overlayDrawSoftware(
-			rgbaPremul: MemorySegment,
-			width: Int,
-			height: Int,
-			pixelTransform4: MemorySegment,
-			commands: MemorySegment,
-			commandWords: Long,
-		): Boolean = (drawSoftware.invokeExact(
-			rgbaPremul,
-			width,
-			height,
-			pixelTransform4,
-			commands,
-			commandWords,
-		) as Byte).toInt() != 0
-	}
+	private object PrimaryBindings : Bindings by SymbolBindings(
+		checkNotNull(pendingPrimaryLookup) { "Primary DesktopHostNative lookup not initialized" },
+	)
 
 	/** Safely probes Skiko's macOS `MetalDevice` ObjC object for `(id<MTLDevice>, id<MTLCommandQueue>)`. */
 	fun probeSkikoMetal(metalDeviceObj: Long): Pair<Long, Long>? {
@@ -524,7 +432,7 @@ internal class DesktopHostNative private constructor(private val native: Binding
 						extraLibraries[canonical] ?: run {
 							val lookup = SymbolLookup.libraryLookup(library.toPath(), Arena.global())
 							if (!validateLookup(lookup)) return null
-							InstanceBindings(lookup).also { extraLibraries[canonical] = it }
+							SymbolBindings(lookup).also { extraLibraries[canonical] = it }
 						}
 					}
 				}

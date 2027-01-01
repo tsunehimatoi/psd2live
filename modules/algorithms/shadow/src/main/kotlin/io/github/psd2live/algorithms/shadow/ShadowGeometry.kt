@@ -67,6 +67,43 @@ internal object ShadowGeometry {
     fun resolveOpacity(world: ShadowWorldConfig, opacityOverride: Float?): Float =
         ((opacityOverride ?: world.style.defaultOpacity) * world.intensity).coerceIn(0f, 1f)
 
+    fun shadowShapes(
+        mesh: Mesh,
+        opacityScale: Float,
+        drawOrderOffset: Float = 0f,
+    ): List<BlendBinding<MeshShape>> = mesh.shapes.map { binding ->
+        binding.copy(shapes = binding.shapes.map { shape ->
+            shape?.copy(
+                drawOrder = shape.drawOrder + drawOrderOffset,
+                opacity = shape.opacity * opacityScale,
+                multiply = Rgb.White,
+                screen = Rgb.Black,
+            )
+        })
+    }
+
+    fun opacityChannels(mesh: Mesh, scale: Float): Channels {
+        val grid = mesh.channels[Channel.OPACITY] ?: return emptyMap()
+        return mapOf(Channel.OPACITY to mapScalarGrid(grid) { it * scale })
+    }
+
+    fun shadowChannels(mesh: Mesh, opacity: Float, drawOrderOffset: Float): Channels =
+        mesh.channels.mapNotNull { (channel, grid) ->
+            val mapped = when (channel) {
+                Channel.DRAW_ORDER -> mapScalarGrid(grid) { it + drawOrderOffset }
+                Channel.OPACITY -> mapScalarGrid(grid) { it * opacity }
+                else -> return@mapNotNull null
+            }
+            channel to mapped
+        }.toMap()
+
+    private fun mapScalarGrid(
+        grid: KeyGrid<ChannelValue>,
+        transform: (Float) -> Float,
+    ): KeyGrid<ChannelValue> = grid.copy(cells = grid.cells.map { cell ->
+        cell.copy(form = ChannelValue.Scalar(transform((cell.form as ChannelValue.Scalar).value)))
+    })
+
     /** Maps normalized atlas UVs back to the source raster, including rotated and scaled placements. */
     fun rasterPixels(rig: RigIR, mesh: Mesh, width: Int, height: Int): FloatArray? {
         val uv = mesh.geometry?.uvs?.toArray() ?: return null

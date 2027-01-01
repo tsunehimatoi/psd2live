@@ -677,7 +677,7 @@ internal fun PanelToolSwitch(
 					Modifier
 						.offset(x = thumb, y = 2.dp)
 						.size(8.dp)
-						.background(if (enabled) Color(0xFFE0E6ED) else colors.textDisabled, CircleShape),
+						.background(if (enabled) colors.controlThumb else colors.textDisabled, CircleShape),
 				)
 			}
 			PanelToolLabel(

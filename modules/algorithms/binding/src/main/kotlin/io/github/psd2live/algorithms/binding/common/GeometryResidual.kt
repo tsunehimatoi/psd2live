@@ -1,7 +1,6 @@
 /** Computes local mesh geometry and channel residuals across rig generation migrations. */
 package io.github.psd2live.algorithms.binding
 
-import io.github.psd2live.format.eval.EPS_KEY
 import io.github.psd2live.format.eval.VertexSource
 import io.github.psd2live.format.eval.cellsByLinearIndex
 import io.github.psd2live.format.eval.colorAt
@@ -22,7 +21,7 @@ object GeometryResidual {
         val live = current.parameters.associate { it.id to it.default }
         val oldBranch = branch(previous, old)
         val nextBranch = branch(desired, next)
-        val axes = unionAxes((actual.offsets?.axes.orEmpty() + geometryAxes(old, oldBranch) + geometryAxes(next, nextBranch))
+        val axes = ChannelResidual.unionAxes((actual.offsets?.axes.orEmpty() + geometryAxes(old, oldBranch) + geometryAxes(next, nextBranch))
             .filter { it.parameter in live })
         val oldProjection = previous.copy(meshes = listOf(old), deformers = oldBranch.asReversed())
         val nextProjection = desired.copy(meshes = listOf(next), deformers = nextBranch.asReversed())
@@ -31,7 +30,7 @@ object GeometryResidual {
         val mapping = requireNotNull(meshSpaceMapping(current, emptyMap(), id))
         val vertexCount = mesh.positions.size / 2
         val indices = (0 until vertexCount).toSet()
-        val coordinates = coordinates(axes, mesh.positions.size)
+        val coordinates = ChannelResidual.coordinates(axes, mesh.positions.size)
         val basePositions = mesh.positions.shared()
         var unchanged = true
         val cells = coordinates.map { coordinate ->
@@ -71,9 +70,9 @@ object GeometryResidual {
         val live = current.parameters.associateBy { it.id }
         val channelIds = actual.channels.keys + generated.channels.keys
         return channelIds.associateWith { channel ->
-            val axes = unionAxes((actual.channels[channel]?.axes.orEmpty() + generated.channels[channel]?.axes.orEmpty())
+            val axes = ChannelResidual.unionAxes((actual.channels[channel]?.axes.orEmpty() + generated.channels[channel]?.axes.orEmpty())
                 .filter { it.parameter in live })
-            val cells = coordinates(axes, 4).map { coordinate ->
+            val cells = ChannelResidual.coordinates(axes, 4).map { coordinate ->
                 checkpoint()
                 val pose = axes.indices.associate { axes[it].parameter to axes[it].keys[coordinate[it]] }
                 fun parameter(id: String) = pose[id] ?: live[id]?.default ?: 0f
@@ -96,26 +95,6 @@ object GeometryResidual {
                 KeyCell(coordinate, value)
             }
             KeyGrid(axes, cells)
-        }
-    }
-
-    /** All current knot values survive; generated near-duplicates use the existing knot. */
-    private fun unionAxes(input: List<KeyAxis>): List<KeyAxis> = input.groupBy { it.parameter }.map { (id, axes) ->
-        val values = mutableListOf<Float>()
-        axes.forEach { axis -> axis.keys.shared().forEach { value -> if (values.none { abs(it - value) < EPS_KEY }) values += value } }
-        KeyAxis(id, Floats.wrap(values.sorted().toFloatArray()))
-    }
-
-    private fun coordinates(axes: List<KeyAxis>, components: Int): List<Ints> {
-        var count = 1L
-        for (axis in axes) {
-            require(!axis.keys.isEmpty()) { "Generation migration has an empty axis" }
-            count = Math.multiplyExact(count, axis.keys.size.toLong())
-            require(count <= 262144 && count * components <= 16777216) { "Generation migration exceeds the keyform allocation limit" }
-        }
-        return (0 until count.toInt()).map { index ->
-            var value = index
-            Ints.wrap(IntArray(axes.size) { axis -> (value % axes[axis].keys.size).also { value /= axes[axis].keys.size } })
         }
     }
 

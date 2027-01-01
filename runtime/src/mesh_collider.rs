@@ -394,11 +394,7 @@ impl PlacedMeshCollider {
             let u_new = if self.friction > 0.0 { u0 + (u1 - u0) * (1.0 - self.friction) } else { u1 };
             *x = u_new * tx + v_new * nx;
             *y = u_new * ty + v_new * ny;
-            let (bx, by) = if self.restitution > 0.0 && vn < 0.0 {
-                (nx * vn * self.restitution, ny * vn * self.restitution)
-            } else {
-                (0.0, 0.0)
-            };
+            let (bx, by) = self.compute_bounce(nx, ny, vn);
             return (true, bx, by);
         }
         (false, 0.0, 0.0)
@@ -423,24 +419,7 @@ impl PlacedMeshCollider {
         let vn = (px1 - px0) * in_nx + (py1 - py0) * in_ny;
         let nx_pos = px1 + (target_x - px1) * stiff;
         let ny_pos = py1 + (target_y - py1) * stiff;
-        if self.friction > 0.0 {
-            let (tx, ty) = (-in_ny, in_nx);
-            let disp_x = nx_pos - px0;
-            let disp_y = ny_pos - py0;
-            let tang = disp_x * tx + disp_y * ty;
-            let damp = tang * self.friction;
-            *x = nx_pos - tx * damp;
-            *y = ny_pos - ty * damp;
-        } else {
-            *x = nx_pos;
-            *y = ny_pos;
-        }
-        let (bx, by) = if self.restitution > 0.0 && vn < 0.0 {
-            (in_nx * vn * self.restitution, in_ny * vn * self.restitution)
-        } else {
-            (0.0, 0.0)
-        };
-        (true, bx, by)
+        self.apply_friction_and_bounce(px0, py0, nx_pos, ny_pos, in_nx, in_ny, vn, x, y)
     }
 
     /// Resolves soft repulsion cushion field around the ArtMesh boundary without hard snapping.
@@ -628,7 +607,33 @@ impl PlacedMeshCollider {
         let nx_pos = px1 + (target_x - px1) * stiff;
         let ny_pos = py1 + (target_y - py1) * stiff;
 
-        // Apply Coulomb tangential friction along the boundary tangent.
+        // Apply Coulomb tangential friction along the boundary tangent and elastic bounce.
+        self.apply_friction_and_bounce(px0, py0, nx_pos, ny_pos, nx, ny, vn, x, y)
+    }
+
+    #[inline]
+    fn compute_bounce(&self, nx: f32, ny: f32, vn: f32) -> (f32, f32) {
+        if self.restitution > 0.0 && vn < 0.0 {
+            (nx * vn * self.restitution, ny * vn * self.restitution)
+        } else {
+            (0.0, 0.0)
+        }
+    }
+
+    #[inline]
+    #[allow(clippy::too_many_arguments)]
+    fn apply_friction_and_bounce(
+        &self,
+        px0: f32,
+        py0: f32,
+        nx_pos: f32,
+        ny_pos: f32,
+        nx: f32,
+        ny: f32,
+        vn: f32,
+        x: &mut f32,
+        y: &mut f32,
+    ) -> (bool, f32, f32) {
         if self.friction > 0.0 {
             let (tx, ty) = (-ny, nx);
             let disp_x = nx_pos - px0;
@@ -641,11 +646,7 @@ impl PlacedMeshCollider {
             *x = nx_pos;
             *y = ny_pos;
         }
-        let (bx, by) = if self.restitution > 0.0 && vn < 0.0 {
-            (nx * vn * self.restitution, ny * vn * self.restitution)
-        } else {
-            (0.0, 0.0)
-        };
+        let (bx, by) = self.compute_bounce(nx, ny, vn);
         (true, bx, by)
     }
 

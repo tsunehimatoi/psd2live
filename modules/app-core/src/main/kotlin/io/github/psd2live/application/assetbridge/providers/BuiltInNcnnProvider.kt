@@ -28,8 +28,6 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import java.nio.file.Files
 import java.nio.file.Path
-import java.util.concurrent.TimeUnit
-import kotlin.io.path.exists
 import kotlin.io.path.isDirectory
 import kotlin.io.path.isRegularFile
 import kotlin.math.abs
@@ -150,7 +148,7 @@ class BuiltInNcnnProvider(
                     tta = tta,
                 )
                 ProviderHttpSupport.validateArgvNoControlChars(argv)
-                val result = runProcess(argv, exe.parent, timeoutSeconds, checkpoint)
+                val result = CliProviderProcessSupport.runProcess(argv, exe.parent, timeoutSeconds, "NCNN process", checkpoint)
                 if (result.exitCode == 0 && outFile.isRegularFile()) {
                     usedTile = tileSize
                     succeeded = true
@@ -198,7 +196,7 @@ class BuiltInNcnnProvider(
                 alignmentIoU = finalized.alignment.silhouetteIoU,
             )
         } finally {
-            deleteRecursively(workDir)
+            CliProviderProcessSupport.deleteRecursively(workDir)
         }
     }
 
@@ -327,62 +325,6 @@ class BuiltInNcnnProvider(
             "tile" in lower ||
             exitCode == -1073741819 || // Windows access violation often seen on Vulkan OOM
             exitCode == 137
-    }
-
-    private data class ProcessResult(val exitCode: Int, val stdout: String, val stderr: String)
-
-    private fun runProcess(
-        argv: List<String>,
-        workingDir: Path?,
-        timeoutSeconds: Long,
-        checkpoint: () -> Unit,
-    ): ProcessResult {
-        val pb = ProcessBuilder(argv)
-        if (workingDir != null && workingDir.isDirectory()) {
-            pb.directory(workingDir.toFile())
-        }
-        val process = pb.start()
-        val stdoutBuf = StringBuilder()
-        val stderrBuf = StringBuilder()
-        val outThread = Thread {
-            runQuietly {
-                process.inputStream.bufferedReader().use { reader ->
-                    reader.forEachLine { line -> if (stdoutBuf.length < 16_384) stdoutBuf.appendLine(line) }
-                }
-            }
-        }.apply { isDaemon = true; start() }
-        val errThread = Thread {
-            runQuietly {
-                process.errorStream.bufferedReader().use { reader ->
-                    reader.forEachLine { line -> if (stderrBuf.length < 16_384) stderrBuf.appendLine(line) }
-                }
-            }
-        }.apply { isDaemon = true; start() }
-
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds)
-        try {
-            while (!process.waitFor(100, TimeUnit.MILLISECONDS)) {
-                checkpoint()
-                if (System.nanoTime() > deadline) {
-                    process.destroyForcibly()
-                    throw AssetBridgeException("NCNN process timed out after ${timeoutSeconds}s", retryable = true)
-                }
-            }
-        } catch (t: Throwable) {
-            if (process.isAlive) process.destroyForcibly()
-            throw t
-        } finally {
-            outThread.join(500)
-            errThread.join(500)
-        }
-        return ProcessResult(process.exitValue(), stdoutBuf.toString().trim(), stderrBuf.toString().trim())
-    }
-
-    private fun deleteRecursively(dir: Path) {
-        if (!dir.exists()) return
-        Files.walk(dir).use { stream ->
-            stream.sorted(Comparator.reverseOrder()).forEach { runQuietly { Files.deleteIfExists(it) } }
-        }
     }
 
     companion object {

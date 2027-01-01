@@ -107,8 +107,8 @@ object WorkspaceReferenceGrid {
             val id = "${prefix}_${row}_$column"
             val pixels = LayerCanvasRect(area.left + column * cellW, area.top + row * cellH, cellW, cellH)
             val label = buildString {
-                append(item.name).append(" ").append(xParameter.name).append(" ").append(format(x))
-                if (yParameter != null) append(", ").append(yParameter.name).append(" ").append(format(y))
+                append(item.name).append(" ").append(xParameter.name).append(" ").append(formatValue(x))
+                if (yParameter != null) append(", ").append(yParameter.name).append(" ").append(formatValue(y))
             }
             next = WorkspaceMaterialEdits.crop(next, materialId, pixels, null, label.take(WorkspaceMaterialEdits.MAX_NAME), id, item.folderId, true)
             next = WorkspaceMaterialEdits.place(next, model, id, place, null, id, reference = true)
@@ -117,7 +117,9 @@ object WorkspaceReferenceGrid {
         return next.copy(layout = next.layout.copy(referencePins = next.layout.referencePins + pins))
     }
 
-    private fun format(value: Float) = if (value == kotlin.math.round(value)) value.toInt().toString() else "%.2f".format(java.util.Locale.ROOT, value)
+    internal fun formatValue(value: Float): String =
+        if (value == kotlin.math.round(value)) value.toInt().toString()
+        else "%.2f".format(java.util.Locale.ROOT, value)
 
     val schema: JsonObject by lazy {
         fun number() = buildJsonObject { put("type", "number") }

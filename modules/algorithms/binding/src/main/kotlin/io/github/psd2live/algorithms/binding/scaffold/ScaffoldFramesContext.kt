@@ -132,59 +132,38 @@ object ScaffoldFramesContext {
         }
     }.map { "model.deformer.$it" }
 
-    private fun fields(value: JsonElement, vararg names: String): JsonObject {
-        require(value is JsonObject && value.keys == names.toSet()) { "Invalid scaffold frames object fields" }
-        return value
-    }
+    private const val SCOPE = "scaffold frames"
+    private fun fields(value: JsonElement, vararg names: String): JsonObject =
+        ScaffoldJsonSupport.fields(value, SCOPE, *names)
 
-    private fun array(value: JsonElement): JsonArray =
-        requireNotNull(value as? JsonArray) { "Expected a scaffold frames array" }
+    private fun array(value: JsonElement): JsonArray = ScaffoldJsonSupport.array(value, SCOPE)
 
-    private fun tuple(value: JsonElement, size: Int): JsonArray = array(value).also {
-        require(it.size == size) { "Invalid scaffold frames coordinate count" }
-    }
+    private fun tuple(value: JsonElement, size: Int): JsonArray =
+        ScaffoldJsonSupport.tuple(value, size, SCOPE)
 
     private inline fun <T> optional(value: JsonElement, read: (JsonElement) -> T): T? =
-        if (value == JsonNull) null else read(value)
+        ScaffoldJsonSupport.optional(value, read)
 
-    private fun string(value: JsonElement): String =
-        requireNotNull((value as? JsonPrimitive)?.takeIf { it.isString }) { "Expected scaffold frames text" }.content
+    private fun string(value: JsonElement): String = ScaffoldJsonSupport.string(value, SCOPE)
 
-    private inline fun <reified T : Enum<T>> enumValue(value: JsonElement): T = enumValueOf<T>(string(value))
+    private inline fun <reified T : Enum<T>> enumValue(value: JsonElement): T =
+        ScaffoldJsonSupport.enumValue<T>(value, SCOPE)
 
-    private fun literal(value: JsonElement): JsonPrimitive =
-        requireNotNull((value as? JsonPrimitive)?.takeUnless { it.isString }) { "Expected scaffold frames literal" }
+    private fun boolean(value: JsonElement): Boolean = ScaffoldJsonSupport.boolean(value, SCOPE)
 
-    private fun boolean(value: JsonElement): Boolean =
-        requireNotNull(literal(value).booleanOrNull) { "Expected scaffold frames boolean" }
+    private fun float(value: JsonElement): Float = ScaffoldJsonSupport.float(value, SCOPE)
 
-    private fun float(value: JsonElement): Float =
-        requireNotNull(literal(value).floatOrNull?.takeIf(Float::isFinite)) { "Expected finite scaffold frames coordinate" }
+    private fun double(value: JsonElement): Double = ScaffoldJsonSupport.double(value, SCOPE)
 
-    private fun double(value: JsonElement): Double =
-        requireNotNull(literal(value).doubleOrNull?.takeIf(Double::isFinite)) { "Expected finite scaffold frames coordinate" }
+    private fun number(value: Float): JsonPrimitive = ScaffoldJsonSupport.number(value, SCOPE)
 
-    private fun number(value: Float): JsonPrimitive {
-        require(value.isFinite()) { "Non-finite scaffold frames coordinate" }
-        return JsonPrimitive(value)
-    }
+    private fun number(value: Double): JsonPrimitive = ScaffoldJsonSupport.number(value, SCOPE)
 
-    private fun number(value: Double): JsonPrimitive {
-        require(value.isFinite()) { "Non-finite scaffold frames coordinate" }
-        return JsonPrimitive(value)
-    }
+    private fun bounds(value: Bounds): JsonArray =
+        ScaffoldJsonSupport.encodeBounds(value, allowZero = false, scope = SCOPE)
 
-    private fun validateBounds(value: Bounds): Bounds = value.also {
-        require(it.width.isFinite() && it.height.isFinite() && it.width > 0f && it.height > 0f) { "Invalid scaffold frames bounds" }
-    }
-
-    private fun bounds(value: Bounds): JsonArray = validateBounds(value).let {
-        JsonArray(listOf(number(it.left), number(it.top), number(it.right), number(it.bottom)))
-    }
-
-    private fun readBounds(value: JsonElement): Bounds = tuple(value, 4).let {
-        validateBounds(Bounds(float(it[0]), float(it[1]), float(it[2]), float(it[3])))
-    }
+    private fun readBounds(value: JsonElement): Bounds =
+        ScaffoldJsonSupport.readBounds(value, allowZero = false, scope = SCOPE)
 
     private fun point(value: ScaffoldHead.Point) = JsonArray(listOf(number(value.x), number(value.y)))
     private fun readPoint(value: JsonElement) = tuple(value, 2).let { ScaffoldHead.Point(float(it[0]), float(it[1])) }

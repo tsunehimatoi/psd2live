@@ -298,19 +298,21 @@ object AppSettings {
 	private val parameterPadHeightKeyCache = ConcurrentHashMap<String, String>()
 	private val parameterPadHeightCache = ConcurrentHashMap<String, Float>()
 
+	private fun sha256Hex(value: String): String {
+		val digest = MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
+		val hex = CharArray(digest.size * 2)
+		val digits = "0123456789abcdef"
+		for (i in digest.indices) {
+			val v = digest[i].toInt() and 0xFF
+			hex[i * 2] = digits[v ushr 4]
+			hex[i * 2 + 1] = digits[v and 0x0F]
+		}
+		return String(hex)
+	}
+
 	private fun parameterPadHeightKey(horizontalId: String, verticalId: String): String {
 		val pair = "${horizontalId.length}:$horizontalId$verticalId"
-		return parameterPadHeightKeyCache.computeIfAbsent(pair) {
-			val digest = MessageDigest.getInstance("SHA-256").digest(it.toByteArray(Charsets.UTF_8))
-			val hex = CharArray(digest.size * 2)
-			val digits = "0123456789abcdef"
-			for (i in digest.indices) {
-				val v = digest[i].toInt() and 0xFF
-				hex[i * 2] = digits[v ushr 4]
-				hex[i * 2 + 1] = digits[v and 0x0F]
-			}
-			"param_pad_h_" + String(hex)
-		}
+		return parameterPadHeightKeyCache.computeIfAbsent(pair) { "param_pad_h_" + sha256Hex(it) }
 	}
 
 	fun parameterPadHeight(horizontalId: String, verticalId: String): Float {
@@ -336,17 +338,7 @@ object AppSettings {
 	private val parameterRingHeightCache = ConcurrentHashMap<String, Float>()
 
 	private fun parameterRingPrefKey(prefix: String, cache: ConcurrentHashMap<String, String>, parameterId: String): String =
-		cache.computeIfAbsent(parameterId) {
-			val digest = MessageDigest.getInstance("SHA-256").digest(it.toByteArray(Charsets.UTF_8))
-			val hex = CharArray(digest.size * 2)
-			val digits = "0123456789abcdef"
-			for (i in digest.indices) {
-				val v = digest[i].toInt() and 0xFF
-				hex[i * 2] = digits[v ushr 4]
-				hex[i * 2 + 1] = digits[v and 0x0F]
-			}
-			prefix + String(hex, 0, 24)
-		}
+		cache.computeIfAbsent(parameterId) { prefix + sha256Hex(it).substring(0, 24) }
 
 	fun parameterRingMode(parameterId: String): Boolean {
 		val key = parameterRingPrefKey("param_ring_mode_", parameterRingModeKeyCache, parameterId)

@@ -128,26 +128,6 @@ internal object SimulationTextureDirectionGeometry {
 		return hit
 	}
 
-	private fun pointInTriangle(positions: FloatArray, a: Int, b: Int, c: Int, px: Float, py: Float): Boolean {
-		val ax = positions[a * 2]; val ay = positions[a * 2 + 1]
-		val bx = positions[b * 2]; val by = positions[b * 2 + 1]
-		val cx = positions[c * 2]; val cy = positions[c * 2 + 1]
-		val v0x = cx - ax; val v0y = cy - ay
-		val v1x = bx - ax; val v1y = by - ay
-		val v2x = px - ax; val v2y = py - ay
-		val dot00 = v0x * v0x + v0y * v0y
-		val dot01 = v0x * v1x + v0y * v1y
-		val dot02 = v0x * v2x + v0y * v2y
-		val dot11 = v1x * v1x + v1y * v1y
-		val dot12 = v1x * v2x + v1y * v2y
-		val denom = dot00 * dot11 - dot01 * dot01
-		if (abs(denom) <= 1e-8f) return false
-		val inv = 1f / denom
-		val u = (dot11 * dot02 - dot01 * dot12) * inv
-		val v = (dot00 * dot12 - dot01 * dot02) * inv
-		return u >= -1e-4f && v >= -1e-4f && u + v <= 1.0001f
-	}
-
 	/** Fills every valid triangle with a uniform world-space axis, or returns null if the paint limit is exceeded. */
 	fun fillUniform(mesh: DrawableMesh, positions: FloatArray, dx: Float, dy: Float): Map<Int, SimTriangleDirection>? {
 		val out = LinkedHashMap<Int, SimTriangleDirection>()

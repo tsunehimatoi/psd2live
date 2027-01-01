@@ -566,6 +566,7 @@ internal object WorkspaceStateCodec {
     }
     fun decode(value: JsonObject, base: PSD2LiveState = PSD2LiveState()): PSD2LiveState {
         val (workspaces, activeWorkspaceId) = decodeWorkspaces(value, base)
+        val auxiliary = WorkspaceAuxiliaryCodec.decode(value, base.savedProjectData())
         return base.copy(
         projectSourceName = value["projectSourceName"]?.jsonPrimitive?.contentOrNull ?: base.projectSourceName,
         externalPsdPath = value["externalPsdPath"]?.jsonPrimitive?.contentOrNull ?: base.externalPsdPath,
@@ -710,10 +711,10 @@ internal object WorkspaceStateCodec {
         } else base.isolationSnapshot,
         parameterValues = value["parameterValues"]?.jsonObject?.map { (id, v) -> ParameterId(id) to v.jsonPrimitive.float }?.toMap() ?: base.parameterValues,
         lockedParameters = value["lockedParameters"]?.jsonArray?.map { ParameterId(it.jsonPrimitive.content) }?.toSet() ?: base.lockedParameters,
-        parameterSnapshots = WorkspaceAuxiliaryCodec.decode(value, base.savedProjectData()).parameterSnapshots,
-        canvasGuides = WorkspaceAuxiliaryCodec.decode(value, base.savedProjectData()).canvasGuides,
+        parameterSnapshots = auxiliary.parameterSnapshots,
+        canvasGuides = auxiliary.canvasGuides,
         drawOrderOverrides = value["drawOrderOverrides"]?.jsonObject?.mapValues { it.value.jsonPrimitive.float.coerceIn(0f, 1000f) } ?: base.drawOrderOverrides,
-        historyAnnotations = WorkspaceAuxiliaryCodec.decode(value, base.savedProjectData()).historyAnnotations,
+        historyAnnotations = auxiliary.historyAnnotations,
         timelineAids = value[io.github.psd2live.project.TimelineAidsCodec.KEY]?.let(io.github.psd2live.project.TimelineAidsCodec::decode) ?: base.timelineAids,
         logEntries = value["logEntries"]?.jsonArray?.mapNotNull { v -> val l = v.jsonObject
             val source = runCatching { LogSource.valueOf(l.getValue("source").jsonPrimitive.content) }.getOrNull() ?: return@mapNotNull null

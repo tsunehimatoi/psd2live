@@ -19,18 +19,20 @@ object EyeOpeningAssociation {
             val state = compatible.filter {
                 it.type == "SWITCH" && layer.type == "SWITCH" && it.parameter == layer.parameter && it.switchId == layer.switchId
             }.ifEmpty { compatible.filter { it.type != "SWITCH" } }
-            state.ifEmpty { compatible }.minWithOrNull(compareByDescending<Layer> { candidate ->
-                layer.groupPath.split('/').zip(candidate.groupPath.split('/')).takeWhile { it.first == it.second }.size
-            }.thenBy { candidate ->
-                val b = candidate.bounds
-                val dx = layer.centroidX - layer.centroidX.coerceIn(b.left, b.right)
-                val dy = layer.centroidY - layer.centroidY.coerceIn(b.top, b.bottom)
-                dx * dx + dy * dy
-            }.thenBy { candidate ->
-                val dx = layer.centroidX - candidate.centroidX
-                val dy = layer.centroidY - candidate.centroidY
-                dx * dx + dy * dy
-            }.thenBy { it.id })
+            selectNearestOpening(
+                candidates = state.ifEmpty { compatible },
+                targetGroupPath = layer.groupPath,
+                targetCentroidX = layer.centroidX,
+                targetCentroidY = layer.centroidY,
+                groupPath = { it.groupPath },
+                boundsLeft = { it.bounds.left },
+                boundsTop = { it.bounds.top },
+                boundsRight = { it.bounds.right },
+                boundsBottom = { it.bounds.bottom },
+                centroidX = { it.centroidX },
+                centroidY = { it.centroidY },
+                tieBreaker = { it.id },
+            )
         }.distinctBy { it.id }
     }
 }

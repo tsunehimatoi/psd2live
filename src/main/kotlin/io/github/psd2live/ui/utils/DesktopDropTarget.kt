@@ -219,27 +219,26 @@ object DesktopDropTarget {
 		}
 	}
 
-	fun isDragAcceptable(dtde: DropTargetDragEvent): Boolean {
-		val isSupportedFlavor = dtde.isDataFlavorSupported(DataFlavor.javaFileListFlavor) ||
-			dtde.currentDataFlavors.any {
+	private fun isDragAcceptable(
+		isFileListSupported: Boolean,
+		flavors: Array<DataFlavor>,
+		sourceActions: Int,
+	): Boolean {
+		val isSupportedFlavor = isFileListSupported ||
+			flavors.any {
 				it.isFlavorJavaFileListType ||
 					it.isMimeTypeEqual("text/uri-list") ||
 					it == DataFlavor.stringFlavor
 			}
-		val isSupportedAction = (dtde.sourceActions and (DnDConstants.ACTION_COPY_OR_MOVE or DnDConstants.ACTION_LINK)) != 0
+		val isSupportedAction = (sourceActions and (DnDConstants.ACTION_COPY_OR_MOVE or DnDConstants.ACTION_LINK)) != 0
 		return isSupportedFlavor && isSupportedAction
 	}
 
-	fun isDragAcceptable(dtde: DropTargetDropEvent): Boolean {
-		val isSupportedFlavor = dtde.isDataFlavorSupported(DataFlavor.javaFileListFlavor) ||
-			dtde.currentDataFlavors.any {
-				it.isFlavorJavaFileListType ||
-					it.isMimeTypeEqual("text/uri-list") ||
-					it == DataFlavor.stringFlavor
-			}
-		val isSupportedAction = (dtde.sourceActions and (DnDConstants.ACTION_COPY_OR_MOVE or DnDConstants.ACTION_LINK)) != 0
-		return isSupportedFlavor && isSupportedAction
-	}
+	fun isDragAcceptable(dtde: DropTargetDragEvent): Boolean =
+		isDragAcceptable(dtde.isDataFlavorSupported(DataFlavor.javaFileListFlavor), dtde.currentDataFlavors, dtde.sourceActions)
+
+	fun isDragAcceptable(dtde: DropTargetDropEvent): Boolean =
+		isDragAcceptable(dtde.isDataFlavorSupported(DataFlavor.javaFileListFlavor), dtde.currentDataFlavors, dtde.sourceActions)
 
 	/**
 	 * Safely extracts a list of Files from a Drag-and-Drop Transferable.

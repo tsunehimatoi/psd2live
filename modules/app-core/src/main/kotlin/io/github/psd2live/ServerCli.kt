@@ -103,8 +103,47 @@ Exit codes: 0 success, 1 runtime failure, 2 usage error, 3 server unreachable or
 		val warning: String? = null,
 	)
 
-	fun parseStartOptions(args: List<String>, defaultJson: Boolean = false): StartOptions? {
+	private class OptionCursor(private val args: List<String>, private val subcommand: String) {
+		var index = 0
+			private set
+
+		fun hasNext(): Boolean = index < args.size
+		fun current(): String = args[index]
+		fun advance() { index++ }
+
+		fun nextValue(flag: String, suffix: String = ""): String {
+			if (index + 1 >= args.size) throw CliUsageException("$flag requires a value$suffix")
+			return args[++index]
+		}
+
+		fun unknown(arg: String): Nothing =
+			throw CliUsageException("Unknown option for `server $subcommand`: $arg")
+	}
+
+	private fun parseSubcommandOptions(
+		subcommand: String,
+		args: List<String>,
+		defaultJson: Boolean,
+		outputValueHint: String = "",
+		handle: (arg: String, cursor: OptionCursor) -> Boolean,
+	): Boolean? {
 		if (args.any { it == "--help" || it == "-h" }) return null
+		var json = defaultJson
+		val cursor = OptionCursor(args, subcommand)
+		while (cursor.hasNext()) {
+			val arg = cursor.current()
+			when {
+				arg == "--json" -> json = true
+				arg == "--output" -> json = parseOutputFormatValue(cursor.nextValue(arg, outputValueHint)) == "json"
+				arg.startsWith("--output=") -> json = parseOutputFormatValue(arg.substringAfter('=')) == "json"
+				!handle(arg, cursor) -> cursor.unknown(arg)
+			}
+			cursor.advance()
+		}
+		return json
+	}
+
+	fun parseStartOptions(args: List<String>, defaultJson: Boolean = false): StartOptions? {
 		var daemon = false
 		var companion = false
 		var port = DEFAULT_MCP_PORT
@@ -119,45 +158,34 @@ Exit codes: 0 success, 1 runtime failure, 2 usage error, 3 server unreachable or
 		var instancesDir: Path? = null
 		var token: String? = null
 		var locale: String? = null
-		var json = defaultJson
-
-		var i = 0
-		fun nextVal(flag: String): String {
-			if (i + 1 >= args.size) throw CliUsageException("$flag requires a value")
-			return args[++i]
-		}
-		while (i < args.size) {
-			val arg = args[i]
-			when {
-				arg == "--daemon" -> daemon = true
-				arg == "--companion" -> companion = true
-				arg == "--port" -> {
-					val raw = nextVal(arg)
+		val json = parseSubcommandOptions("start", args, defaultJson) { arg, cursor ->
+			when (arg) {
+				"--daemon" -> daemon = true
+				"--companion" -> companion = true
+				"--port" -> {
+					val raw = cursor.nextValue(arg)
 					port = raw.toIntOrNull()?.takeIf { it in 0..65535 }
 						?: throw CliUsageException("Invalid port: $raw")
 				}
-				arg == "--store" -> store = Path.of(nextVal(arg)).toAbsolutePath()
-				arg == "--profile" -> rawProfile = nextVal(arg)
-				arg == "--shape" -> rawShape = nextVal(arg)
-				arg == "--scope" -> scope = HeadlessMcp.normalizeScope(nextVal(arg))
-				arg == "--strict-scope" -> strictScope = true
-				arg == "--idle-timeout" -> {
-					val raw = nextVal(arg)
+				"--store" -> store = Path.of(cursor.nextValue(arg)).toAbsolutePath()
+				"--profile" -> rawProfile = cursor.nextValue(arg)
+				"--shape" -> rawShape = cursor.nextValue(arg)
+				"--scope" -> scope = HeadlessMcp.normalizeScope(cursor.nextValue(arg))
+				"--strict-scope" -> strictScope = true
+				"--idle-timeout" -> {
+					val raw = cursor.nextValue(arg)
 					idleTimeoutSeconds = raw.toLongOrNull()?.takeIf { it > 0 }
 						?: throw CliUsageException("Invalid idle timeout: $raw")
 				}
-				arg == "--capture-dir" -> captureDir = Path.of(nextVal(arg)).toAbsolutePath()
-				arg == "--open" -> openFile = Path.of(nextVal(arg)).toAbsolutePath()
-				arg == "--instances-dir" -> instancesDir = Path.of(nextVal(arg)).toAbsolutePath()
-				arg == "--token" -> token = nextVal(arg)
-				arg == "--locale" -> locale = nextVal(arg)
-				arg == "--json" -> json = true
-				arg == "--output" -> json = parseOutputFormatValue(nextVal(arg)) == "json"
-				arg.startsWith("--output=") -> json = parseOutputFormatValue(arg.substringAfter('=')) == "json"
-				else -> throw CliUsageException("Unknown option for `server start`: $arg")
+				"--capture-dir" -> captureDir = Path.of(cursor.nextValue(arg)).toAbsolutePath()
+				"--open" -> openFile = Path.of(cursor.nextValue(arg)).toAbsolutePath()
+				"--instances-dir" -> instancesDir = Path.of(cursor.nextValue(arg)).toAbsolutePath()
+				"--token" -> token = cursor.nextValue(arg)
+				"--locale" -> locale = cursor.nextValue(arg)
+				else -> return@parseSubcommandOptions false
 			}
-			i++
-		}
+			true
+		} ?: return null
 		val (shape, profile) = when {
 			rawShape != null -> HeadlessMcp.normalizeShape(rawShape)
 			rawProfile != null -> HeadlessMcp.normalizeShape(rawProfile)
@@ -183,58 +211,34 @@ Exit codes: 0 success, 1 runtime failure, 2 usage error, 3 server unreachable or
 	}
 
 	fun parseListOptions(args: List<String>, defaultJson: Boolean = false): ListOptions? {
-		if (args.any { it == "--help" || it == "-h" }) return null
 		var instancesDir: Path? = null
-		var json = defaultJson
-		var i = 0
-		while (i < args.size) {
-			val arg = args[i]
-			when {
-				arg == "--instances-dir" -> {
-					if (i + 1 >= args.size) throw CliUsageException("$arg requires a value")
-					instancesDir = Path.of(args[++i]).toAbsolutePath()
-				}
-				arg == "--json" -> json = true
-				arg == "--output" -> {
-					if (i + 1 >= args.size) throw CliUsageException("$arg requires a value (text or json)")
-					json = parseOutputFormatValue(args[++i]) == "json"
-				}
-				arg.startsWith("--output=") -> json = parseOutputFormatValue(arg.substringAfter('=')) == "json"
-				else -> throw CliUsageException("Unknown option for `server list`: $arg")
+		val json = parseSubcommandOptions("list", args, defaultJson, outputValueHint = " (text or json)") { arg, cursor ->
+			when (arg) {
+				"--instances-dir" -> instancesDir = Path.of(cursor.nextValue(arg)).toAbsolutePath()
+				else -> return@parseSubcommandOptions false
 			}
-			i++
-		}
+			true
+		} ?: return null
 		return ListOptions(instancesDir = instancesDir, json = json)
 	}
 
 	fun parseStatusOptions(args: List<String>, defaultJson: Boolean = false): StatusOptions? {
-		if (args.any { it == "--help" || it == "-h" }) return null
 		var instance: String? = null
 		var project: String? = null
 		var endpoint: String? = null
 		var token: String? = null
 		var instancesDir: Path? = null
-		var json = defaultJson
-		var i = 0
-		fun nextVal(flag: String): String {
-			if (i + 1 >= args.size) throw CliUsageException("$flag requires a value")
-			return args[++i]
-		}
-		while (i < args.size) {
-			val arg = args[i]
-			when {
-				arg == "--instance" -> instance = nextVal(arg)
-				arg == "--project" -> project = nextVal(arg)
-				arg == "--endpoint" -> endpoint = nextVal(arg)
-				arg == "--token" -> token = nextVal(arg)
-				arg == "--instances-dir" -> instancesDir = Path.of(nextVal(arg)).toAbsolutePath()
-				arg == "--json" -> json = true
-				arg == "--output" -> json = parseOutputFormatValue(nextVal(arg)) == "json"
-				arg.startsWith("--output=") -> json = parseOutputFormatValue(arg.substringAfter('=')) == "json"
-				else -> throw CliUsageException("Unknown option for `server status`: $arg")
+		val json = parseSubcommandOptions("status", args, defaultJson) { arg, cursor ->
+			when (arg) {
+				"--instance" -> instance = cursor.nextValue(arg)
+				"--project" -> project = cursor.nextValue(arg)
+				"--endpoint" -> endpoint = cursor.nextValue(arg)
+				"--token" -> token = cursor.nextValue(arg)
+				"--instances-dir" -> instancesDir = Path.of(cursor.nextValue(arg)).toAbsolutePath()
+				else -> return@parseSubcommandOptions false
 			}
-			i++
-		}
+			true
+		} ?: return null
 		return StatusOptions(
 			instance = instance,
 			project = project,
@@ -246,36 +250,20 @@ Exit codes: 0 success, 1 runtime failure, 2 usage error, 3 server unreachable or
 	}
 
 	fun parseStopOptions(args: List<String>, defaultJson: Boolean = false): StopOptions? {
-		if (args.any { it == "--help" || it == "-h" }) return null
 		var instance: String? = null
 		var all = false
 		var force = false
 		var instancesDir: Path? = null
-		var json = defaultJson
-		var i = 0
-		while (i < args.size) {
-			val arg = args[i]
-			when {
-				arg == "--instance" -> {
-					if (i + 1 >= args.size) throw CliUsageException("$arg requires a value")
-					instance = args[++i]
-				}
-				arg == "--all" -> all = true
-				arg == "--force" -> force = true
-				arg == "--instances-dir" -> {
-					if (i + 1 >= args.size) throw CliUsageException("$arg requires a value")
-					instancesDir = Path.of(args[++i]).toAbsolutePath()
-				}
-				arg == "--json" -> json = true
-				arg == "--output" -> {
-					if (i + 1 >= args.size) throw CliUsageException("$arg requires a value (text or json)")
-					json = parseOutputFormatValue(args[++i]) == "json"
-				}
-				arg.startsWith("--output=") -> json = parseOutputFormatValue(arg.substringAfter('=')) == "json"
-				else -> throw CliUsageException("Unknown option for `server stop`: $arg")
+		val json = parseSubcommandOptions("stop", args, defaultJson, outputValueHint = " (text or json)") { arg, cursor ->
+			when (arg) {
+				"--instance" -> instance = cursor.nextValue(arg)
+				"--all" -> all = true
+				"--force" -> force = true
+				"--instances-dir" -> instancesDir = Path.of(cursor.nextValue(arg)).toAbsolutePath()
+				else -> return@parseSubcommandOptions false
 			}
-			i++
-		}
+			true
+		} ?: return null
 		return StopOptions(instance = instance, all = all, force = force, instancesDir = instancesDir, json = json)
 	}
 

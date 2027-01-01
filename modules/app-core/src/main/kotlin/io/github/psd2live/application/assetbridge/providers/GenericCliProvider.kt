@@ -18,7 +18,6 @@ import io.github.psd2live.application.assetbridge.ImageBridgeProvider
 import io.github.psd2live.application.assetbridge.providers.ProviderHttpSupport.bool
 import io.github.psd2live.application.assetbridge.providers.ProviderHttpSupport.int
 import io.github.psd2live.application.assetbridge.providers.ProviderHttpSupport.str
-import io.github.psd2live.util.runQuietly
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
@@ -29,9 +28,6 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import java.nio.file.Files
 import java.nio.file.Path
-import java.util.concurrent.TimeUnit
-import kotlin.io.path.exists
-import kotlin.io.path.isDirectory
 import kotlin.io.path.isRegularFile
 
 /**
@@ -146,49 +142,10 @@ class GenericCliProvider : ImageBridgeProvider {
             ProviderHttpSupport.validateArgvNoControlChars(argv)
 
             onProgress(0.15f, "Running CLI ${Path.of(exe).fileName}")
-            val pb = ProcessBuilder(argv)
-            if (workingDir != null && workingDir.isDirectory()) {
-                pb.directory(workingDir.toFile())
-            }
-            val process = pb.start()
-            val stderrBuf = StringBuilder()
-            val stdoutBuf = StringBuilder()
-            val outThread = Thread {
-                runQuietly {
-                    process.inputStream.bufferedReader().use { r ->
-                        r.forEachLine { line -> if (stdoutBuf.length < 16_384) stdoutBuf.appendLine(line) }
-                    }
-                }
-            }.apply { isDaemon = true; start() }
-            val errThread = Thread {
-                runQuietly {
-                    process.errorStream.bufferedReader().use { r ->
-                        r.forEachLine { line -> if (stderrBuf.length < 16_384) stderrBuf.appendLine(line) }
-                    }
-                }
-            }.apply { isDaemon = true; start() }
-
-            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds)
-            try {
-                while (!process.waitFor(100, TimeUnit.MILLISECONDS)) {
-                    checkpoint()
-                    if (System.nanoTime() > deadline) {
-                        process.destroyForcibly()
-                        throw AssetBridgeException("CLI process timed out after ${timeoutSeconds}s", retryable = true)
-                    }
-                }
-            } catch (t: Throwable) {
-                if (process.isAlive) process.destroyForcibly()
-                throw t
-            } finally {
-                outThread.join(500)
-                errThread.join(500)
-            }
-
-            val code = process.exitValue()
-            if (code != 0) {
-                val msg = stderrBuf.toString().ifBlank { stdoutBuf.toString() }.trim().take(400)
-                throw AssetBridgeException("CLI process exited with code $code: $msg")
+            val result = CliProviderProcessSupport.runProcess(argv, workingDir, timeoutSeconds, "CLI process", checkpoint)
+            if (result.exitCode != 0) {
+                val msg = result.stderr.ifBlank { result.stdout }.take(400)
+                throw AssetBridgeException("CLI process exited with code ${result.exitCode}: $msg")
             }
             if (!outFile.isRegularFile()) {
                 throw AssetBridgeException("CLI process succeeded (exit 0) but did not create output file: $outFile")
@@ -217,20 +174,13 @@ class GenericCliProvider : ImageBridgeProvider {
                 alignmentIoU = finalized.alignment.silhouetteIoU,
             )
         } finally {
-            deleteRecursively(workDir)
+            CliProviderProcessSupport.deleteRecursively(workDir)
         }
     }
 
     private fun parseArgsTemplate(config: JsonObject): List<String> {
         val arr = config["argsTemplate"] as? JsonArray ?: return emptyList()
         return arr.mapNotNull { it.jsonPrimitive.contentOrNull }
-    }
-
-    private fun deleteRecursively(dir: Path) {
-        if (!dir.exists()) return
-        Files.walk(dir).use { stream ->
-            stream.sorted(Comparator.reverseOrder()).forEach { runQuietly { Files.deleteIfExists(it) } }
-        }
     }
 
     companion object {

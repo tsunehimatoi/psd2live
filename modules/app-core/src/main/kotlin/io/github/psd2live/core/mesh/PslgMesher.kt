@@ -273,7 +273,7 @@ object PslgMesher {
 			for (scale in doubleArrayOf(1.0, 0.6, 0.35)) {
 				val rows = EdgeBandBuilder.build(interleaved, edgeMode, edgeWidth * scale, neighborLoops) ?: continue
 				val exposed = rows.map { it.first() }
-				if (!domainsIsolated(exposed, collisionDomains)) continue
+				if (!PslgRibbonBuilder.domainsIsolated(exposed, collisionDomains)) continue
 				val plan = Plan(
 					island = island,
 					banded = true,
@@ -298,7 +298,7 @@ object PslgMesher {
 				BoundaryRow(loop.kind, loop.island, points)
 			}
 			val exposed = translated.map { it.points }
-			if (!domainsIsolated(exposed, collisionDomains)) continue
+			if (!PslgRibbonBuilder.domainsIsolated(exposed, collisionDomains)) continue
 			if (!validDomain(exposed)) continue
 			val plan = Plan(
 				island = island,
@@ -936,31 +936,6 @@ object PslgMesher {
 			val localAmount = (amount * miter).coerceIn(-limit, limit)
 			snap(Point(q.x + ux * localAmount, q.y + uy * localAmount))
 		}
-	}
-
-	/** Checks domain-vs-domain isolation using hole-aware [inDomain] so nested islands inside lakes stay valid. */
-	private fun domainsIsolated(candidate: List<List<Point>>, otherDomains: List<List<List<Point>>>): Boolean {
-		if (candidate.isEmpty()) return false
-		fun strictlyInsideDomain(p: Point, domain: List<List<Point>>): Boolean =
-			inDomain(p, domain) && domain.all { distanceSquaredToLoop(p, it) > 1e-12 }
-		for (otherDomain in otherDomains) {
-			if (otherDomain.isEmpty() || otherDomain.first().size < 3) continue
-			for (otherLoop in otherDomain) {
-				if (otherLoop.size < 3) continue
-				val grid = SegmentGrid(otherLoop)
-				for (loop in candidate) {
-					for (i in loop.indices) {
-						val a = loop[i]; val b = loop[(i + 1) % loop.size]
-						if (grid.any(a, b) { j ->
-							segmentsProperlyIntersect(a, b, otherLoop[j], otherLoop[(j + 1) % otherLoop.size])
-						}) return false
-					}
-				}
-			}
-			for (loop in candidate) for (p in loop) if (strictlyInsideDomain(p, otherDomain)) return false
-			for (otherLoop in otherDomain) for (p in otherLoop) if (strictlyInsideDomain(p, candidate)) return false
-		}
-		return true
 	}
 
 	private fun exactFallback(extraction: PslgExtraction, spacing: Double): AdaptiveMeshGenerator.Result? {

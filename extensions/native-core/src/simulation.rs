@@ -2,7 +2,8 @@
 //! Also registers generated output parameters and pendulum physics groups onto the RigIR frame.
 
 use crate::rig_ir::{
-    BlendBinding, KeyAxis, KeyCell, KeyGrid, Mesh, MeshShape, ObjectCache,
+    BlendBinding, CHANNEL_DRAW_ORDER, CHANNEL_MULTIPLY_COLOR, CHANNEL_OPACITY,
+    CHANNEL_SCREEN_COLOR, KeyAxis, KeyCell, KeyGrid, Mesh, MeshShape, ObjectCache,
     PhysicsGroup, PhysicsInput, PhysicsNormalization, PhysicsOutput, PhysicsSegment,
     ascii_stem, decode_object_frame, decode_object_mesh, encode_object_frame, encode_object_mesh,
     eval_color_channel, eval_floats_grid, eval_scalar_channel, move_to_physics_folder,
@@ -14,10 +15,6 @@ use std::collections::{HashMap, HashSet};
 const MODE_RANGE: f32 = 30.0;
 const AUTO_BLEND_CELLS: usize = 64;
 const MAX_CELLS: usize = 200_000;
-const CHANNEL_DRAW_ORDER: u32 = 0;
-const CHANNEL_OPACITY: u32 = 1;
-const CHANNEL_MULTIPLY_COLOR: u32 = 2;
-const CHANNEL_SCREEN_COLOR: u32 = 3;
 
 #[derive(Clone)]
 struct BakedAxis {

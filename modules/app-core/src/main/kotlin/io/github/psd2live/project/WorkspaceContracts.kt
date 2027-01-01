@@ -1,11 +1,8 @@
 /** UI-independent workspace snapshot, mutation, task, and rendered view contracts. */
 package io.github.psd2live.project
 
-import io.github.psd2live.document.*
-import kotlinx.serialization.json.JsonObject
-
-
 import io.github.psd2live.document.Bounds
+import kotlinx.serialization.json.JsonObject
 
 /** A stable, UI-independent description of the project currently open in PSD2Live. */
 data class WorkspaceProjectSnapshot(

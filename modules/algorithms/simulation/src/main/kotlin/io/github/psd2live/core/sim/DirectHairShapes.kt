@@ -32,7 +32,7 @@ internal object DirectHairShapes {
         val state = scene.state
         val pins = scene.solver.pinWeight
         val links = scene.solver.stretch
-        val topology = Components(state.count)
+        val topology = DisjointSet(state.count)
         for (e in links.a.indices) {
             if ((e and 255) == 0) check()
             topology.join(links.a[e], links.b[e])
@@ -275,7 +275,7 @@ internal object DirectHairShapes {
     private fun weldedVertices(scene: SimScene): List<List<Int>> {
         val links = scene.solver.welds
         val vertices = LinkedHashSet<Int>()
-        val welds = Components(scene.state.count)
+        val welds = DisjointSet(scene.state.count)
         for (i in links.a.indices) {
             welds.join(links.a[i], links.b[i])
             vertices += links.a[i]
@@ -294,22 +294,6 @@ internal object DirectHairShapes {
                 offsets[2 * i] = dx
                 offsets[2 * i + 1] = dy
             }
-        }
-    }
-
-    private class Components(count: Int) {
-        private val parent = IntArray(count) { it }
-        fun root(vertex: Int): Int {
-            var i = vertex
-            while (parent[i] != i) {
-                parent[i] = parent[parent[i]]
-                i = parent[i]
-            }
-            return i
-        }
-
-        fun join(a: Int, b: Int) {
-            parent[root(b)] = root(a)
         }
     }
 }

@@ -67,7 +67,7 @@ object RigModifierAlgorithms {
     fun evaluator(source: RigModifierSource? = null, stack: RigModifierStack? = null,
                   rawSourceRotations: Boolean = false, workerSession: ModifierPluginWorkers.Session? = null,
                   overlayPackages: List<InstalledModifierPlugin> = emptyList()): RigModifierEvaluator {
-        val protectedOpacity by lazy { MouthVisibilityCustomization.protectedTracks(source, stack) }
+        val protectedOpacity = lazy { MouthVisibilityCustomization.protectedTracks(source, stack) }
         return RigModifierEvaluator(
             when {
                 stack?.instances?.isEmpty() == true -> emptyRegistry
@@ -84,41 +84,10 @@ object RigModifierAlgorithms {
             val issues = ArrayList<GeneratedOverrideIssue>()
             val parameterOverrides = HashSet<String>()
             for (command in commands) {
-                if (GeneratedOverrides.isOverride(command)) {
-                    val result = GeneratedOverrides.apply(model, command)
-                    model = result.model
-                    issues += result.issues
-                } else if (command["op"]?.jsonPrimitive?.content == "structure" && command["generator"]?.jsonPrimitive?.content == "modifier:${instance.id}") {
-                    val edit = command.getValue("edits").jsonArray.single().jsonObject
-                    val kind = edit.getValue("kind").jsonPrimitive.content
-                    val id = edit.getValue("id").jsonPrimitive.content
-                    try {
-                        model = io.github.psd2live.core.scene.SceneCommandApplier.apply(model, command)
-                        if (kind == "parameter" && edit.getValue("action").jsonPrimitive.content == "update") parameterOverrides += id
-                    } catch (_: IllegalArgumentException) {
-                        issues += GeneratedOverrideIssue(GeneratedOverrideIssueKind.ORPHANED, "modifier:${instance.id}",
-                            "$kind:$id", emptyMap(), 1, 1, GeneratedOverrideOrphanReason.SUPERSEDED)
-                    }
-                } else if (command["op"]?.jsonPrimitive?.content in setOf("parameter_keys", "delete") &&
-                    command["generator"]?.jsonPrimitive?.content == "modifier:${instance.id}") {
-                    val changed = try {
-                        val edited = io.github.psd2live.core.scene.SceneCommandApplier.apply(model, command)
-                        if (command["target"] == null && command["parameter"]?.jsonPrimitive?.content == ClosedMouthVisibility.PARAMETER.raw)
-                            MouthVisibilityCustomization.keepOpacity(model, edited, protectedOpacity)
-                        else edited
-                    } catch (_: IllegalArgumentException) {
-                        model
-                    } catch (_: NoSuchElementException) {
-                        model
-                    }
-                    val target = command["target"]?.jsonPrimitive?.content
-                    val parameter = command.getValue("parameter").jsonPrimitive.content
-                    if (changed === model) {
-                        issues += GeneratedOverrideIssue(GeneratedOverrideIssueKind.ORPHANED, "modifier:${instance.id}",
-                            target ?: "parameter:$parameter", emptyMap(), 1, 1, GeneratedOverrideOrphanReason.MISSING_KEYFORM)
-                    } else if (target == null) parameterOverrides += parameter
-                    model = changed
-                } else model = io.github.psd2live.core.scene.SceneCommandApplier.apply(model, command)
+                val step = dispatchOverrideCommand(model, instance, command, protectedOpacity, catchFallback = false)
+                model = step.model
+                issues += step.issues
+                step.parameterOverrideId?.let { parameterOverrides += it }
             }
             val updated = rig.withPuppet(model)
             ModifierOverrideResult(updated, issues, updated.parameters.filter { it.id in parameterOverrides }.associateBy { it.id })
@@ -134,49 +103,87 @@ object RigModifierAlgorithms {
         stack: RigModifierStack? = null,
     ): List<JsonObject> {
         if (commands.isEmpty()) return emptyList()
-        val protectedOpacity by lazy { MouthVisibilityCustomization.protectedTracks(source, stack) }
+        val protectedOpacity = lazy { MouthVisibilityCustomization.protectedTracks(source, stack) }
         var model = RigIrMapper.fromIr(rig)
         val retained = ArrayList<JsonObject>(commands.size)
         for (command in commands) {
-            if (GeneratedOverrides.isOverride(command)) {
-                val result = GeneratedOverrides.apply(model, command)
-                if (result.issues.none { it.kind == GeneratedOverrideIssueKind.ORPHANED }) {
-                    model = result.model
-                    retained += command
-                }
-            } else if (command["op"]?.jsonPrimitive?.content == "structure" && command["generator"]?.jsonPrimitive?.content == "modifier:${instance.id}") {
-                try {
-                    model = io.github.psd2live.core.scene.SceneCommandApplier.apply(model, command)
-                    retained += command
-                } catch (_: IllegalArgumentException) {
-                    // Drop superseded/orphaned structure edit
-                }
-            } else if (command["op"]?.jsonPrimitive?.content in setOf("parameter_keys", "delete") &&
-                command["generator"]?.jsonPrimitive?.content == "modifier:${instance.id}") {
-                val changed = try {
-                    val edited = io.github.psd2live.core.scene.SceneCommandApplier.apply(model, command)
-                    if (command["target"] == null && command["parameter"]?.jsonPrimitive?.content == ClosedMouthVisibility.PARAMETER.raw)
-                        MouthVisibilityCustomization.keepOpacity(model, edited, protectedOpacity)
-                    else edited
-                } catch (_: IllegalArgumentException) {
-                    model
-                } catch (_: NoSuchElementException) {
-                    model
-                }
-                if (changed !== model) {
-                    model = changed
-                    retained += command
-                }
-            } else {
-                try {
-                    model = io.github.psd2live.core.scene.SceneCommandApplier.apply(model, command)
-                    retained += command
-                } catch (_: IllegalArgumentException) {
-                    // Drop unapplicable command
-                }
+            val step = dispatchOverrideCommand(model, instance, command, protectedOpacity, catchFallback = true)
+            if (step.applied) {
+                model = step.model
+                retained += command
             }
         }
         return retained
+    }
+
+    private class CommandDispatchResult(
+        val model: PuppetModel,
+        val issues: List<GeneratedOverrideIssue>,
+        val parameterOverrideId: String?,
+        val applied: Boolean,
+    )
+
+    private val keyformOverrideOps = setOf("parameter_keys", "delete")
+
+    private fun dispatchOverrideCommand(
+        model: PuppetModel,
+        instance: RigModifierInstance,
+        command: JsonObject,
+        protectedOpacity: Lazy<Set<String>>,
+        catchFallback: Boolean,
+    ): CommandDispatchResult {
+        if (GeneratedOverrides.isOverride(command)) {
+            val result = GeneratedOverrides.apply(model, command)
+            val hasOrphan = result.issues.any { it.kind == GeneratedOverrideIssueKind.ORPHANED }
+            return CommandDispatchResult(result.model, result.issues, null, applied = !hasOrphan)
+        }
+        val op = command["op"]?.jsonPrimitive?.content
+        val isOwned = command["generator"]?.jsonPrimitive?.content == "modifier:${instance.id}"
+        if (op == "structure" && isOwned) {
+            val edit = command.getValue("edits").jsonArray.single().jsonObject
+            val kind = edit.getValue("kind").jsonPrimitive.content
+            val id = edit.getValue("id").jsonPrimitive.content
+            return try {
+                val updated = io.github.psd2live.core.scene.SceneCommandApplier.apply(model, command)
+                val paramId = if (kind == "parameter" && edit.getValue("action").jsonPrimitive.content == "update") id else null
+                CommandDispatchResult(updated, emptyList(), paramId, applied = true)
+            } catch (_: IllegalArgumentException) {
+                val issue = GeneratedOverrideIssue(GeneratedOverrideIssueKind.ORPHANED, "modifier:${instance.id}",
+                    "$kind:$id", emptyMap(), 1, 1, GeneratedOverrideOrphanReason.SUPERSEDED)
+                CommandDispatchResult(model, listOf(issue), null, applied = false)
+            }
+        }
+        if (op in keyformOverrideOps && isOwned) {
+            val changed = try {
+                val edited = io.github.psd2live.core.scene.SceneCommandApplier.apply(model, command)
+                if (command["target"] == null && command["parameter"]?.jsonPrimitive?.content == ClosedMouthVisibility.PARAMETER.raw)
+                    MouthVisibilityCustomization.keepOpacity(model, edited, protectedOpacity.value)
+                else edited
+            } catch (_: IllegalArgumentException) {
+                model
+            } catch (_: NoSuchElementException) {
+                model
+            }
+            if (changed === model) {
+                val target = command["target"]?.jsonPrimitive?.content
+                val parameter = command.getValue("parameter").jsonPrimitive.content
+                val issue = GeneratedOverrideIssue(GeneratedOverrideIssueKind.ORPHANED, "modifier:${instance.id}",
+                    target ?: "parameter:$parameter", emptyMap(), 1, 1, GeneratedOverrideOrphanReason.MISSING_KEYFORM)
+                return CommandDispatchResult(model, listOf(issue), null, applied = false)
+            }
+            val target = command["target"]?.jsonPrimitive?.content
+            val paramId = if (target == null) command.getValue("parameter").jsonPrimitive.content else null
+            return CommandDispatchResult(changed, emptyList(), paramId, applied = true)
+        }
+        return if (catchFallback) {
+            try {
+                CommandDispatchResult(io.github.psd2live.core.scene.SceneCommandApplier.apply(model, command), emptyList(), null, applied = true)
+            } catch (_: IllegalArgumentException) {
+                CommandDispatchResult(model, emptyList(), null, applied = false)
+            }
+        } else {
+            CommandDispatchResult(io.github.psd2live.core.scene.SceneCommandApplier.apply(model, command), emptyList(), null, applied = true)
+        }
     }
 
     fun simulationOutputs(instance: RigModifierInstance, source: RigSimEdit): RigSimEdit =

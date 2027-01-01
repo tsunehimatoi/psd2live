@@ -212,41 +212,8 @@ class DrawableSpaceMapping(
 	 * @param Float toleranceSquared The squared convergence tolerance for this lattice.
 	 * @param FloatArray scratch A reusable 2-slot scratch for forward evaluations.
 	 */
-	private fun invertWarpUncapped(warp: WarpWorld, targetX: Float, targetY: Float, local: FloatArray, coordIndex: Int, toleranceSquared: Float, scratch: FloatArray) {
-		var currentU = local[coordIndex]
-		var currentV = local[coordIndex + 1]
-		var bestU = currentU
-		var bestV = currentV
-		var bestErrorSquared = Float.MAX_VALUE
-		for (iteration in 0 until RIGID_INVERSE_MAX_ITERATIONS) {
-			warpApply(warp.cp, warp.cols, warp.rows, warp.bilinear, currentU, currentV, scratch, 0)
-			val residualX = scratch[0] - targetX
-			val residualY = scratch[1] - targetY
-			val errorSquared = residualX * residualX + residualY * residualY
-			if (errorSquared < bestErrorSquared) {
-				bestErrorSquared = errorSquared
-				bestU = currentU
-				bestV = currentV
-			}
-			if (errorSquared <= toleranceSquared) {
-				break
-			}
-			warpApply(warp.cp, warp.cols, warp.rows, warp.bilinear, currentU + WARP_INVERSE_JACOBIAN_STEP, currentV, scratch, 0)
-			val dxDu = (scratch[0] - (residualX + targetX)) / WARP_INVERSE_JACOBIAN_STEP
-			val dyDu = (scratch[1] - (residualY + targetY)) / WARP_INVERSE_JACOBIAN_STEP
-			warpApply(warp.cp, warp.cols, warp.rows, warp.bilinear, currentU, currentV + WARP_INVERSE_JACOBIAN_STEP, scratch, 0)
-			val dxDv = (scratch[0] - (residualX + targetX)) / WARP_INVERSE_JACOBIAN_STEP
-			val dyDv = (scratch[1] - (residualY + targetY)) / WARP_INVERSE_JACOBIAN_STEP
-			val determinant = dxDu * dyDv - dxDv * dyDu
-			if (abs(determinant) < 1e-12f) {
-				break
-			}
-			currentU += (-residualX * dyDv + dxDv * residualY) / determinant
-			currentV += (-residualY * dxDu + dyDu * residualX) / determinant
-		}
-		local[coordIndex] = bestU
-		local[coordIndex + 1] = bestV
-	}
+	private fun invertWarpUncapped(warp: WarpWorld, targetX: Float, targetY: Float, local: FloatArray, coordIndex: Int, toleranceSquared: Float, scratch: FloatArray) =
+		solveWarpInverse(warp, targetX, targetY, local, coordIndex, toleranceSquared, RIGID_INVERSE_MAX_ITERATIONS, maxStep = null, scratch)
 }
 
 /**
@@ -305,14 +272,30 @@ private fun invertRotation(rotation: RotationWorld, targetX: Float, targetY: Flo
  * @param Int coordIndex Index of the u slot in [local].
  * @param FloatArray scratch A reusable 2-slot scratch for forward evaluations.
  */
-private fun invertWarp(warp: WarpWorld, targetX: Float, targetY: Float, local: FloatArray, coordIndex: Int, scratch: FloatArray) {
-	val toleranceSquared = warpInverseToleranceSquared(warp.cp)
+private fun invertWarp(warp: WarpWorld, targetX: Float, targetY: Float, local: FloatArray, coordIndex: Int, scratch: FloatArray) =
+	solveWarpInverse(warp, targetX, targetY, local, coordIndex, warpInverseToleranceSquared(warp.cp), WARP_INVERSE_MAX_ITERATIONS, WARP_INVERSE_MAX_STEP, scratch)
+
+/**
+ * Shared Newton iteration with finite-difference Jacobian for inverting a warp lattice.
+ * When [maxStep] is non-null, steps are damped to that UV radius so extrapolation seams cannot fling the estimate.
+ */
+private fun solveWarpInverse(
+	warp: WarpWorld,
+	targetX: Float,
+	targetY: Float,
+	local: FloatArray,
+	coordIndex: Int,
+	toleranceSquared: Float,
+	maxIterations: Int,
+	maxStep: Float?,
+	scratch: FloatArray,
+) {
 	var currentU = local[coordIndex]
 	var currentV = local[coordIndex + 1]
 	var bestU = currentU
 	var bestV = currentV
 	var bestErrorSquared = Float.MAX_VALUE
-	for (iteration in 0 until WARP_INVERSE_MAX_ITERATIONS) {
+	for (iteration in 0 until maxIterations) {
 		warpApply(warp.cp, warp.cols, warp.rows, warp.bilinear, currentU, currentV, scratch, 0)
 		val residualX = scratch[0] - targetX
 		val residualY = scratch[1] - targetY
@@ -337,11 +320,13 @@ private fun invertWarp(warp: WarpWorld, targetX: Float, targetY: Float, local: F
 		}
 		var stepU = (-residualX * dyDv + dxDv * residualY) / determinant
 		var stepV = (-residualY * dxDu + dyDu * residualX) / determinant
-		val stepLength = sqrt(stepU * stepU + stepV * stepV)
-		if (stepLength > WARP_INVERSE_MAX_STEP) {
-			val damping = WARP_INVERSE_MAX_STEP / stepLength
-			stepU *= damping
-			stepV *= damping
+		if (maxStep != null) {
+			val stepLength = sqrt(stepU * stepU + stepV * stepV)
+			if (stepLength > maxStep) {
+				val damping = maxStep / stepLength
+				stepU *= damping
+				stepV *= damping
+			}
 		}
 		currentU += stepU
 		currentV += stepV

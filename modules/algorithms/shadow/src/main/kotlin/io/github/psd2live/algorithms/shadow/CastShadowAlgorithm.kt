@@ -63,8 +63,8 @@ class CastShadowAlgorithm : ChangingModifierAlgorithmPlugin {
                 geometry = rest,
                 offsets = offsets,
                 opacity = caster.opacity * casterOpacityScale,
-                channels = if (useOffscreen) opacityChannels(caster, casterOpacityScale) else emptyMap(),
-                shapes = shadowShapes(caster, casterOpacityScale),
+                channels = if (useOffscreen) ShadowGeometry.opacityChannels(caster, casterOpacityScale) else emptyMap(),
+                shapes = ShadowGeometry.shadowShapes(caster, casterOpacityScale),
             )
             output(caster, shadowMesh, instance.outputId("raster:${caster.id}"), shadowRaster)
         }
@@ -93,8 +93,8 @@ class CastShadowAlgorithm : ChangingModifierAlgorithmPlugin {
                     offsets = receiver.offsets,
                     drawOrder = drawOrder,
                     opacity = opacity * receiver.opacity,
-                    channels = opacityChannels(receiver, opacity),
-                    shapes = shadowShapes(receiver, opacity, drawOrder - receiver.drawOrder),
+                    channels = ShadowGeometry.opacityChannels(receiver, opacity),
+                    shapes = ShadowGeometry.shadowShapes(receiver, opacity, drawOrder - receiver.drawOrder),
                 )
                 output(receiver, mesh, instance.outputId("merged-raster:${receiver.id}"), tinted)
             }
@@ -149,19 +149,6 @@ class CastShadowAlgorithm : ChangingModifierAlgorithmPlugin {
         return ModifierRasterOutput(owner, mesh, layer, ModifierAlgorithmResource(raster.rgba),
             uvSpace = ModifierRasterOutput.UvSpace.RASTER_PIXELS)
     }
-
-    private fun opacityChannels(mesh: Mesh, scale: Float): Channels {
-        val grid = mesh.channels[Channel.OPACITY] ?: return emptyMap()
-        return mapOf(Channel.OPACITY to grid.copy(cells = grid.cells.map { cell ->
-            cell.copy(form = ChannelValue.Scalar((cell.form as ChannelValue.Scalar).value * scale))
-        }))
-    }
-
-    private fun shadowShapes(mesh: Mesh, opacityScale: Float, drawOrderOffset: Float = 0f): List<BlendBinding<MeshShape>> =
-        mesh.shapes.map { binding -> binding.copy(shapes = binding.shapes.map { shape ->
-            shape?.copy(drawOrder = shape.drawOrder + drawOrderOffset, opacity = shape.opacity * opacityScale,
-                multiply = Rgb.White, screen = Rgb.Black)
-        }) }
 
     private fun resolveDrawOrder(
         placement: ShadowPlacement,

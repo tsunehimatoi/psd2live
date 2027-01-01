@@ -297,28 +297,7 @@ object MeshManualOps {
 		} else {
 			flips.triangles()
 		}
-		if (triangles.isEmpty()) return null
-		val used = BooleanArray(mesh.vertexCount)
-		triangles.forEach { used[it] = true }
-		val keep = (0 until mesh.vertexCount).filter { used[it] }
-		val remap = IntArray(mesh.vertexCount) { -1 }
-		keep.forEachIndexed { newIndex, oldIndex -> remap[oldIndex] = newIndex }
-		val positions = FloatArray(keep.size * 2)
-		val uvs = FloatArray(keep.size * 2)
-		keep.forEachIndexed { newIndex, oldIndex ->
-			for (component in 0..1) {
-				positions[newIndex * 2 + component] = mesh.positions[oldIndex * 2 + component]
-				uvs[newIndex * 2 + component] = mesh.uvs.getOrElse(oldIndex * 2 + component) { 0f }
-			}
-		}
-		val indices = IntArray(triangles.size) { remap[triangles[it]] }
-		val sources = keep.map { VertexSource.FromOld(it) }
-		val nextMeshing = MeshMeshingOps.remap(nextUser, nextSupport, sources, indices)
-		val result = DrawableMesh(positions, uvs, indices, nextMeshing)
-		if (!keepsLegal(mesh, result)) return null
-		val pinchedAfter = pinchedVertices(indices, keep.size).mapTo(HashSet()) { keep[it] }
-		if (!pinchedBefore.containsAll(pinchedAfter)) return null
-		return TopologyOpResult(MeshTopologyEdit(result, sources), emptySet())
+		return finalizeEdgeEdit(mesh, triangles, nextUser, nextSupport, pinchedBefore)
 	}
 
 	/**
@@ -368,6 +347,16 @@ object MeshManualOps {
 		} else {
 			flips.triangles()
 		}
+		return finalizeEdgeEdit(mesh, triangles, nextUser, nextSupport, pinchedBefore)
+	}
+
+	private fun finalizeEdgeEdit(
+		mesh: DrawableMesh,
+		triangles: IntArray,
+		nextUser: Set<MeshElement.Edge>,
+		nextSupport: Set<MeshElement.Edge>,
+		pinchedBefore: Set<Int>,
+	): TopologyOpResult? {
 		if (triangles.isEmpty()) return null
 		val used = BooleanArray(mesh.vertexCount)
 		triangles.forEach { used[it] = true }

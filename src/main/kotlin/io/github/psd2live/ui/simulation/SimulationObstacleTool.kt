@@ -11,7 +11,6 @@ import androidx.compose.ui.graphics.Path
 import io.github.psd2live.algorithms.simulation.RigSimEdit
 import io.github.psd2live.algorithms.simulation.SimCollider
 import io.github.psd2live.core.RigPreviewModel
-import io.github.psd2live.core.sim.SimulationCatalog
 import io.github.psd2live.document.CanvasViewport
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.render.SkiaGpu
@@ -153,23 +152,7 @@ internal class SimulationObstacleTool(private val editor: CanvasEditor) {
 	val active: Part? get() = drag?.part
 
 	/** Resolves the simulation body currently targeted by the obstacle tool. */
-	fun activeSimulation(): RigSimEdit? {
-		val state = editor.state
-		val sims = SimulationCatalog.entries(state.rigEdits)
-		if (sims.isEmpty()) return null
-		editor.viewModel.selectedSimulationId?.let { id ->
-			sims.firstOrNull { it.id == id }?.let { return it }
-		}
-		val model = state.previewModel
-		val layerId = state.selectedLayerId
-		if (model != null && layerId != null) {
-			val meshIds = model.rig.puppet.drawables
-				.filter { (model.rig.ownLayerIdByDrawableId[it.id.raw] ?: it.id.raw) == layerId }
-				.mapTo(HashSet()) { it.id.raw }
-			sims.firstOrNull { sim -> sim.targets.any { it in meshIds } }?.let { return it }
-		}
-		return sims.first()
-	}
+	fun activeSimulation(): RigSimEdit? = resolveActiveSimulation(editor)
 
 	fun scene(): Scene? {
 		val state = editor.state

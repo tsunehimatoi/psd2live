@@ -217,29 +217,7 @@ internal object SimulationObstacleGeometry {
 	fun pointInMesh(positions: FloatArray, indices: IntArray, wx: Float, wy: Float): Boolean {
 		var t = 0
 		while (t + 2 < indices.size) {
-			val ia = indices[t] * 2
-			val ib = indices[t + 1] * 2
-			val ic = indices[t + 2] * 2
-			if (ia + 1 < positions.size && ib + 1 < positions.size && ic + 1 < positions.size) {
-				val ax = positions[ia]; val ay = positions[ia + 1]
-				val bx = positions[ib]; val by = positions[ib + 1]
-				val cx = positions[ic]; val cy = positions[ic + 1]
-				val v0x = cx - ax; val v0y = cy - ay
-				val v1x = bx - ax; val v1y = by - ay
-				val v2x = wx - ax; val v2y = wy - ay
-				val dot00 = v0x * v0x + v0y * v0y
-				val dot01 = v0x * v1x + v0y * v1y
-				val dot02 = v0x * v2x + v0y * v2y
-				val dot11 = v1x * v1x + v1y * v1y
-				val dot12 = v1x * v2x + v1y * v2y
-				val denom = dot00 * dot11 - dot01 * dot01
-				if (abs(denom) > 1e-8f) {
-					val inv = 1f / denom
-					val u = (dot11 * dot02 - dot01 * dot12) * inv
-					val v = (dot00 * dot12 - dot01 * dot02) * inv
-					if (u >= -1e-4f && v >= -1e-4f && u + v <= 1.0001f) return true
-				}
-			}
+			if (pointInTriangle(positions, indices[t], indices[t + 1], indices[t + 2], wx, wy)) return true
 			t += 3
 		}
 		return false

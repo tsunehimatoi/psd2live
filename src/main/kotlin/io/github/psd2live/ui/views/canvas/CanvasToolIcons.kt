@@ -72,11 +72,6 @@ internal fun PaintShapeIcon(shape: PaintShape, color: Color, size: Dp = 14.dp) {
 }
 
 @Composable
-internal fun MeshPointModeIcon(mode: MeshPointMode, color: Color, size: Dp = 14.dp) {
-    Canvas(Modifier.size(size)) { IconPen(this, color).meshPoint(mode) }
-}
-
-@Composable
 internal fun MeshDeleteSubToolIcon(subTool: MeshDeleteSubTool, color: Color, size: Dp = 14.dp) {
     Canvas(Modifier.size(size)) {
         val pen = IconPen(this, color)

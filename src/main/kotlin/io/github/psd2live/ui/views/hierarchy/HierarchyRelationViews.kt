@@ -57,12 +57,7 @@ import io.github.psd2live.ui.components.GridIcon
 import io.github.psd2live.ui.components.ICON_FINE
 import io.github.psd2live.ui.components.IconChevron
 import io.github.psd2live.ui.components.IconClose
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.TooltipArea
-import io.github.psd2live.ui.components.Surface
 import io.github.psd2live.ui.components.Text
-import io.github.psd2live.ui.theme.Corners
-import io.github.psd2live.ui.theme.Motion
 import io.github.psd2live.ui.theme.LocalToolColors
 import io.github.psd2live.ui.theme.LocalToolTypography
 import io.github.psd2live.ui.theme.handCursor
@@ -784,32 +779,6 @@ internal fun HierarchyRelationGutter(
 			}
 		}
 	}
-}
-
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-internal fun HierarchyTooltip(text: String, content: @Composable () -> Unit) {
-	val colors = LocalToolColors.current
-	val typography = LocalToolTypography.current
-	TooltipArea(
-		tooltip = {
-			Surface(
-				color = colors.panelElevated,
-				shape = RoundedCornerShape(Corners.Control),
-				border = BorderStroke(1.dp, colors.border),
-				elevation = 4.dp,
-			) {
-				Text(
-					text = text,
-					style = typography.caption.copy(fontSize = 10.sp),
-					color = colors.textPrimary,
-					modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
-				)
-			}
-		},
-		delayMillis = Motion.TooltipDelay,
-		content = content,
-	)
 }
 
 /** Shared view-layer relation context passed down the hierarchy tree without bloating item signatures. */

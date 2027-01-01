@@ -230,10 +230,6 @@ internal fun DrawScope.drawSmoothContourPath(
 /** Cached dash effects so draw loops never allocate `PathEffect.dashPathEffect` per frame. */
 internal val OverlayDash6_4: PathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 4f))
 internal val OverlayDash5_4: PathEffect = PathEffect.dashPathEffect(floatArrayOf(5f, 4f))
-internal val OverlayDash5_3: PathEffect = PathEffect.dashPathEffect(floatArrayOf(5f, 3f))
-internal val OverlayDash4_4: PathEffect = PathEffect.dashPathEffect(floatArrayOf(4f, 4f))
-internal val OverlayDash4_3: PathEffect = PathEffect.dashPathEffect(floatArrayOf(4f, 3f))
-internal val OverlayDash2_3: PathEffect = PathEffect.dashPathEffect(floatArrayOf(2f, 3f))
 
 /** Projects a document/world point `(x, y)` into canvas screen pixels. */
 internal fun CanvasViewport.screenPoint(x: Float, y: Float): Offset =

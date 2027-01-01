@@ -4,10 +4,28 @@ package io.github.psd2live.core.modifier
 import io.github.psd2live.algorithms.binding.MouthRig
 import io.github.psd2live.algorithms.binding.MouthFittedInputs
 
-import kotlinx.serialization.json.*
+import io.github.psd2live.rig.model.ChannelGrids
+import io.github.psd2live.rig.model.ChannelValue
+import io.github.psd2live.rig.model.ChannelValueInterpolator
 import io.github.psd2live.rig.model.EPS_SPAN
+import io.github.psd2live.rig.model.FormChannel
+import io.github.psd2live.rig.model.KeyformAxis
+import io.github.psd2live.rig.model.KeyformCell
+import io.github.psd2live.rig.model.KeyformGrid
+import io.github.psd2live.rig.model.ParameterId
+import io.github.psd2live.rig.model.keyDestinationFor
+import io.github.psd2live.rig.model.keyIndexAt
 import io.github.psd2live.rig.model.scalarAt
-import io.github.psd2live.rig.model.*
+import io.github.psd2live.rig.model.withFormCaptured
+import io.github.psd2live.rig.model.withKeyInserted
+import io.github.psd2live.rig.model.withKeyMoved
+import io.github.psd2live.rig.model.withKeyRemoved
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.float
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonPrimitive
 
 /** Authored opacity stops, independent of the fitted mouth's geometry keys. */
 data class ClosedMouthVisibility(val points: List<Point>) {

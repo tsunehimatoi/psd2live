@@ -65,47 +65,18 @@ object PslgRibbonBuilder {
 		if (pcaAspect < 2.0) return null
 
 		// 1) Rasterize outerLoop on a fast bounded grid and compute exact Euclidean Distance Transform (EDT).
-		val gridScale = min(1.0, MAX_GRID_SIDE / maxSpan)
-		val pad = 3
-		val gw = max(8, ceil(spanW * gridScale).toInt() + pad * 2 + 1)
-		val gh = max(8, ceil(spanH * gridScale).toInt() + pad * 2 + 1)
-		val ox = minX - pad / gridScale
-		val oy = minY - pad / gridScale
-		val inside = rasterizePolygon(outerLoop, ox, oy, gridScale, gw, gh)
-		var insideCount = 0
-		for (v in inside) if (v) insideCount++
-		if (insideCount < 16) return null
-
-		val outside = BooleanArray(inside.size) { !inside[it] }
-		val dist2 = MeshWrap.squaredDistance(gw, gh, outside)
-		val dist = FloatArray(inside.size) { if (inside[it]) sqrt(dist2[it].toDouble()).toFloat() else 0f }
-		var maxR = 0f
-		for (d in dist) if (d > maxR) maxR = d
-		if (maxR < 1.8f) return null
+		val field = computeDistanceField(
+			domain = listOf(outerLoop),
+			minX = minX, maxX = maxX, minY = minY, maxY = maxY,
+			maxGridSide = MAX_GRID_SIDE, pad = 3, minSide = 8,
+		)
+		val gw = field.gw; val gh = field.gh
+		val gridScale = field.gridScale; val ox = field.ox; val oy = field.oy
+		val inside = field.inside; val dist = field.dist; val maxR = field.maxR
+		if (field.insideCount < 16 || maxR < 1.8f) return null
 
 		// 2) Extract Medial Axis ridge pixels & thin to a 1-pixel skeleton.
-		val ridge = BooleanArray(inside.size)
-		val ridgeFloor = max(1.0f, maxR * 0.16f)
-		var anyRidge = false
-		for (y in 1 until gh - 1) {
-			val row = y * gw
-			for (x in 1 until gw - 1) {
-				val i = row + x
-				if (!inside[i]) continue
-				val d = dist[i]
-				if (d < ridgeFloor) continue
-				val maxH = d >= dist[i - 1] && d >= dist[i + 1] && (d > dist[i - 1] || d > dist[i + 1])
-				val maxV = d >= dist[i - gw] && d >= dist[i + gw] && (d > dist[i - gw] || d > dist[i + gw])
-				val maxD1 = d >= dist[i - gw - 1] && d >= dist[i + gw + 1] && (d > dist[i - gw - 1] || d > dist[i + gw + 1])
-				val maxD2 = d >= dist[i - gw + 1] && d >= dist[i + gw - 1] && (d > dist[i - gw + 1] || d > dist[i + gw - 1])
-				if (maxH || maxV || maxD1 || maxD2) {
-					ridge[i] = true
-					anyRidge = true
-				}
-			}
-		}
-		if (!anyRidge) return null
-		thinSkeleton(ridge, gw, gh)
+		val ridge = extractThinnedRidge(inside, dist, gw, gh, max(1.0f, maxR * 0.16f)) ?: return null
 
 		// 3) Longest geodesic path in the thinned MAT skeleton (2-pass BFS diameter on largest component).
 		val spinePixels = longestSkeletonPath(ridge, gw, gh)
@@ -137,7 +108,7 @@ object PslgRibbonBuilder {
 				if (bestD2 <= coverLimit) covered++
 			}
 		}
-		if (covered.toDouble() / insideCount < MIN_SPINE_COVERAGE) return null
+		if (covered.toDouble() / field.insideCount < MIN_SPINE_COVERAGE) return null
 
 		// Smooth centerline and extend to exact outerLoop tips along end tangents.
 		val loopIndex = SegmentIndex(listOf(outerLoop), max(4.0 * unit, maxHalfWidthPx))
@@ -427,7 +398,7 @@ object PslgRibbonBuilder {
 		}
 
 		// Verify isolation against other island domains (if any).
-		if (otherDomains.isNotEmpty() && !isolated(listOf(boundaryPts), otherDomains)) return null
+		if (otherDomains.isNotEmpty() && !domainsIsolated(listOf(boundaryPts), otherDomains)) return null
 
 		// Zero-clipping verification: ensure virtually all of the original outerLoop vertices stay covered.
 		var outsideCount = 0
@@ -471,24 +442,14 @@ object PslgRibbonBuilder {
 		if (maxSpan < 4.0 * unit) {
 			return MedialAnalysis(0.0, Point((minX + maxX) * 0.5, (minY + maxY) * 0.5), emptyList())
 		}
-		val gridScale = min(1.0, 160.0 / maxSpan)
-		val pad = 2
-		val gw = max(6, ceil(spanW * gridScale).toInt() + pad * 2 + 1)
-		val gh = max(6, ceil(spanH * gridScale).toInt() + pad * 2 + 1)
-		val ox = minX - pad / gridScale
-		val oy = minY - pad / gridScale
-
-		val inside = rasterizePolygon(outer, ox, oy, gridScale, gw, gh)
-		for (hIdx in 1 until domain.size) {
-			val holeMask = rasterizePolygon(domain[hIdx], ox, oy, gridScale, gw, gh)
-			for (i in inside.indices) if (holeMask[i]) inside[i] = false
-		}
-		val outside = BooleanArray(inside.size) { !inside[it] }
-		val dist2 = MeshWrap.squaredDistance(gw, gh, outside)
-		val dist = FloatArray(inside.size) { if (inside[it]) sqrt(dist2[it].toDouble()).toFloat() else 0f }
-
-		var maxR = 0f; var bestIdx = -1
-		for (i in dist.indices) if (dist[i] > maxR) { maxR = dist[i]; bestIdx = i }
+		val field = computeDistanceField(
+			domain = domain,
+			minX = minX, maxX = maxX, minY = minY, maxY = maxY,
+			maxGridSide = 160.0, pad = 2, minSide = 6,
+		)
+		val gw = field.gw; val gh = field.gh
+		val gridScale = field.gridScale; val ox = field.ox; val oy = field.oy
+		val dist = field.dist; val maxR = field.maxR; val bestIdx = field.bestIdx
 		val chebRadius = maxR / gridScale
 		val chebCenter = if (bestIdx >= 0) {
 			Point(ox + (bestIdx % gw + 0.5) / gridScale, oy + (bestIdx / gw + 0.5) / gridScale)
@@ -497,27 +458,8 @@ object PslgRibbonBuilder {
 		if (maxR < 1.5f) return MedialAnalysis(chebRadius, chebCenter, emptyList())
 
 		// Extract thinned MAT ridge across all branches.
-		val ridge = BooleanArray(inside.size)
-		val ridgeFloor = max(1.2f, maxR * 0.22f)
-		var anyRidge = false
-		for (y in 1 until gh - 1) {
-			val row = y * gw
-			for (x in 1 until gw - 1) {
-				val i = row + x
-				if (!inside[i]) continue
-				val d = dist[i]
-				if (d < ridgeFloor) continue
-				val maxH = d >= dist[i - 1] && d >= dist[i + 1] && (d > dist[i - 1] || d > dist[i + 1])
-				val maxV = d >= dist[i - gw] && d >= dist[i + gw] && (d > dist[i - gw] || d > dist[i + gw])
-				val maxD1 = d >= dist[i - gw - 1] && d >= dist[i + gw + 1] && (d > dist[i - gw - 1] || d > dist[i + gw + 1])
-				val maxD2 = d >= dist[i - gw + 1] && d >= dist[i + gw - 1] && (d > dist[i - gw + 1] || d > dist[i + gw - 1])
-				if (maxH || maxV || maxD1 || maxD2) {
-					ridge[i] = true; anyRidge = true
-				}
-			}
-		}
-		if (!anyRidge) return MedialAnalysis(chebRadius, chebCenter, listOf(chebCenter))
-		thinSkeleton(ridge, gw, gh)
+		val ridge = extractThinnedRidge(field.inside, dist, gw, gh, max(1.2f, maxR * 0.22f))
+			?: return MedialAnalysis(chebRadius, chebCenter, listOf(chebCenter))
 
 		// Collect ridge pixels sorted by local distance descending (deep junctions & spine cores first)
 		// and greedily place well-spaced keel vertices along every branch.
@@ -556,7 +498,87 @@ object PslgRibbonBuilder {
 		val kappa: Double,
 	)
 
-	private fun isolated(candidate: List<List<Point>>, otherDomains: List<List<List<Point>>>): Boolean {
+	private class DistanceField(
+		val gw: Int,
+		val gh: Int,
+		val gridScale: Double,
+		val ox: Double,
+		val oy: Double,
+		val inside: BooleanArray,
+		val insideCount: Int,
+		val dist: FloatArray,
+		val maxR: Float,
+		val bestIdx: Int,
+	)
+
+	private fun computeDistanceField(
+		domain: List<List<Point>>,
+		minX: Double,
+		maxX: Double,
+		minY: Double,
+		maxY: Double,
+		maxGridSide: Double,
+		pad: Int,
+		minSide: Int,
+	): DistanceField {
+		val spanW = maxX - minX
+		val spanH = maxY - minY
+		val maxSpan = max(spanW, spanH)
+		val gridScale = min(1.0, maxGridSide / maxSpan)
+		val gw = max(minSide, ceil(spanW * gridScale).toInt() + pad * 2 + 1)
+		val gh = max(minSide, ceil(spanH * gridScale).toInt() + pad * 2 + 1)
+		val ox = minX - pad / gridScale
+		val oy = minY - pad / gridScale
+		val inside = rasterizePolygon(domain.first(), ox, oy, gridScale, gw, gh)
+		for (hIdx in 1 until domain.size) {
+			val holeMask = rasterizePolygon(domain[hIdx], ox, oy, gridScale, gw, gh)
+			for (i in inside.indices) if (holeMask[i]) inside[i] = false
+		}
+		var insideCount = 0
+		for (v in inside) if (v) insideCount++
+		val outside = BooleanArray(inside.size) { !inside[it] }
+		val dist2 = MeshWrap.squaredDistance(gw, gh, outside)
+		val dist = FloatArray(inside.size) { if (inside[it]) sqrt(dist2[it].toDouble()).toFloat() else 0f }
+		var maxR = 0f
+		var bestIdx = -1
+		for (i in dist.indices) if (dist[i] > maxR) { maxR = dist[i]; bestIdx = i }
+		return DistanceField(gw, gh, gridScale, ox, oy, inside, insideCount, dist, maxR, bestIdx)
+	}
+
+	private fun extractThinnedRidge(
+		inside: BooleanArray,
+		dist: FloatArray,
+		gw: Int,
+		gh: Int,
+		ridgeFloor: Float,
+	): BooleanArray? {
+		val ridge = BooleanArray(inside.size)
+		var anyRidge = false
+		for (y in 1 until gh - 1) {
+			val row = y * gw
+			for (x in 1 until gw - 1) {
+				val i = row + x
+				if (!inside[i]) continue
+				val d = dist[i]
+				if (d < ridgeFloor) continue
+				val maxH = d >= dist[i - 1] && d >= dist[i + 1] && (d > dist[i - 1] || d > dist[i + 1])
+				val maxV = d >= dist[i - gw] && d >= dist[i + gw] && (d > dist[i - gw] || d > dist[i + gw])
+				val maxD1 = d >= dist[i - gw - 1] && d >= dist[i + gw + 1] && (d > dist[i - gw - 1] || d > dist[i + gw + 1])
+				val maxD2 = d >= dist[i - gw + 1] && d >= dist[i + gw - 1] && (d > dist[i - gw + 1] || d > dist[i + gw - 1])
+				if (maxH || maxV || maxD1 || maxD2) {
+					ridge[i] = true
+					anyRidge = true
+				}
+			}
+		}
+		if (!anyRidge) return null
+		thinSkeleton(ridge, gw, gh)
+		return ridge
+	}
+
+	/** Checks domain-vs-domain isolation using hole-aware [inDomain] so nested islands inside lakes stay valid. */
+	internal fun domainsIsolated(candidate: List<List<Point>>, otherDomains: List<List<List<Point>>>): Boolean {
+		if (candidate.isEmpty()) return false
 		fun strictlyInside(p: Point, domain: List<List<Point>>) =
 			inDomain(p, domain) && domain.all { distanceSquaredToLoop(p, it) > 1e-12 }
 		for (other in otherDomains) {

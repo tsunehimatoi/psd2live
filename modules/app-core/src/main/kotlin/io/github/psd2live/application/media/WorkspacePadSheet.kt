@@ -139,13 +139,13 @@ object WorkspacePadSheet {
             }
             for ((i, column) in columns.withIndex()) {
                 val cx = left + i * (tileWidth + GUTTER)
-                val text = (if (y == null) "${x.id.raw} " else "") + format(allX[column]) + if (side) "  model | reference" else ""
+                val text = (if (y == null) "${x.id.raw} " else "") + WorkspaceReferenceGrid.formatValue(allX[column]) + if (side) "  model | reference" else ""
                 g.drawString(fit(g, text, tileWidth - 8), cx + 6, 15)
             }
             for (cell in cells) {
                 val cx = left + columns.indexOf(cell.column) * (tileWidth + GUTTER)
                 val cy = HEADER + rows.indexOf(cell.row) * (cellHeight + HEADER + GUTTER)
-                if (y != null && cx == left) { g.color = Color.WHITE; g.drawString(fit(g, format(allY[cell.row]), left - 8), 6, cy + HEADER + cellHeight / 2 + 5) }
+                if (y != null && cx == left) { g.color = Color.WHITE; g.drawString(fit(g, WorkspaceReferenceGrid.formatValue(allY[cell.row]), left - 8), 6, cy + HEADER + cellHeight / 2 + 5) }
                 // Under each tile: the references it shows, or the difference.
                 g.color = Color(200, 204, 214)
                 g.font = Font(Font.SANS_SERIF, Font.PLAIN, 11)
@@ -195,8 +195,6 @@ object WorkspacePadSheet {
         }
         return WorkspaceWorkflowResult(metadata, listOf(png))
     }
-
-    private fun format(value: Float) = if (value == kotlin.math.round(value)) value.toInt().toString() else "%.2f".format(java.util.Locale.ROOT, value)
 
     /** [text] cut with an ellipsis to [width] pixels of [g]'s font. */
     private fun fit(g: java.awt.Graphics2D, text: String, width: Int): String {

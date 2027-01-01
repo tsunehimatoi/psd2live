@@ -485,52 +485,10 @@ object WorkspaceModifierEdits {
             tile.source?.layerKey?.let { it !in sourceLayerIds } == true
         }.mapTo(HashSet()) { it.id.raw }
         val nonSourceTileArt = applied.authored.textures.tileArt.filter { it.tile in generatedTileIds }
-        val tileSourcesById = authored.rig.puppet.sources.associateBy { it.id }
-        val tileNameById = LinkedHashMap<String, String>()
-        for (tile in authored.rig.puppet.atlas.tiles) {
-            val ref = tile.source ?: continue
-            val srcName = tileSourcesById[ref.sourceId]?.layers?.firstOrNull { it.key == ref.layerKey }?.name
-            if (!srcName.isNullOrBlank()) tileNameById[tile.id.raw] = srcName
-        }
-        val durableBaseAssets = ingested.assets.withoutEphemeralPreviewAssets()
-        val (enrichedAssets, generatedAssetByTile) = if (nonSourceTileArt.isEmpty()) {
-            durableBaseAssets to emptyMap()
-        } else {
-            RigModifierRasterAssets.ingestIntoAssetPool(
-                assets = durableBaseAssets,
-                tileArt = nonSourceTileArt,
-                nameByTileId = tileNameById,
-                ephemeralPreview = false,
-            )
-        }
-        val assetIdByLayerOrTile = LinkedHashMap<String, io.github.psd2live.document.asset.AssetId>(generatedAssetByTile.size * 2)
-        assetIdByLayerOrTile.putAll(generatedAssetByTile)
-        val backedBase = ingested.source as? io.github.psd2live.document.asset.AssetBackedSourceArt
-        val extraRecords = ArrayList<io.github.psd2live.document.asset.SceneLayerRecord>()
-        if (generatedAssetByTile.isNotEmpty() && backedBase != null) {
-            val existingRecordIds = backedBase.records.mapTo(HashSet()) { it.id.raw }
-            var nextOrder = (backedBase.records.maxOfOrNull { it.order } ?: 0) + 1
-            for (tile in authored.rig.puppet.atlas.tiles) {
-                val aid = generatedAssetByTile[tile.id.raw] ?: continue
-                val ref = tile.source ?: continue
-                val srcLayer = tileSourcesById[ref.sourceId]?.layers?.firstOrNull { it.key == ref.layerKey } ?: continue
-                assetIdByLayerOrTile[srcLayer.key] = aid
-                if (existingRecordIds.add(srcLayer.key)) {
-                    extraRecords += io.github.psd2live.document.asset.SceneLayerRecord(
-                        id = io.github.psd2live.document.art.LayerId(srcLayer.key),
-                        name = srcLayer.name,
-                        groupPath = srcLayer.groupPath,
-                        assetId = aid,
-                        order = nextOrder++,
-                        bounds = io.github.psd2live.document.art.LayerBounds(srcLayer.left, srcLayer.top, srcLayer.width, srcLayer.height),
-                        visible = srcLayer.visible,
-                    )
-                }
-            }
-        }
-        val updatedSource = if (backedBase != null) {
-            backedBase.withAssets(enrichedAssets).withRecords(backedBase.records + extraRecords)
-        } else ingested.source
+        val generated = WorkspaceModifierGeneratedAssets.ingest(ingested, authored.rig.puppet, nonSourceTileArt)
+        val enrichedAssets = generated.assets
+        val updatedSource = generated.source
+        val assetIdByLayerOrTile = generated.assetIdByLayerOrTile
         val authorAtlas = model.modifierAuthorAtlas ?: model.atlas
         val rawBakedScene = io.github.psd2live.core.scene.SceneStateMapper.fromRig(
             rig = authored.rig,

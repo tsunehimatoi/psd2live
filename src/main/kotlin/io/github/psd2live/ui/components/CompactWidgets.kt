@@ -1640,7 +1640,7 @@ fun CompactSlider(
 		val accentHoverArgb = colors.accentHover.toSkiaArgb()
 		val disabledArgb = colors.textDisabled.toSkiaArgb()
 		val mutedArgb = colors.textMuted.toSkiaArgb()
-		val thumbEnabledArgb = 0xFFE0E6ED.toInt()
+		val thumbEnabledArgb = colors.controlThumb.toSkiaArgb()
 
 		fun drawSliderSkia(
 			canvas: org.jetbrains.skia.Canvas,
@@ -1850,7 +1850,7 @@ fun CompactSlider(
 			val mx = thumbR + ((mark.value - valueRange.start) / span).coerceIn(0f, 1f) * usable
 			drawCircle(colors.textMuted, 2.5.dp.toPx(), Offset(mx, cy))
 		}
-		val thumbColor = if (enabled) Color(0xFFE0E6ED) else colors.textDisabled
+		val thumbColor = if (enabled) colors.controlThumb else colors.textDisabled
 		when (thumbShape) {
 			SliderKeyShape.Circle -> {
 				drawCircle(thumbColor, thumbR, Offset(thumbX, cy))

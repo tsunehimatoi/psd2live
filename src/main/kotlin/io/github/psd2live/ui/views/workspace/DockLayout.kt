@@ -158,76 +158,52 @@ internal fun repairLegacyCanvasDocking(saved: DockNode): DockNode {
     return repaired
 }
 
-/** Insert the mesh tab into the inspector leaf if an older saved layout is missing it. */
-internal fun ensureMeshDockTab(root: DockNode): DockNode {
-    if (root.allModules().contains("mesh")) return root
-    val host = root.containing("inspector") ?: root.containing("layers") ?: return root
+private fun ensureDockTab(
+    root: DockNode,
+    module: String,
+    hosts: List<String>,
+    insertIndex: (List<String>) -> Int,
+): DockNode {
+    if (module in root.allModules()) return root
+    val host = hosts.firstNotNullOfOrNull { root.containing(it) } ?: return root
     return root.update(host.id) { node ->
         val modules = node.modules.toMutableList()
-        val insertAt = modules.indexOf("inspector").takeIf { it >= 0 }
-            ?: (modules.indexOf("tools").takeIf { it >= 0 }?.plus(1))
-            ?: modules.size
-        modules.add(insertAt.coerceIn(0, modules.size), "mesh")
+        modules.add(insertIndex(modules).coerceIn(0, modules.size), module)
         node.copy(modules = modules)
     }
 }
+
+/** Insert the mesh tab into the inspector leaf if an older saved layout is missing it. */
+internal fun ensureMeshDockTab(root: DockNode): DockNode =
+    ensureDockTab(root, "mesh", listOf("inspector", "layers")) { modules ->
+        modules.indexOf("inspector").takeIf { it >= 0 }
+            ?: modules.indexOf("tools").takeIf { it >= 0 }?.plus(1)
+            ?: modules.size
+    }
 
 /** Insert the skeleton tab beside the hierarchy if an older saved layout is missing it. */
-internal fun ensureSkeletonDockTab(root: DockNode): DockNode {
-    if (root.allModules().contains("skeleton")) return root
-    val host = root.containing("hierarchy") ?: return root
-    return root.update(host.id) { node ->
-        val modules = node.modules.toMutableList()
-        modules.add((modules.indexOf("hierarchy") + 1).coerceIn(0, modules.size), "skeleton")
-        node.copy(modules = modules)
-    }
-}
+internal fun ensureSkeletonDockTab(root: DockNode): DockNode =
+    ensureDockTab(root, "skeleton", listOf("hierarchy")) { modules -> modules.indexOf("hierarchy") + 1 }
 
 /** Insert the animation editor tab beside the log if an older saved layout is missing it. */
-internal fun ensureAnimationEditorDockTab(root: DockNode): DockNode {
-    if (root.allModules().contains("animationEditor")) return root
-    val host = root.containing("log") ?: return root
-    return root.update(host.id) { node ->
-        val modules = node.modules.toMutableList()
-        modules.add((modules.indexOf("log") + 1).coerceIn(0, modules.size), "animationEditor")
-        node.copy(modules = modules)
-    }
-}
+internal fun ensureAnimationEditorDockTab(root: DockNode): DockNode =
+    ensureDockTab(root, "animationEditor", listOf("log")) { modules -> modules.indexOf("log") + 1 }
 
-internal fun ensureInteriorDockTab(root: DockNode): DockNode {
-    if ("interior" in root.allModules()) return root
-    val host=root.containing("simulation")?:root.containing("physics")?:return root
-    return root.update(host.id) { it.copy(modules=it.modules+"interior") }
-}
+internal fun ensureInteriorDockTab(root: DockNode): DockNode =
+    ensureDockTab(root, "interior", listOf("simulation", "physics")) { modules -> modules.size }
 
-internal fun ensureShadowDockTab(root: DockNode): DockNode {
-    if ("shadow" in root.allModules()) return root
-    val host = root.containing("interior") ?: root.containing("simulation") ?: root.containing("physics") ?: return root
-    return root.update(host.id) { it.copy(modules = it.modules + "shadow") }
-}
+internal fun ensureShadowDockTab(root: DockNode): DockNode =
+    ensureDockTab(root, "shadow", listOf("interior", "simulation", "physics")) { modules -> modules.size }
 
 /** Insert the simulation tab after physics if an older saved layout is missing it. */
-internal fun ensureSimulationDockTab(root: DockNode): DockNode {
-    if (root.allModules().contains("simulation")) return root
-    val host = root.containing("physics") ?: return root
-    return root.update(host.id) { node ->
-        val modules = node.modules.toMutableList()
-        modules.add((modules.indexOf("physics") + 1).coerceIn(0, modules.size), "simulation")
-        node.copy(modules = modules)
-    }
-}
+internal fun ensureSimulationDockTab(root: DockNode): DockNode =
+    ensureDockTab(root, "simulation", listOf("physics")) { modules -> modules.indexOf("physics") + 1 }
 
 /** Insert the logic graph tab beside the animation editor/log if an older saved layout is missing it. */
-internal fun ensureLogicGraphDockTab(root: DockNode): DockNode {
-    if (root.allModules().contains("logicGraph")) return root
-    val host = root.containing("animationEditor") ?: root.containing("log") ?: return root
-    return root.update(host.id) { node ->
-        val modules = node.modules.toMutableList()
-        val after = modules.indexOf("animationEditor").takeIf { it >= 0 } ?: modules.indexOf("log")
-        modules.add((after + 1).coerceIn(0, modules.size), "logicGraph")
-        node.copy(modules = modules)
+internal fun ensureLogicGraphDockTab(root: DockNode): DockNode =
+    ensureDockTab(root, "logicGraph", listOf("animationEditor", "log")) { modules ->
+        (modules.indexOf("animationEditor").takeIf { it >= 0 } ?: modules.indexOf("log")) + 1
     }
-}
 
 internal fun defaultDockLayout(canvas: String = PRIMARY_CANVAS_ID): DockNode {
     val canvasAndLog = DockNode(horizontal = false, ratio = .72f,

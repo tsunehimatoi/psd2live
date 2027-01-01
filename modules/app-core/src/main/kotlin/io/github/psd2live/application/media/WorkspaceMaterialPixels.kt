@@ -153,6 +153,8 @@ object WorkspaceMaterialPixels {
         val refs = WorkspaceMaterialEdits.references(document, setOf(item.id.raw))[item.id.raw].orEmpty()
         var next = WorkspaceMaterialEdits.pinGenerationForLayers(document, refs)
         val backed = next.source as? AssetBackedSourceArt
+        val shiftPadLeftPx = if (shiftReferencesOnResize) padLeftPx else 0f
+        val shiftPadTopPx = if (shiftReferencesOnResize) padTopPx else 0f
         if (backed != null) {
             val paintResult = AssetPaintEngine.replaceAssetPixels(
                 assets = next.assets,
@@ -161,8 +163,8 @@ object WorkspaceMaterialPixels {
                 assetId = item.id,
                 replacement = raster,
                 fullReplace = true,
-                padLeft = if (shiftReferencesOnResize) kotlin.math.round(padLeftPx).toInt().coerceAtLeast(0) else 0,
-                padTop = if (shiftReferencesOnResize) kotlin.math.round(padTopPx).toInt().coerceAtLeast(0) else 0,
+                padLeft = kotlin.math.round(shiftPadLeftPx).toInt().coerceAtLeast(0),
+                padTop = kotlin.math.round(shiftPadTopPx).toInt().coerceAtLeast(0),
                 preserveCanvasRect = !shiftReferencesOnResize,
             )
             next = next.copy(
@@ -180,8 +182,8 @@ object WorkspaceMaterialPixels {
                     oldHeight = oldHeight,
                     newWidth = raster.width,
                     newHeight = raster.height,
-                    padLeftPx = padLeftPx,
-                    padTopPx = padTopPx,
+                    padLeftPx = shiftPadLeftPx,
+                    padTopPx = shiftPadTopPx,
                 )
             }
         }

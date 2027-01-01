@@ -55,13 +55,13 @@ object ChannelResidual {
     }
 
     /** All current knot values survive; generated near-duplicates use the existing knot. */
-    private fun unionAxes(input: List<KeyAxis>): List<KeyAxis> = input.groupBy { it.parameter }.map { (id, axes) ->
+    internal fun unionAxes(input: List<KeyAxis>): List<KeyAxis> = input.groupBy { it.parameter }.map { (id, axes) ->
         val values = mutableListOf<Float>()
         axes.forEach { axis -> axis.keys.shared().forEach { value -> if (values.none { abs(it - value) < EPS_KEY }) values += value } }
         KeyAxis(id, Floats.wrap(values.sorted().toFloatArray()))
     }
 
-    private fun coordinates(axes: List<KeyAxis>, components: Int): List<Ints> {
+    internal fun coordinates(axes: List<KeyAxis>, components: Int): List<Ints> {
         var count = 1L
         for (axis in axes) {
             require(!axis.keys.isEmpty()) { "Generation migration has an empty axis" }

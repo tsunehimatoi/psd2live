@@ -182,40 +182,23 @@ object ScaffoldBranchesContext {
 
     private fun readHair(value: JsonElement, side: String): Hair? = optional(value) {
         val hair = fields(it, "bounds", "sway")
-        val sway = requireNotNull(literal(hair.getValue("sway")).booleanOrNull) { "Invalid scaffold hair sway" }
+        val sway = ScaffoldJsonSupport.boolean(hair.getValue("sway"), SCOPE)
         Hair(readBounds(hair.getValue("bounds")), sway, "DeformHair${side}Physics", "DeformHair${side}Follow")
     }
 
-    private fun encodeBounds(value: Bounds): JsonArray = validateBounds(value).let {
-        JsonArray(listOf(it.left, it.top, it.right, it.bottom).map(::JsonPrimitive))
-    }
+    private fun encodeBounds(value: Bounds): JsonArray =
+        ScaffoldJsonSupport.encodeBounds(value, allowZero = true, scope = SCOPE)
 
-    private fun readBounds(value: JsonElement): Bounds {
-        val coordinates = array(value)
-        require(coordinates.size == 4) { "Invalid scaffold branch coordinate count" }
-        val (left, top, right, bottom) = coordinates.map {
-            requireNotNull(literal(it).floatOrNull?.takeIf(Float::isFinite)) { "Invalid scaffold branch coordinate" }
-        }
-        return validateBounds(Bounds(left, top, right, bottom))
-    }
+    private fun readBounds(value: JsonElement): Bounds =
+        ScaffoldJsonSupport.readBounds(value, allowZero = true, scope = SCOPE)
 
-    private fun validateBounds(value: Bounds): Bounds = value.also {
-        require(it.width.isFinite() && it.height.isFinite() && it.width >= 0f && it.height >= 0f) {
-            "Invalid scaffold branch bounds"
-        }
-    }
-
-    private fun fields(value: JsonElement, vararg keys: String): JsonObject {
-        require(value is JsonObject && value.keys == keys.toSet()) { "Invalid scaffold branch fields" }
-        return value
-    }
-
-    private fun array(value: JsonElement) = requireNotNull(value as? JsonArray) { "Expected scaffold branch array" }
-    private fun string(value: JsonElement) =
-        requireNotNull((value as? JsonPrimitive)?.takeIf { it.isString }) { "Expected scaffold branch text" }.content
-    private fun literal(value: JsonElement) =
-        requireNotNull((value as? JsonPrimitive)?.takeUnless { it.isString }) { "Expected scaffold branch literal" }
-    private inline fun <reified T : Enum<T>> enum(value: JsonElement): T = enumValueOf<T>(string(value))
+    private const val SCOPE = "scaffold branch"
+    private fun fields(value: JsonElement, vararg keys: String): JsonObject =
+        ScaffoldJsonSupport.fields(value, SCOPE, *keys)
+    private fun array(value: JsonElement) = ScaffoldJsonSupport.array(value, SCOPE)
+    private fun string(value: JsonElement) = ScaffoldJsonSupport.string(value, SCOPE)
+    private inline fun <reified T : Enum<T>> enum(value: JsonElement): T =
+        ScaffoldJsonSupport.enumValue<T>(value, SCOPE)
     private inline fun <T> optional(value: JsonElement, read: (JsonElement) -> T): T? =
-        if (value == JsonNull) null else read(value)
+        ScaffoldJsonSupport.optional(value, read)
 }

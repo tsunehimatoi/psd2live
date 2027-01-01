@@ -744,6 +744,120 @@ fn rect_non_zero_pixels(pixels: &[u8], w: u32, rect: (u32, u32, u32, u32)) -> us
     n
 }
 
+#[allow(clippy::too_many_arguments)]
+fn render_and_assert_gpu_matches_cpu(
+    handle: &mut Handle,
+    gpu: *mut p2l_runtime::gpu::GpuDevice,
+    target: *mut p2l_runtime::gpu::GpuRenderTarget,
+    page_tex_ids: &[u32],
+    cpu_base: &[u8],
+    w: u32,
+    h: u32,
+    scale: f32,
+    ox: f32,
+    oy: f32,
+    aa_scale: u32,
+    label: &str,
+) -> Vec<u8> {
+    let cpu_ref: Vec<u8> = if aa_scale == 1 {
+        cpu_base.to_vec()
+    } else {
+        let (sw, sh) = (w * aa_scale, h * aa_scale);
+        let mut hi = vec![0u8; (sw * sh * 4) as usize];
+        let sxf = [
+            scale * aa_scale as f32,
+            0.0,
+            0.0,
+            scale * aa_scale as f32,
+            ox * aa_scale as f32,
+            oy * aa_scale as f32,
+        ];
+        assert!(unsafe { p2l_render(handle, hi.as_mut_ptr(), sw, sh, sxf.as_ptr(), 0) });
+        let mut down = vec![0u8; (w * h * 4) as usize];
+        let area = aa_scale * aa_scale;
+        for y in 0..h {
+            for x in 0..w {
+                let mut sum = [0u32; 4];
+                for sy in 0..aa_scale {
+                    for sx in 0..aa_scale {
+                        let ho = (((y * aa_scale + sy) * sw + (x * aa_scale + sx)) * 4) as usize;
+                        for c in 0..4 {
+                            sum[c] += hi[ho + c] as u32;
+                        }
+                    }
+                }
+                let lo = ((y * w + x) * 4) as usize;
+                for c in 0..4 {
+                    down[lo + c] = ((sum[c] + area / 2) / area) as u8;
+                }
+            }
+        }
+        down
+    };
+    let (mut native_tex, mut cap_w, mut cap_h, mut fmt) = (0u64, 0u32, 0u32, 0i32);
+    assert!(unsafe {
+        p2l_gpu_target_ensure(
+            gpu,
+            target,
+            w,
+            h,
+            0,
+            aa_scale,
+            &mut native_tex,
+            &mut cap_w,
+            &mut cap_h,
+            &mut fmt,
+        )
+    });
+    assert!(
+        unsafe {
+            p2l_gpu_draw_rig(
+                gpu,
+                target,
+                handle,
+                page_tex_ids.as_ptr(),
+                page_tex_ids.len() as u32,
+                w,
+                h,
+                scale,
+                ox,
+                oy,
+            )
+        },
+        "p2l_gpu_draw_rig failed on {label}"
+    );
+    let mut got = vec![0u8; (w * h * 4) as usize];
+    assert!(unsafe { p2l_gpu_target_read_pixels(gpu, target, w, h, got.as_mut_ptr()) });
+
+    let mut max_diff = 0u8;
+    let mut worst = (0u32, 0u32, [0u8; 4], [0u8; 4]);
+    for y in 0..h {
+        for x in 0..w {
+            let o = ((y * w + x) * 4) as usize;
+            let c = [cpu_ref[o], cpu_ref[o + 1], cpu_ref[o + 2], cpu_ref[o + 3]];
+            let g = [got[o], got[o + 1], got[o + 2], got[o + 3]];
+            let d = c[0]
+                .abs_diff(g[0])
+                .max(c[1].abs_diff(g[1]))
+                .max(c[2].abs_diff(g[2]))
+                .max(c[3].abs_diff(g[3]));
+            if d > max_diff {
+                max_diff = d;
+                worst = (x, y, c, g);
+            }
+        }
+    }
+    assert!(
+        max_diff <= 2,
+        "GPU vs CPU mismatch on {label}: max_diff={max_diff} at ({},{}) cpu={:?} gpu={:?}",
+        worst.0,
+        worst.1,
+        worst.2,
+        worst.3
+    );
+    got
+}
+
 #[test]
 fn full_feature_matrix_gpu_matches_cpu_across_poses_viewports_and_scales() {
     let sc = build_full_feature_showcase();
@@ -796,82 +910,19 @@ fn full_feature_matrix_gpu_matches_cpu_across_poses_viewports_and_scales() {
                 if aa_scale == 2 && vp_name != "fit" && vp_name != "mask_corner" {
                     continue;
                 }
-                let cpu_ref: Vec<u8> = if aa_scale == 1 {
-                    cpu.clone()
-                } else {
-                    let (sw, sh) = (w * aa_scale, h * aa_scale);
-                    let mut hi = vec![0u8; (sw * sh * 4) as usize];
-                    let sxf = [scale * aa_scale as f32, 0.0, 0.0, scale * aa_scale as f32, ox * aa_scale as f32, oy * aa_scale as f32];
-                    assert!(unsafe { p2l_render(&mut handle, hi.as_mut_ptr(), sw, sh, sxf.as_ptr(), 0) });
-                    let mut down = vec![0u8; (w * h * 4) as usize];
-                    let area = (aa_scale * aa_scale) as u32;
-                    for y in 0..h {
-                        for x in 0..w {
-                            let mut sum = [0u32; 4];
-                            for sy in 0..aa_scale {
-                                for sx in 0..aa_scale {
-                                    let ho = (((y * aa_scale + sy) * sw + (x * aa_scale + sx)) * 4) as usize;
-                                    for c in 0..4 {
-                                        sum[c] += hi[ho + c] as u32;
-                                    }
-                                }
-                            }
-                            let lo = ((y * w + x) * 4) as usize;
-                            for c in 0..4 {
-                                down[lo + c] = ((sum[c] + area / 2) / area) as u8;
-                            }
-                        }
-                    }
-                    down
-                };
-                let mut native_tex = 0u64;
-                let mut cap_w = 0u32;
-                let mut cap_h = 0u32;
-                let mut fmt = 0i32;
-                assert!(unsafe {
-                    p2l_gpu_target_ensure(gpu, target, w, h, 0, aa_scale, &mut native_tex, &mut cap_w, &mut cap_h, &mut fmt)
-                });
-                assert!(
-                    unsafe {
-                        p2l_gpu_draw_rig(
-                            gpu,
-                            target,
-                            &handle,
-                            page_tex_ids.as_ptr(),
-                            page_tex_ids.len() as u32,
-                            w,
-                            h,
-                            scale,
-                            ox,
-                            oy,
-                        )
-                    },
-                    "p2l_gpu_draw_rig failed on pose={pose_name} vp={vp_name} aa={aa_scale}"
-                );
-                let mut got = vec![0u8; (w * h * 4) as usize];
-                assert!(unsafe { p2l_gpu_target_read_pixels(gpu, target, w, h, got.as_mut_ptr()) });
-
-                let mut max_diff = 0u8;
-                let mut worst = (0u32, 0u32, [0u8; 4], [0u8; 4]);
-                for y in 0..h {
-                    for x in 0..w {
-                        let o = ((y * w + x) * 4) as usize;
-                        let c = [cpu_ref[o], cpu_ref[o + 1], cpu_ref[o + 2], cpu_ref[o + 3]];
-                        let g = [got[o], got[o + 1], got[o + 2], got[o + 3]];
-                        let d = c[0].abs_diff(g[0])
-                            .max(c[1].abs_diff(g[1]))
-                            .max(c[2].abs_diff(g[2]))
-                            .max(c[3].abs_diff(g[3]));
-                        if d > max_diff {
-                            max_diff = d;
-                            worst = (x, y, c, g);
-                        }
-                    }
-                }
-                assert!(
-                    max_diff <= 2,
-                    "GPU vs CPU mismatch on pose={pose_name} vp={vp_name} aa={aa_scale}: max_diff={max_diff} at ({},{}) cpu={:?} gpu={:?}",
-                    worst.0, worst.1, worst.2, worst.3
+                let got = render_and_assert_gpu_matches_cpu(
+                    &mut handle,
+                    gpu,
+                    target,
+                    &page_tex_ids,
+                    &cpu,
+                    w,
+                    h,
+                    scale,
+                    ox,
+                    oy,
+                    aa_scale,
+                    &format!("pose={pose_name} vp={vp_name} aa={aa_scale}"),
                 );
 
                 if vp_name == "fit" && aa_scale == 1 {
@@ -1285,57 +1336,19 @@ fn standard_cubism_coupled_gpu_conformance() {
                 if aa_scale == 2 && vp_name != "fit" && vp_name != "mask_corner" {
                     continue;
                 }
-                let cpu_ref: Vec<u8> = if aa_scale == 1 {
-                    cpu.clone()
-                } else {
-                    let (sw, sh) = (w * aa_scale, h * aa_scale);
-                    let mut hi = vec![0u8; (sw * sh * 4) as usize];
-                    let sxf = [scale * aa_scale as f32, 0.0, 0.0, scale * aa_scale as f32, ox * aa_scale as f32, oy * aa_scale as f32];
-                    assert!(unsafe { p2l_render(&mut handle, hi.as_mut_ptr(), sw, sh, sxf.as_ptr(), 0) });
-                    let mut down = vec![0u8; (w * h * 4) as usize];
-                    let area = aa_scale * aa_scale;
-                    for y in 0..h {
-                        for x in 0..w {
-                            let mut sum = [0u32; 4];
-                            for sy in 0..aa_scale {
-                                for sx in 0..aa_scale {
-                                    let ho = (((y * aa_scale + sy) * sw + (x * aa_scale + sx)) * 4) as usize;
-                                    for c in 0..4 {
-                                        sum[c] += hi[ho + c] as u32;
-                                    }
-                                }
-                            }
-                            let lo = ((y * w + x) * 4) as usize;
-                            for c in 0..4 {
-                                down[lo + c] = ((sum[c] + area / 2) / area) as u8;
-                            }
-                        }
-                    }
-                    down
-                };
-                let (mut nt, mut cw, mut ch, mut fmt) = (0u64, 0u32, 0u32, 0i32);
-                assert!(unsafe { p2l_gpu_target_ensure(gpu, target, w, h, 0, aa_scale, &mut nt, &mut cw, &mut ch, &mut fmt) });
-                assert!(unsafe { p2l_gpu_draw_rig(gpu, target, &handle, page_tex_ids.as_ptr(), page_tex_ids.len() as u32, w, h, scale, ox, oy) });
-                let mut got = vec![0u8; (w * h * 4) as usize];
-                assert!(unsafe { p2l_gpu_target_read_pixels(gpu, target, w, h, got.as_mut_ptr()) });
-                let mut max_diff = 0u8;
-                let mut worst = (0u32, 0u32, [0u8; 4], [0u8; 4]);
-                for y in 0..h {
-                    for x in 0..w {
-                        let o = ((y * w + x) * 4) as usize;
-                        let c = [cpu_ref[o], cpu_ref[o + 1], cpu_ref[o + 2], cpu_ref[o + 3]];
-                        let g = [got[o], got[o + 1], got[o + 2], got[o + 3]];
-                        let d = c[0].abs_diff(g[0]).max(c[1].abs_diff(g[1])).max(c[2].abs_diff(g[2])).max(c[3].abs_diff(g[3]));
-                        if d > max_diff {
-                            max_diff = d;
-                            worst = (x, y, c, g);
-                        }
-                    }
-                }
-                assert!(
-                    max_diff <= 2,
-                    "Standard coupled GPU vs CPU mismatch pose={pose_name} vp={vp_name} aa={aa_scale}: max_diff={max_diff} at ({},{}) cpu={:?} gpu={:?}",
-                    worst.0, worst.1, worst.2, worst.3
+                let got = render_and_assert_gpu_matches_cpu(
+                    &mut handle,
+                    gpu,
+                    target,
+                    &page_tex_ids,
+                    &cpu,
+                    w,
+                    h,
+                    scale,
+                    ox,
+                    oy,
+                    aa_scale,
+                    &format!("standard coupled pose={pose_name} vp={vp_name} aa={aa_scale}"),
                 );
                 if vp_name == "fit" && aa_scale == 1 {
                     let go = ((32 * w + 210) * 4) as usize;

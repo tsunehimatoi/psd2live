@@ -268,11 +268,7 @@ enum class ShortcutAction(
 
     /** 1-based tab index for the `JUMP_TAB_n` family, null for every other action. */
     val jumpIndex: Int?
-        get() {
-            val name = name
-            if (!name.startsWith("JUMP_TAB_")) return null
-            return name.removePrefix("JUMP_TAB_").toIntOrNull()
-        }
+        get() = if (name.startsWith("JUMP_TAB_")) name.removePrefix("JUMP_TAB_").toIntOrNull() else null
 
     /** 1-based choice for the `PICK_OPTION_n` family, null for every other action. */
     val pickIndex: Int?

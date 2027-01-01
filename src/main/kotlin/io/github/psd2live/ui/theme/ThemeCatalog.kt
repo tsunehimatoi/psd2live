@@ -183,6 +183,7 @@ data class ThemeSeeds(
 	val paramRelatedKey: Color? = null,
 	val paramThumb: Color? = null,
 	val paramRepeatThumb: Color? = null,
+	val controlThumb: Color? = null,
 ) {
 	fun derive(): ToolColors {
 		val template = if (isDark) ToolColors.Dark else ToolColors.Light
@@ -194,6 +195,7 @@ data class ThemeSeeds(
 				windowBackground = window,
 				success = success,
 				warning = warning,
+				controlThumb = controlThumb ?: template.controlThumb,
 				paramRelatedKey = paramRelatedKey ?: template.paramRelatedKey,
 				paramThumb = paramThumb ?: template.paramThumb,
 				paramRepeatThumb = paramRepeatThumb ?: template.paramRepeatThumb,

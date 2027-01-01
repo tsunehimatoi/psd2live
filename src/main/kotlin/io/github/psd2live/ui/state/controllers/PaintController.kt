@@ -245,6 +245,53 @@ internal class PaintController(private val vm: PSD2LiveViewModel) {
 		}
 	}
 
+	private fun submitPaintCommit(
+		generation: Long,
+		onCancel: () -> Unit = {},
+		onUnavailable: () -> Unit = {},
+		onFailure: () -> Unit = {},
+		onFinally: () -> Unit = {},
+		work: suspend () -> Unit,
+	) {
+		val prev = paintCommitTail
+		val job = vm.scope.launch {
+			var acquiredBusy = false
+			try {
+				prev?.join()
+				while (true) {
+					val cur = vm._state.value
+					if (cur.projectOpenGeneration != generation) {
+						onCancel()
+						return@launch
+					}
+					if (!cur.workspaceEditBusy && !cur.editorDraftBusy && !cur.canvasEditBusy) break
+					vm._state.first {
+						it.projectOpenGeneration != generation ||
+							(!it.workspaceEditBusy && !it.editorDraftBusy && !it.canvasEditBusy)
+					}
+				}
+				if (vm.workspaceBackend == null) {
+					onUnavailable()
+					vm.setErrorMessage("Project workspace unavailable")
+					return@launch
+				}
+				vm.mutateState { it.copy(canvasEditBusy = true) }
+				acquiredBusy = true
+				work()
+			} catch (failure: Exception) {
+				onFailure()
+				if (failure is CancellationException) throw failure
+				vm.setErrorMessage(failure.message ?: "Could not save paint changes")
+			} finally {
+				onFinally()
+				if (acquiredBusy) {
+					vm.mutateState { it.copy(canvasEditBusy = false) }
+				}
+			}
+		}
+		paintCommitTail = job
+	}
+
 	fun savePaintSession(
 		session: PaintSession,
 		rebuildMesh: Boolean,
@@ -262,80 +309,59 @@ internal class PaintController(private val vm: PSD2LiveViewModel) {
 		if (!synchronized(pendingCommitSessions) { pendingCommitSessions.add(session) }) {
 			return
 		}
-		val generation = vm._state.value.projectOpenGeneration
-		val prev = paintCommitTail
-		val job = vm.scope.launch {
-			var acquiredBusy = false
-			try {
-				prev?.join()
-				while (true) {
-					val cur = vm._state.value
-					if (cur.projectOpenGeneration != generation) {
-						session.retryCommit()
-						return@launch
-					}
-					if (!cur.workspaceEditBusy && !cur.editorDraftBusy && !cur.canvasEditBusy) {
-						break
-					}
-					vm._state.first {
-						it.projectOpenGeneration != generation ||
-							(!it.workspaceEditBusy && !it.editorDraftBusy && !it.canvasEditBusy)
-					}
-				}
-				val backend = vm.workspaceBackend ?: run {
-					session.retryCommit()
-					vm.setErrorMessage("Project workspace unavailable")
-					onFailed()
-					return@launch
-				}
-				val snapshot = backend.snapshot()
-				if (!snapshot.loaded || snapshot.projectId != session.projectId) {
-					session.retryCommit()
-					return@launch
-				}
-				val state = snapshot.state
-				vm.mutateState { it.copy(canvasEditBusy = true) }
-				acquiredBusy = true
-				withContext(Dispatchers.Default + WorkspaceExecution(session.projectId, state, MutationAuthor.USER)) {
-					val ctx = currentCoroutineContext()
-					if (session.paintsMaterial) {
-						val materialId = requireNotNull(session.materialId) { "Material paint session has no materialId" }
-						val raster = session.freezeMaterialRaster()
-						val op = WorkspaceDocumentOperation(
-							WorkspaceMaterialPixels.SET_PIXELS,
-							buildJsonObject {
-								put("id", materialId)
-								put("rgba_base64", Base64.getEncoder().encodeToString(raster.rgba))
-								put("width", raster.width)
-								put("height", raster.height)
-							},
-						)
-						val docPort: WorkspaceDocumentPort = backend
-						docPort.applyDocumentEdits(state, summary, listOf(op), MutationAuthor.USER)
-					} else {
-						val raster = session.freezeLayerRaster(rebuildMesh, preserveSourceRaster) { ctx.ensureActive() }
-						backend.commitPaintRaster(state, raster)
-					}
-					session.finishCommit()
-				}
-				vm.mutateState { with(vm) { it.withLog(tr("editor.paint.applied", summary), level = LogLevel.INFO, tag = "Paint") } }
-				if (rebuildMesh) {
-					clearPaintOverflow()
-				}
-				onCommitted()
-			} catch (failure: Exception) {
+		submitPaintCommit(
+			generation = vm._state.value.projectOpenGeneration,
+			onCancel = { session.retryCommit() },
+			onUnavailable = {
 				session.retryCommit()
-				if (failure is CancellationException) throw failure
-				vm.setErrorMessage(failure.message ?: "Could not save paint changes")
 				onFailed()
-			} finally {
-				synchronized(pendingCommitSessions) { pendingCommitSessions.remove(session) }
-				if (acquiredBusy) {
-					vm.mutateState { it.copy(canvasEditBusy = false) }
-				}
+			},
+			onFailure = {
+				session.retryCommit()
+				onFailed()
+			},
+			onFinally = { synchronized(pendingCommitSessions) { pendingCommitSessions.remove(session) } },
+		) {
+			val backend = vm.workspaceBackend ?: run {
+				session.retryCommit()
+				vm.setErrorMessage("Project workspace unavailable")
+				onFailed()
+				return@submitPaintCommit
 			}
+			val snapshot = backend.snapshot()
+			if (!snapshot.loaded || snapshot.projectId != session.projectId) {
+				session.retryCommit()
+				return@submitPaintCommit
+			}
+			val state = snapshot.state
+			withContext(Dispatchers.Default + WorkspaceExecution(session.projectId, state, MutationAuthor.USER)) {
+				val ctx = currentCoroutineContext()
+				if (session.paintsMaterial) {
+					val materialId = requireNotNull(session.materialId) { "Material paint session has no materialId" }
+					val raster = session.freezeMaterialRaster()
+					val op = WorkspaceDocumentOperation(
+						WorkspaceMaterialPixels.SET_PIXELS,
+						buildJsonObject {
+							put("id", materialId)
+							put("rgba_base64", Base64.getEncoder().encodeToString(raster.rgba))
+							put("width", raster.width)
+							put("height", raster.height)
+						},
+					)
+					val docPort: WorkspaceDocumentPort = backend
+					docPort.applyDocumentEdits(state, summary, listOf(op), MutationAuthor.USER)
+				} else {
+					val raster = session.freezeLayerRaster(rebuildMesh, preserveSourceRaster) { ctx.ensureActive() }
+					backend.commitPaintRaster(state, raster)
+				}
+				session.finishCommit()
+			}
+			vm.mutateState { with(vm) { it.withLog(tr("editor.paint.applied", summary), level = LogLevel.INFO, tag = "Paint") } }
+			if (rebuildMesh) {
+				clearPaintOverflow()
+			}
+			onCommitted()
 		}
-		paintCommitTail = job
 	}
 
 	fun savePaintRaster(
@@ -352,42 +378,17 @@ internal class PaintController(private val vm: PSD2LiveViewModel) {
 			vm.setErrorMessage("Paint session has no captured workspace state")
 			return
 		}
-		val generation = vm._state.value.projectOpenGeneration
-		val prev = paintCommitTail
-		val job = vm.scope.launch {
-			var acquiredBusy = false
-			try {
-				prev?.join()
-				while (true) {
-					val cur = vm._state.value
-					if (cur.projectOpenGeneration != generation) return@launch
-					if (!cur.workspaceEditBusy && !cur.editorDraftBusy && !cur.canvasEditBusy) break
-					vm._state.first {
-						it.projectOpenGeneration != generation ||
-							(!it.workspaceEditBusy && !it.editorDraftBusy && !it.canvasEditBusy)
-					}
-				}
-				val workspace = vm.workspaceBackend ?: run {
-					vm.setErrorMessage("Project workspace unavailable")
-					return@launch
-				}
-				vm.mutateState { it.copy(canvasEditBusy = true) }
-				acquiredBusy = true
-				withContext(Dispatchers.Default + WorkspaceExecution(captured.projectId, captured.state, MutationAuthor.USER)) {
-					workspace.commitPaintRaster(captured.state, request)
-				}
-				vm.mutateState { with(vm) { it.withLog(tr("editor.paint.applied", summary), level = LogLevel.INFO, tag = "Paint") } }
-				onCommitted()
-			} catch (failure: Exception) {
-				if (failure is CancellationException) throw failure
-				vm.setErrorMessage(failure.message ?: "Could not save paint changes")
-			} finally {
-				if (acquiredBusy) {
-					vm.mutateState { it.copy(canvasEditBusy = false) }
-				}
+		submitPaintCommit(generation = vm._state.value.projectOpenGeneration) {
+			val workspace = vm.workspaceBackend ?: run {
+				vm.setErrorMessage("Project workspace unavailable")
+				return@submitPaintCommit
 			}
+			withContext(Dispatchers.Default + WorkspaceExecution(captured.projectId, captured.state, MutationAuthor.USER)) {
+				workspace.commitPaintRaster(captured.state, request)
+			}
+			vm.mutateState { with(vm) { it.withLog(tr("editor.paint.applied", summary), level = LogLevel.INFO, tag = "Paint") } }
+			onCommitted()
 		}
-		paintCommitTail = job
 	}
 
 	// ---- Contour Fill / Stroke Dialog ----

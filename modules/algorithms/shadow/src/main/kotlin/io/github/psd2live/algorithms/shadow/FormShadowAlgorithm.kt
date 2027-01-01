@@ -74,7 +74,7 @@ class FormShadowAlgorithm : ChangingModifierAlgorithmPlugin {
                 drawOrder = target.drawOrder,
                 opacity = 0f,
                 selectable = false,
-                shapes = shadowShapes(target, 0f, 0f),
+                shapes = ShadowGeometry.shadowShapes(target, 0f, 0f),
             )
             val shadow = Mesh(
                 id = instance.outputId("form:${target.id}"),
@@ -85,11 +85,11 @@ class FormShadowAlgorithm : ChangingModifierAlgorithmPlugin {
                 invertMask = true,
                 geometry = geometry.copy(uvs = Floats.wrap(sourcePixels)),
                 offsets = target.offsets,
-                channels = shadowChannels(target, opacity),
+                channels = ShadowGeometry.shadowChannels(target, opacity, DRAW_ORDER_OFFSET),
                 drawOrder = target.drawOrder + DRAW_ORDER_OFFSET,
                 opacity = target.opacity * opacity,
                 culling = target.culling,
-                shapes = shadowShapes(target, opacity, DRAW_ORDER_OFFSET),
+                shapes = ShadowGeometry.shadowShapes(target, opacity, DRAW_ORDER_OFFSET),
             )
             val color = ShadowGeometry.resolveShadowColorRgb(world, config.colorOverride, input, listOf(target.id), context)
             val shadowRgba = ByteArray(rgba.size)
@@ -149,23 +149,6 @@ class FormShadowAlgorithm : ChangingModifierAlgorithmPlugin {
         val vertices = 0 until points.size / 2
         return (vertices.maxOf { points[it * 2 + axis] } - vertices.minOf { points[it * 2 + axis] }).coerceAtLeast(1e-4f)
     }
-
-    private fun shadowChannels(target: Mesh, opacity: Float): Channels = target.channels.mapNotNull { (channel, grid) ->
-        val correction = when (channel) {
-            Channel.DRAW_ORDER -> { value: Float -> value + DRAW_ORDER_OFFSET }
-            Channel.OPACITY -> { value: Float -> value * opacity }
-            else -> return@mapNotNull null
-        }
-        channel to grid.copy(cells = grid.cells.map { cell ->
-            cell.copy(form = ChannelValue.Scalar(correction((cell.form as ChannelValue.Scalar).value)))
-        })
-    }.toMap()
-
-    private fun shadowShapes(target: Mesh, opacity: Float, drawOrderOffset: Float): List<BlendBinding<MeshShape>> =
-        target.shapes.map { blend -> blend.copy(shapes = blend.shapes.map { shape ->
-            shape?.copy(drawOrder = shape.drawOrder + drawOrderOffset, opacity = shape.opacity * opacity,
-                multiply = Rgb.White, screen = Rgb.Black)
-        }) }
 
     private fun shapeCutter(
         rig: RigIR,
