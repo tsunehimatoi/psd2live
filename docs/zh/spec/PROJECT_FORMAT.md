@@ -41,8 +41,8 @@
 
 每个修订快照在对象库中拆分为内容寻址的 Merkle 树，未改动子树跨提交直接复用：
 
-- **根树**：`document`、`source`（及附加源图）、`layers`、`settings`、`layout`、`materials` 与 `rig`。
-- **`rig` 子树**：按领域拆分为 `core`、`importedCmo3`、`modifierStack`（逐实例拆分）、`meshSeeds`（逐层固化的内容寻址基础网格）、`landmarks`（一等 `MetaRigLandmarks` 特征地标）、`physics`、`warps`、`swings`、`interiorEffects`、`keyformSetEdits`、`hitAreas`、`clips`、`simulations`（含外置烘焙 `bakes`）、`journal` 与 `overrides`。
+- **根树**：`document`、`source`、`layers`、`settings`、`layout`、`assets`（全部图片与绘图）、`scene`（其中 `meshes` 逐网格拆分）、`atlas` 与 `rig`。
+- **`rig` 子树**：按领域拆分为 `core`、`modifierStack`（逐实例拆分）、`landmarks`（一等 `MetaRigLandmarks` 特征地标）、`physics`、`swings`、`interiorEffects`、`hitAreas`、`clips` 与 `simulations`（含外置烘焙 `bakes`）。
 - **日志分块**：作者编辑日志按 64 条目分块存储为 `JOURNAL_CHUNK` 对象，追加编辑不重写历史日志块。
 - **会话撤销与轻量里程碑保存**：分离内存中的会话撤销（Session Undo）与持久化里程碑（Milestone）。默认保存仅落盘轻量里程碑并跳过瞬态草稿节点，大幅减小归档体积；需要保留全部会话历史时可在保存设置或工程存储面板中显式开启。
 - **四账本存储治理与回收**：归档对象按嵌入插件、已删图层栅格、固化 Rig 对象与 Merkle 内容块四类账本追踪可达性；执行保存整理或回收时自动清理不可达对象，并可通过可停靠的 **工程存储** 工作区面板查看占用明细与一键清理缓存/回收冗余。
@@ -55,7 +55,7 @@
 2. **能力声明（`requiredCapabilities` / `optionalCapabilities`）**：
    - `requiredCapabilities`（未知即严格拒绝）：`pack.zstd.v1`、`pack.deflate.v1`、`tree.rig-split.v1`、`journal.chunked.v1`、`encoding.binary-float.v1`。
    - `optionalCapabilities`（未知则安全忽略）：`cache.head.v1`、`index.history.v1`、`refs.git.v1`、`embedded_plugins_v1`。
-3. **子树 Schema 注册表（`schemaRegistry`）**：为每个逻辑子树独立维护单调递增整数版本（如 `document`、`source`、`layers`、`settings`、`layout`、`materials`、`rig.core`、`rig.modifiers`、`rig.physics`、`rig.clips`、`rig.simulations`、`rig.journal`、`rig.overrides` 等）；遇到高于支持上限的子树版本时拒绝打开，不静默丢弃数据。
+3. **子树 Schema 注册表（`schemaRegistry`）**：为每个逻辑子树独立维护单调递增整数版本（如 `document`、`source`、`layers`、`settings`、`layout`、`assets`、`scene`、`atlas`、`rig.core`、`rig.modifiers`、`rig.physics`、`rig.clips`、`rig.simulations` 等）；遇到高于支持上限的子树版本时拒绝打开，不静默丢弃数据。
 
 ## 内嵌轻量插件与外部重型插件
 

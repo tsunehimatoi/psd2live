@@ -41,8 +41,8 @@
 
 各リビジョンスナップショットはコンテンツアドレス指定の Merkle ツリーへ分割され、未変更サブツリーはコミット間でそのまま共有されます。
 
-- **ルートツリー**：`document`、`source`（および追加ソース）、`layers`、`settings`、`layout`、`materials`、`rig`。
-- **`rig` サブツリー**：`core`、`importedCmo3`、`modifierStack`（インスタンス単位で分割）、`meshSeeds`（レイヤー単位で確定されたコンテンツアドレス指定の基礎メッシュ）、`landmarks`（ファーストクラス `MetaRigLandmarks` 特徴ランドマーク）、`physics`、`warps`、`swings`、`interiorEffects`、`keyformSetEdits`、`hitAreas`、`clips`、`simulations`（外部化 `bakes` を含む）、`journal`、`overrides` に分割。
+- **ルートツリー**：`document`、`source`、`layers`、`settings`、`layout`、`assets`（すべての画像と描画）、`scene`（`meshes` はメッシュ単位で分割）、`atlas`、`rig`。
+- **`rig` サブツリー**：`core`、`modifierStack`（インスタンス単位で分割）、`landmarks`（ファーストクラス `MetaRigLandmarks` 特徴ランドマーク）、`physics`、`swings`、`interiorEffects`、`hitAreas`、`clips`、`simulations`（外部化 `bakes` を含む）に分割。
 - **ジャーナル分割**：オーサリングジャーナルは 64 エントリ単位の `JOURNAL_CHUNK` として保存され、編集追記時に過去チャンクを書き換えません。
 - **セッションアンドゥと軽量マイルストーン保存**：メモリ上のセッションアンドゥ（Session Undo）と永続マイルストーン（Milestone）を分離しています。既定の保存では軽量マイルストーンのみを書き出して一時ドラフトノードを省き、アーカイブサイズを大幅に削減します。全セッション履歴を残したい場合は保存設定またはプロジェクトストレージパネルで明示的に有効化できます。
 - **4 台帳ストレージ統治と回収**：アーカイブ内のオブジェクトは埋め込みプラグイン・削除済みレイヤーのラスタ・確定リグオブジェクト・Merkle コンテンツチャンクの 4 台帳で到達可能性を追跡します。保存整理や回収を実行すると到達不能オブジェクトが自動削除され、ドッキング可能な **プロジェクトストレージ** パネルから容量内訳の確認とワンクリックでのキャッシュ削除／冗長回収を行えます。
@@ -55,7 +55,7 @@
 2. **ケイパビリティ宣言（`requiredCapabilities` / `optionalCapabilities`）**：
    - `requiredCapabilities`（未知の値は厳格拒否）：`pack.zstd.v1`、`pack.deflate.v1`、`tree.rig-split.v1`、`journal.chunked.v1`、`encoding.binary-float.v1`。
    - `optionalCapabilities`（未知の値は安全に無視）：`cache.head.v1`、`index.history.v1`、`refs.git.v1`、`embedded_plugins_v1`。
-3. **サブツリースキーマレジストリ（`schemaRegistry`）**：各論理サブツリー（`document`、`source`、`layers`、`settings`、`layout`、`materials`、`rig.core`、`rig.modifiers`、`rig.physics`、`rig.clips`、`rig.simulations`、`rig.journal`、`rig.overrides` など）ごとに独立した単調増加整数バージョンを管理し、サポート上限を超える場合はデータを黙って捨てず拒否します。
+3. **サブツリースキーマレジストリ（`schemaRegistry`）**：各論理サブツリー（`document`、`source`、`layers`、`settings`、`layout`、`assets`、`scene`、`atlas`、`rig.core`、`rig.modifiers`、`rig.physics`、`rig.clips`、`rig.simulations` など）ごとに独立した単調増加整数バージョンを管理し、サポート上限を超える場合はデータを黙って捨てず拒否します。
 
 ## 軽量埋め込みプラグインと外部専用重型プラグイン
 

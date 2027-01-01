@@ -41,8 +41,8 @@
 
 Each revision snapshot is split into a hierarchy of content-addressed trees and blobs so unchanged subtrees are shared verbatim across commits:
 
-- **Root tree**: `document`, `source` (plus extra sources), `layers`, `settings`, `layout`, `materials`, and `rig`.
-- **`rig` subtree**: Split by domain into `core`, `importedCmo3`, `modifierStack` (split per instance), `meshSeeds` (content-addressed per-layer persisted base meshes), `landmarks` (first-class `MetaRigLandmarks` facial landmarks), `physics`, `warps`, `swings`, `interiorEffects`, `keyformSetEdits`, `hitAreas`, `clips`, `simulations` (with externalized `bakes`), `journal`, and `overrides`.
+- **Root tree**: `document`, `source`, `layers`, `settings`, `layout`, `assets` (all images and drawings), `scene` (its `meshes` split per mesh), `atlas`, and `rig`.
+- **`rig` subtree**: Split by domain into `core`, `modifierStack` (split per instance), `landmarks` (first-class `MetaRigLandmarks` facial landmarks), `physics`, `swings`, `interiorEffects`, `hitAreas`, `clips`, and `simulations` (with externalized `bakes`).
 - **Chunked journal**: Authoring journal entries are stored in 64-entry `JOURNAL_CHUNK` objects so appending edits never rewrites older journal chunks.
 - **Session Undo vs. Lightweight Milestone Save**: Separates in-memory session undo from persisted milestones. Default saves write lightweight milestones and skip transient draft nodes to keep archives compact; full session history can be enabled explicitly in save settings or the Project Storage panel.
 - **Four-Ledger Storage Governance & Reclamation**: Archive objects track reachability across four ledgers—embedded plugins, deleted-layer rasters, persisted rig objects, and Merkle content chunks. Compaction and GC automatically reclaim unreachable objects, and the dockable **Project Storage** workspace panel displays space breakdown with one-click cache cleanup and reclamation.
@@ -55,7 +55,7 @@ Each revision snapshot is split into a hierarchy of content-addressed trees and 
 2. **Capability declarations (`requiredCapabilities` / `optionalCapabilities`)**:
    - `requiredCapabilities` (strictly rejected if unknown): `pack.zstd.v1`, `pack.deflate.v1`, `tree.rig-split.v1`, `journal.chunked.v1`, `encoding.binary-float.v1`.
    - `optionalCapabilities` (safely ignored if unknown): `cache.head.v1`, `index.history.v1`, `refs.git.v1`, `embedded_plugins_v1`.
-3. **Subtree schema registry (`schemaRegistry`)**: Independent monotonically increasing integer versions per logical subtree (`document`, `source`, `layers`, `settings`, `layout`, `materials`, `rig.core`, `rig.modifiers`, `rig.physics`, `rig.clips`, `rig.simulations`, `rig.journal`, `rig.overrides`, etc.). Newer unknown subtree versions are rejected rather than silently dropping data.
+3. **Subtree schema registry (`schemaRegistry`)**: Independent monotonically increasing integer versions per logical subtree (`document`, `source`, `layers`, `settings`, `layout`, `assets`, `scene`, `atlas`, `rig.core`, `rig.modifiers`, `rig.physics`, `rig.clips`, `rig.simulations`, etc.). Newer unknown subtree versions are rejected rather than silently dropping data.
 
 ## Embedded Lightweight Plugins vs External-Only Heavy Plugins
 

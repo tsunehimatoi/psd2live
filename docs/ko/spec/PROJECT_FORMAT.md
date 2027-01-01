@@ -41,8 +41,8 @@
 
 각 리비전 스냅샷은 객체 저장소에서 콘텐츠 주소 지정 Merkle 트리로 분할되어 변경되지 않은 서브트리는 커밋 간 그대로 공유됩니다.
 
-- **루트 트리**: `document`, `source`(및 추가 소스), `layers`, `settings`, `layout`, `materials`, `rig`.
-- **`rig` 서브트리**: `core`, `importedCmo3`, `modifierStack`(인스턴스별 분할), `meshSeeds`(레이어별 고정된 콘텐츠 주소 지정 기본 메시), `landmarks`(일급 `MetaRigLandmarks` 특징점 랜드마크), `physics`, `warps`, `swings`, `interiorEffects`, `keyformSetEdits`, `hitAreas`, `clips`, `simulations`(외부화 `bakes` 포함), `journal`, `overrides`로 분할.
+- **루트 트리**: `document`, `source`, `layers`, `settings`, `layout`, `assets`(모든 이미지와 드로잉), `scene`(`meshes`는 메시별 분할), `atlas`, `rig`.
+- **`rig` 서브트리**: `core`, `modifierStack`(인스턴스별 분할), `landmarks`(일급 `MetaRigLandmarks` 특징점 랜드마크), `physics`, `swings`, `interiorEffects`, `hitAreas`, `clips`, `simulations`(외부화 `bakes` 포함)로 분할.
 - **저널 청킹**: 저작 편집 저널은 64개 항목 단위의 `JOURNAL_CHUNK` 객체로 저장되어 편집을 추가할 때 이전 저널 청크를 다시 쓰지 않습니다.
 - **세션 실행 취소와 경량 마일스톤 저장**: 메모리 내 세션 실행 취소(Session Undo)와 영구 마일스톤(Milestone)을 분리합니다. 기본 저장은 경량 마일스톤만 기록하고 일시적 초안 노드를 건너뛰어 아카이브 용량을 크게 줄입니다. 전체 세션 히스토리를 모두 보관해야 한다면 저장 설정이나 프로젝트 저장소 패널에서 명시적으로 켤 수 있습니다.
 - **4대 원장 저장소 거버넌스 및 회수**: 아카이브 객체는 내장 플러그인, 삭제된 레이어 래스터, 고정 Rig 객체, Merkle 콘텐츠 청크의 4가지 원장별로 도달성을 추적합니다. 저장 정리나 회수 실행 시 도달 불가 객체를 자동 정리하며, 도킹 가능한 **프로젝트 저장소** 작업 공간 패널에서 용량 내역 확인과 원클릭 캐시 정리/중복 회수를 수행할 수 있습니다.
@@ -55,7 +55,7 @@
 2. **기능 선언(`requiredCapabilities` / `optionalCapabilities`)**:
    - `requiredCapabilities`(미지원 시 엄격 거부): `pack.zstd.v1`, `pack.deflate.v1`, `tree.rig-split.v1`, `journal.chunked.v1`, `encoding.binary-float.v1`.
    - `optionalCapabilities`(미지원 시 안전 무시): `cache.head.v1`, `index.history.v1`, `refs.git.v1`, `embedded_plugins_v1`.
-3. **서브트리 스키마 레지스트리(`schemaRegistry`)**: 논리 서브트리(`document`, `source`, `layers`, `settings`, `layout`, `materials`, `rig.core`, `rig.modifiers`, `rig.physics`, `rig.clips`, `rig.simulations`, `rig.journal`, `rig.overrides` 등)마다 독립적인 단조 증가 정수 버전을 관리하며, 지원 상한을 넘는 서브트리 버전을 만나면 데이터를 조용히 버리지 않고 열기를 거부합니다.
+3. **서브트리 스키마 레지스트리(`schemaRegistry`)**: 논리 서브트리(`document`, `source`, `layers`, `settings`, `layout`, `assets`, `scene`, `atlas`, `rig.core`, `rig.modifiers`, `rig.physics`, `rig.clips`, `rig.simulations` 등)마다 독립적인 단조 증가 정수 버전을 관리하며, 지원 상한을 넘는 서브트리 버전을 만나면 데이터를 조용히 버리지 않고 열기를 거부합니다.
 
 ## 경량 내장 플러그인과 외부 전용 대형 플러그인
 

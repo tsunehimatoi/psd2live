@@ -92,7 +92,7 @@
 ### 目構造の補正
 
 - `module_catalog.eye_structure` は各目のコンポーネント ID、パス、上下帰属、幾何種別、接合域、由来ダイジェスト（`sourceStamp`）を返します。
-- `settings.rig.eyeParts[layerId][componentId]` で `side`、`region`、`primitive`、`contacts`、`path`（目ローカル座標、一致する `sourceStamp` 必須）を上書きできます。原画変更でダイジェストが不一致になると上書きは保持しつつ無効化され、`null` でリセットします。`eyeParts` を含む `settings` ノードは schema 5 で保存されます（[プロジェクト形式](PROJECT_FORMAT.md#3-層バージョン統治)参照）。
+- `settings.rig.eyeParts[layerId][componentId]` で `side`、`region`、`primitive`、`contacts`、`path`（目ローカル座標、一致する `sourceStamp` 必須）を上書きできます。原画変更でダイジェストが不一致になると上書きは保持しつつ無効化され、`null` でリセットします。上書きはプロジェクトの `settings` サブツリーに保存されます（[プロジェクト形式](PROJECT_FORMAT.md#細粒度-merkle-ツリーとジャーナル分割)参照）。
 
 ### 立体振り向き（`HeadTurn` / `face.depth-turn`）
 
