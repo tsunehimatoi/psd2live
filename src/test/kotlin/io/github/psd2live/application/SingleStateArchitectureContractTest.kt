@@ -354,6 +354,58 @@ class SingleStateArchitectureContractTest {
 			if (lines >= 900) exceeded += "${rel(file)} has $lines lines (limit < 900)"
 		}
 
+		val splitCoreEngineFiles = SourceScanCache.productKotlinFiles.filter { file ->
+			val r = rel(file)
+			r.startsWith("core/mesh/Streamline") ||
+				r.startsWith("core/mesh/PslgStructure") ||
+				r == "core/mesh/PslgMask.kt" ||
+				r == "core/mesh/PslgContour.kt" ||
+				r.startsWith("core/modifier/RigSourceModifier") ||
+				r == "core/skeleton/SkeletonRig.kt" ||
+				r == "core/skeleton/SkeletonBakeCache.kt" ||
+				r == "core/skeleton/SkeletonBodyAndLegIk.kt" ||
+				r == "core/skeleton/SkeletonNativeExport.kt" ||
+				r.startsWith("project/ProjectFormatV3") ||
+				r == "migration/legacy/LegacyProjectConverter.kt" ||
+				r == "migration/legacy/LegacySnapshotConverter.kt" ||
+				r == "migration/legacy/LegacyCmo3Converter.kt" ||
+				r == "migration/legacy/LegacySnapshotDecoder.kt" ||
+				r == "migration/legacy/LegacyRigOverlayReplay.kt" ||
+				r.startsWith("core/scene/SceneStateMapper")
+		}
+		assertTrue(splitCoreEngineFiles.size >= 35, "Decomposed Phase C core, project, and migration engines must stay split into cohesive modules")
+		for (file in splitCoreEngineFiles) {
+			val lines = Files.readAllLines(file).size
+			if (lines >= 900) exceeded += "${rel(file)} has $lines lines (limit < 900)"
+		}
+
+		val splitSubmoduleEngineFiles = listOf(
+			"modules/format/eval/src/main/kotlin/io/github/psd2live/format/eval" to { name: String ->
+				name.startsWith("P2l") || name.startsWith("IrDeform")
+			},
+			"modules/targets/cubism/src/main/kotlin/io/github/psd2live/targets/cubism/compat" to { name: String ->
+				name.startsWith("Cubism")
+			},
+			"modules/algorithms/binding/src/main/kotlin/io/github/psd2live/algorithms/binding/mouth" to { name: String ->
+				name.startsWith("MouthRig")
+			},
+		).flatMap { (dirRel, matcher) ->
+			val dir = SourceScanCache.repoRoot.resolve(dirRel)
+			Files.list(dir).use { stream ->
+				stream.filter { Files.isRegularFile(it) && it.extension == "kt" && matcher(it.fileName.toString()) }
+					.sorted()
+					.toList()
+			}
+		}
+		assertTrue(splitSubmoduleEngineFiles.size >= 20, "Decomposed Phase C format-eval, cubism, and binding engines must stay split into cohesive modules")
+		for (file in splitSubmoduleEngineFiles) {
+			val lines = Files.readAllLines(file).size
+			if (lines >= 900) {
+				val repoRel = SourceScanCache.repoRoot.relativize(file).toString().replace('\\', '/')
+				exceeded += "$repoRel has $lines lines (limit < 900)"
+			}
+		}
+
 		for (dirRel in listOf("ui/views/texture", "core/atlas")) {
 			val prefix = "$dirRel/"
 			val files = SourceScanCache.productKotlinFiles.filter { rel(it).startsWith(prefix) }
