@@ -46,9 +46,12 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -63,6 +66,7 @@ import io.github.psd2live.ui.theme.LocalToolTypography
 import io.github.psd2live.ui.theme.Motion
 import io.github.psd2live.ui.theme.Spacing
 import io.github.psd2live.ui.views.texture.BarChip
+import io.github.psd2live.ui.views.texture.BarDivider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -133,6 +137,40 @@ internal const val GUIDE_DIMMED_ALPHA = 0.22f
 
 /** Alpha of a hovered layer drawn over dimmed or hidden surroundings. */
 internal const val GUIDE_HOVERED_ALPHA = 0.65f
+
+private object GuideBarDividerId
+
+/** A rule between two groups of [GuideBarChips]. */
+@Composable
+internal fun GuideBarDivider() = Box(Modifier.layoutId(GuideBarDividerId)) { BarDivider() }
+
+/**
+ * The chips of a [FloatingBar][io.github.psd2live.ui.views.texture.FloatingBar] in a row that wraps where the canvas is
+ * too narrow for it. A [GuideBarDivider] that would open or close a row is left out.
+ */
+@Composable
+internal fun GuideBarChips(content: @Composable () -> Unit) = Layout(content) { measurables, constraints ->
+    val gap = 3.dp.roundToPx()
+    val items = measurables.map { it.measure(Constraints(maxWidth = constraints.maxWidth)) }
+    val rows = panelToolbarRows(
+        items = items.indices.toList(),
+        widths = IntArray(items.size) { items[it].width },
+        separator = { measurables[it].layoutId === GuideBarDividerId },
+        gap = gap,
+        maxWidth = constraints.maxWidth,
+    )
+    val rowHeight = items.maxOfOrNull { it.height } ?: 0
+    val width = rows.maxOfOrNull { row -> row.sumOf { items[it].width } + gap * (row.size - 1) } ?: 0
+    layout(width, (rows.size * (rowHeight + gap) - gap).coerceAtLeast(0)) {
+        rows.forEachIndexed { index, row ->
+            var x = 0
+            for (item in row.map(items::get)) {
+                item.placeRelative(x, index * (rowHeight + gap) + (rowHeight - item.height) / 2)
+                x += item.width + gap
+            }
+        }
+    }
+}
 
 /** Chips of a canvas bar that choose how the layers around the focused ones are shown. */
 @Composable

@@ -112,7 +112,6 @@ import io.github.psd2live.ui.theme.handCursor
 import io.github.psd2live.ui.utils.toImageBitmapFast
 import io.github.psd2live.ui.utils.toSkiaBitmap
 import io.github.psd2live.ui.views.texture.BarChip
-import io.github.psd2live.ui.views.texture.BarDivider
 import io.github.psd2live.ui.views.texture.FloatingBar
 import io.github.psd2live.ui.views.texture.GlidingSegments
 import io.github.psd2live.ui.views.texture.MenuGlide
@@ -396,35 +395,18 @@ internal fun BindingGuidePreview(state: PsdGuideState, source: WorkspacePsdGuide
             }
         }
 
-        val hasFocus = focusedLayers.isNotEmpty()
-        val awayFromAll = !camera.atOverview
-        // While it fades out, the bar keeps the chips it had.
-        var focusChips by remember { mutableStateOf(hasFocus) }
-        var allChip by remember { mutableStateOf(awayFromAll) }
-        if (hasFocus || awayFromAll) {
-            focusChips = hasFocus
-            allChip = awayFromAll
-        }
-        AnimatedVisibility(
-            visible = hasFocus || awayFromAll,
-            modifier = Modifier.align(Alignment.TopStart).padding(Spacing.Margin),
-            enter = fadeIn(tween(Motion.Fade, easing = LinearOutSlowInEasing)),
-            exit = fadeOut(tween(Motion.Instant, easing = FastOutLinearInEasing)),
-        ) {
-            FloatingBar(Modifier.canvasChrome()) {
-                if (focusChips) {
+        FloatingBar(Modifier.align(Alignment.TopStart).padding(Spacing.Margin)) {
+            GuideBarChips {
+                // Always there and always first: no chip moves under the pointer while the view changes.
+                BarChip(label = tr("psdGuide.binding.zoomAll"), selected = false, onClick = { showAll() })
+                if (focusedLayers.isNotEmpty()) {
                     BarChip(
                         label = tr("psdGuide.binding.zoomFocus"),
                         selected = zoomToFocus,
                         onClick = { frameFocus() },
                         icon = { tint -> IconSearch(Modifier.size(12.dp), tint = tint) },
                     )
-                }
-                if (allChip) {
-                    BarChip(label = tr("psdGuide.binding.zoomAll"), selected = false, onClick = { showAll() })
-                }
-                if (focusChips) {
-                    BarDivider()
+                    GuideBarDivider()
                     GuideOtherLayersChips(state.bindingOtherLayersMode) { state.bindingOtherLayersMode = it }
                 }
             }

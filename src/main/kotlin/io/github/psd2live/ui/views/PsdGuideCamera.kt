@@ -101,9 +101,6 @@ internal class GuideCamera(
     var viewport by mutableStateOf<GuideViewport?>(null)
         private set
 
-    /** Whether the camera shows the overview and was not moved since. */
-    val atOverview: Boolean get() = framed == null && !movedByHand
-
     /** The zoom relative to where the camera framed last: below 1 is farther away, above 1 closer. */
     val zoomSinceFramed: Float get() = viewport?.let { it.scale / fitted(framed).scale } ?: 1f
 

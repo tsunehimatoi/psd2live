@@ -11,6 +11,7 @@ import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
@@ -21,6 +22,7 @@ import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.toSize
 import io.github.psd2live.application.PsdGuideBindings
 import io.github.psd2live.application.WorkspaceInitialModifiers
 import io.github.psd2live.application.WorkspacePartitionEdits
@@ -739,6 +741,18 @@ class PsdGuideTest {
 		}
 	}
 
+	@Test fun theBarOfTheBindingStepFitsANarrowCanvas() = editor { vm, _ ->
+		val binding = canvasSteps(vm).last()
+		SceneProbe(200, 400, currentCoroutineContext(), binding.preview).use { probe ->
+			binding.select()
+			repeat(3) { probe.pixels() }
+			val chips = listOf("psdGuide.binding.zoomAll", "psdGuide.binding.zoomFocus", "psdGuide.mesh.others.dim",
+				"psdGuide.mesh.others.hide", "psdGuide.mesh.others.show").map { probe.bounds(tr(it)) }
+			for (chip in chips) assertTrue(chip.left >= 0f && chip.right <= 200f && chip.width > 20f, "$chips")
+			for ((index, chip) in chips.withIndex()) assertTrue(chips.drop(index + 1).none { it.overlaps(chip) }, "$chips")
+		}
+	}
+
 	@Test fun theBindingCameraFollowsTheSelectionOnRequest() = editor { vm, _ ->
 		vm.openExternalFile(Characters.figurePsd(temp).toString())
 		val guide = vm.psdGuide
@@ -760,11 +774,12 @@ class PsdGuideTest {
 			}
 			val middle = 210 to 210
 			probe.pixels()
-			assertFalse(probe.has(focusChip) || probe.has(allChip))
+			assertFalse(probe.has(focusChip))
+			val allChipAt = probe.at(allChip)
 
 			focus("face")
 			shows("face", 190 to 100, 190 to 100, "Selecting a layer must leave the view alone")
-			assertTrue(probe.has(focusChip) && !probe.has(allChip))
+			assertTrue(probe.has(focusChip))
 			focus("skirt")
 			shows("skirt", 210 to 270, 210 to 270, "As must selecting another one")
 			probe.click(focusChip)
@@ -772,8 +787,15 @@ class PsdGuideTest {
 			shows("skirt", 181 to 267, 130 to 210, "The skirt must fill the view")
 			focus("face")
 			shows("face", 210 to 70, middle, "The camera must go on to the next layer")
-			probe.click(allChip)
+			guide.bindingOtherLayersMode = GuideOtherLayersMode.HIDE
+			assertEquals(allChipAt, probe.at(allChip), "The chip must not move, whatever is selected and shown")
+			probe.click(allChipAt)
+			repeat(3) { probe.pixels() }
+			probe.click(allChipAt) // The second half of a double click.
+			assertEquals(GuideOtherLayersMode.HIDE, guide.bindingOtherLayersMode)
+			assertEquals(listOf(guide.layer("face").source.id.raw), guide.bindingFocus)
 			shows("face", 190 to 100, 190 to 100, "Everything must show again")
+			guide.bindingOtherLayersMode = GuideOtherLayersMode.DIM
 
 			// A view moved by hand stays there whatever is selected, until it is asked for everything.
 			probe.drag(Offset(210f, 330f), Offset(40f, 20f))
@@ -781,10 +803,9 @@ class PsdGuideTest {
 			shows("skirt", 210 to 270, 250 to 290, "Selecting a layer must leave a moved view alone")
 			focus()
 			shows("skirt", 210 to 270, 250 to 290, "Deselecting it must as well")
-			assertTrue(probe.has(allChip) && !probe.has(focusChip))
+			assertFalse(probe.has(focusChip))
 			probe.click(allChip)
 			shows("skirt", 210 to 270, 210 to 270, "Everything must show again")
-			probe.until("The bar must leave with its last chip") { !probe.has(allChip) }
 
 			// The keys do the same, and without a selection to follow the camera shows everything.
 			probe.click(Offset(210f, 270f))
@@ -1051,7 +1072,12 @@ class PsdGuideTest {
 
 		fun has(text: String): Boolean = find(text) != null
 
-		fun click(text: String) = click(assertNotNull(find(text), "No '$text' to click").boundsInRoot.center)
+		/** Where [text] is laid out, whether or not anything clips it. */
+		fun bounds(text: String): Rect = assertNotNull(find(text), "No '$text' there").let { Rect(it.positionInRoot, it.size.toSize()) }
+
+		fun at(text: String): Offset = bounds(text).center
+
+		fun click(text: String) = click(at(text))
 
 		override fun close() = scene.close()
 	}

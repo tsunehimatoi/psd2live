@@ -102,14 +102,12 @@ class PsdGuideCameraTest {
 			// 380 of the 400 pixels are free for the 200 of the image.
 			assertEquals(1.9f, preview.viewport.scale)
 			assertNear(Offset(200f, 150f), preview.viewport.toCanvas(100f, 50f))
-			assertTrue(preview.camera.atOverview)
 
 			// 50 by 60 with half the longer side around it on every side takes 110 by 120.
 			preview.camera.frame(Bounds(0f, 40f, 50f, 100f))
 			preview.frames()
 			assertEquals(280f / 120f, preview.viewport.scale, 1e-3f)
 			assertNear(Offset(200f, 150f), preview.viewport.toCanvas(25f, 70f))
-			assertFalse(preview.camera.atOverview)
 
 			// A speck would fill the canvas were it not for the limit.
 			preview.camera.frame(Bounds(10f, 10f, 11f, 11f))
@@ -119,7 +117,7 @@ class PsdGuideCameraTest {
 			preview.camera.frame(null)
 			preview.frames()
 			assertEquals(1.9f, preview.viewport.scale, 1e-3f)
-			assertTrue(preview.camera.atOverview)
+			assertNear(Offset(200f, 150f), preview.viewport.toCanvas(100f, 50f))
 		}
 		Preview(framed = Bounds(0f, 40f, 50f, 100f)).use { preview ->
 			assertNear(Offset(200f, 150f), preview.viewport.toCanvas(25f, 70f), "The first layout already shows what is framed:")
@@ -138,7 +136,6 @@ class PsdGuideCameraTest {
 			assertEquals(1.9f / 1.15f.pow(2), preview.viewport.scale, 1e-3f)
 			assertNear(at, preview.viewport.toCanvas(point.x, point.y))
 			assertEquals(8, preview.moves)
-			assertFalse(preview.camera.atOverview)
 		}
 	}
 
@@ -187,7 +184,7 @@ class PsdGuideCameraTest {
 			preview.move(Offset(102f, 102f))
 			preview.release(Offset(102f, 102f))
 			assertEquals(listOf(Offset(102f, 102f)), preview.clicks)
-			assertTrue(preview.camera.atOverview)
+			assertEquals(0, preview.moves)
 
 			// A drag that comes back was still a drag.
 			preview.press(Offset(100f, 100f))
