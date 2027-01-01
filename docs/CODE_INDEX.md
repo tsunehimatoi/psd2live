@@ -1,6 +1,6 @@
 # PSD2Live Code Index
 
-Total indexed files: **2408** (machine-readable table: [`code-index.csv`](code-index.csv)).
+Total indexed files: **2411** (machine-readable table: [`code-index.csv`](code-index.csv)).
 
 ## `app-core/agent/agent` (10 files)
 
@@ -1034,7 +1034,7 @@ Total indexed files: **2408** (machine-readable table: [`code-index.csv`](code-i
 | [`WorkerIsolationTestListener.kt`](../modules/app-core/src/testFixtures/kotlin/io/github/psd2live/testing/WorkerIsolationTestListener.kt) | 60 | 5 | JUnit Jupiter 自动检测扩展，按测试 worker fork 隔离 Gradle 注入的共享可变缓存目录。 | WorkerIsolationTestListener | added file-level KDoc header |
 | [`WorkerJar.kt`](../modules/app-core/src/testFixtures/kotlin/io/github/psd2live/testing/WorkerJar.kt) | 28 | 6 | 将纯 JDK 编译的测试 worker 类打包为可执行 JAR 的测试辅助函数。 | writeWorkerJar | added file-level KDoc header |
 
-## `app-core/util/util` (8 files)
+## `app-core/util/util` (9 files)
 
 | File | Lines | Imports | Summary | Key Symbols | Cleanup / Refactor Hints |
 | --- | ---: | ---: | --- | --- | --- |
@@ -1042,6 +1042,7 @@ Total indexed files: **2408** (machine-readable table: [`code-index.csv`](code-i
 | [`FramePresentation.kt`](../modules/app-core/src/main/kotlin/io/github/psd2live/util/FramePresentation.kt) | 79 | 1 | 定义用于追踪 GPU 帧完成时刻的 PresentationToken、PresentationFrame 与回执类型。 | PresentationToken, PresentationFrame, PresentationCamera, PresentationReceipt, PresentationOrigin, PresentationMeasurements | Added file-level KDoc header |
 | [`IdentityWeakCache.kt`](../modules/app-core/src/main/kotlin/io/github/psd2live/util/IdentityWeakCache.kt) | 39 | 2 | 提供线程安全、以对象身份为键且弱引用键的缓存实现。 | IdentityWeakCache | Added file-level KDoc header |
 | [`P2lEnv.kt`](../modules/app-core/src/main/kotlin/io/github/psd2live/util/P2lEnv.kt) | 46 | 1 | 提供支持 p2l 前缀与 psd2live 回退的环境变量/系统属性读取及工程后缀检查工具。 | P2lEnv | Added file-level KDoc header |
+| [`SafeExecution.kt`](../modules/app-core/src/main/kotlin/io/github/psd2live/util/SafeExecution.kt) | 32 | 1 | 提供安全执行辅助函数，记录或忽略非致命异常且不吞掉协程取消与 JVM Error。 | runBestEffort, runQuietly, closeQuietly | added KDoc header |
 | [`SourceCheckout.kt`](../modules/app-core/src/main/kotlin/io/github/psd2live/util/SourceCheckout.kt) | 17 | 1 | 从系统属性 psd2live.sourceRoot 解析开发期源码检出根目录。 | SourceCheckout | Added file-level KDoc header |
 | [`StageProfiler.kt`](../modules/app-core/src/main/kotlin/io/github/psd2live/util/StageProfiler.kt) | 21 | 0 | 提供可选的线程安全性能分析钩子，供底层模块在不依赖 core 的情况下记录阶段耗时。 | StageProfiler | Added file-level KDoc header |
 | [`UiThreadDispatch.kt`](../modules/app-core/src/main/kotlin/io/github/psd2live/util/UiThreadDispatch.kt) | 33 | 1 | 提供在默认 AWT/Swing EDT 与自定义宿主（如 GLFW）之间切换的 UI 线程派发路由。 | UiThreadDispatch | Added file-level KDoc header |
@@ -2274,13 +2275,14 @@ Total indexed files: **2408** (machine-readable table: [`code-index.csv`](code-i
 | [`SeeThroughScenario.kt`](../modules/app-core/src/test/kotlin/io/github/psd2live/scenario/SeeThroughScenario.kt) | 233 | 34 | 验证透视眉毛副本与刘海眼窗在编辑、拒绝直接编辑副本、设置重放、重开及 moc3/cmo3/p2lrt 导出中的行为。 | SeeThroughScenario | Added file-level KDoc header |
 | [`UserMeshVersusSkeletonScenario.kt`](../modules/app-core/src/test/kotlin/io/github/psd2live/scenario/UserMeshVersusSkeletonScenario.kt) | 85 | 8 | 验证用户自定义网格拓扑与骨架再生成在任意顺序下可交换且保持稳定无残留修复。 | UserMeshVersusSkeletonScenario | Added file-level KDoc header |
 
-## `test-mod/app-core/util` (3 files)
+## `test-mod/app-core/util` (4 files)
 
 | File | Lines | Imports | Summary | Key Symbols | Cleanup / Refactor Hints |
 | --- | ---: | ---: | --- | --- | --- |
 | [`AppPreferencesTest.kt`](../modules/app-core/src/test/kotlin/io/github/psd2live/util/AppPreferencesTest.kt) | 566 | 19 | 验证基于文件的 AppPreferences 持久化、旧版 Java Preferences 迁移、并发合并、路径覆盖、便携侧车及异常恢复。 | AppPreferencesTest | Added file-level KDoc header |
 | [`FramePresentationTest.kt`](../modules/app-core/src/test/kotlin/io/github/psd2live/util/FramePresentationTest.kt) | 110 | 1 | 验证帧呈现令牌的发布/GPU完成时序、失效隔离、纹理绘制串扰防护及观察者异常隔离。 | FramePresentationTest | added header KDoc |
 | [`P2lEnvTest.kt`](../modules/app-core/src/test/kotlin/io/github/psd2live/util/P2lEnvTest.kt) | 37 | 6 | 验证 P2L 环境变量优先级回退及工程文件扩展名识别规则。 | P2lEnvTest | added header KDoc |
+| [`SafeExecutionTest.kt`](../modules/app-core/src/test/kotlin/io/github/psd2live/util/SafeExecutionTest.kt) | 130 | 10 | 验证 runBestEffort、runQuietly 与 closeQuietly 的正常执行、日志记录、取消重抛及 Error 透传行为。 | SafeExecutionTest | added KDoc header |
 
 ## `test-mod/format/compile/format/compile` (7 files)
 
@@ -2937,10 +2939,11 @@ Total indexed files: **2408** (machine-readable table: [`code-index.csv`](code-i
 | --- | ---: | ---: | --- | --- | --- |
 | [`WeightPaint.kt`](../src/main/kotlin/io/github/psd2live/ui/WeightPaint.kt) | 52 | 1 | 提供仿真权重绘制模式、线性渐变可达度与Alt反转模式的UI层适配。 | WeightPaintMode, WeightPaint | added header KDoc |
 
-## `ui/components` (53 files)
+## `ui/components` (54 files)
 
 | File | Lines | Imports | Summary | Key Symbols | Cleanup / Refactor Hints |
 | --- | ---: | ---: | --- | --- | --- |
+| [`AppIconPainter.kt`](../src/main/kotlin/io/github/psd2live/ui/components/AppIconPainter.kt) | 23 | 6 | 延迟解码内置应用 PNG 图标并缓存为 Compose Painter，替代已弃用的 painterResource。 | rememberAppIconPainter | added KDoc header |
 | [`AppTitleBar.kt`](../src/main/kotlin/io/github/psd2live/ui/components/AppTitleBar.kt) | 1795 | 119 | 实现自定义应用标题栏、顶部菜单栏、通用下拉/子菜单组件及窗口控制按钮。 | MenuFolder, HelpLinks, SidebarToggle, AppTitleBar, AppDropdownMenu, AppMenuPanel, AppMenuItem, AppSubmenuItem, AppMenuSeparator, AppMenuHeader | added header KDoc / 文件1795行接近1800行门禁，建议拆分下拉菜单原语与标题栏右侧按钮。 |
 | [`ArtMeshPreview.kt`](../src/main/kotlin/io/github/psd2live/ui/components/ArtMeshPreview.kt) | 1237 | 79 | 异步且支持 DPI 分级与 GPU/CPU 双路缓存的 ArtMesh 预览及图标组件。 | ArtMeshPreviewBackdrop, ArtMeshPreview, ArtMeshIcon, ArtMeshThumbState, ArtMeshThumbOutcome, ArtMeshThumbnailCache | added header KDoc / 文件超过 1200 行，可将 ArtMeshThumbnailCache 拆分为独立缓存/光栅化文件。 |
 | [`BoneGlyph.kt`](../src/main/kotlin/io/github/psd2live/ui/components/BoneGlyph.kt) | 222 | 7 | 统一的 Blender 风格八面体/矩形骨骼几何形状、图标及 IK 引导绘制工具。 | BoneShape, BoneKind, drawSingleBoneIcon, drawBoneIcon, IkGuideColor, drawIkGuide, drawCanvasBone | added header KDoc; removed unused import kotlin.math.roundToInt |
