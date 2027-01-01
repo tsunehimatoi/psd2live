@@ -16,7 +16,7 @@ The PSD2Live suite splits cleanly across authoring, headless automation, embedda
 | **`p2l-mcp`** | Local MCP server (Streamable HTTP) and native `stdio` bridge sharing the exact same commands and branching history | `p2l mcp` / `p2l-mcp` (this repo) | GPL-3.0 |
 | **`p2l-runtime`** | Pure-Rust embeddable runtime (C ABI 1.8, pure 2D layered mesh scene + `p2l_gpu_target_gl_framebuffer`, granular `gpu-*` features / `-lite` C SDKs / `strip = "symbols"`, zero desktop GUI hooks) for `.p2lrt` and optional `.moc3` host loading | [`runtime/`](runtime/) · [`tsunehimatoi/p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime) | MIT |
 | **`p2l-player`** | Standalone lightweight cross-platform model viewer built on `p2l-runtime` (`.p2lrt` & Cubism models, transparent desktop, pin, parameters, animation) | [`tsunehimatoi/p2l-player`](https://github.com/tsunehimatoi/p2l-player) | MIT |
-| **`plugin-sdk` & Bridges** | External algorithm/modifier plugin SDK ([`extensions/plugin-sdk/`](extensions/plugin-sdk/)), ComfyUI bridge ([`bridges/`](extensions/comfyui-bridge/README.md)), and examples | [`psd2live-examples`](https://github.com/tsunehimatoi/psd2live-examples) | MIT / GPL-3.0 |
+| **`plugin-sdk` & Bridges** | External algorithm/modifier plugin SDK ([`extensions/plugin-sdk/`](extensions/plugin-sdk/)), ComfyUI bridge ([`extensions/comfyui-bridge/`](extensions/comfyui-bridge/README.md)), and examples | [`psd2live-examples`](https://github.com/tsunehimatoi/psd2live-examples) | MIT / GPL-3.0 |
 
 PSD2Live provides **complete, deterministic 2D rigging & animation infrastructure**—not bundled modeling skills, character-design prompts, or aesthetic judgment.
 
