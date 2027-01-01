@@ -19,7 +19,7 @@
 | 路径 | 内容 |
 | --- | --- |
 | `manifest.json` | 3 层版本治理清单、工程 UUID、插件引用与全部条目的 SHA-256 校验表 |
-| `objects/pack/pack-<id>.p2lp` / `.p2li` | Seekable Zstd Packfile 与排序索引，承载提交、树、文档块、日志分块与烘焙对象 |
+| `objects/pack/pack-<id>.p2lp` / `.p2li` | Seekable Zstd Packfile 与排序索引，承载提交、树、文档块与烘焙对象 |
 | `objects/loose/` | 可选，尚未合并进 Packfile 的松散内容寻址对象 |
 | `history/index.p2li` | 预计算的提交拓扑索引，支持仅解码 `HEAD` 的冷启动 |
 | `refs/HEAD` | 当前头节点、活动分支与节点顺序 |
@@ -31,19 +31,18 @@
 | `assets/` | 去重 RGBA 栅格（PNG，保留透明像素下的 RGB） |
 | `auxiliary/` | 暂存素材、观察映射、参考配准与任务记录 |
 | `workspace.json` | 持久 UI 状态、原始来源描述符、素材目录清单与时间轴辅助 |
-| `images/<hash>.png` | 日志图片 |
-| `rig/objects/<sha256>.bin` | 固化点与作者态 Rig 二进制对象（`RigIrBinary`） |
+| `images/<hash>.png` | `workspace.json` 中日志条目的图片 |
+| `rig/objects/<sha256>.bin` | 作者态 Rig 二进制对象（`RigIrBinary`） |
 | `rig/revisions/<revision>.json` | 可选，各修订的作者态 Rig 索引 |
 | `cache/head/` | 可选，头部修订的可重建缓存（仅加速打开，不参与修订身份） |
 | `thumbnail.png` | 可选，开始页预览图（静止姿态，长边 ≤ 256 px，打开时不读取） |
 
-## 细粒度 Merkle 树与日志分块
+## 细粒度 Merkle 树
 
 每个修订快照在对象库中拆分为内容寻址的 Merkle 树，未改动子树跨提交直接复用：
 
 - **根树**：`document`、`source`、`layers`、`settings`、`layout`、`assets`（全部图片与绘图）、`scene`（其中 `meshes` 逐网格拆分）、`atlas` 与 `rig`。
-- **`rig` 子树**：按领域拆分为 `core`、`modifierStack`（逐实例拆分）、`landmarks`（一等 `MetaRigLandmarks` 特征地标）、`physics`、`swings`、`interiorEffects`、`hitAreas`、`clips` 与 `simulations`（含外置烘焙 `bakes`）。
-- **日志分块**：作者编辑日志按 64 条目分块存储为 `JOURNAL_CHUNK` 对象，追加编辑不重写历史日志块。
+- **`rig` 子树**：按领域拆分为 `core`、`modifierStack`（逐实例拆分）、`landmarks`（一等 `MetaRigLandmarks` 特征地标）、`physics`、`swings`、`interiorEffects`、`hitAreas`、`clips`、`simulations`（含外置烘焙 `bakes`）与 `extensions`（其余字段，如 `generatorOverrides`）。
 - **会话撤销与轻量里程碑保存**：分离内存中的会话撤销（Session Undo）与持久化里程碑（Milestone）。默认保存仅落盘轻量里程碑并跳过瞬态草稿节点，大幅减小归档体积；需要保留全部会话历史时可在保存设置或工程存储面板中显式开启。
 - **四账本存储治理与回收**：归档对象按嵌入插件、已删图层栅格、固化 Rig 对象与 Merkle 内容块四类账本追踪可达性；执行保存整理或回收时自动清理不可达对象，并可通过可停靠的 **工程存储** 工作区面板查看占用明细与一键清理缓存/回收冗余。
 
@@ -53,7 +52,7 @@
 
 1. **容器版本（`containerVersion` / `minReaderVersion`）**：当前为 `3`，仅在不兼容的容器或 Packfile 布局变更时递增；读取端版本低于 `minReaderVersion` 时拒绝打开并提示升级。
 2. **能力声明（`requiredCapabilities` / `optionalCapabilities`）**：
-   - `requiredCapabilities`（未知即严格拒绝）：`pack.zstd.v1`、`pack.deflate.v1`、`tree.rig-split.v1`、`journal.chunked.v1`、`encoding.binary-float.v1`。
+   - `requiredCapabilities`（未知即严格拒绝）：`pack.zstd.v1`、`pack.deflate.v1`、`tree.rig-split.v1`、`journal.chunked.v1`（仍可识别，但不再写入）、`encoding.binary-float.v1`。
    - `optionalCapabilities`（未知则安全忽略）：`cache.head.v1`、`index.history.v1`、`refs.git.v1`、`embedded_plugins_v1`。
 3. **子树 Schema 注册表（`schemaRegistry`）**：为每个逻辑子树独立维护单调递增整数版本（如 `document`、`source`、`layers`、`settings`、`layout`、`assets`、`scene`、`atlas`、`rig.core`、`rig.modifiers`、`rig.physics`、`rig.clips`、`rig.simulations` 等）；遇到高于支持上限的子树版本时拒绝打开，不静默丢弃数据。
 
@@ -66,11 +65,10 @@ v3 工程通过 `plugins/index.json` 区分两类插件载荷：
 
 信任校验与未受信任插件确认流程见 [算法插件协议与契约](ALGORITHM_PLUGIN_PROTOCOL.md#5-信任注册表与未受信任插件确认)。
 
-## 固化点、作者态 Rig 与核心子结构
+## 作者态 Rig 与核心子结构
 
-- **固化点（`rig_checkpoint`）**：将作者态 Rig 索引与合并问题写入日志，对象归档于 `rig/objects/`，属于文档内容（机制见 [文档层](DOCUMENT_LAYER.md#固化点与再生成合并)）。
 - **作者态 Rig（`rig/revisions/`）**：保存头部与分支末端的作者态 Rig 索引，支持离线预览、物化回退与导出；可通过 `-Dpsd2live.materializedRigs=false` 关闭读写。导入的 CMO3 不写作者态 Rig。
-- **二进制对象编码（`RigIrBinary`）**：按对象 SHA-256 共享，兼容版本 4–7；版本 7 保存动作事件、非参数轨道与逐轨道淡入淡出，不含新字段的对象保持版本 6 兼容。
+- **二进制对象编码（`RigIrBinary`）**：按对象 SHA-256 共享，可读取版本 4–12；对象以能容纳其字段的最低版本写入，最低为 6。
 - **打包 JSON（`PackedJson`）**：魔数 `P2LJ`、版本 1，用于无损存储模拟烘焙中的大型浮点数组。
 - **头部缓存（`cache/head/`）**：保存头部修订的骨架烘焙（上限 64 MB），按修订与编译器版本校验，不符时丢弃重建；`-Dpsd2live.headCache=false` 可关闭。
 
@@ -83,6 +81,7 @@ v3 工程通过 `plugins/index.json` 区分两类插件载荷：
 ## 旧版 v1 / v2 兼容与无损迁移
 
 - **流式无损迁移**：支持从全部 v1 与 v2（含全部历史节点与修订 Schema）工程无损升级为 v3。迁移按拓扑序逐修订流式解码并打包，避免大工程内存峰值。
+- **早期 v3 工程**：编辑曾以带固化点的日志（`rig.journal`、`rig_checkpoint`）保存并重放，现在直接应用到 `scene`。仍含日志或其他已停用子树的 v3 工程与 v1、v2 一样需要转换一次。
 - **完整校验与原子提交**：迁移写入临时 v3 文件后，校验全部条目 SHA-256 并重新打开核对 HEAD（及根/抽样）快照逻辑等价；仅在全部校验通过后才替换目标文件。
 - **旧文件处理策略**：
   - **保留备份（默认）**：将原始文件保存为 `<文件名>.v1.psd2live` 或 `<文件名>.v2.psd2live`，随时可回退。

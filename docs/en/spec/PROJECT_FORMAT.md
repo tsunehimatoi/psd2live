@@ -19,7 +19,7 @@
 | Path | Contents |
 | --- | --- |
 | `manifest.json` | 3-layer version governance manifest, project UUID, plugin references, and SHA-256 inventory of all entries |
-| `objects/pack/pack-<id>.p2lp` / `.p2li` | Seekable Zstd packfiles and sorted indices storing commits, trees, document blobs, journal chunks, and bakes |
+| `objects/pack/pack-<id>.p2lp` / `.p2li` | Seekable Zstd packfiles and sorted indices storing commits, trees, document blobs, and bakes |
 | `objects/loose/` | Optional loose content-addressed objects not yet merged into a packfile |
 | `history/index.p2li` | Precomputed commit topology index enabling O(HEAD) cold open |
 | `refs/HEAD` | Current head node, active branch, and node order |
@@ -31,19 +31,18 @@
 | `assets/` | Deduplicated RGBA rasters (PNG, preserving RGB under transparent pixels) |
 | `auxiliary/` | Staged assets, view mappings, reference registrations, and task records |
 | `workspace.json` | Persistent UI state, original source descriptor, asset catalog, and timeline aids |
-| `images/<hash>.png` | Journal images |
-| `rig/objects/<sha256>.bin` | Checkpoint and authored rig binary objects (`RigIrBinary`) |
+| `images/<hash>.png` | Images of the log entries in `workspace.json` |
+| `rig/objects/<sha256>.bin` | Authored rig binary objects (`RigIrBinary`) |
 | `rig/revisions/<revision>.json` | Optional per-revision authored rig index |
 | `cache/head/` | Optional rebuildable head revision cache (accelerates open only; not part of revision identity) |
 | `thumbnail.png` | Optional Start Page preview (rest pose, long edge ≤ 256 px; skipped on open) |
 
-## Fine-Grained Merkle Tree and Chunked Journal
+## Fine-Grained Merkle Tree
 
 Each revision snapshot is split into a hierarchy of content-addressed trees and blobs so unchanged subtrees are shared verbatim across commits:
 
 - **Root tree**: `document`, `source`, `layers`, `settings`, `layout`, `assets` (all images and drawings), `scene` (its `meshes` split per mesh), `atlas`, and `rig`.
-- **`rig` subtree**: Split by domain into `core`, `modifierStack` (split per instance), `landmarks` (first-class `MetaRigLandmarks` facial landmarks), `physics`, `swings`, `interiorEffects`, `hitAreas`, `clips`, and `simulations` (with externalized `bakes`).
-- **Chunked journal**: Authoring journal entries are stored in 64-entry `JOURNAL_CHUNK` objects so appending edits never rewrites older journal chunks.
+- **`rig` subtree**: Split by domain into `core`, `modifierStack` (split per instance), `landmarks` (first-class `MetaRigLandmarks` facial landmarks), `physics`, `swings`, `interiorEffects`, `hitAreas`, `clips`, `simulations` (with externalized `bakes`), and `extensions` (the remaining fields, such as `generatorOverrides`).
 - **Session Undo vs. Lightweight Milestone Save**: Separates in-memory session undo from persisted milestones. Default saves write lightweight milestones and skip transient draft nodes to keep archives compact; full session history can be enabled explicitly in save settings or the Project Storage panel.
 - **Four-Ledger Storage Governance & Reclamation**: Archive objects track reachability across four ledgers—embedded plugins, deleted-layer rasters, persisted rig objects, and Merkle content chunks. Compaction and GC automatically reclaim unreachable objects, and the dockable **Project Storage** workspace panel displays space breakdown with one-click cache cleanup and reclamation.
 
@@ -53,7 +52,7 @@ Each revision snapshot is split into a hierarchy of content-addressed trees and 
 
 1. **Container version (`containerVersion` / `minReaderVersion`)**: Currently `3`; bumped only on incompatible container or packfile layout changes. Readers below `minReaderVersion` refuse to open and prompt an upgrade.
 2. **Capability declarations (`requiredCapabilities` / `optionalCapabilities`)**:
-   - `requiredCapabilities` (strictly rejected if unknown): `pack.zstd.v1`, `pack.deflate.v1`, `tree.rig-split.v1`, `journal.chunked.v1`, `encoding.binary-float.v1`.
+   - `requiredCapabilities` (strictly rejected if unknown): `pack.zstd.v1`, `pack.deflate.v1`, `tree.rig-split.v1`, `journal.chunked.v1` (accepted, but no longer written), `encoding.binary-float.v1`.
    - `optionalCapabilities` (safely ignored if unknown): `cache.head.v1`, `index.history.v1`, `refs.git.v1`, `embedded_plugins_v1`.
 3. **Subtree schema registry (`schemaRegistry`)**: Independent monotonically increasing integer versions per logical subtree (`document`, `source`, `layers`, `settings`, `layout`, `assets`, `scene`, `atlas`, `rig.core`, `rig.modifiers`, `rig.physics`, `rig.clips`, `rig.simulations`, etc.). Newer unknown subtree versions are rejected rather than silently dropping data.
 
@@ -66,11 +65,10 @@ v3 archives separate plugin payloads into two policies in `plugins/index.json`:
 
 See [Algorithm Plugin Protocol & Contract](ALGORITHM_PLUGIN_PROTOCOL.md#5-trust-registry-and-untrusted-plugin-confirmation) for trust verification and untrusted plugin approval.
 
-## Checkpoints, Authored Rigs, and Core Substructures
+## Authored Rigs and Core Substructures
 
-- **Checkpoints (`rig_checkpoint`)**: Persist authored rig indices and merge issues in the journal; referenced objects live in `rig/objects/` as document content (see [Document Layer](DOCUMENT_LAYER.md#checkpoints-and-regeneration-merge)).
 - **Authored rigs (`rig/revisions/`)**: Store authored rig indices at HEAD and branch tips to enable offline preview, materialized fallback, and export; toggleable via `-Dpsd2live.materializedRigs=false`. Imported CMO3 models omit authored rigs.
-- **Binary object encoding (`RigIrBinary`)**: Content-addressed by SHA-256, compatible with versions 4–7; version 7 adds motion events, non-parameter tracks, and per-track fades while objects without new fields stay at version 6.
+- **Binary object encoding (`RigIrBinary`)**: Content-addressed by SHA-256, reads versions 4–12. An object is written in the lowest version that holds its fields, from 6 up.
 - **Packed JSON (`PackedJson`)**: Magic `P2LJ`, version 1, storing large float32 arrays in simulation bakes losslessly.
 - **Head cache (`cache/head/`)**: Stores head revision skeleton bakes (64 MB cap), validated against revision and compiler version; discarded and rebuilt on mismatch (`-Dpsd2live.headCache=false` disables).
 
@@ -83,6 +81,7 @@ See [Algorithm Plugin Protocol & Contract](ALGORITHM_PLUGIN_PROTOCOL.md#5-trust-
 ## Legacy v1 / v2 Compatibility and Lossless Migration
 
 - **Streaming lossless migration**: All v1 and v2 archives (across all historical node and revision schemas) migrate losslessly to v3. Revisions stream in topological order one at a time to keep memory bounded on large projects.
+- **Earlier v3 projects**: Edits used to be kept as a journal with checkpoints (`rig.journal`, `rig_checkpoint`) and replayed; now they are applied to `scene` directly. A v3 project that still holds a journal or another retired subtree is converted once, as v1 and v2 projects are.
 - **Full verification and atomic commit**: Migration writes a temporary v3 archive, verifies the full SHA-256 inventory, and reopens it to confirm HEAD (and root/sampled) snapshot logical equivalence before touching the target path.
 - **Original file handling**:
   - **Keep backup (default)**: Preserves the original archive beside the v3 file as `<stem>.v1.psd2live` or `<stem>.v2.psd2live` for rollback anytime.

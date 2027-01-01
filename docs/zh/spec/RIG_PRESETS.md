@@ -92,7 +92,7 @@
 ### 眼部结构纠正
 
 - `module_catalog.eye_structure` 返回每眼的组件 ID、路径、上下归属、几何类型、接合区与来源摘要（`sourceStamp`）。
-- 可通过 `settings.rig.eyeParts[layerId][componentId]` 覆盖 `side`、`region`、`primitive`、`contacts` 与 `path`（采用眼部局部坐标，须携带匹配的 `sourceStamp`）。原画变化导致摘要不匹配时保留覆盖但不生效，传入 `null` 重置。这些覆盖随工程保存在 `settings` 子树中（见[工程格式](PROJECT_FORMAT.md#细粒度-merkle-树与日志分块)）。
+- 可通过 `settings.rig.eyeParts[layerId][componentId]` 覆盖 `side`、`region`、`primitive`、`contacts` 与 `path`（采用眼部局部坐标，须携带匹配的 `sourceStamp`）。原画变化导致摘要不匹配时保留覆盖但不生效，传入 `null` 重置。这些覆盖随工程保存在 `settings` 子树中（见[工程格式](PROJECT_FORMAT.md#细粒度-merkle-树)）。
 
 ### 立体转头（`HeadTurn` / `face.depth-turn`）
 

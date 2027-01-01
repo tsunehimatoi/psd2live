@@ -19,7 +19,7 @@
 | 경로 | 내용 |
 | --- | --- |
 | `manifest.json` | 3계층 버전 거버넌스 매니페스트, 프로젝트 UUID, 플러그인 참조 및 전체 항목 SHA-256 목록 |
-| `objects/pack/pack-<id>.p2lp` / `.p2li` | 커밋, 트리, 문서 블롭, 저널 청크 및 베이크를 담는 Seekable Zstd Packfile과 정렬 인덱스 |
+| `objects/pack/pack-<id>.p2lp` / `.p2li` | 커밋, 트리, 문서 블롭 및 베이크를 담는 Seekable Zstd Packfile과 정렬 인덱스 |
 | `objects/loose/` | 선택 항목. 아직 Packfile에 병합되지 않은 루즈 콘텐츠 주소 지정 객체 |
 | `history/index.p2li` | 사전 계산된 커밋 토폴로지 인덱스(`HEAD`만 디코딩하는 빠른 콜드 오픈 지원) |
 | `refs/HEAD` | 현재 헤드 노드, 활성 브랜치 및 노드 순서 |
@@ -31,19 +31,18 @@
 | `assets/` | 중복 제거 RGBA 래스터(PNG, 투명 픽셀 아래의 RGB 보존) |
 | `auxiliary/` | 임시 스테이징 소재, 관찰 매핑, 레퍼런스 정합 및 작업 기록 |
 | `workspace.json` | 영구 UI 상태, 원본 소스 설명자, 소재 카탈로그 및 타임라인 보조 |
-| `images/<hash>.png` | 저널 이미지 |
-| `rig/objects/<sha256>.bin` | 체크포인트 및 저작 상태 Rig 바이너리 객체(`RigIrBinary`) |
+| `images/<hash>.png` | `workspace.json` 로그 항목의 이미지 |
+| `rig/objects/<sha256>.bin` | 저작 상태 Rig 바이너리 객체(`RigIrBinary`) |
 | `rig/revisions/<revision>.json` | 선택 항목. 리비전별 저작 상태 Rig 인덱스 |
 | `cache/head/` | 선택 항목. 재구축 가능한 헤드 캐시(열기 가속 전용, 리비전 식별에 비관여) |
 | `thumbnail.png` | 선택 항목. 시작 페이지 미리보기(정지 자세, 긴 변 ≤ 256 px, 열 때 읽지 않음) |
 
-## 세밀한 Merkle 트리와 저널 청킹
+## 세밀한 Merkle 트리
 
 각 리비전 스냅샷은 객체 저장소에서 콘텐츠 주소 지정 Merkle 트리로 분할되어 변경되지 않은 서브트리는 커밋 간 그대로 공유됩니다.
 
 - **루트 트리**: `document`, `source`, `layers`, `settings`, `layout`, `assets`(모든 이미지와 드로잉), `scene`(`meshes`는 메시별 분할), `atlas`, `rig`.
-- **`rig` 서브트리**: `core`, `modifierStack`(인스턴스별 분할), `landmarks`(일급 `MetaRigLandmarks` 특징점 랜드마크), `physics`, `swings`, `interiorEffects`, `hitAreas`, `clips`, `simulations`(외부화 `bakes` 포함)로 분할.
-- **저널 청킹**: 저작 편집 저널은 64개 항목 단위의 `JOURNAL_CHUNK` 객체로 저장되어 편집을 추가할 때 이전 저널 청크를 다시 쓰지 않습니다.
+- **`rig` 서브트리**: `core`, `modifierStack`(인스턴스별 분할), `landmarks`(일급 `MetaRigLandmarks` 특징점 랜드마크), `physics`, `swings`, `interiorEffects`, `hitAreas`, `clips`, `simulations`(외부화 `bakes` 포함), `extensions`(`generatorOverrides` 등 나머지 필드)로 분할.
 - **세션 실행 취소와 경량 마일스톤 저장**: 메모리 내 세션 실행 취소(Session Undo)와 영구 마일스톤(Milestone)을 분리합니다. 기본 저장은 경량 마일스톤만 기록하고 일시적 초안 노드를 건너뛰어 아카이브 용량을 크게 줄입니다. 전체 세션 히스토리를 모두 보관해야 한다면 저장 설정이나 프로젝트 저장소 패널에서 명시적으로 켤 수 있습니다.
 - **4대 원장 저장소 거버넌스 및 회수**: 아카이브 객체는 내장 플러그인, 삭제된 레이어 래스터, 고정 Rig 객체, Merkle 콘텐츠 청크의 4가지 원장별로 도달성을 추적합니다. 저장 정리나 회수 실행 시 도달 불가 객체를 자동 정리하며, 도킹 가능한 **프로젝트 저장소** 작업 공간 패널에서 용량 내역 확인과 원클릭 캐시 정리/중복 회수를 수행할 수 있습니다.
 
@@ -53,7 +52,7 @@
 
 1. **컨테이너 버전(`containerVersion` / `minReaderVersion`)**: 현재 `3`이며 비호환 컨테이너 또는 Packfile 구조 변경 시에만 증가합니다. 리더 버전이 `minReaderVersion`보다 낮으면 열기를 거부하고 업그레이드를 안내합니다.
 2. **기능 선언(`requiredCapabilities` / `optionalCapabilities`)**:
-   - `requiredCapabilities`(미지원 시 엄격 거부): `pack.zstd.v1`, `pack.deflate.v1`, `tree.rig-split.v1`, `journal.chunked.v1`, `encoding.binary-float.v1`.
+   - `requiredCapabilities`(미지원 시 엄격 거부): `pack.zstd.v1`, `pack.deflate.v1`, `tree.rig-split.v1`, `journal.chunked.v1`(인식하지만 더 이상 기록하지 않음), `encoding.binary-float.v1`.
    - `optionalCapabilities`(미지원 시 안전 무시): `cache.head.v1`, `index.history.v1`, `refs.git.v1`, `embedded_plugins_v1`.
 3. **서브트리 스키마 레지스트리(`schemaRegistry`)**: 논리 서브트리(`document`, `source`, `layers`, `settings`, `layout`, `assets`, `scene`, `atlas`, `rig.core`, `rig.modifiers`, `rig.physics`, `rig.clips`, `rig.simulations` 등)마다 독립적인 단조 증가 정수 버전을 관리하며, 지원 상한을 넘는 서브트리 버전을 만나면 데이터를 조용히 버리지 않고 열기를 거부합니다.
 
@@ -66,11 +65,10 @@ v3 프로젝트는 `plugins/index.json`에서 두 가지 플러그인 정책을 
 
 신뢰 검증과 미신뢰 플러그인 확인 흐름은 [알고리즘 플러그인 프로토콜 및 계약](ALGORITHM_PLUGIN_PROTOCOL.md#5-신뢰-레지스트리-및-신뢰할-수-없는-플러그인-확인)을 참고하세요.
 
-## 체크포인트, 저작 Rig 및 핵심 하위 구조
+## 저작 Rig 및 핵심 하위 구조
 
-- **체크포인트(`rig_checkpoint`)**: 저작 상태 Rig 인덱스와 병합 문제를 저널에 영속화하며, 참조 객체는 문서 콘텐츠로서 `rig/objects/`에 보관됩니다([문서 계층](DOCUMENT_LAYER.md#체크포인트와-재생성-병합)).
 - **저작 상태 Rig(`rig/revisions/`)**: 헤드 및 브랜치 끝단의 저작 상태 Rig 인덱스를 보관해 오프라인 미리보기, 구체화 폴백 및 내보내기를 지원합니다(`-Dpsd2live.materializedRigs=false`로 비활성화 가능). 가져온 CMO3 모델에는 기록하지 않습니다.
-- **바이너리 객체 인코딩(`RigIrBinary`)**: SHA-256 기준 공유, 버전 4–7 호환. 버전 7은 모션 이벤트, 비파라미터 트랙 및 트랙별 페이드를 지원합니다(신규 필드가 없으면 버전 6 유지).
+- **바이너리 객체 인코딩(`RigIrBinary`)**: SHA-256 기준 공유, 버전 4–12를 읽습니다. 객체는 해당 필드를 담을 수 있는 가장 낮은 버전(6 이상)으로 기록합니다.
 - **패킹 JSON(`PackedJson`)**: 매직 `P2LJ`, 버전 1. 시뮬레이션 베이크의 대형 float32 배열을 무손실 저장합니다.
 - **헤드 캐시(`cache/head/`)**: 헤드 리비전의 스켈레톤 베이크(최대 64 MB)를 보관하며 리비전 및 컴파일러 버전 불일치 시 폐기 후 재구축합니다(`-Dpsd2live.headCache=false`로 비활성화 가능).
 
@@ -83,6 +81,7 @@ v3 프로젝트는 `plugins/index.json`에서 두 가지 플러그인 정책을 
 ## 구버전 v1 / v2 호환성 및 무손실 마이그레이션
 
 - **스트리밍 무손실 마이그레이션**: 모든 v1 및 v2(전체 과거 노드·리비전 스키마 포함) 프로젝트를 v3로 무손실 업그레이드합니다. 위상 순서로 한 리비전씩 스트리밍 디코딩·패킹하여 대형 프로젝트의 메모리 피크를 억제합니다.
+- **초기 v3 프로젝트**: 이전에는 편집을 체크포인트가 있는 저널(`rig.journal`, `rig_checkpoint`)로 저장하고 재생했지만, 이제는 `scene`에 직접 적용합니다. 저널이나 다른 폐기된 서브트리가 남아 있는 v3 프로젝트는 v1·v2와 마찬가지로 한 번 변환합니다.
 - **전체 검증 및 원자적 커밋**: 임시 v3 파일을 작성한 뒤 전체 항목 SHA-256 검증과 재오픈을 통한 HEAD(및 루트/샘플) 스냅샷 논리 동등성 검증을 모두 통과한 경우에만 대상 파일을 교체합니다.
 - **원본 파일 처리 방식**:
   - **백업 유지(기본값)**: 원본 파일을 `<파일명>.v1.psd2live` 또는 `<파일명>.v2.psd2live`로 보존해 언제든 되돌릴 수 있습니다.
