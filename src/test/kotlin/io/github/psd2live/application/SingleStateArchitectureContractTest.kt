@@ -1,9 +1,9 @@
 package io.github.psd2live.application
 
+import io.github.psd2live.testing.SourceScanCache
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.extension
-import kotlin.io.path.readText
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -20,8 +20,6 @@ class SingleStateArchitectureContractTest {
 	companion object {
 		private val sourceRoot = Path.of("src/main/kotlin/io/github/psd2live")
 		private val allKotlinRoots = listOf(Path.of("src/main/kotlin"), Path.of("src/test/kotlin"))
-		private val blockComment = Regex("/\\*.*?\\*/", RegexOption.DOT_MATCHES_ALL)
-		private val lineComment = Regex("//[^\\r\\n]*")
 		private val wildcardImport = Regex("""(?m)^\s*import\s+.+\.\*\s*$""")
 
 		private val activePackages = setOf(
@@ -40,21 +38,19 @@ class SingleStateArchitectureContractTest {
 		)
 
 		private val activeKotlinFiles: List<Path> by lazy {
-			Files.walk(sourceRoot).use { stream ->
-				stream.filter { Files.isRegularFile(it) && it.extension == "kt" }
-					.filter { file ->
-						val rel = rel(file)
-						val pkg = rel.substringBefore('/')
-						pkg in activePackages || !rel.contains('/')
-					}
-					.sorted()
-					.toList()
+			SourceScanCache.productKotlinFiles.filter { file ->
+				val rel = rel(file)
+				val pkg = rel.substringBefore('/')
+				pkg in activePackages || !rel.contains('/')
 			}
 		}
 
-		private val strippedByFile: Map<Path, String> by lazy {
-			activeKotlinFiles.associateWith { path ->
-				path.readText().replace(blockComment, "").replace(lineComment, "")
+		private val strippedByFile: Map<Path, String>
+			get() = SourceScanCache.strippedByProductFile
+
+		private val strippedByRel: Map<String, String> by lazy {
+			SourceScanCache.productKotlinFiles.associate { file ->
+				rel(file) to SourceScanCache.strippedByProductFile.getValue(file)
 			}
 		}
 
@@ -124,48 +120,56 @@ class SingleStateArchitectureContractTest {
 			"application/WorkspaceArtPrimitives.kt",
 		)
 
-		/** All 19 Gate 1 forbidden symbols + retired dual-source symbols banned from active mainline (`src/main` excluding `migration/`). */
-		private val bannedActivePatterns: List<Pair<String, Regex>> = listOf(
-			// 19 mandatory Gate 1 forbidden symbols
-			"soft-delete ghost field deletedLayerIds" to Regex("""\bdeletedLayerIds\b"""),
-			"dual-source field generationSource" to Regex("""\bgenerationSource\b"""),
-			"dual-source field meshSource" to Regex("""\bmeshSource\b"""),
-			"legacy copy-id map copiedDrawableIds" to Regex("""\bcopiedDrawableIds\b"""),
-			"hidden split-texture prefix" to Regex("""split-texture:"""),
-			"black-box checkpoint modifier_rasters" to Regex("""\bmodifier_rasters\b"""),
-			"retired TexturePin type" to Regex("""\bTexturePin\b"""),
-			"black-box WorkspacePngAssetStore" to Regex("""\bWorkspacePngAssetStore\b"""),
-			"retired WorkspaceAssetCatalog" to Regex("""\bWorkspaceAssetCatalog\b"""),
-			"retired LayerDeletionJournal" to Regex("""\bLayerDeletionJournal\b"""),
-			"hidden mesh_baseline fingerprint" to Regex("""\bmesh_baseline\b"""),
-			"legacy authoringJournal replay field" to Regex("""\bauthoringJournal\b"""),
-			"legacy RigCheckpoint class" to Regex("""\bRigCheckpoint\b"""),
-			"secondary WorkspaceMaterialStaging buffer" to Regex("""\bWorkspaceMaterialStaging\b"""),
-			"black-box Base64 importedCmo3 field" to Regex("""\bimportedCmo3\b"""),
-			"retired external layerMaterials map" to Regex("""\blayerMaterials\b"""),
-			"retired adoptLayerMaterials sync helper" to Regex("""\badoptLayerMaterials\b"""),
-			"retired io.github.psd2live.core.legacy package" to Regex("""\bio\.github\.psd2live\.core\.legacy\b"""),
-			"isolated io.github.psd2live.migration.legacy internals" to Regex("""\bio\.github\.psd2live\.migration\.legacy\b"""),
-			// Additional retired dual-state/parallel types
-			"parallel codec.atlas packer" to Regex("""\bio\.github\.psd2live\.codec\.atlas\b"""),
-			"retired legacy RectPack duplicate packer" to Regex("""\bRectPack\b"""),
-			"retired post-hoc WorkspaceMaterialLinks reconciler" to Regex("""\bWorkspaceMaterialLinks\b"""),
-			"retired silent WorkspacePaintOverflow splitter" to Regex("""\bWorkspacePaintOverflow\b"""),
-			"retired duplicate MaterialLibrary store" to Regex("""\bMaterialLibrary\b"""),
-			"retired MaterialItem type" to Regex("""\bMaterialItem\b"""),
-			"retired MaterialFolder type" to Regex("""\bMaterialFolder\b"""),
-			"retired MaterialKind enum" to Regex("""\bMaterialKind\b"""),
-			"legacy applyMigrationPath leaked into active packages" to Regex("""\bapplyMigrationPath\b"""),
-			"retired migrationOperationSpec dual-track hook" to Regex("""\bmigrationOperationSpec\b"""),
-			"retired dual-source LayoutReference type" to Regex("""\bLayoutReference\b"""),
-			"retired dual-source layout.references accessor" to Regex("""\blayout\.references\b"""),
+		/** Single-identifier banned symbols (matched in one O(N) token pass via HashSet lookup). */
+		private val bannedActiveIdentifiers: Map<String, String> = mapOf(
+			"deletedLayerIds" to "soft-delete ghost field deletedLayerIds",
+			"generationSource" to "dual-source field generationSource",
+			"meshSource" to "dual-source field meshSource",
+			"copiedDrawableIds" to "legacy copy-id map copiedDrawableIds",
+			"modifier_rasters" to "black-box checkpoint modifier_rasters",
+			"TexturePin" to "retired TexturePin type",
+			"WorkspacePngAssetStore" to "black-box WorkspacePngAssetStore",
+			"WorkspaceAssetCatalog" to "retired WorkspaceAssetCatalog",
+			"LayerDeletionJournal" to "retired LayerDeletionJournal",
+			"mesh_baseline" to "hidden mesh_baseline fingerprint",
+			"authoringJournal" to "legacy authoringJournal replay field",
+			"RigCheckpoint" to "legacy RigCheckpoint class",
+			"WorkspaceMaterialStaging" to "secondary WorkspaceMaterialStaging buffer",
+			"importedCmo3" to "black-box Base64 importedCmo3 field",
+			"layerMaterials" to "retired external layerMaterials map",
+			"adoptLayerMaterials" to "retired adoptLayerMaterials sync helper",
+			"RectPack" to "retired legacy RectPack duplicate packer",
+			"WorkspaceMaterialLinks" to "retired post-hoc WorkspaceMaterialLinks reconciler",
+			"WorkspacePaintOverflow" to "retired silent WorkspacePaintOverflow splitter",
+			"MaterialLibrary" to "retired duplicate MaterialLibrary store",
+			"MaterialItem" to "retired MaterialItem type",
+			"MaterialFolder" to "retired MaterialFolder type",
+			"MaterialKind" to "retired MaterialKind enum",
+			"applyMigrationPath" to "legacy applyMigrationPath leaked into active packages",
+			"migrationOperationSpec" to "retired migrationOperationSpec dual-track hook",
+			"LayoutReference" to "retired dual-source LayoutReference type",
+		)
+
+		/** Dotted/prefixed banned symbols (literal substring pre-checked before regex). */
+		private val bannedActiveLiteralPatterns: List<Triple<String, String, Regex>> = listOf(
+			Triple("split-texture:", "hidden split-texture prefix", Regex("""split-texture:""")),
+			Triple("io.github.psd2live.core.legacy", "retired io.github.psd2live.core.legacy package", Regex("""\bio\.github\.psd2live\.core\.legacy\b""")),
+			Triple("io.github.psd2live.migration.legacy", "isolated io.github.psd2live.migration.legacy internals", Regex("""\bio\.github\.psd2live\.migration\.legacy\b""")),
+			Triple("io.github.psd2live.codec.atlas", "parallel codec.atlas packer", Regex("""\bio\.github\.psd2live\.codec\.atlas\b""")),
+			Triple("layout.references", "retired dual-source layout.references accessor", Regex("""\blayout\.references\b""")),
 		)
 
 		private val nonProjectActivePackages = setOf("core", "render", "application", "agent", "ui")
-		private val bannedNonProjectPatterns: List<Pair<String, Regex>> = listOf(
-			"COMPATIBILITY_ONLY backdoor outside project/" to Regex("""\bCOMPATIBILITY_ONLY\b"""),
-			"MIGRATE_TO_V3 unused policy outside project/" to Regex("""\bMIGRATE_TO_V3\b"""),
+		private val bannedNonProjectIdentifiers: Map<String, String> = mapOf(
+			"COMPATIBILITY_ONLY" to "COMPATIBILITY_ONLY backdoor outside project/",
+			"MIGRATE_TO_V3" to "MIGRATE_TO_V3 unused policy outside project/",
 		)
+
+		private val minBannedIdentLen = (bannedActiveIdentifiers.keys + bannedNonProjectIdentifiers.keys).minOf { it.length }
+		private val maxBannedIdentLen = (bannedActiveIdentifiers.keys + bannedNonProjectIdentifiers.keys).maxOf { it.length }
+
+		private fun isWordChar(c: Char): Boolean =
+			(c in 'a'..'z') || (c in 'A'..'Z') || (c in '0'..'9') || c == '_'
 
 		private val refactoredSubpackages = listOf(
 			"document/asset",
@@ -198,27 +202,48 @@ class SingleStateArchitectureContractTest {
 	@Test
 	fun activePackagesNeverReferenceRetiredOrLegacyConverterSymbols() {
 		val offenders = ArrayList<String>()
+		val seenInFile = HashSet<String>(8)
 		for (file in activeKotlinFiles) {
-			val text = strippedByFile.getValue(file)
+			val rawText = strippedByFile.getValue(file)
 			val relative = rel(file)
 			val pkg = relative.substringBefore('/')
-			for ((label, pattern) in bannedActivePatterns) {
-				val subject = if (relative == "project/ProjectVersionGovernance.kt" && label == "black-box Base64 importedCmo3 field") {
-					// Manifest schema governance must recognize the retired v3 schema key literal to route old
-					// archives to explicit conversion rather than reporting a false "Please upgrade PSD2Live" error.
-					text.replace("\"rig.importedCmo3\"", "")
-				} else {
-					text
+			val checkNonProject = pkg in nonProjectActivePackages
+			val text = if (relative == "project/ProjectVersionGovernance.kt") {
+				// Manifest schema governance must recognize the retired v3 schema key literal to route old
+				// archives to explicit conversion rather than reporting a false "Please upgrade PSD2Live" error.
+				rawText.replace("\"rig.importedCmo3\"", "")
+			} else {
+				rawText
+			}
+
+			seenInFile.clear()
+			val len = text.length
+			var i = 0
+			while (i < len) {
+				if (!isWordChar(text[i])) {
+					i++
+					continue
 				}
-				if (pattern.containsMatchIn(subject)) {
-					offenders += "$relative -> $label"
+				val start = i
+				i++
+				while (i < len && isWordChar(text[i])) i++
+				val tokLen = i - start
+				if (tokLen in minBannedIdentLen..maxBannedIdentLen) {
+					val token = text.substring(start, i)
+					bannedActiveIdentifiers[token]?.let { label ->
+						if (seenInFile.add(label)) offenders += "$relative -> $label"
+					}
+					if (checkNonProject) {
+						bannedNonProjectIdentifiers[token]?.let { label ->
+							if (seenInFile.add(label)) offenders += "$relative -> $label"
+						}
+					}
 				}
 			}
-			if (pkg in nonProjectActivePackages) {
-				for ((label, pattern) in bannedNonProjectPatterns) {
-					if (pattern.containsMatchIn(text)) {
-						offenders += "$relative -> $label"
-					}
+
+			for ((literal, label, pattern) in bannedActiveLiteralPatterns) {
+				if (text.contains(literal) && pattern.containsMatchIn(text)) {
+					offenders += "$relative -> $label"
 				}
 			}
 		}
@@ -231,10 +256,6 @@ class SingleStateArchitectureContractTest {
 
 	@Test
 	fun textureWorkspaceIsLockFreeImmediateMode() {
-		val textureViewDir = sourceRoot.resolve("ui/views/texture")
-		val textureFiles = Files.walk(textureViewDir).use { stream ->
-			stream.filter { Files.isRegularFile(it) && it.extension == "kt" }.sorted().toList()
-		}
 		val offenders = ArrayList<String>()
 		val bannedTexturePatterns = listOf(
 			"blocking SessionTopBar in texture view" to Regex("""\bSessionTopBar\b"""),
@@ -242,12 +263,14 @@ class SingleStateArchitectureContractTest {
 			"secondary sessionRedo stack" to Regex("""\bsessionRedo\b"""),
 			"deferred applyTextureSession commit wall" to Regex("""\bapplyTextureSession\b"""),
 		)
-		val targets = textureFiles + listOf(
-			sourceRoot.resolve("ui/state/TextureWorkspaceState.kt"),
-			sourceRoot.resolve("ui/state/AtlasWorkspaceController.kt"),
-		)
-		for (file in targets) {
-			val text = file.readText().replace(blockComment, "").replace(lineComment, "")
+		val textureTargets = SourceScanCache.productKotlinFiles.filter { file ->
+			val r = rel(file)
+			r.startsWith("ui/views/texture/") ||
+				r == "ui/state/TextureWorkspaceState.kt" ||
+				r == "ui/state/AtlasWorkspaceController.kt"
+		}
+		for (file in textureTargets) {
+			val text = strippedByFile.getValue(file)
 			val relative = rel(file)
 			for ((label, pattern) in bannedTexturePatterns) {
 				if (pattern.containsMatchIn(text)) offenders += "$relative -> $label"
@@ -288,12 +311,7 @@ class SingleStateArchitectureContractTest {
 
 	@Test
 	fun primaryProductionApisAreWiredIntoLiveCallSitesAndWorkspaceDocumentDeclaresSsotFields() {
-		val allProductionFiles = Files.walk(sourceRoot).use { stream ->
-			stream.filter { Files.isRegularFile(it) && it.extension == "kt" }.sorted().toList()
-		}
-		val textByRel = allProductionFiles.associate { file ->
-			rel(file) to file.readText().replace(blockComment, "").replace(lineComment, "")
-		}
+		val textByRel = strippedByRel
 
 		// 1. WorkspaceDocument must explicitly declare authoritative `val scene: SceneState` and `val atlas: AtlasState`.
 		val docText = requireNotNull(textByRel["project/WorkspaceDocument.kt"]) { "WorkspaceDocument.kt missing" }
@@ -307,20 +325,23 @@ class SingleStateArchitectureContractTest {
 		)
 
 		// 2. Every refactored primary engine API must have real live production call sites outside its own definition file.
-		val requiredPrimaryCalls: List<Triple<String, String, Regex>> = listOf(
-			Triple("AtlasEngine.solveAndBake(", "core/atlas/AtlasEngine.kt", Regex("""\bAtlasEngine\.solveAndBake\s*\(""")),
-			Triple("AtlasEngine.solve(", "core/atlas/AtlasEngine.kt", Regex("""\bAtlasEngine\.solve\s*\(""")),
-			Triple("AssetPaintEngine.paintAsset(", "core/paint/AssetPaintEngine.kt", Regex("""\bAssetPaintEngine\.paintAsset\s*\(""")),
-			Triple("AssetPaintEngine.replaceAssetPixels(", "core/paint/AssetPaintEngine.kt", Regex("""\bAssetPaintEngine\.replaceAssetPixels\s*\(""")),
-			Triple("SceneDeleteMutation.delete(", "application/scene/SceneDeleteMutation.kt", Regex("""\bSceneDeleteMutation\.delete\s*\(""")),
-			Triple("SceneMutations.edit*", "core/scene/SceneMutations.kt", Regex("""\bSceneMutations\.edit\w*\s*\(""")),
-			Triple("SceneMutations.rebuildMeshFromAsset(", "core/scene/SceneMutations.kt", Regex("""\bSceneMutations\.rebuildMeshFromAsset\s*\(""")),
-			Triple("LegacyProjectConverter.convertArchive(", "migration/legacy/LegacyProjectConverter.kt", Regex("""\bLegacyProjectConverter\.convertArchive\s*\(""")),
-			Triple("LegacyProjectConverter.inspect(", "migration/legacy/LegacyProjectConverter.kt", Regex("""\bLegacyProjectConverter\.inspect\s*\(""")),
+		val requiredPrimaryCalls: List<Triple<String, String, Pair<String, Regex>>> = listOf(
+			Triple("AtlasEngine.solveAndBake(", "core/atlas/AtlasEngine.kt", "AtlasEngine.solveAndBake" to Regex("""\bAtlasEngine\.solveAndBake\s*\(""")),
+			Triple("AtlasEngine.solve(", "core/atlas/AtlasEngine.kt", "AtlasEngine.solve" to Regex("""\bAtlasEngine\.solve\s*\(""")),
+			Triple("AssetPaintEngine.paintAsset(", "core/paint/AssetPaintEngine.kt", "AssetPaintEngine.paintAsset" to Regex("""\bAssetPaintEngine\.paintAsset\s*\(""")),
+			Triple("AssetPaintEngine.replaceAssetPixels(", "core/paint/AssetPaintEngine.kt", "AssetPaintEngine.replaceAssetPixels" to Regex("""\bAssetPaintEngine\.replaceAssetPixels\s*\(""")),
+			Triple("SceneDeleteMutation.delete(", "application/scene/SceneDeleteMutation.kt", "SceneDeleteMutation.delete" to Regex("""\bSceneDeleteMutation\.delete\s*\(""")),
+			Triple("SceneMutations.edit*", "core/scene/SceneMutations.kt", "SceneMutations.edit" to Regex("""\bSceneMutations\.edit\w*\s*\(""")),
+			Triple("SceneMutations.rebuildMeshFromAsset(", "core/scene/SceneMutations.kt", "SceneMutations.rebuildMeshFromAsset" to Regex("""\bSceneMutations\.rebuildMeshFromAsset\s*\(""")),
+			Triple("LegacyProjectConverter.convertArchive(", "migration/legacy/LegacyProjectConverter.kt", "LegacyProjectConverter.convertArchive" to Regex("""\bLegacyProjectConverter\.convertArchive\s*\(""")),
+			Triple("LegacyProjectConverter.inspect(", "migration/legacy/LegacyProjectConverter.kt", "LegacyProjectConverter.inspect" to Regex("""\bLegacyProjectConverter\.inspect\s*\(""")),
 		)
-		val missingCalls = requiredPrimaryCalls.mapNotNull { (label, selfRel, pattern) ->
-			val callers = textByRel.entries.count { (otherRel, body) -> otherRel != selfRel && pattern.containsMatchIn(body) }
-			if (callers == 0) label else null
+		val missingCalls = requiredPrimaryCalls.mapNotNull { (label, selfRel, matcher) ->
+			val (hint, pattern) = matcher
+			val hasCaller = textByRel.entries.any { (otherRel, body) ->
+				otherRel != selfRel && body.contains(hint) && pattern.containsMatchIn(body)
+			}
+			if (!hasCaller) label else null
 		}
 		assertEquals(
 			emptyList(),
@@ -331,6 +352,7 @@ class SingleStateArchitectureContractTest {
 		// 3. UnifiedClipboardEngine must have live production callers invoking .copy(, .cut(, AND .paste(.
 		val clipboardCallers = textByRel.entries.filter { (otherRel, body) ->
 			otherRel != "application/clipboard/UnifiedClipboardEngine.kt" &&
+				body.contains("UnifiedClipboardEngine") &&
 				Regex("""\bUnifiedClipboardEngine\b""").containsMatchIn(body)
 		}
 		assertTrue(clipboardCallers.isNotEmpty(), "UnifiedClipboardEngine must have live production callers")
@@ -356,7 +378,7 @@ class SingleStateArchitectureContractTest {
 				stream.filter { Files.isRegularFile(it) && it.extension == "kt" }
 					.sorted()
 					.forEach { file ->
-						if (file.readText().contains("\r\n")) {
+						if (SourceScanCache.hasCarriageReturn(file)) {
 							crlfFiles += file.toString().replace('\\', '/')
 						}
 					}
@@ -368,18 +390,14 @@ class SingleStateArchitectureContractTest {
 	@Test
 	fun refactoredPackagesHaveZeroWildcardImports() {
 		val offenders = ArrayList<String>()
-		for (subpkg in refactoredSubpackages) {
-			val dir = sourceRoot.resolve(subpkg)
-			if (!Files.isDirectory(dir)) continue
-			Files.walk(dir).use { stream ->
-				stream.filter { Files.isRegularFile(it) && it.extension == "kt" }
-					.sorted()
-					.forEach { file ->
-						val stripped = file.readText().replace(blockComment, "").replace(lineComment, "")
-						for (match in wildcardImport.findAll(stripped)) {
-							offenders += "${rel(file)}: ${match.value.trim()}"
-						}
-					}
+		val prefixes = refactoredSubpackages.map { "$it/" }
+		for (file in SourceScanCache.productKotlinFiles) {
+			val r = rel(file)
+			if (prefixes.none { r.startsWith(it) }) continue
+			val stripped = strippedByFile.getValue(file)
+			if (!stripped.contains(".*")) continue
+			for (match in wildcardImport.findAll(stripped)) {
+				offenders += "$r: ${match.value.trim()}"
 			}
 		}
 		assertEquals(emptyList(), offenders, "Refactored SSOT/IM packages must not contain wildcard imports")

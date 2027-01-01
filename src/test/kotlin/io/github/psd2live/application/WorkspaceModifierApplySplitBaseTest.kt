@@ -19,9 +19,9 @@ import io.github.psd2live.scenario.Characters
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.api.Tag
 import java.nio.file.Files
-import java.nio.file.Path
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.reflect.full.memberProperties
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -31,26 +31,72 @@ import kotlin.test.assertTrue
  * The recommended modifiers of a character whose eye and mouth modules cannot be folded into their bases: applying the
  * base leaves its modules in the stack, and they keep their result.
  */
+@Tag("integration")
 class WorkspaceModifierApplySplitBaseTest {
-	@TempDir lateinit var directory: Path
-	private val builder = WorkspacePreviewBuilder()
-
 	private data class Project(val document: WorkspaceDocument, val model: RigPreviewModel) {
 		val stack get() = RigModifierStack.fromJson(requireNotNull(document.rigEdits.modifierStack))
 		val types get() = stack.instances.map { it.type }
 	}
 
-	/** Imports [character] with the recommended modifiers except [left]. The copies over the bangs are left out: applying them is another matter. */
-	private fun import(left: Set<String> = emptySet()): Project = runBlocking {
-		val runtime = WorkspaceRuntime<RigPreviewModel>({ builder.build(it) })
-		val imported = WorkspaceSourceImporter(runtime, readPsd = { character() }).importPsd(
-			Files.createTempFile(directory, "source", ".psd").toAbsolutePath(), null, runtime.state.value.state,
-			initialConfig = PipelineConfig(atlasSize = 512), modifiers = WorkspaceInitialModifiers.RECOMMENDED).capture.document
-		val stack = RigModifierStack.fromJson(requireNotNull(imported.rigEdits.modifierStack))
-		val kept = stack.instances.filterNot { it.type in left || it.type.endsWith(".see-through") }
-		val document = imported.copy(rigEdits = imported.rigEdits.copy(
-			modifierStack = stack.copy(instances = kept, organization = null).toJson()))
-		Project(document, builder.build(document)).also { it.assertEveryModifierRuns() }
+	companion object {
+		private val sharedBuilder = WorkspacePreviewBuilder()
+
+		/** [Characters.eyed] under names the classifier reads, with lights in the eyes, a blush, a nose and a mouth. */
+		private fun buildCharacter(): SourceArt {
+			val source = Characters.eyed().source
+			val names = mapOf("iris" to "irides", "white" to "eyewhite", "lash" to "eyelash", "close" to "eye close",
+				"front_hair" to "front hair", "back_hair" to "back hair", "top" to "topwear")
+			fun copy(layer: SourceLayer, id: String, name: String, order: Int = layer.order, opacity: Float = layer.opacity, raster: LayerRaster = layer.raster) =
+				WorkspaceSourceLayer(LayerId(id), name, layer.groupPath, layer.kind, layer.visible, order, layer.bounds, opacity,
+					layer.clipped, layer.blend, layer.channelMask, raster, null, null, false)
+			fun box(name: String, order: Int, left: Int, top: Int, right: Int, bottom: Int, opacity: Float = 1f): SourceLayer {
+				val rgba = ByteArray(source.widthPx * source.heightPx * 4)
+				for (y in top until bottom) for (x in left until right) {
+					val o = (y * source.widthPx + x) * 4
+					rgba[o] = (120 + x % 100).toByte(); rgba[o + 1] = (60 + y % 100).toByte(); rgba[o + 2] = 90; rgba[o + 3] = -1
+				}
+				return copy(source.layers.first(), name, name, order, opacity, LayerRaster(source.widthPx, source.heightPx, rgba))
+			}
+			val layers = source.layers.map { layer ->
+				val id = layer.id.raw
+				copy(layer, id, names[id] ?: names[id.substringBefore('_')]?.let { "${it}_${id.substringAfter('_')}" } ?: layer.name)
+			}
+			return WorkspaceSourceArt(source.widthPx, source.heightPx, layers + listOf(
+				box("ハイライト_r", 9, 192, 58, 195, 61), box("ハイライト_l", 9, 224, 58, 227, 61),
+				box("blush", 16, 184, 82, 236, 90, opacity = 0.5f), box("nose", 16, 206, 76, 214, 82),
+				box("mouth", 16, 198, 94, 222, 104), box("mouth highlight", 15, 204, 96, 212, 98)), source.groups)
+		}
+
+		private val importedBase: WorkspaceDocument by lazy {
+			runBlocking {
+				val tmp = Files.createTempFile("p2l-split-base-", ".psd")
+				try {
+					val runtime = WorkspaceRuntime<RigPreviewModel>({ sharedBuilder.build(it) })
+					WorkspaceSourceImporter(runtime, readPsd = { buildCharacter() }).importPsd(
+						tmp.toAbsolutePath(), null, runtime.state.value.state,
+						initialConfig = PipelineConfig(atlasSize = 512), modifiers = WorkspaceInitialModifiers.RECOMMENDED,
+					).capture.document
+				} finally {
+					Files.deleteIfExists(tmp)
+				}
+			}
+		}
+
+		private val cachedProjects = ConcurrentHashMap<Set<String>, Project>()
+	}
+
+	private val builder get() = sharedBuilder
+
+	/** Imports [buildCharacter] with the recommended modifiers except [left]. The copies over the bangs are left out: applying them is another matter. */
+	private fun import(left: Set<String> = emptySet()): Project = cachedProjects.computeIfAbsent(left) { excluded ->
+		runBlocking {
+			val imported = importedBase
+			val stack = RigModifierStack.fromJson(requireNotNull(imported.rigEdits.modifierStack))
+			val kept = stack.instances.filterNot { it.type in excluded || it.type.endsWith(".see-through") }
+			val document = imported.copy(rigEdits = imported.rigEdits.copy(
+				modifierStack = stack.copy(instances = kept, organization = null).toJson()))
+			Project(document, builder.build(document)).also { it.assertEveryModifierRuns() }
+		}
 	}
 
 	private fun Project.assertEveryModifierRuns() = assertEquals(emptyList(),
@@ -69,32 +115,6 @@ class WorkspaceModifierApplySplitBaseTest {
 		val changed = RigIR::class.memberProperties.filter { it.get(expected) != it.get(actual) }.map { it.name }
 		assertEquals(emptyList(), changed, "Applying $type changed the model")
 		next
-	}
-
-	/** [Characters.eyed] under names the classifier reads, with lights in the eyes, a blush, a nose and a mouth. */
-	private fun character(): SourceArt {
-		val source = Characters.eyed().source
-		val names = mapOf("iris" to "irides", "white" to "eyewhite", "lash" to "eyelash", "close" to "eye close",
-			"front_hair" to "front hair", "back_hair" to "back hair", "top" to "topwear")
-		fun copy(layer: SourceLayer, id: String, name: String, order: Int = layer.order, opacity: Float = layer.opacity, raster: LayerRaster = layer.raster) =
-			WorkspaceSourceLayer(LayerId(id), name, layer.groupPath, layer.kind, layer.visible, order, layer.bounds, opacity,
-				layer.clipped, layer.blend, layer.channelMask, raster, null, null, false)
-		fun box(name: String, order: Int, left: Int, top: Int, right: Int, bottom: Int, opacity: Float = 1f): SourceLayer {
-			val rgba = ByteArray(source.widthPx * source.heightPx * 4)
-			for (y in top until bottom) for (x in left until right) {
-				val o = (y * source.widthPx + x) * 4
-				rgba[o] = (120 + x % 100).toByte(); rgba[o + 1] = (60 + y % 100).toByte(); rgba[o + 2] = 90; rgba[o + 3] = -1
-			}
-			return copy(source.layers.first(), name, name, order, opacity, LayerRaster(source.widthPx, source.heightPx, rgba))
-		}
-		val layers = source.layers.map { layer ->
-			val id = layer.id.raw
-			copy(layer, id, names[id] ?: names[id.substringBefore('_')]?.let { "${it}_${id.substringAfter('_')}" } ?: layer.name)
-		}
-		return WorkspaceSourceArt(source.widthPx, source.heightPx, layers + listOf(
-			box("ハイライト_r", 9, 192, 58, 195, 61), box("ハイライト_l", 9, 224, 58, 227, 61),
-			box("blush", 16, 184, 82, 236, 90, opacity = 0.5f), box("nose", 16, 206, 76, 214, 82),
-			box("mouth", 16, 198, 94, 222, 104), box("mouth highlight", 15, 204, 96, 212, 98)), source.groups)
 	}
 
 	@Test

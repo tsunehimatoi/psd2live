@@ -62,8 +62,10 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import org.jetbrains.skia.Bitmap
 import org.junit.jupiter.api.Assumptions.assumeFalse
+import org.junit.jupiter.api.Tag
 
 /** Panels dragged narrow keep every toolbar control and the parameter tracks in view, at every display scale. */
+@Tag("integration")
 class NarrowPanelLayoutTest {
 	/** Windows display scales, and what the UI scale makes of them. */
 	private val scales = listOf(1f, 1.15f, 1.25f, 1.4375f, 1.5f, 1.75f, 2f, 2.25f)

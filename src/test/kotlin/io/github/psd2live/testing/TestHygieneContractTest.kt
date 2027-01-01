@@ -25,23 +25,15 @@ import kotlin.test.assertTrue
 class TestHygieneContractTest {
 	companion object {
 		private val testRoot = Path.of("src/test/kotlin/io/github/psd2live")
-		private val blockComment = Regex("/\\*.*?\\*/", RegexOption.DOT_MATCHES_ALL)
-		private val lineComment = Regex("//[^\\r\\n]*")
 
 		private val testFiles: List<Path> by lazy {
-			Files.walk(testRoot).use { stream ->
-				stream.filter { Files.isRegularFile(it) && it.extension == "kt" }
-					.filter { !rel(it).startsWith("tools/") && rel(it) != "testing/TestHygieneContractTest.kt" }
-					.sorted()
-					.toList()
+			SourceScanCache.testProductKotlinFiles.filter {
+				!rel(it).startsWith("tools/") && rel(it) != "testing/TestHygieneContractTest.kt"
 			}
 		}
 
-		private val strippedByFile: Map<Path, String> by lazy {
-			testFiles.associateWith { path ->
-				path.readText().replace(blockComment, "").replace(lineComment, "")
-			}
-		}
+		private val strippedByFile: Map<Path, String>
+			get() = SourceScanCache.strippedByTestProductFile
 
 		private fun rel(path: Path): String =
 			testRoot.relativize(path).toString().replace('\\', '/')
@@ -96,7 +88,7 @@ class TestHygieneContractTest {
 		val mutation = Regex("""\bAppSettings\.(?:set[A-Z]\w*\s*\(|\w+\s*=(?!=))""")
 		val offenders = testFiles.filter { file ->
 			val text = strippedByFile.getValue(file)
-			mutation.containsMatchIn(text) && !Regex("""\bfinally\s*\{""").containsMatchIn(text)
+			text.contains("AppSettings.") && mutation.containsMatchIn(text) && !Regex("""\bfinally\s*\{""").containsMatchIn(text)
 		}.map(::rel)
 		assertEquals(
 			emptyList(),
@@ -108,7 +100,8 @@ class TestHygieneContractTest {
 	@Test fun testsUseAssumptionsInsteadOfSilentOsReturns() {
 		val silentOsSkip = Regex("""if\s*\([^\n]*os\.name[^\n]*\)\s*\{\s*return\b""")
 		val offenders = testFiles.filter { file ->
-			silentOsSkip.containsMatchIn(strippedByFile.getValue(file))
+			val text = strippedByFile.getValue(file)
+			text.contains("os.name") && silentOsSkip.containsMatchIn(text)
 		}.map(::rel)
 		assertEquals(
 			emptyList(),
@@ -120,7 +113,8 @@ class TestHygieneContractTest {
 	@Test fun testsDoNotUseThreadSleep() {
 		val sleepCall = Regex("""\bThread\.sleep\s*\(""")
 		val offenders = testFiles.filter { file ->
-			sleepCall.containsMatchIn(strippedByFile.getValue(file))
+			val text = strippedByFile.getValue(file)
+			text.contains("Thread.sleep") && sleepCall.containsMatchIn(text)
 		}.map(::rel)
 		assertEquals(
 			emptyList(),
@@ -198,6 +192,7 @@ class TestHygieneContractTest {
 		val offenders = ArrayList<String>()
 		for (file in testFiles) {
 			val text = strippedByFile.getValue(file)
+			if (!text.contains("GlBinding.")) continue
 			if ((wglUse.containsMatchIn(text) || glxUse.containsMatchIn(text)) && !osGuard.containsMatchIn(text)) {
 				offenders += rel(file)
 			}

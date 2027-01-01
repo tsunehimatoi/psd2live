@@ -7,9 +7,9 @@ import io.github.psd2live.document.Side
 import io.github.psd2live.i18n.AppLanguage
 import io.github.psd2live.i18n.I18n
 import io.github.psd2live.i18n.I18nGlossary
+import io.github.psd2live.testing.SourceScanCache
 import java.nio.file.Files
 import java.nio.file.Path
-import kotlin.streams.toList
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -24,6 +24,11 @@ import kotlin.test.assertTrue
  * 5. Zero hardcoded CJK string literals in `ui/` Kotlin code.
  */
 class I18nContractTest {
+	companion object {
+		private val mergedByLang: Map<AppLanguage, Map<String, String>> by lazy {
+			AppLanguage.entries.associateWith { I18n.loadMergedEntries(it) }
+		}
+	}
 
 	@Test
 	fun domainBundlesHaveFourLanguageParityAndZeroCrossDomainCollisions() {
@@ -63,7 +68,7 @@ class I18nContractTest {
 		assertTrue(glossary.terms.isNotEmpty(), "glossary.json must define core terms")
 
 		for (lang in AppLanguage.entries) {
-			val merged = I18n.loadMergedEntries(lang)
+			val merged = mergedByLang.getValue(lang)
 			for (term in glossary.terms) {
 				val expected = term.forLanguage(lang).canonical
 				assertEquals(expected, merged["term.${term.id}"], "Missing term.${term.id} for ${lang.tag}")
@@ -115,7 +120,7 @@ class I18nContractTest {
 	@Test
 	fun everySemanticTagPartRoleAndSideHasFourLanguageTranslations() {
 		for (lang in AppLanguage.entries) {
-			val merged = I18n.loadMergedEntries(lang)
+			val merged = mergedByLang.getValue(lang)
 			val missingVocab = LayerTags.vocabulary.filter { merged["tag.word.$it"].isNullOrBlank() }
 			assertEquals(emptyList(), missingVocab, "Missing tag.word.* keys in ${lang.tag}")
 
@@ -136,22 +141,21 @@ class I18nContractTest {
 	fun everyLiteralTrCallInMainSourcesResolvesToAnExistingKey() {
 		val mainKotlin = Path.of("src/main/kotlin")
 		assertTrue(Files.isDirectory(mainKotlin), "Expected src/main/kotlin to exist")
-		val base = I18n.loadMergedEntries(AppLanguage.ENGLISH)
+		val base = mergedByLang.getValue(AppLanguage.ENGLISH)
 		// Match literal tr("a.b.c") or I18n.text("a.b.c") where the string is NOT followed by `+` concatenation.
 		val literalTr = Regex("""\b(?:tr|I18n\.text)\(\s*"([a-zA-Z0-9_.-]+)"\s*(?:,|\))""")
 		val missing = mutableListOf<String>()
 
-		Files.walk(mainKotlin).use { stream ->
-			for (file in stream.filter { it.toString().endsWith(".kt") }.toList()) {
-				val lines = Files.readAllLines(file)
-				lines.forEachIndexed { idx, line ->
-					val trimmed = line.trim()
-					if (trimmed.startsWith("//") || trimmed.startsWith("*")) return@forEachIndexed
-					for (match in literalTr.findAll(line)) {
-						val key = match.groupValues[1]
-						if (key !in base) {
-							missing += "${mainKotlin.relativize(file)}:${idx + 1} -> $key"
-						}
+		for ((file, text) in SourceScanCache.textByMainFile) {
+			if (!text.contains("tr(") && !text.contains("I18n.text(")) continue
+			text.lineSequence().forEachIndexed { idx, line ->
+				if (!line.contains("tr(") && !line.contains("I18n.text(")) return@forEachIndexed
+				val trimmed = line.trim()
+				if (trimmed.startsWith("//") || trimmed.startsWith("*")) return@forEachIndexed
+				for (match in literalTr.findAll(line)) {
+					val key = match.groupValues[1]
+					if (key !in base) {
+						missing += "${mainKotlin.relativize(file)}:${idx + 1} -> $key"
 					}
 				}
 			}
@@ -166,22 +170,26 @@ class I18nContractTest {
 		val quotedCjk = Regex(""""([^"\n]*[\u4e00-\u9fff][^"\n]*)"""")
 		val violations = mutableListOf<String>()
 
-		Files.walk(uiKotlin).use { stream ->
-			for (file in stream.filter { it.toString().endsWith(".kt") }.toList()) {
-				val lines = Files.readAllLines(file)
-				var inBlockComment = false
-				lines.forEachIndexed { idx, rawLine ->
-					val trimmed = rawLine.trim()
-					if (trimmed.startsWith("/*")) inBlockComment = true
-					if (inBlockComment) {
-						if (trimmed.contains("*/")) inBlockComment = false
-						return@forEachIndexed
-					}
-					if (trimmed.startsWith("//") || trimmed.startsWith("*")) return@forEachIndexed
-					val codePart = rawLine.substringBefore("//")
-					for (match in quotedCjk.findAll(codePart)) {
-						violations += "${uiKotlin.relativize(file)}:${idx + 1} -> \"${match.groupValues[1]}\""
-					}
+		for ((file, text) in SourceScanCache.textByMainFile) {
+			if (!file.startsWith(uiKotlin)) continue
+			var hasCjk = false
+			for (ch in text) {
+				if (ch in '\u4e00'..'\u9fff') { hasCjk = true; break }
+			}
+			if (!hasCjk) continue
+			var inBlockComment = false
+			text.lineSequence().forEachIndexed { idx, rawLine ->
+				val trimmed = rawLine.trim()
+				if (trimmed.startsWith("/*")) inBlockComment = true
+				if (inBlockComment) {
+					if (trimmed.contains("*/")) inBlockComment = false
+					return@forEachIndexed
+				}
+				if (trimmed.startsWith("//") || trimmed.startsWith("*")) return@forEachIndexed
+				if (!rawLine.contains('"')) return@forEachIndexed
+				val codePart = rawLine.substringBefore("//")
+				for (match in quotedCjk.findAll(codePart)) {
+					violations += "${uiKotlin.relativize(file)}:${idx + 1} -> \"${match.groupValues[1]}\""
 				}
 			}
 		}

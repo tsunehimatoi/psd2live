@@ -1,8 +1,8 @@
 package io.github.psd2live.application
 
+import io.github.psd2live.testing.SourceScanCache
 import java.nio.file.Files
 import java.nio.file.Path
-import kotlin.io.path.extension
 import kotlin.io.path.readText
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -17,26 +17,20 @@ class LayerDependencyTest {
 		private val sources = Path.of("src/main/kotlin/io/github/psd2live")
 		private val forbidden = Regex("""\bio\.github\.psd2live\.ui\b|\bandroidx\.compose\b""")
 		private val productReference = Regex("""\bio\.github\.psd2live\.([a-z][\w]*)(?:\.[\w*]+)+""")
-		private val blockComment = Regex("/\\*.*?\\*/", RegexOption.DOT_MATCHES_ALL)
-		private val lineComment = Regex("//[^\\r\\n]*")
 		private val filesByLayer: Map<String, List<Path>> by lazy {
-			Files.list(sources).use { paths ->
-				paths.filter { Files.isDirectory(it) }.toList()
-			}.associate { dir ->
-				dir.fileName.toString() to Files.walk(dir).use { walk ->
-					walk.filter { it.extension == "kt" }.toList()
-				}
+			val grouped = LinkedHashMap<String, MutableList<Path>>()
+			for (file in SourceScanCache.productKotlinFiles) {
+				val rel = sources.relativize(file).toString().replace('\\', '/')
+				if ('/' !in rel) continue
+				val layerName = rel.substringBefore('/')
+				grouped.getOrPut(layerName) { ArrayList() }.add(file)
 			}
-		}
-		private val textByFile: Map<Path, String> by lazy {
-			(filesByLayer.values.flatten() + listOf(sources.resolve("HeadlessMcp.kt")))
-				.distinct()
-				.associateWith { it.readText() }
+			grouped
 		}
 		private val refsByFile: Map<Path, Set<String>> by lazy {
-			textByFile.mapValues { (_, text) ->
-				val stripped = text.replace(blockComment, "").replace(lineComment, "")
-				productReference.findAll(stripped).map { it.value }.toSet()
+			SourceScanCache.strippedByProductFile.mapValues { (_, stripped) ->
+				if (!stripped.contains("io.github.psd2live.")) emptySet()
+				else productReference.findAll(stripped).map { it.value }.toSet()
 			}
 		}
 	}
@@ -88,13 +82,14 @@ class LayerDependencyTest {
 	}
 
 	@Test fun headlessLayersNameNoUi() {
-		val offenders = listOf("migration", "application", "agent", "project", "core", "rig", "history", "document", "codec", "util").flatMap { layer ->
-			files(layer).mapNotNull { file ->
-				forbidden.find(textByFile.getValue(file))?.let { "${sources.relativize(file)}: ${it.value}" }
-			}
-		} + listOf(sources.resolve("HeadlessMcp.kt")).mapNotNull { file ->
-			forbidden.find(textByFile.getValue(file))?.let { "${sources.relativize(file)}: ${it.value}" }
+		fun check(file: Path): String? {
+			val text = SourceScanCache.textByMainFile[file] ?: file.readText()
+			if (!text.contains("io.github.psd2live.ui") && !text.contains("androidx.compose")) return null
+			return forbidden.find(text)?.let { "${sources.relativize(file)}: ${it.value}" }
 		}
+		val offenders = listOf("migration", "application", "agent", "project", "core", "rig", "history", "document", "codec", "util").flatMap { layer ->
+			files(layer).mapNotNull(::check)
+		} + listOfNotNull(check(sources.resolve("HeadlessMcp.kt")))
 		assertEquals(emptyList(), offenders, "these files reach into the UI")
 	}
 }

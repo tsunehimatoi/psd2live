@@ -36,6 +36,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
@@ -48,13 +49,51 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /** `modifier_apply` with `scope=prefix` on a PSD imported with the recommended modifiers: every apply keeps the result. */
+@Tag("integration")
 class WorkspaceModifierApplyPrefixTest {
 	@TempDir lateinit var directory: Path
-	private val builder = WorkspacePreviewBuilder()
+	private val builder get() = sharedBuilder
 
 	private data class Project(val document: WorkspaceDocument, val model: RigPreviewModel) {
 		val stack get() = RigModifierStack.fromJson(requireNotNull(document.rigEdits.modifierStack))
 		fun id(type: String) = stack.instances.single { it.type == type }.id
+	}
+
+	companion object {
+		private val sharedBuilder = WorkspacePreviewBuilder()
+
+		/** A head with an open mouth. The layer keeps color under its transparent pixels, as PSD exports do. */
+		private fun buildMouthedHead(): SourceArt {
+			val head = Characters.head(physics = true).source
+			val width = 120; val height = 80
+			val rgba = ByteArray(width * height * 4)
+			for (y in 0 until height) for (x in 0 until width) {
+				val dx = (x - width / 2f) / (width * 0.42f); val dy = (y - height / 2f) / (height * 0.38f)
+				val o = (y * width + x) * 4
+				rgba[o] = (160 + x * 40 / width).toByte(); rgba[o + 1] = (50 + y * 30 / height).toByte(); rgba[o + 2] = 70
+				rgba[o + 3] = if (dx * dx + dy * dy <= 1f) -1 else 0
+			}
+			val mouth = WorkspaceSourceLayer(LayerId("mouth_open"), "mouth open", "Face", SourceLayerKind.Raster, true, 99,
+				LayerBounds(head.widthPx / 2 - width / 2, head.heightPx / 2 + 40, width, height), 1f, false, LayerBlend.Normal,
+				ChannelMask.ALL, LayerRaster(width, height, rgba), null, null, false)
+			return WorkspaceSourceArt(head.widthPx, head.heightPx, head.layers + mouth, head.groups)
+		}
+
+		private val mouthedHeadProject: Project by lazy {
+			runBlocking {
+				val tmp = Files.createTempFile("p2l-prefix-head-", ".psd")
+				try {
+					val runtime = WorkspaceRuntime<RigPreviewModel>({ sharedBuilder.build(it) })
+					val capture = WorkspaceSourceImporter(runtime, readPsd = { buildMouthedHead() }).importPsd(
+						tmp.toAbsolutePath(), null, runtime.state.value.state,
+						initialConfig = PipelineConfig(atlasSize = 512), modifiers = WorkspaceInitialModifiers.RECOMMENDED,
+					).capture
+					Project(capture.document, capture.model)
+				} finally {
+					Files.deleteIfExists(tmp)
+				}
+			}
+		}
 	}
 
 	private fun import(source: SourceArt): Project = runBlocking {
@@ -92,26 +131,9 @@ class WorkspaceModifierApplyPrefixTest {
 		next
 	}
 
-	/** A head with an open mouth. The layer keeps color under its transparent pixels, as PSD exports do. */
-	private fun mouthedHead(): SourceArt {
-		val head = Characters.head(physics = true).source
-		val width = 120; val height = 80
-		val rgba = ByteArray(width * height * 4)
-		for (y in 0 until height) for (x in 0 until width) {
-			val dx = (x - width / 2f) / (width * 0.42f); val dy = (y - height / 2f) / (height * 0.38f)
-			val o = (y * width + x) * 4
-			rgba[o] = (160 + x * 40 / width).toByte(); rgba[o + 1] = (50 + y * 30 / height).toByte(); rgba[o + 2] = 70
-			rgba[o + 3] = if (dx * dx + dy * dy <= 1f) -1 else 0
-		}
-		val mouth = WorkspaceSourceLayer(LayerId("mouth_open"), "mouth open", "Face", SourceLayerKind.Raster, true, 99,
-			LayerBounds(head.widthPx / 2 - width / 2, head.heightPx / 2 + 40, width, height), 1f, false, LayerBlend.Normal,
-			ChannelMask.ALL, LayerRaster(width, height, rgba), null, null, false)
-		return WorkspaceSourceArt(head.widthPx, head.heightPx, head.layers + mouth, head.groups)
-	}
-
 	@Test
 	fun applyingARemeshedMouthKeepsTheAtlasPagesWithoutALipOutline() {
-		val source = import(mouthedHead())
+		val source = mouthedHeadProject
 		for (bleed in listOf(true, false)) {
 			val atlas = source.document.atlas
 			val project = source.copy(document = source.document.copy(atlas = atlas.copy(config = atlas.config.copy(bleedEdgeColors = bleed))))
@@ -123,7 +145,7 @@ class WorkspaceModifierApplyPrefixTest {
 
 	@Test
 	fun applyingOneMoodKeepsTheOtherThatStillFollows() {
-		val source = import(mouthedHead())
+		val source = mouthedHeadProject
 		for (outline in listOf(false, true)) {
 			val project = source.withLipOutline(outline)
 			val applied = project.applyThrough(project.id("expression.cheek"))
@@ -141,7 +163,7 @@ class WorkspaceModifierApplyPrefixTest {
 
 	@Test
 	fun aTrackTheArtistDrewStaysWithoutMoodsAfterApplyingOne() {
-		val source = import(mouthedHead())
+		val source = mouthedHeadProject
 		val scene = source.document.scene
 		val tint = listOf(0f to 1f, 1f to 0.5f).map { (key, green) ->
 			SceneKeyformEntry(SceneKeyformTargetKind.MESH, "ArtMeshFace", mapOf("ParamTint" to key), multiplyColor = floatArrayOf(1f, green, 1f))
