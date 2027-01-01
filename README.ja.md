@@ -146,13 +146,13 @@ p2l-mcp stdio                                  # ネイティブ Stdio MCP サ�
 | レイヤー | 役割と位置付け | ライセンスと境界 |
 | --- | --- | --- |
 | **`.p2lrt` モデルコンテナ** | コンパイル済みバイナリ配信形式：コア変形層に加え、ネイティブボーンスキニング、リアルタイムクロス衝突、ロジック図、動的サーフェスが任意拡張として単一ファイルに共存 | オープン仕様。編集用プロジェクト状態は含みません（編集は `.psd2live` で保存） |
-| **`p2l-runtime` コアライブラリ** | [`runtime/`](runtime/) の純粋 Rust ライブラリと統一 C ABI 1.8（[`p2l_runtime.h`](runtime/include/p2l_runtime.h)）。純粋な 2D レイヤーメッシュシーンに特化（Skiko や編集オーバーレイ等のフックを含まない）：評価、物理、リアルタイムクロス、ヒットテスト、ロジック図に加え、細粒度 Cargo フィーチャ（`gpu-d3d12`、`gpu-d3d11`、`gpu-metal`、`gpu-opengl`、`gpu-vulkan`、`gpu-software`、既定 `["host-allocator", "gpu-all"]`、`strip = "symbols"`）で取捨選択できる Direct3D 12/11、Metal（macOS/iOS）、OpenGL 3.3 / ES 3.0（`p2l_gpu_target_gl_framebuffer`）、Vulkan 1.1+、CPU ソフトラスタライザを内蔵；評価ジオメトリのみを自前レンダラーへ渡すことも可能 | MIT。既定ビルドは外部専有 SDK 依存ゼロ。フル版（`gpu-all`）および軽量 `-lite` デスクトップ C/C++ SDK、Android、iOS、Web、軽量 Godot（`default-features = false`）、Unity 向けビルド済みパッケージを [`tsunehimatoi/p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime/releases/latest) で公開 |
+| **`p2l-runtime` コアライブラリ** | [`runtime/`](runtime/) の純粋 Rust ライブラリと統一 C ABI 1.9（[`p2l_runtime.h`](runtime/include/p2l_runtime.h)）。純粋な 2D レイヤーメッシュシーンに特化（Skiko や編集オーバーレイ等のフックを含まない）：評価、物理、リアルタイムクロス、ヒットテスト、ロジック図に加え、細粒度 Cargo フィーチャ（`gpu-d3d12`、`gpu-d3d11`、`gpu-metal`、`gpu-opengl`、`gpu-vulkan`、`gpu-software`、既定 `["host-allocator", "gpu-all"]`、`strip = "symbols"`）で取捨選択できる Direct3D 12/11、Metal（macOS/iOS）、OpenGL 3.3 / ES 3.0（`p2l_gpu_target_gl_framebuffer`）、Vulkan 1.1+、CPU ソフトラスタライザを内蔵；評価ジオメトリのみを自前レンダラーへ渡すことも可能 | MIT。既定ビルドは外部専有 SDK 依存ゼロ。フル版（`gpu-all`）および軽量 `-lite` デスクトップ C/C++ SDK、Android、iOS、Web、軽量 Godot（`default-features = false`）、Unity 向けビルド済みパッケージを [`tsunehimatoi/p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime/releases/latest) で公開 |
 | **任意 `.moc3` Host 層** | 任意のビルド機能（既定無効）：ユーザー自身が取得した公式 `Live2DCubismCore` と組み合わせることで、デスクトップ・モバイル・Web で同一 API から `.p2lrt` と `.moc3` を読込可能 | MIT クリーンルーム層。公式 SDK は非配布。`.moc3` 読込時は[サードパーティ注記](#サードパーティ形式とコンポーネントに関する注記notice)を要遵守 |
 | **`p2l-player` 独立ビューアー** | 独立リポジトリ [`tsunehimatoi/p2l-player`](https://github.com/tsunehimatoi/p2l-player)：`p2l-runtime` ベースの純 Rust 軽量ビューアー（JVM 不要）。`.p2lrt` と Cubism モデル、透過デスクトップ、最前面固定、パラメータ調整、モーション再生に対応し、UI スタイルは `p2l-desktop` と統一 | MIT。日常のプレビュー・パラメータ確認・再生に特化 |
 | **言語バインディングとエンジン統合** | C / C++、Web（WebAssembly + WebGL）、Godot `P2LCharacter` ノード（[`runtime/godot/`](runtime/godot/)）、C# / .NET、モバイル向けネイティブ統合 | MIT。詳細は[多言語バインディング](runtime/bindings/README.ja.md)を参照 |
 
 <details>
-<summary><b>プラットフォームと GPU バックエンド互換マトリックス（C ABI 1.8）</b>（<code>●</code> 実機+CI · <code>◐</code> 実機 · <code>◇</code> CI · <code>~</code> 理論対応 · <code>—</code> 非対応）</summary>
+<summary><b>プラットフォームと GPU バックエンド互換マトリックス（C ABI 1.9）</b>（<code>●</code> 実機+CI · <code>◐</code> 実機 · <code>◇</code> CI · <code>~</code> 理論対応 · <code>—</code> 非対応）</summary>
 
 <br>
 
@@ -175,7 +175,7 @@ p2l-mcp stdio                                  # ネイティブ Stdio MCP サ�
 > <sup>6</sup> **Web**：実ブラウザで `p2l.js`（WebGL）+ `p2l_runtime.wasm` を検証済み（CI で WASM32 ビルドを確認）。ネイティブ `p2l_gpu_*` は WASM32 非対象、CPU `p2l_render` は WASM32 でビルド・エクスポート済み。  
 > <sup>7</sup> **MoltenVK**：macOS / iOS 上の Vulkan は MoltenVK 経由（`libMoltenVK.dylib` / `libvulkan.1.dylib` またはホスト提供の `vkGetInstanceProcAddr`）。
 
-詳細は[ランタイム仕様](docs/ja/spec/RUNTIME.md#プラットフォームと-gpu-バックエンド互換マトリックスabi-18)を参照してください。
+詳細は[ランタイム仕様](docs/ja/spec/RUNTIME.md#プラットフォームと-gpu-バックエンド互換マトリックスabi-19)を参照してください。
 
 </details>
 
