@@ -384,12 +384,12 @@ class AtlasAndMaterialSchemaContractTest {
 		assertTrue(deleted.source.layers.none { it.id.raw in setOf("layer_a", "layer_b") })
 		assertTrue(deleted.scene.references.none { it.assetId == sharedId })
 
-		val hostText = Path.of("src/main/kotlin/io/github/psd2live/application/WorkspaceHost.kt").toFile().readText()
+		val hostText = requireNotNull(io.github.psd2live.testing.SourceScanCache.resolveProductPath("application/WorkspaceHost.kt")).toFile().readText()
 		assertFalse(hostText.contains("import io.github.psd2live.application.*"))
 		assertFalse(hostText.contains("runBlocking"))
 		assertTrue(hostText.lines().size < 1500)
 
-		val pixelsText = Path.of("src/main/kotlin/io/github/psd2live/application/WorkspaceMaterialPixels.kt").toFile().readText()
+		val pixelsText = requireNotNull(io.github.psd2live.testing.SourceScanCache.resolveProductPath("application/WorkspaceMaterialPixels.kt")).toFile().readText()
 		assertFalse(pixelsText.contains("import kotlinx.serialization.json.*"))
 	}
 

@@ -17,14 +17,13 @@ import io.github.psd2live.document.asset.AssetKind
 import io.github.psd2live.document.asset.AssetOrigin
 import io.github.psd2live.document.asset.AssetPixelData
 import io.github.psd2live.document.storedCanvasRect
-import org.lwjgl.stb.STBImage
-import org.lwjgl.system.MemoryUtil
 import java.awt.Component
 import java.awt.RenderingHints
 import java.awt.image.BufferedImage
 import java.io.ByteArrayInputStream
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.ServiceLoader
 import javax.imageio.ImageIO
 import kotlin.io.path.extension
 import kotlin.io.path.isDirectory
@@ -157,44 +156,20 @@ internal object WorkspaceMaterialFiles {
         require(width.toLong() * height <= LayerSizeBudget.MAX_PIXELS) { "Image exceeds ${LayerSizeBudget.MAX_PIXELS / (1024 * 1024)} megapixels: $name" }
     }
 
+    private val fallbackDecoders: List<FallbackImageDecoder> by lazy {
+        ServiceLoader.load(FallbackImageDecoder::class.java).toList()
+    }
+
     private fun fallbackDecode(bytes: ByteArray, name: String): LayerRaster {
-        try {
-            stbDecode(bytes, name)?.let { return it }
-        } catch (_: LinkageError) {
-            // LWJGL is omitted in headless distributions; fall through to ImageIO/WebP.
+        for (decoder in fallbackDecoders) {
+            try {
+                decoder.decode(bytes, name, ::requireSize)?.let { return it }
+            } catch (_: LinkageError) {
+                // Optional native decoder unavailable in this runtime; continue to pure-JVM fallbacks.
+            }
         }
         webpDecode(bytes, name)?.let { return it }
         throw IllegalArgumentException("Unsupported image: $name")
-    }
-
-    private fun stbDecode(bytes: ByteArray, name: String): LayerRaster? {
-        if (bytes.isEmpty()) return null
-        val input = MemoryUtil.memAlloc(bytes.size)
-        try {
-            input.put(bytes)
-            input.flip()
-            val w = IntArray(1)
-            val h = IntArray(1)
-            val comp = IntArray(1)
-            if (!STBImage.stbi_info_from_memory(input, w, h, comp)) return null
-            requireSize(w[0], h[0], name)
-            input.rewind()
-            val pixels = STBImage.stbi_load_from_memory(input, w, h, comp, STBImage.STBI_rgb_alpha) ?: return null
-            try {
-                val width = w[0]
-                val height = h[0]
-                val rgba = ByteArray(width * height * 4)
-                pixels.get(rgba)
-                return LayerRaster(width, height, rgba)
-            } finally {
-                // stbi_image_free reads buffer.position(); rewind so it frees the base pointer.
-                pixels.clear()
-                STBImage.stbi_image_free(pixels)
-            }
-        } finally {
-            input.clear()
-            MemoryUtil.memFree(input)
-        }
     }
 
     private fun webpDecode(bytes: ByteArray, name: String): LayerRaster? {

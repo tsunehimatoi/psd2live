@@ -18,8 +18,6 @@ import kotlin.test.assertTrue
  */
 class SingleStateArchitectureContractTest {
 	companion object {
-		private val sourceRoot = Path.of("src/main/kotlin/io/github/psd2live")
-		private val allKotlinRoots = listOf(Path.of("src/main/kotlin"), Path.of("src/test/kotlin"))
 		private val wildcardImport = Regex("""(?m)^\s*import\s+.+\.\*\s*$""")
 
 		private val activePackages = setOf(
@@ -185,13 +183,12 @@ class SingleStateArchitectureContractTest {
 			"migration",
 		)
 
-		private fun rel(path: Path): String =
-			sourceRoot.relativize(path).toString().replace('\\', '/')
+		private fun rel(path: Path): String = SourceScanCache.productRelativePath(path)
 	}
 
 	@Test
 	fun retiredFilesAndDirectoriesDoNotReturn() {
-		val present = retiredPaths.filter { Files.exists(sourceRoot.resolve(it)) }
+		val present = retiredPaths.filter { SourceScanCache.resolveProductPath(it) != null }
 		assertEquals(
 			emptyList(),
 			present,
@@ -287,19 +284,17 @@ class SingleStateArchitectureContractTest {
 	fun refactoredGodFilesAndEnginePackagesStayWithinStrictLineBudgets() {
 		val exceeded = ArrayList<String>()
 
-		val vmPath = sourceRoot.resolve("ui/state/PSD2LiveViewModel.kt")
+		val vmPath = requireNotNull(SourceScanCache.resolveProductPath("ui/state/PSD2LiveViewModel.kt"))
 		val vmLines = Files.readAllLines(vmPath).size
 		if (vmLines > 8068) exceeded += "ui/state/PSD2LiveViewModel.kt has $vmLines lines (limit <= 8068)"
 
-		val hostPath = sourceRoot.resolve("application/WorkspaceHost.kt")
+		val hostPath = requireNotNull(SourceScanCache.resolveProductPath("application/WorkspaceHost.kt"))
 		val hostLines = Files.readAllLines(hostPath).size
 		if (hostLines >= 1500) exceeded += "application/WorkspaceHost.kt has $hostLines lines (limit < 1500)"
 
 		for (dirRel in listOf("ui/views/texture", "core/atlas")) {
-			val dir = sourceRoot.resolve(dirRel)
-			val files = Files.walk(dir).use { stream ->
-				stream.filter { Files.isRegularFile(it) && it.extension == "kt" }.sorted().toList()
-			}
+			val prefix = "$dirRel/"
+			val files = SourceScanCache.productKotlinFiles.filter { rel(it).startsWith(prefix) }
 			assertTrue(files.isNotEmpty(), "$dirRel must contain split Kotlin modules")
 			for (file in files) {
 				val lines = Files.readAllLines(file).size
@@ -372,14 +367,14 @@ class SingleStateArchitectureContractTest {
 	@Test
 	fun allKotlinSourceAndTestFilesUseLfLineEndings() {
 		val crlfFiles = ArrayList<String>()
-		for (root in allKotlinRoots) {
+		for (root in SourceScanCache.mainRoots + SourceScanCache.testRoots) {
 			if (!Files.exists(root)) continue
 			Files.walk(root).use { stream ->
 				stream.filter { Files.isRegularFile(it) && it.extension == "kt" }
 					.sorted()
 					.forEach { file ->
 						if (SourceScanCache.hasCarriageReturn(file)) {
-							crlfFiles += file.toString().replace('\\', '/')
+							crlfFiles += SourceScanCache.repoRoot.relativize(file).toString().replace('\\', '/')
 						}
 					}
 			}

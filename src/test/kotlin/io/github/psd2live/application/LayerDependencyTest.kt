@@ -14,13 +14,12 @@ import kotlin.test.assertTrue
  */
 class LayerDependencyTest {
 	companion object {
-		private val sources = Path.of("src/main/kotlin/io/github/psd2live")
 		private val forbidden = Regex("""\bio\.github\.psd2live\.ui\b|\bandroidx\.compose\b""")
 		private val productReference = Regex("""\bio\.github\.psd2live\.([a-z][\w]*)(?:\.[\w*]+)+""")
 		private val filesByLayer: Map<String, List<Path>> by lazy {
 			val grouped = LinkedHashMap<String, MutableList<Path>>()
 			for (file in SourceScanCache.productKotlinFiles) {
-				val rel = sources.relativize(file).toString().replace('\\', '/')
+				val rel = SourceScanCache.productRelativePath(file)
 				if ('/' !in rel) continue
 				val layerName = rel.substringBefore('/')
 				grouped.getOrPut(layerName) { ArrayList() }.add(file)
@@ -44,8 +43,8 @@ class LayerDependencyTest {
 		return if (type < 0) reference else parts.take(type + 1).joinToString(".")
 	}
 	private fun exception(file: Path, reference: String) =
-		"${sources.relativize(file).toString().replace('\\', '/')}: ${symbol(reference)}"
-	private fun exceptions() = Path.of("src/test/resources/architecture/product-layer-exceptions.txt").readText()
+		"${SourceScanCache.productRelativePath(file)}: ${symbol(reference)}"
+	private fun exceptions() = SourceScanCache.repoRoot.resolve("src/test/resources/architecture/product-layer-exceptions.txt").readText()
 		.lineSequence().filter { it.isNotBlank() && !it.startsWith("#") }.toSortedSet()
 
 	@Test fun lowerLayersNeverCallApplicationOrEntryAdapters() {
@@ -54,7 +53,7 @@ class LayerDependencyTest {
 				layer(reference) in setOf("application", "agent", "ui") ||
 					(owner in setOf("rig", "document", "util", "history", "codec") && layer(reference) in setOf("core", "project", "render", "targets")) ||
 					(owner == "document" && layer(reference) in setOf("codec", "rig"))
-			}.map { "${sources.relativize(file)}: $it" } }
+			}.map { "${SourceScanCache.productRelativePath(file)}: $it" } }
 		}
 		assertEquals(emptyList(), offenders)
 	}
@@ -85,11 +84,12 @@ class LayerDependencyTest {
 		fun check(file: Path): String? {
 			val text = SourceScanCache.textByMainFile[file] ?: file.readText()
 			if (!text.contains("io.github.psd2live.ui") && !text.contains("androidx.compose")) return null
-			return forbidden.find(text)?.let { "${sources.relativize(file)}: ${it.value}" }
+			return forbidden.find(text)?.let { "${SourceScanCache.productRelativePath(file)}: ${it.value}" }
 		}
+		val headlessMcp = requireNotNull(SourceScanCache.resolveProductPath("HeadlessMcp.kt")) { "HeadlessMcp.kt missing" }
 		val offenders = listOf("migration", "application", "agent", "project", "core", "rig", "history", "document", "codec", "util").flatMap { layer ->
 			files(layer).mapNotNull(::check)
-		} + listOfNotNull(check(sources.resolve("HeadlessMcp.kt")))
+		} + listOfNotNull(check(headlessMcp))
 		assertEquals(emptyList(), offenders, "these files reach into the UI")
 	}
 }

@@ -8,17 +8,49 @@ import kotlin.io.path.readText
 /**
  * Fast, shared Kotlin source scanner for architecture and hygiene contract tests.
  *
- * Replaces multi-pass regex comment stripping with a single-pass O(N) `indexOf('/')` scanner and
- * caches read/stripped file contents across contract suites running in the same test worker JVM.
+ * Scans both `:app-core` (pure-JVM headless module) and root `:` (Compose Desktop UI/render module)
+ * seamlessly, replacing multi-pass regex comment stripping with a single-pass O(N) scanner and
+ * caching read/stripped file contents across contract suites running in the same test worker JVM.
  */
-internal object SourceScanCache {
-	private val mainProductRoot: Path = Path.of("src/main/kotlin/io/github/psd2live")
-	private val mainRoot: Path = Path.of("src/main/kotlin")
-	private val testProductRoot: Path = Path.of("src/test/kotlin/io/github/psd2live")
+object SourceScanCache {
+	val repoRoot: Path by lazy {
+		val configured = System.getProperty("psd2live.sourceRoot")?.takeIf { it.isNotBlank() }?.let { Path.of(it) }
+		val candidate = (configured ?: Path.of("")).toAbsolutePath().normalize()
+		if (Files.isRegularFile(candidate.resolve("settings.gradle.kts"))) candidate
+		else candidate.parent?.takeIf { Files.isRegularFile(it.resolve("settings.gradle.kts")) } ?: candidate
+	}
 
-	val mainKotlinFiles: List<Path> by lazy { walkKt(mainRoot) }
-	val productKotlinFiles: List<Path> by lazy { walkKt(mainProductRoot) }
-	val testProductKotlinFiles: List<Path> by lazy { walkKt(testProductRoot) }
+	val mainRoots: List<Path> by lazy {
+		listOf(repoRoot.resolve("app-core/src/main/kotlin"), repoRoot.resolve("src/main/kotlin"))
+			.filter { Files.isDirectory(it) }
+	}
+
+	val productRoots: List<Path> by lazy {
+		listOf(
+			repoRoot.resolve("app-core/src/main/kotlin/io/github/psd2live"),
+			repoRoot.resolve("src/main/kotlin/io/github/psd2live"),
+		).filter { Files.isDirectory(it) }
+	}
+
+	val testRoots: List<Path> by lazy {
+		listOf(
+			repoRoot.resolve("app-core/src/test/kotlin"),
+			repoRoot.resolve("app-core/src/testFixtures/kotlin"),
+			repoRoot.resolve("src/test/kotlin"),
+		).filter { Files.isDirectory(it) }
+	}
+
+	val testProductRoots: List<Path> by lazy {
+		listOf(
+			repoRoot.resolve("app-core/src/test/kotlin/io/github/psd2live"),
+			repoRoot.resolve("app-core/src/testFixtures/kotlin/io/github/psd2live"),
+			repoRoot.resolve("src/test/kotlin/io/github/psd2live"),
+		).filter { Files.isDirectory(it) }
+	}
+
+	val mainKotlinFiles: List<Path> by lazy { mainRoots.flatMap(::walkKt) }
+	val productKotlinFiles: List<Path> by lazy { productRoots.flatMap(::walkKt) }
+	val testProductKotlinFiles: List<Path> by lazy { testProductRoots.flatMap(::walkKt) }
 
 	val textByMainFile: Map<Path, String> by lazy {
 		mainKotlinFiles.associateWith { it.readText() }
@@ -39,6 +71,34 @@ internal object SourceScanCache {
 			stripKotlinComments(textByTestProductFile.getValue(path))
 		}
 	}
+
+	fun productRelativePath(file: Path): String {
+		val norm = file.toAbsolutePath().normalize()
+		for (root in productRoots) {
+			if (norm.startsWith(root)) return root.relativize(norm).toString().replace('\\', '/')
+		}
+		return repoRoot.relativize(norm).toString().replace('\\', '/')
+	}
+
+	fun mainRelativePath(file: Path): String {
+		val norm = file.toAbsolutePath().normalize()
+		for (root in mainRoots) {
+			if (norm.startsWith(root)) return root.relativize(norm).toString().replace('\\', '/')
+		}
+		return repoRoot.relativize(norm).toString().replace('\\', '/')
+	}
+
+	fun testProductRelativePath(file: Path): String {
+		val norm = file.toAbsolutePath().normalize()
+		for (root in testProductRoots) {
+			if (norm.startsWith(root)) return root.relativize(norm).toString().replace('\\', '/')
+		}
+		return repoRoot.relativize(norm).toString().replace('\\', '/')
+	}
+
+	/** Finds [relativePath] under any product root (`app-core/src/main/kotlin/io/github/psd2live` or `src/main/kotlin/io/github/psd2live`). */
+	fun resolveProductPath(relativePath: String): Path? =
+		productRoots.map { it.resolve(relativePath) }.firstOrNull { Files.exists(it) }
 
 	private fun walkKt(root: Path): List<Path> {
 		if (!Files.isDirectory(root)) return emptyList()

@@ -2901,7 +2901,7 @@ class PSD2LiveViewModel : AutoCloseable {
 	val previewBackend: StateFlow<PreviewBackend> = _previewBackend.asStateFlow()
 
 	private val sdkSession: PreviewSessions = run {
-        io.github.psd2live.application.RenderPreviewBridge.install()
+        io.github.psd2live.ui.RenderPreviewBridge.install()
         PreviewSessions(
         onFrame = { frame -> acceptSdkFrame(frame) },
 		onStatus = { status ->
@@ -7117,7 +7117,7 @@ class PSD2LiveViewModel : AutoCloseable {
 				lockedParameters = presLocked,
 				frameTimeNanos = frameTimeNanos,
                 viewId = viewId,
-				gpu = io.github.psd2live.application.RenderPreviewBridge.wrapWindow(gpu),
+				gpu = io.github.psd2live.ui.RenderPreviewBridge.wrapWindow(gpu),
 				advanced = AppSettings.previewAdvanced || useInteractiveP2lrt,
 				physics = snapshot.previewPhysicsActive,
 				interactive = useInteractiveP2lrt,

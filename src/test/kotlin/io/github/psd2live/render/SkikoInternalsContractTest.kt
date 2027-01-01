@@ -1,6 +1,6 @@
 package io.github.psd2live.render
 
-import io.github.psd2live.application.RenderPreviewBridge
+import io.github.psd2live.ui.RenderPreviewBridge
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay

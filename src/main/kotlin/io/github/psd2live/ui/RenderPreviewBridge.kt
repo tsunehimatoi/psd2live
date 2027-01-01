@@ -1,4 +1,4 @@
-package io.github.psd2live.application
+package io.github.psd2live.ui
 
 import io.github.psd2live.core.PreviewGpuExecutor
 import io.github.psd2live.core.PreviewGpuResources

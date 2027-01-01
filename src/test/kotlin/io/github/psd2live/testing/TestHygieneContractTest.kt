@@ -24,8 +24,6 @@ import kotlin.test.assertTrue
  */
 class TestHygieneContractTest {
 	companion object {
-		private val testRoot = Path.of("src/test/kotlin/io/github/psd2live")
-
 		private val testFiles: List<Path> by lazy {
 			SourceScanCache.testProductKotlinFiles.filter {
 				!rel(it).startsWith("tools/") && rel(it) != "testing/TestHygieneContractTest.kt"
@@ -35,33 +33,36 @@ class TestHygieneContractTest {
 		private val strippedByFile: Map<Path, String>
 			get() = SourceScanCache.strippedByTestProductFile
 
-		private fun rel(path: Path): String =
-			testRoot.relativize(path).toString().replace('\\', '/')
+		private fun rel(path: Path): String = SourceScanCache.testProductRelativePath(path)
 	}
 
 	@Test fun buildGradleTaskClosuresDoNotCaptureScriptProperties() {
-		val gradleFile = Path.of("build.gradle.kts")
-		val lines = gradleFile.readText().lines()
+		val gradleFiles = listOf("build.gradle.kts", "app-core/build.gradle.kts")
+			.map { it to SourceScanCache.repoRoot.resolve(it) }
+			.filter { Files.isRegularFile(it.second) }
 		val offenders = ArrayList<String>()
 		val forbiddenCapture = Regex("""\b(hostOs|hostArm|windowsLauncherExe)\b""")
 		val closureStart = Regex("""\b(onlyIf|doFirst|doLast)\s*\{""")
-		var inClosure = false
-		var depth = 0
-		for ((index, raw) in lines.withIndex()) {
-			val line = raw.substringBefore("//")
-			if (!inClosure && closureStart.containsMatchIn(line)) {
-				inClosure = true
-				depth = 0
-			}
-			if (inClosure) {
-				if (forbiddenCapture.containsMatchIn(line)) {
-					offenders += "build.gradle.kts:${index + 1}: ${raw.trim()}"
+		for ((label, gradleFile) in gradleFiles) {
+			val lines = gradleFile.readText().lines()
+			var inClosure = false
+			var depth = 0
+			for ((index, raw) in lines.withIndex()) {
+				val line = raw.substringBefore("//")
+				if (!inClosure && closureStart.containsMatchIn(line)) {
+					inClosure = true
+					depth = 0
 				}
-				for (ch in line) {
-					if (ch == '{') depth++
-					else if (ch == '}') depth--
+				if (inClosure) {
+					if (forbiddenCapture.containsMatchIn(line)) {
+						offenders += "$label:${index + 1}: ${raw.trim()}"
+					}
+					for (ch in line) {
+						if (ch == '{') depth++
+						else if (ch == '}') depth--
+					}
+					if (depth <= 0) inClosure = false
 				}
-				if (depth <= 0) inClosure = false
 			}
 		}
 		assertEquals(

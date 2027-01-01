@@ -139,8 +139,7 @@ class I18nContractTest {
 
 	@Test
 	fun everyLiteralTrCallInMainSourcesResolvesToAnExistingKey() {
-		val mainKotlin = Path.of("src/main/kotlin")
-		assertTrue(Files.isDirectory(mainKotlin), "Expected src/main/kotlin to exist")
+		assertTrue(SourceScanCache.mainRoots.isNotEmpty(), "Expected main Kotlin roots to exist")
 		val base = mergedByLang.getValue(AppLanguage.ENGLISH)
 		// Match literal tr("a.b.c") or I18n.text("a.b.c") where the string is NOT followed by `+` concatenation.
 		val literalTr = Regex("""\b(?:tr|I18n\.text)\(\s*"([a-zA-Z0-9_.-]+)"\s*(?:,|\))""")
@@ -155,7 +154,7 @@ class I18nContractTest {
 				for (match in literalTr.findAll(line)) {
 					val key = match.groupValues[1]
 					if (key !in base) {
-						missing += "${mainKotlin.relativize(file)}:${idx + 1} -> $key"
+						missing += "${SourceScanCache.mainRelativePath(file)}:${idx + 1} -> $key"
 					}
 				}
 			}
@@ -165,13 +164,13 @@ class I18nContractTest {
 
 	@Test
 	fun uiKotlinSourcesContainNoHardcodedCjkStringLiterals() {
-		val uiKotlin = Path.of("src/main/kotlin/io/github/psd2live/ui")
+		val uiKotlin = SourceScanCache.repoRoot.resolve("src/main/kotlin/io/github/psd2live/ui")
 		assertTrue(Files.isDirectory(uiKotlin), "Expected ui kotlin directory to exist")
 		val quotedCjk = Regex(""""([^"\n]*[\u4e00-\u9fff][^"\n]*)"""")
 		val violations = mutableListOf<String>()
 
 		for ((file, text) in SourceScanCache.textByMainFile) {
-			if (!file.startsWith(uiKotlin)) continue
+			if (!file.toAbsolutePath().normalize().startsWith(uiKotlin)) continue
 			var hasCjk = false
 			for (ch in text) {
 				if (ch in '\u4e00'..'\u9fff') { hasCjk = true; break }

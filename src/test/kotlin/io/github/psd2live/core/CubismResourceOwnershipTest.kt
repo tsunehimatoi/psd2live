@@ -2,7 +2,7 @@ package io.github.psd2live.core
 
 import io.github.psd2live.document.*
 import java.lang.foreign.MemorySegment
-import io.github.psd2live.application.RenderPreviewBridge
+import io.github.psd2live.ui.RenderPreviewBridge
 import io.github.psd2live.render.GlBinding
 import io.github.psd2live.render.GpuResources
 import io.github.psd2live.render.WindowGpu
