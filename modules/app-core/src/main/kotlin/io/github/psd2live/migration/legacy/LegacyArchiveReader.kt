@@ -12,6 +12,8 @@ import io.github.psd2live.project.V3ArchiveSession
 import io.github.psd2live.project.V3ObjectStore
 import io.github.psd2live.project.WorkspaceRevisions
 import io.github.psd2live.project.WorkspaceStore
+import io.github.psd2live.util.closeQuietly
+import io.github.psd2live.util.runQuietly
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -129,9 +131,9 @@ class LegacyArchiveReader private constructor(
 	}
 
 	override fun close() {
-		runCatching { v3Session?.close() }
-		runCatching { zip.close() }
-		tempPrefixFile?.let { runCatching { Files.deleteIfExists(it) } }
+		v3Session.closeQuietly()
+		zip.closeQuietly()
+		tempPrefixFile?.let { runQuietly { Files.deleteIfExists(it) } }
 	}
 
 	companion object {
@@ -145,7 +147,7 @@ class LegacyArchiveReader private constructor(
 			val zip = try {
 				ZipFile(readPath.toFile())
 			} catch (failure: Throwable) {
-				tempPrefix?.let { runCatching { Files.deleteIfExists(it) } }
+				tempPrefix?.let { runQuietly { Files.deleteIfExists(it) } }
 				throw failure
 			}
 			try {
@@ -196,8 +198,8 @@ class LegacyArchiveReader private constructor(
 					else -> error("Unsupported legacy archive version: $version")
 				}
 			} catch (failure: Throwable) {
-				runCatching { zip.close() }
-				tempPrefix?.let { runCatching { Files.deleteIfExists(it) } }
+				zip.closeQuietly()
+				tempPrefix?.let { runQuietly { Files.deleteIfExists(it) } }
 				throw failure
 			}
 		}

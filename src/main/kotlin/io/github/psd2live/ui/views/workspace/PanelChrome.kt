@@ -104,6 +104,7 @@ import io.github.psd2live.ui.theme.LocalToolColors
 import io.github.psd2live.ui.theme.LocalToolTypography
 import io.github.psd2live.ui.theme.Motion
 import io.github.psd2live.ui.theme.handCursor
+import io.github.psd2live.util.runQuietly
 import kotlin.math.roundToInt
 
 /*
@@ -434,7 +435,7 @@ private fun PanelSearchField(
 ) {
 	val colors = LocalToolColors.current
 	val focus = remember { FocusRequester() }
-	if (focusOnShow) LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+	if (focusOnShow) LaunchedEffect(Unit) { runQuietly { focus.requestFocus() } }
 	CompactTextField(
 		value = search.query,
 		onValueChange = {

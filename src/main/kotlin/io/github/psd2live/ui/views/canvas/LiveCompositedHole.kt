@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import io.github.psd2live.render.CompositedView
 import io.github.psd2live.render.SkiaGpu
 import io.github.psd2live.render.WindowGpu
+import io.github.psd2live.util.closeQuietly
 import org.jetbrains.skia.Canvas
 import org.jetbrains.skia.Font
 import org.jetbrains.skia.FontEdging
@@ -48,7 +49,7 @@ import kotlin.math.roundToLong
 /** Packed 32-bit ARGB color value class for zero-allocation hot-path compositing. */
 @JvmInline
 internal value class ArgbColor(val raw: Int) {
-	inline fun over(bg: ArgbColor): ArgbColor = ArgbColor(compositeOverArgb(raw, bg.raw))
+	fun over(bg: ArgbColor): ArgbColor = ArgbColor(compositeOverArgb(raw, bg.raw))
 }
 
 /** Resolves the current window's [WindowGpu] once per panel without per-row snapshot subscriptions. */
@@ -97,7 +98,7 @@ internal fun compositeOverArgb(fg: Int, bg: Int): Int {
 	return (outA shl 24) or (outR shl 16) or (outG shl 8) or outB
 }
 
-internal inline fun Color.toSkiaArgb(): Int = toArgb()
+internal fun Color.toSkiaArgb(): Int = toArgb()
 
 /**
  * Punches a transparent hole in Compose's cached GPU picture when [gpu] is actively compositing and draws directly
@@ -145,7 +146,7 @@ internal fun LiveCompositedHole(
 		)
 	}
 	DisposableEffect(closeables) {
-		onDispose { runCatching { closeables?.close() } }
+		onDispose { closeables.closeQuietly() }
 	}
 	DisposableEffect(holder) {
 		onDispose { holder.dispose() }

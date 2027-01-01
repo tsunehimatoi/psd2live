@@ -1,6 +1,7 @@
 /** Configures Windows 11 DWM chrome attributes and Swing backing colors for native OpenGL windows. */
 package io.github.psd2live.ui.utils
 
+import io.github.psd2live.util.runBestEffort
 import org.lwjgl.system.jawt.JAWT
 import org.lwjgl.system.jawt.JAWTFunctions
 import org.lwjgl.system.jawt.JAWTWin32DrawingSurfaceInfo
@@ -117,7 +118,7 @@ internal object WindowsWindowChrome {
 	): Boolean {
 		if (transparent || !window.isDisplayable) return false
 		val awtBg = Color(windowBackgroundArgb, false)
-		runCatching { syncSwingBackgrounds(window, awtBg) }
+		runBestEffort("WindowsWindowChrome.syncSwingBackgrounds") { syncSwingBackgrounds(window, awtBg) }
 
 		val setAttr = dwmSetWindowAttribute ?: return false
 		val hwndValue = hwndOf(window)

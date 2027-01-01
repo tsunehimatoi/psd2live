@@ -9,6 +9,7 @@ import io.github.psd2live.i18n.tr
 import io.github.psd2live.rig.eval.*
 import io.github.psd2live.rig.model.*
 import io.github.psd2live.ui.state.*
+import io.github.psd2live.util.runBestEffort
 import kotlinx.serialization.json.*
 import kotlin.math.*
 import io.github.psd2live.ui.CanvasEditor.KeyformClip
@@ -389,7 +390,7 @@ internal fun CanvasEditor.copyKeyformImpl() {
                 }
             }))
         }
-        runCatching {
+        runBestEffort("CanvasEditor.writeKeyformClip") {
             val meta = io.github.psd2live.project.CrossProjectClipboard.shared.writeKeyformClip(state.projectId, payload)
             lastSyncedKeyformClipId = meta.clipId
         }

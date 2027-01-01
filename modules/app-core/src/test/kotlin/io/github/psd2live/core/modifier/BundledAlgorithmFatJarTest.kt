@@ -4,6 +4,7 @@
  */
 package io.github.psd2live.core.modifier
 
+import io.github.psd2live.util.runQuietly
 import org.junit.jupiter.api.Assumptions
 import java.net.URLClassLoader
 import java.nio.file.Files
@@ -50,8 +51,9 @@ class BundledAlgorithmFatJarTest {
             val uniqueBlobs = LinkedHashMap<String, ByteArray>()
             for (artifact in sampleBundled) {
                 for ((name, digest) in artifact.manifest.files) {
-                    uniqueBlobs.getOrPut(digest.lowercase()) {
-                        requireNotNull(artifact.open(name)) { "Missing source payload ${artifact.resource}$name" }.use { it.readAllBytes() }
+                    val key = digest.lowercase()
+                    if (key !in uniqueBlobs) {
+                        uniqueBlobs[key] = requireNotNull(artifact.open(name)) { "Missing source payload ${artifact.resource}$name" }.use { it.readAllBytes() }
                     }
                 }
             }
@@ -114,7 +116,7 @@ class BundledAlgorithmFatJarTest {
             }
         } finally {
             runtime.close()
-            runCatching { prefs.removeNode() }
+            runQuietly { prefs.removeNode() }
             ModifierPluginStore.deleteTree(dir)
         }
     }
@@ -139,7 +141,7 @@ class BundledAlgorithmFatJarTest {
                 assertEquals(fatArtifacts.size, store.snapshot().size)
             }
         } finally {
-            runCatching { prefs.removeNode() }
+            runQuietly { prefs.removeNode() }
             ModifierPluginStore.deleteTree(dir)
         }
     }

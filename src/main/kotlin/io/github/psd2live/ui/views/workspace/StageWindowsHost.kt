@@ -34,7 +34,6 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
@@ -51,6 +50,7 @@ import io.github.psd2live.ui.components.Divider
 import io.github.psd2live.ui.components.IconClose
 import io.github.psd2live.ui.components.IconPin
 import io.github.psd2live.ui.components.Text
+import io.github.psd2live.ui.components.rememberAppIconPainter
 import io.github.psd2live.ui.state.AppSettings
 import io.github.psd2live.ui.state.CanvasMode
 import io.github.psd2live.ui.state.DesktopStageWindowController
@@ -146,7 +146,7 @@ private fun ApplicationScope.StageCompanionWindow(
     Window(
         onCloseRequest = { controller.dismissWindowByUser(snap.windowId) },
         title = snap.title,
-        icon = painterResource("icons/psd2live.png"),
+        icon = rememberAppIconPainter(),
         state = windowState,
         undecorated = undecorated,
         transparent = snap.transparent,

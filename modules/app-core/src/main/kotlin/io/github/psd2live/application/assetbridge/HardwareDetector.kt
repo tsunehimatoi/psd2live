@@ -1,6 +1,8 @@
 /** Non-blocking cross-platform GPU/CPU hardware detector for NCNN-Vulkan defaults. */
 package io.github.psd2live.application.assetbridge
 
+import io.github.psd2live.util.runBestEffort
+import io.github.psd2live.util.runQuietly
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -408,7 +410,7 @@ object HardwareDetector {
         val drmRoot = Path.of("/sys/class/drm")
         if (!drmRoot.isDirectory()) return 0
         var bestMb = 0
-        runCatching {
+        runBestEffort("HardwareDetector.readLinuxDrmVramMb") {
             Files.list(drmRoot).use { stream ->
                 stream.forEach { card ->
                     val vramFile = card.resolve("device").resolve("mem_info_vram_total")
@@ -460,7 +462,7 @@ object HardwareDetector {
             val process = pb.start()
             val outBuf = StringBuilder()
             val reader = Thread {
-                runCatching {
+                runQuietly {
                     process.inputStream.bufferedReader().use { r ->
                         r.forEachLine { line ->
                             if (outBuf.length < 65_536) outBuf.appendLine(line)

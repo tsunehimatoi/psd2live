@@ -216,7 +216,7 @@ private fun ControllerRecorderDialog(
 					live.elapsedSeconds = now.coerceAtMost(rec.maxDuration)
 					live.notifyChanged(windowGpu, compositedPad)
 					if (now >= rec.maxDuration) break
-					if (compositedPad && windowGpu != null) windowGpu.awaitFrame() else delay(16L)
+					if (compositedPad) windowGpu.awaitFrame() else delay(16L)
 				}
 			}
 		} finally {
@@ -347,7 +347,7 @@ private fun ControllerRecorderDialog(
 					val dividerArgb = colors.divider.toSkiaArgb()
 					val accentArgb = colors.accent.toSkiaArgb()
 					val recDotArgb = 0xFFE05252.toInt()
-					if (compositedPad && windowGpu != null) {
+					if (compositedPad) {
 						val padRes = remember { ControllerPadSkiaResources() }
 						fun paintPad(canvas: org.jetbrains.skia.Canvas, w: Float, h: Float, d: Float, fillBg: Boolean) {
 							if (fillBg) {
@@ -398,7 +398,7 @@ private fun ControllerRecorderDialog(
 						}
 					}
 				}
-				if (compositedPad && windowGpu != null) {
+				if (compositedPad) {
 					val readoutRes = remember { ControllerReadoutSkiaResources() }
 					val bgArgb = colors.panelElevated.toSkiaArgb()
 					val textArgb = (if (recording != null) colors.error else colors.textMuted).toSkiaArgb()

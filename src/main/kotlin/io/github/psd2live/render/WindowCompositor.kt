@@ -4,6 +4,9 @@
  */
 package io.github.psd2live.render
 
+import io.github.psd2live.util.closeQuietly
+import io.github.psd2live.util.runBestEffort
+import io.github.psd2live.util.runQuietly
 import org.jetbrains.skia.BlendMode
 import org.jetbrains.skia.Canvas
 import org.jetbrains.skia.ClipMode
@@ -181,8 +184,8 @@ internal class WindowCompositor(
 		fun close(releaseGpuResources: Boolean = true) {
 			for (i in 0 until RING_SLOTS) {
 				if (releaseGpuResources) {
-					runCatching { images[i]?.close() }
-					runCatching { surfaces[i]?.close() }
+					images[i].closeQuietly()
+					surfaces[i].closeQuietly()
 				} else {
 					DeadContextRetainer.retain(images[i])
 					DeadContextRetainer.retain(surfaces[i])
@@ -350,8 +353,8 @@ internal class WindowCompositor(
 	private fun clearSurfaceRing(releaseGpuResources: Boolean) {
 		for (i in 0 until RING_SLOTS) {
 			if (releaseGpuResources) {
-				runCatching { images[i]?.close() }
-				runCatching { surfaces[i]?.close() }
+				images[i].closeQuietly()
+				surfaces[i].closeQuietly()
 			} else {
 				DeadContextRetainer.retain(images[i])
 				DeadContextRetainer.retain(surfaces[i])
@@ -405,7 +408,7 @@ internal class WindowCompositor(
 				recorder.finishRecordingAsPicture()
 			} catch (failure: Throwable) {
 				// Always close an open recording so the reused PictureRecorder is not left in an invalid native state.
-				runCatching { recorder.finishRecordingAsPicture().close() }
+				runQuietly { recorder.finishRecordingAsPicture().close() }
 				throw failure
 			} finally {
 				active = false
@@ -634,9 +637,9 @@ internal class WindowCompositor(
 		layers.values.forEach { it.close(releaseGpuResources) }
 		layers.clear()
 		clearSurfaceRing(releaseGpuResources)
-		runCatching { copySrcPaint.close() }
-		runCatching { rtreeFactory.close() }
-		runCatching { recorder.close() }
+		copySrcPaint.closeQuietly()
+		rtreeFactory.closeQuietly()
+		recorder.closeQuietly()
 	}
 
 	private fun sameMemberKeys(cached: List<String>, members: List<Map.Entry<String, CompositedView>>): Boolean {
@@ -880,7 +883,7 @@ internal class WindowCompositor(
 		}
 		for (k in 0 until count) {
 			val mv = members[k].value
-			mv.prepare?.invoke() ?: mv.stale()
+			val _ = mv.prepare?.invoke() ?: mv.stale()
 		}
 		paintAllIncrementalMembers(target.canvas, members, dx, dy, originLeft, originTop)
 		val rects = if (layer.memberRects.size == count * 4) layer.memberRects else FloatArray(count * 4)
@@ -1023,7 +1026,7 @@ internal class WindowCompositor(
 	private fun hook(): Boolean {
 		if (directHasInvalidations != null) {
 			if (hooked == true) return true
-			directSceneObject?.let { runCatching { dirtyTracker.attach(it) } }
+			directSceneObject?.let { runBestEffort("WindowCompositor.attachDirtyTracker") { dirtyTracker.attach(it) } }
 			offsetX = 0f
 			offsetY = 0f
 			sceneOffset = { 0f to 0f }

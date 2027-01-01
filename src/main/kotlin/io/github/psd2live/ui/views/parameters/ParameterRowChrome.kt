@@ -86,6 +86,7 @@ import io.github.psd2live.ui.views.tooloptions.CascadingContextMenu
 import io.github.psd2live.ui.views.tooloptions.ContextMenuPopup
 import io.github.psd2live.ui.views.tooloptions.contextMenuItems
 import io.github.psd2live.ui.views.tooloptions.invokeMenuAction
+import io.github.psd2live.util.runQuietly
 import io.github.psd2live.rig.model.ParameterLabelColor
 import io.github.psd2live.ui.state.AppSettings
 import io.github.psd2live.ui.state.PSD2LiveViewModel
@@ -144,7 +145,7 @@ internal fun ParameterFolderRow(
 	var customDraftArgb by remember { mutableStateOf(0xFFB3D4FF.toInt()) }
 	val density = LocalDensity.current
 	LaunchedEffect(renaming) {
-		if (renaming) runCatching { renameFocus.requestFocus() }
+		if (renaming) runQuietly { renameFocus.requestFocus() }
 	}
 	val labelArgb = row.group.labelColor.displayArgb()
 	val labelTint = labelArgb?.let { Color(it).copy(alpha = if (isHovered) 0.34f else 0.20f) }

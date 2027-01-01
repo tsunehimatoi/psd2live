@@ -317,12 +317,12 @@ object RigStaticSourceCollector {
             val placement = atlas.placementByLayerId[layerId] ?: return@mapNotNull null
             val aligned = context.rigLayer(layer)
             val (parent, frame) = context.parentAndFrame(layer, config)
-            topology.getOrPut(layerId) {
+            if (layerId !in topology) {
                 val raw = rawMeshFromSeedOrGrid(
                     layer, placement, atlas, frame, context.headSpaceFor(layer, config),
                     config, cache, unitScale, seeds,
                 )
-                ScaffoldMeshContext.Material(layerId, layerId, raw, ScaffoldMesh.Geometry.Zero)
+                topology[layerId] = ScaffoldMeshContext.Material(layerId, layerId, raw, ScaffoldMesh.Geometry.Zero)
             }
             val override = config.layerOverrides[layerId]
             val preset = (override?.type ?: layer.semantic.type) == LayerType.PRESET
@@ -375,12 +375,12 @@ object RigStaticSourceCollector {
             val layer = byLayer[layerId]?.takeIf { it.semantic.tag != SemanticTag.IRIDES } ?: return@mapNotNull null
             val placement = requireNotNull(atlas.placementByLayerId[layerId]) { "Missing fitted lid atlas placement: $layerId" }
             val (parent, frame) = context.parentAndFrame(layer, config)
-            topology.getOrPut(layerId) {
+            if (layerId !in topology) {
                 val raw = rawMeshFromSeedOrGrid(
                     layer, placement, atlas, frame, context.headSpaceFor(layer, config),
                     config, cache, unitScale, seeds,
                 )
-                ScaffoldMeshContext.Material(layerId, layerId, raw, ScaffoldMesh.Geometry.Zero)
+                topology[layerId] = ScaffoldMeshContext.Material(layerId, layerId, raw, ScaffoldMesh.Geometry.Zero)
             }
             id to EyeSmileInputs.Target(
                 layerId,
@@ -583,12 +583,12 @@ object RigStaticSourceCollector {
             val canonical = primaryByLayer.getValue(layerId)
             val placement = atlas.placementByLayerId[layer.source.id.raw] ?: continue
             val (parent, frame) = context.parentAndFrame(layer, config)
-            materials.getOrPut(canonical) {
+            if (canonical !in materials) {
                 val raw = rawMeshFromSeedOrGrid(
                     layer, placement, atlas, Bounds(0f, 0f, 1f, 1f), null,
                     config, cache, unitScale, seeds,
                 )
-                ScaffoldMeshContext.Material(canonical, layerId, raw, ScaffoldMesh.Geometry.Zero)
+                materials[canonical] = ScaffoldMeshContext.Material(canonical, layerId, raw, ScaffoldMesh.Geometry.Zero)
             }
             targets[target] = NeckInputs.Target(
                 canonical,
@@ -936,12 +936,12 @@ object RigStaticSourceCollector {
             val layer = byLayer[layerId]?.takeIf { it.semantic.tag == SemanticTag.EYEBROW && it.opaquePixels > 0 } ?: continue
             val placement = atlas.placementByLayerId[layerId] ?: continue
             val (_, frame) = frameContext.parentAndFrame(layer, frameConfig)
-            topology.getOrPut(layerId) {
+            if (layerId !in topology) {
                 val raw = rawMeshFromSeedOrGrid(
                     layer, placement, atlas, frame, frameContext.headSpaceFor(layer, frameConfig),
                     meshConfig, cache, unitScale, seeds,
                 )
-                ScaffoldMeshContext.Material(primaryByLayer.getValue(layerId), layerId, raw, ScaffoldMesh.Geometry.Zero)
+                topology[layerId] = ScaffoldMeshContext.Material(primaryByLayer.getValue(layerId), layerId, raw, ScaffoldMesh.Geometry.Zero)
             }
         }
         val vertices = ScaffoldMeshContext.capture(topology.values.toList()).resources.getValue("source_meshes")

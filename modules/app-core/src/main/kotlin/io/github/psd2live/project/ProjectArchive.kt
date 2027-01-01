@@ -1,6 +1,7 @@
 /** Portable ZIP project archive writer, verifier, and extractor with manifest integrity checks and digest caching. */
 package io.github.psd2live.project
 
+import io.github.psd2live.util.closeQuietly
 import kotlinx.serialization.json.*
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
@@ -345,7 +346,7 @@ object ProjectArchive {
         } finally {
             readers.shutdownNow()
             readers.awaitTermination(10, TimeUnit.SECONDS)
-            zips.forEach { runCatching { it.close() } }
+            zips.forEach { it.closeQuietly() }
         }
     }
 
@@ -426,7 +427,7 @@ object ProjectArchive {
             deleteTemporaryDirectory(root); throw failure
         } finally {
             writers.shutdownNow()
-            zips.forEach { runCatching { it.close() } }
+            zips.forEach { it.closeQuietly() }
         }
     }
     private val ownedTempPrefixes = listOf("psd2live-project-", "psd2live-legacy-conv-", "psd2live-readonly-")

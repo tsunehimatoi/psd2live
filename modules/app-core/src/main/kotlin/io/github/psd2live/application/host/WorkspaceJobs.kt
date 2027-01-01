@@ -1,6 +1,7 @@
 /** Coroutine-backed workspace job runner, completion guards, progress context, and snapshot types. */
 package io.github.psd2live.application
 
+import io.github.psd2live.util.runBestEffort
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -172,7 +173,7 @@ class WorkspaceJobs(
         val state = synchronized(lock) { requireEntry(id).state }
         if (timeoutMillis == 0L || state.value.status.terminal) {
             val snap = state.value
-            if (onProgress != null && snap.status.terminal) runCatching { onProgress(snap) }
+            if (onProgress != null && snap.status.terminal) runBestEffort("WorkspaceJobs.onProgress") { onProgress(snap) }
             return snap
         }
         return withTimeoutOrNull(timeoutMillis) {
@@ -187,7 +188,7 @@ class WorkspaceJobs(
                         lastFraction = snap.progress
                         lastMessage = snap.message
                         lastStep = snap.currentStep
-                        runCatching { onProgress(snap) }
+                        runBestEffort("WorkspaceJobs.onProgress") { onProgress(snap) }
                     }
                     snap.status.terminal
                 }

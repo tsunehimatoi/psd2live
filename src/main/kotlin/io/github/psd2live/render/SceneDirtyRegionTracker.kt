@@ -7,6 +7,7 @@ import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.LayoutInfo
 import androidx.compose.ui.layout.boundsInRoot
+import io.github.psd2live.util.runBestEffort
 import org.jetbrains.skia.Rect as SkiaRect
 import java.lang.reflect.Field
 import java.util.IdentityHashMap
@@ -549,7 +550,7 @@ internal class SceneDirtyRegionTracker : AutoCloseable {
 			installed.detach()
 		}
 		if (mgr != null && field != null && installed != null) {
-			runCatching {
+			runBestEffort("SceneDirtyRegionTracker.detach") {
 				if (field.get(mgr) === installed) {
 					field.set(mgr, installed.original)
 				}

@@ -2066,7 +2066,9 @@ object RigSourceModifiers {
                     require(corrections.keys.all { it in setOf("moves", "eyeParts") }) { "Invalid binding scaffold corrections" }
                     io.github.psd2live.document.settings.WorkspaceSettingsCodec.mergeRecipe(RigRecipe.Modern, corrections)
                 }
-                for (key in listOf("featureDisplacement", "frontHairSway", "backHairSway")) instance.config[key]?.jsonPrimitive?.boolean
+                for (key in listOf("featureDisplacement", "frontHairSway", "backHairSway")) {
+                    val _ = instance.config[key]?.jsonPrimitive?.boolean
+                }
                 require(instance.targets.all { it.kind == "mesh" }) { "A binding scaffold targets source meshes" }
                 val input = requireNotNull(source) { "Binding modifiers require the captured source artwork" }
                 require(instance.targets.all { input.hasMesh(it.id) }) { "A binding scaffold target has no source layer" }

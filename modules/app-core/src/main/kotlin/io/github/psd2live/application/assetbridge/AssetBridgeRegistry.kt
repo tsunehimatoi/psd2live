@@ -12,6 +12,7 @@ import io.github.psd2live.application.assetbridge.providers.GenericCliProvider
 import io.github.psd2live.application.assetbridge.providers.OpenAiCompatProvider
 import io.github.psd2live.application.assetbridge.providers.ServerlessQueueProvider
 import io.github.psd2live.application.assetbridge.providers.VolcengineArkProvider
+import io.github.psd2live.util.runBestEffort
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -256,7 +257,7 @@ class AssetBridgeRunner(
                 }
 
                 if (useCache) {
-                    runCatching { cache.put(cacheKey, finalOutput) }
+                    runBestEffort("AssetBridgeRunner.cachePut") { cache.put(cacheKey, finalOutput) }
                 }
                 val elapsed = System.currentTimeMillis() - started
                 if (AssetBridgeConstants.WARNING_ALIGNMENT_DRIFT in finalOutput.warnings) {

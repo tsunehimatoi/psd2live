@@ -2,6 +2,7 @@
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.core.RigBuildProfile
+import io.github.psd2live.util.runBestEffort
 import kotlinx.serialization.json.Json
 import java.io.File
 import java.io.InputStream
@@ -19,7 +20,7 @@ object BundledAlgorithmArtifacts {
             val normalized = path.toAbsolutePath().normalize()
             if (!Files.isRegularFile(normalized) || !normalized.fileName.toString().endsWith(".jar", ignoreCase = true)) return
             if (!candidates.add(normalized)) return
-            runCatching {
+            runBestEffort("BundledAlgorithmArtifacts.scanJarManifest") {
                 JarFile(normalized.toFile()).use { jar ->
                     val cp = jar.manifest?.mainAttributes?.getValue(Attributes.Name.CLASS_PATH).orEmpty()
                     val parent = normalized.parent ?: return@use
@@ -34,7 +35,7 @@ object BundledAlgorithmArtifacts {
             .split(File.pathSeparatorChar)
             .filter { it.isNotBlank() }
             .forEach { addJar(Path.of(it)) }
-        runCatching {
+        runBestEffort("BundledAlgorithmArtifacts.scanSelfDirectory") {
             val self = Path.of(BundledAlgorithmArtifacts::class.java.protectionDomain.codeSource.location.toURI())
             val dir = if (Files.isDirectory(self)) self else self.parent
             if (dir != null && Files.isDirectory(dir)) {

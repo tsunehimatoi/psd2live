@@ -1,6 +1,7 @@
 /** Atomically commits staged export files and loss reports with rollback on failure. */
 package io.github.psd2live.core
 
+import io.github.psd2live.util.runQuietly
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
@@ -96,7 +97,7 @@ object ExportPublication {
 			}
 			throw failure
 		} finally {
-			backups.values.filterNotNull().filter { it !in keepBackups }.forEach { runCatching { Files.deleteIfExists(it) } }
+			backups.values.filterNotNull().filter { it !in keepBackups }.forEach { runQuietly { Files.deleteIfExists(it) } }
 		}
 	}
 }

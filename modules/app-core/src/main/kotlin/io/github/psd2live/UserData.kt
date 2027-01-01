@@ -3,6 +3,7 @@ package io.github.psd2live
 
 import io.github.psd2live.project.WorkspaceStore
 import io.github.psd2live.util.AppPreferences
+import io.github.psd2live.util.runQuietly
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -35,11 +36,11 @@ class UserData(
 		} finally {
 			held?.close()
 			if (held != null) {
-				runCatching { Files.deleteIfExists(lockFile) }
-				runCatching { Files.deleteIfExists(store) }
+				runQuietly { Files.deleteIfExists(lockFile) }
+				runQuietly { Files.deleteIfExists(store) }
 			}
 			// The store's parent is the app's own folder (LOCALAPPDATA\PSD2Live); it goes once nothing else is in it.
-			store.parent?.let { parent -> runCatching { Files.deleteIfExists(parent) } }
+			store.parent?.let { parent -> runQuietly { Files.deleteIfExists(parent) } }
 		}
 	}
 
@@ -47,7 +48,7 @@ class UserData(
 		if (!Files.exists(root)) return
 		Files.walk(root).use { paths ->
 			paths.sorted(Comparator.reverseOrder()).forEach { path ->
-				if (!keep(path)) runCatching { Files.deleteIfExists(path) }
+				if (!keep(path)) runQuietly { Files.deleteIfExists(path) }
 			}
 		}
 	}

@@ -1,6 +1,8 @@
 /** Tracks explicitly adopted temp archive directories and safely reclaims orphans from dead processes. */
 package io.github.psd2live.project
 
+import io.github.psd2live.util.runBestEffort
+import io.github.psd2live.util.runQuietly
 import kotlinx.serialization.json.*
 import java.nio.file.Files
 import java.nio.file.Path
@@ -61,8 +63,8 @@ class WorkspaceProjectResources(
             if (manifest == file) {
                 if (Files.isRegularFile(manifest)) write(manifest, kept)
             } else if (!anyAliveOther) {
-                if (kept.isEmpty()) runCatching { Files.deleteIfExists(manifest) }
-                else runCatching { write(manifest, kept) }
+                if (kept.isEmpty()) runQuietly { Files.deleteIfExists(manifest) }
+                else runBestEffort("WorkspaceProjectResources.rewriteManifest") { write(manifest, kept) }
             }
         }
     }

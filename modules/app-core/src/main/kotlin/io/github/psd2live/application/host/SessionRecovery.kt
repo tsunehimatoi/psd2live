@@ -1,6 +1,8 @@
 /** Tracks per-instance and legacy session markers for recovering unsaved edits after abnormal exits. */
 package io.github.psd2live.application
 
+import io.github.psd2live.util.runBestEffort
+import io.github.psd2live.util.runQuietly
 import kotlinx.serialization.json.*
 import java.nio.file.Files
 import java.nio.file.Path
@@ -90,7 +92,7 @@ class SessionRecovery(
         val candidates = ArrayList<Path>()
         if (Files.isRegularFile(legacyFile)) candidates.add(legacyFile)
         if (Files.isDirectory(sessionsDir)) {
-            runCatching {
+            runBestEffort("SessionRecovery.pendingAll") {
                 Files.list(sessionsDir).use { stream ->
                     stream.filter { Files.isRegularFile(it) && it.fileName.toString().endsWith(".json") }
                         .sorted(compareByDescending<Path> { runCatching { Files.getLastModifiedTime(it).toMillis() }.getOrDefault(0L) })
@@ -102,7 +104,7 @@ class SessionRecovery(
         for (file in candidates.distinct()) {
             val parsed = parseMarker(file)
             if (parsed == null || !Files.isRegularFile(parsed.head)) {
-                runCatching { retryWindowsLock { Files.deleteIfExists(file) } }
+                runQuietly { retryWindowsLock { Files.deleteIfExists(file) } }
                 continue
             }
             val owner = parsed.ownerInstanceId
@@ -132,7 +134,7 @@ class SessionRecovery(
         val roots = LinkedHashSet<Path>()
         if (Files.isRegularFile(legacyFile)) parseMarker(legacyFile)?.let { roots.add(it.storeRoot) }
         if (Files.isDirectory(sessionsDir)) {
-            runCatching {
+            runBestEffort("SessionRecovery.protectedStoreRoots") {
                 Files.list(sessionsDir).use { stream ->
                     stream.filter { Files.isRegularFile(it) && it.fileName.toString().endsWith(".json") }
                         .forEach { parseMarker(it)?.let { s -> roots.add(s.storeRoot) } }

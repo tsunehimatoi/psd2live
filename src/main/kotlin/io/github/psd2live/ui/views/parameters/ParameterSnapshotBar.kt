@@ -65,6 +65,7 @@ import io.github.psd2live.ui.theme.LocalToolColors
 import io.github.psd2live.ui.theme.LocalToolTypography
 import io.github.psd2live.ui.theme.Motion
 import io.github.psd2live.ui.theme.handCursor
+import io.github.psd2live.util.runQuietly
 
 /**
  * One-line bar of parameter snapshots: + saves the current pose, hover ghosts it on the canvas, a click loads one,
@@ -160,7 +161,7 @@ private fun ParameterSnapshotChip(
 			var draft by remember { mutableStateOf(snapshot.name) }
 			var settled by remember { mutableStateOf(false) }
 			val focus = remember { FocusRequester() }
-			LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+			LaunchedEffect(Unit) { runQuietly { focus.requestFocus() } }
 			fun commit() {
 				if (settled) return
 				settled = true

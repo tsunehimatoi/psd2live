@@ -20,6 +20,8 @@ import io.github.psd2live.application.assetbridge.providers.ProviderHttpSupport.
 import io.github.psd2live.application.assetbridge.providers.ProviderHttpSupport.headersMap
 import io.github.psd2live.application.assetbridge.providers.ProviderHttpSupport.int
 import io.github.psd2live.application.assetbridge.providers.ProviderHttpSupport.str
+import io.github.psd2live.util.runBestEffort
+import io.github.psd2live.util.runQuietly
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -173,7 +175,7 @@ class ComfyUiProvider : ImageBridgeProvider {
                     val historyImages = fetchHistoryOutputs(client, baseUrl, headers, promptId, checkpoint)
                     if (historyImages.isNotEmpty()) break
                 }
-                runCatching { wsState.done.get(150, TimeUnit.MILLISECONDS) }
+                runQuietly { wsState.done.get(150, TimeUnit.MILLISECONDS) }
             }
             wsState.error.get()?.let { errMsg ->
                 throw AssetBridgeException("ComfyUI execution error: $errMsg")
@@ -209,12 +211,12 @@ class ComfyUiProvider : ImageBridgeProvider {
             )
         } catch (t: Throwable) {
             if (t is InterruptedException || t is kotlinx.coroutines.CancellationException) {
-                runCatching { sendInterrupt(client, baseUrl, headers) }
+                runQuietly { sendInterrupt(client, baseUrl, headers) }
             }
             throw t
         } finally {
-            runCatching { ws?.sendClose(WebSocket.NORMAL_CLOSURE, "done")?.get(1, TimeUnit.SECONDS) }
-            runCatching { ws?.abort() }
+            runQuietly { ws?.sendClose(WebSocket.NORMAL_CLOSURE, "done")?.get(1, TimeUnit.SECONDS) }
+            runQuietly { ws?.abort() }
         }
     }
 
@@ -324,7 +326,7 @@ class ComfyUiProvider : ImageBridgeProvider {
             .apply { headers.forEach { (k, v) -> header(k, v) } }
             .POST(HttpRequest.BodyPublishers.noBody())
             .build()
-        runCatching { client.send(req, HttpResponse.BodyHandlers.discarding()) }
+        runBestEffort("ComfyUiProvider.sendInterrupt") { client.send(req, HttpResponse.BodyHandlers.discarding()) }
     }
 
     private data class ComfyImageRef(val filename: String, val subfolder: String, val type: String)

@@ -20,6 +20,7 @@ import io.github.psd2live.application.assetbridge.ModelEntry
 import io.github.psd2live.application.assetbridge.providers.ProviderHttpSupport.bool
 import io.github.psd2live.application.assetbridge.providers.ProviderHttpSupport.int
 import io.github.psd2live.application.assetbridge.providers.ProviderHttpSupport.str
+import io.github.psd2live.util.runQuietly
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
@@ -129,7 +130,7 @@ class BuiltInNcnnProvider(
 
             for ((attemptIdx, tileSize) in tileFallbackOrder.withIndex()) {
                 checkpoint()
-                runCatching { Files.deleteIfExists(outFile) }
+                runQuietly { Files.deleteIfExists(outFile) }
                 val progressBase = 0.1f + 0.15f * attemptIdx
                 onProgress(
                     progressBase.coerceAtMost(0.5f),
@@ -344,14 +345,14 @@ class BuiltInNcnnProvider(
         val stdoutBuf = StringBuilder()
         val stderrBuf = StringBuilder()
         val outThread = Thread {
-            runCatching {
+            runQuietly {
                 process.inputStream.bufferedReader().use { reader ->
                     reader.forEachLine { line -> if (stdoutBuf.length < 16_384) stdoutBuf.appendLine(line) }
                 }
             }
         }.apply { isDaemon = true; start() }
         val errThread = Thread {
-            runCatching {
+            runQuietly {
                 process.errorStream.bufferedReader().use { reader ->
                     reader.forEachLine { line -> if (stderrBuf.length < 16_384) stderrBuf.appendLine(line) }
                 }
@@ -380,7 +381,7 @@ class BuiltInNcnnProvider(
     private fun deleteRecursively(dir: Path) {
         if (!dir.exists()) return
         Files.walk(dir).use { stream ->
-            stream.sorted(Comparator.reverseOrder()).forEach { runCatching { Files.deleteIfExists(it) } }
+            stream.sorted(Comparator.reverseOrder()).forEach { runQuietly { Files.deleteIfExists(it) } }
         }
     }
 

@@ -60,6 +60,7 @@ object SyntheticExternalCrashWorker {
 
 @org.junit.jupiter.api.Tag("integration")
 class WasmAndExternalRuntimeTest {
+    private val encodeDefaultsJson = Json { encodeDefaults = true }
 
     // ---- Minimal WebAssembly 1.0 binary encoder for real end-to-end Chicory tests ----
 
@@ -230,7 +231,7 @@ class WasmAndExternalRuntimeTest {
             runtimeMode = WasmPluginRuntime.RUNTIME_MODE,
             wasmModule = "plugin.wasm",
         )
-        val manifestBytes = Json { encodeDefaults = true }
+        val manifestBytes = encodeDefaultsJson
             .encodeToString(ModifierPluginManifest.serializer(), manifest)
             .toByteArray(Charsets.UTF_8)
         val zipPath = workDir.resolve("$pluginId-$version.zip")
@@ -376,7 +377,7 @@ class WasmAndExternalRuntimeTest {
             embedPolicy = PluginEmbedPolicy.EXTERNAL_ONLY,
             externalArtifacts = externalArtifacts,
         )
-        val manifestBytes = Json { encodeDefaults = true }
+        val manifestBytes = encodeDefaultsJson
             .encodeToString(ModifierPluginManifest.serializer(), manifest)
             .toByteArray(Charsets.UTF_8)
         val zipPath = workDir.resolve("$pluginId-$version.zip")

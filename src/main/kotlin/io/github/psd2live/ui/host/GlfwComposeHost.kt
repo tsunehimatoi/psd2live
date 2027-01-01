@@ -31,6 +31,8 @@ import io.github.psd2live.render.ExternalWindowHost
 import io.github.psd2live.render.SkiaGpu
 import io.github.psd2live.render.WindowGpu
 import io.github.psd2live.util.UiThreadDispatch
+import io.github.psd2live.util.runBestEffort
+import io.github.psd2live.util.runQuietly
 import io.github.psd2live.ui.state.PSD2LiveViewModel
 import io.github.psd2live.ui.views.PSD2LiveHeadlessApp
 import kotlinx.coroutines.CoroutineDispatcher
@@ -302,8 +304,8 @@ object GlfwComposeHost {
 				val w = wBuf.get(0).coerceAtLeast(1)
 				val h = hBuf.get(0).coerceAtLeast(1)
 				if (surface != null && w == fbWidth && h == fbHeight) return
-				runCatching { surface?.close() }
-				runCatching { backendTarget?.close() }
+				runQuietly { surface?.close() }
+				runQuietly { backendTarget?.close() }
 				surface = null
 				backendTarget = null
 				fbWidth = w
@@ -333,25 +335,25 @@ object GlfwComposeHost {
 			if (closed) return
 			closed = true
 			try {
-				runCatching { GLFW.glfwMakeContextCurrent(windowHandle) }
-				runCatching { scene.close() }
-				runCatching { frameRecomposer.close() }
+				runQuietly { GLFW.glfwMakeContextCurrent(windowHandle) }
+				runQuietly { scene.close() }
+				runQuietly { frameRecomposer.close() }
 				SkiaGpu.unregisterExternalPrimary(windowGpu)
 			} finally {
 				openFlag.set(false)
 			}
-			runCatching { surface?.close() }
-			runCatching { backendTarget?.close() }
+			runQuietly { surface?.close() }
+			runQuietly { backendTarget?.close() }
 			surface = null
 			backendTarget = null
-			runCatching { directContext.close() }
+			runQuietly { directContext.close() }
 			if (UiThreadDispatch.active() === dispatcher) {
 				UiThreadDispatch.install(null)
 			}
-			runCatching { Callbacks.glfwFreeCallbacks(windowHandle) }
-			runCatching { GLFW.glfwDestroyWindow(windowHandle) }
-			runCatching { GLFW.glfwSetErrorCallback(null)?.free() }
-			runCatching { GLFW.glfwTerminate() }
+			runQuietly { Callbacks.glfwFreeCallbacks(windowHandle) }
+			runQuietly { GLFW.glfwDestroyWindow(windowHandle) }
+			runQuietly { GLFW.glfwSetErrorCallback(null)?.free() }
+			runBestEffort("GlfwComposeHost.terminate") { GLFW.glfwTerminate() }
 		}
 
 		internal fun waitForNextEventOrFrame(timeoutSeconds: Double = 0.016) {
@@ -589,7 +591,7 @@ object GlfwComposeHost {
 				session.stepFrame(pollEvents = true, swapBuffers = true)
 			}
 		} finally {
-			runCatching { viewModel.close() }
+			runQuietly { viewModel.close() }
 			session.close()
 		}
 	}

@@ -110,6 +110,7 @@ import io.github.psd2live.ui.views.texture.BarTooltip
 import io.github.psd2live.ui.views.texture.MenuGlide
 import io.github.psd2live.ui.views.texture.glideItem
 import io.github.psd2live.ui.views.tooloptions.ContextMenuPopup
+import io.github.psd2live.util.runQuietly
 import java.io.File
 import java.time.Instant
 import java.time.ZoneId
@@ -384,7 +385,7 @@ internal fun StartMainPanel(state: PSD2LiveState, viewModel: PSD2LiveViewModel, 
 	val activePath = activeOpenFilePath(state)
 	val primary = { startPrimary(section, files, activePath, viewModel) }
 	val focus = remember { FocusRequester() }
-	LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+	LaunchedEffect(Unit) { runQuietly { focus.requestFocus() } }
 	Column(
 		Modifier.fillMaxSize()
 			.focusRequester(focus)

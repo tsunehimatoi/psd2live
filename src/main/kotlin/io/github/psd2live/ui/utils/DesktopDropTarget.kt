@@ -2,6 +2,8 @@
 package io.github.psd2live.ui.utils
 
 import io.github.psd2live.i18n.tr
+import io.github.psd2live.util.runBestEffort
+import io.github.psd2live.util.runQuietly
 import java.awt.Component
 import java.awt.Container
 import java.awt.Window
@@ -131,7 +133,9 @@ object DesktopDropTarget {
 		// The files of the drag in progress, read once when it enters; empty when the system withholds them until the drop.
 		var carried: List<File> = emptyList()
 		fun screenOf(dtde: DropTargetDragEvent) = java.awt.Point(dtde.location).also { point ->
-			runCatching { SwingUtilities.convertPointToScreen(point, dtde.dropTargetContext.component) }
+			runBestEffort("DesktopDropTarget.convertPointToScreen") {
+				SwingUtilities.convertPointToScreen(point, dtde.dropTargetContext.component)
+			}
 		}
 		/** Accepts the drag where a drop would do something, and reports where it is. */
 		fun track(dtde: DropTargetDragEvent) {
@@ -174,7 +178,9 @@ object DesktopDropTarget {
 						if (files.isNotEmpty()) {
 							val component = dtde.dropTargetContext.component
 							val screen = java.awt.Point(dtde.location)
-							runCatching { SwingUtilities.convertPointToScreen(screen, component) }
+							runBestEffort("DesktopDropTarget.convertPointToScreen") {
+								SwingUtilities.convertPointToScreen(screen, component)
+							}
 							onFilesDropped(files, screen)
 							dtde.dropComplete(true)
 							return
@@ -184,7 +190,7 @@ object DesktopDropTarget {
 						dtde.rejectDrop()
 					}
 				} catch (_: Throwable) {
-					runCatching { dtde.dropComplete(false) }
+					runQuietly { dtde.dropComplete(false) }
 				}
 			}
 		}

@@ -3,6 +3,7 @@
  */
 package io.github.psd2live.ui.state
 
+import io.github.psd2live.util.runBestEffort
 import java.util.prefs.Preferences
 
 /** Keeps a safe startup mode until a Desktop session closes normally. */
@@ -15,7 +16,7 @@ internal class CanvasBackgroundRecovery(private val preferences: Preferences) {
 	fun begin() {
 		if (runCatching { preferences.getBoolean(PENDING, false) }.getOrDefault(false)) {
 			kind = safeKind(runCatching { preferences.get(SAFE_KIND, null) }.getOrNull())
-			runCatching {
+			runBestEffort("CanvasBackgroundRecovery.restore") {
 				preferences.put(KIND, kind.id)
 				preferences.putBoolean(PENDING, false)
 				preferences.flush()
@@ -28,7 +29,7 @@ internal class CanvasBackgroundRecovery(private val preferences: Preferences) {
 	fun select(next: CanvasBackgroundKind) {
 		if (next == CanvasBackgroundKind.TRANSPARENT) {
 			if (!armed) {
-				runCatching {
+				runBestEffort("CanvasBackgroundRecovery.arm") {
 					val stored = CanvasBackgroundKind.fromId(preferences.get(KIND, null))
 					val safe = if (stored == CanvasBackgroundKind.TRANSPARENT) safeKind(preferences.get(SAFE_KIND, null)) else stored
 					preferences.put(SAFE_KIND, safe.id)
@@ -39,7 +40,7 @@ internal class CanvasBackgroundRecovery(private val preferences: Preferences) {
 				armed = true
 			}
 		} else {
-			runCatching {
+			runBestEffort("CanvasBackgroundRecovery.select") {
 				preferences.put(KIND, next.id)
 				preferences.put(SAFE_KIND, next.id)
 				// Keep the marker until normal shutdown: replacing the transparent window can also stall.
@@ -51,7 +52,7 @@ internal class CanvasBackgroundRecovery(private val preferences: Preferences) {
 
 	/** Never call from a shutdown hook: termination signals are not evidence of a working window. */
 	fun finish() {
-		runCatching {
+		runBestEffort("CanvasBackgroundRecovery.finish") {
 			preferences.put(KIND, kind.id)
 			preferences.putBoolean(PENDING, false)
 			preferences.flush()

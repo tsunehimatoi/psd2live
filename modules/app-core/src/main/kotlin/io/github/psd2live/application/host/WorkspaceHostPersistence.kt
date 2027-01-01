@@ -1,6 +1,7 @@
 /** Persistence, recovery checkpoints, project open/save/repack/purge, and embedded plugin trust for [WorkspaceHost]. */
 package io.github.psd2live.application
 
+import io.github.psd2live.util.runQuietly
 import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.core.modifier.RigModifierStack
 import io.github.psd2live.document.Bounds
@@ -298,7 +299,7 @@ suspend fun <V> WorkspaceHost<V>.doOpenProjectAsCopy(path: Path, discardUnsaved:
     val installed = try {
         openProject(copyArchive, discardUnsaved = discardUnsaved, detachAsCopy = true)
     } catch (t: Throwable) {
-        runCatching { ProjectArchive.deleteTemporaryDirectory(tempDir) }
+        runQuietly { ProjectArchive.deleteTemporaryDirectory(tempDir) }
         throw t
     }
     rememberProjectDirectory(tempDir)

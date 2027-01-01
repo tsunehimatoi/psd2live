@@ -1,6 +1,9 @@
 /** Cross-process registry of live PSD2Live instances under `~/.psd2live/instances/`. */
 package io.github.psd2live.application
 
+import io.github.psd2live.util.closeQuietly
+import io.github.psd2live.util.runBestEffort
+import io.github.psd2live.util.runQuietly
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -126,7 +129,7 @@ class AppInstanceRegistry(
             isCurrent = true,
         )
         currentSnapshot = next
-        runCatching { writeRecord(file, next) }
+        runBestEffort("AppInstanceRegistry.writeRecord") { writeRecord(file, next) }
         refresh()
     }
 
@@ -157,12 +160,12 @@ class AppInstanceRegistry(
     fun listLiveInstances(): List<RunningInstanceInfo> {
         if (!Files.isDirectory(directory)) return if (closed.get()) emptyList() else listOf(currentSnapshot)
         val live = ArrayList<RunningInstanceInfo>()
-        runCatching {
+        runBestEffort("AppInstanceRegistry.listLiveInstances") {
             Files.list(directory).use { stream ->
                 stream.filter { Files.isRegularFile(it) && it.fileName.toString().endsWith(".json") }.forEach { entry ->
                     val parsed = readRecord(entry)
                     if (parsed == null) {
-                        runCatching { Files.deleteIfExists(entry) }
+                        runQuietly { Files.deleteIfExists(entry) }
                         return@forEach
                     }
                     val alive = parsed.instanceId == currentInstanceId && !closed.get() ||
@@ -170,9 +173,9 @@ class AppInstanceRegistry(
                     if (alive) {
                         live += parsed.copy(isCurrent = parsed.instanceId == currentInstanceId)
                     } else {
-                        runCatching { Files.deleteIfExists(entry) }
-                        runCatching { Files.deleteIfExists(directory.resolve("${parsed.instanceId}.lock")) }
-                        runCatching { Files.deleteIfExists(tokenFile(directory, parsed.instanceId)) }
+                        runQuietly { Files.deleteIfExists(entry) }
+                        runQuietly { Files.deleteIfExists(directory.resolve("${parsed.instanceId}.lock")) }
+                        runQuietly { Files.deleteIfExists(tokenFile(directory, parsed.instanceId)) }
                     }
                 }
             }
@@ -236,7 +239,7 @@ class AppInstanceRegistry(
                     refresh()
                 }
             } finally {
-                runCatching { watchService?.close() }
+                watchService.closeQuietly()
             }
         }
     }
@@ -245,8 +248,8 @@ class AppInstanceRegistry(
         if (!closed.compareAndSet(false, true)) return
         watchJob?.cancel()
         watchJob = null
-        runCatching { Files.deleteIfExists(file) }
-        runCatching { deleteToken() }
+        runQuietly { Files.deleteIfExists(file) }
+        deleteToken()
     }
 
     private fun writeRecord(target: Path, info: RunningInstanceInfo) {
@@ -289,7 +292,7 @@ class AppInstanceRegistry(
         /** Removes `<directory>/<instanceId>.token` if it exists. */
         fun deleteTokenFile(directory: Path = defaultDirectory(), instanceId: String) {
             if (!isValidInstanceId(instanceId)) return
-            runCatching { Files.deleteIfExists(tokenFile(directory, instanceId)) }
+            runQuietly { Files.deleteIfExists(tokenFile(directory, instanceId)) }
         }
 
         /**
@@ -302,20 +305,20 @@ class AppInstanceRegistry(
         ): List<RunningInstanceInfo> {
             if (!Files.isDirectory(directory)) return emptyList()
             val live = ArrayList<RunningInstanceInfo>()
-            runCatching {
+            runBestEffort("AppInstanceRegistry.listLiveInstances") {
                 Files.list(directory).use { stream ->
                     stream.filter { Files.isRegularFile(it) && it.fileName.toString().endsWith(".json") }.forEach { entry ->
                         val parsed = readRecord(entry)
                         if (parsed == null) {
-                            runCatching { Files.deleteIfExists(entry) }
+                            runQuietly { Files.deleteIfExists(entry) }
                             return@forEach
                         }
                         if (isProcessAlive(parsed.pid, parsed.startInstant)) {
                             live += parsed.copy(isCurrent = false)
                         } else {
-                            runCatching { Files.deleteIfExists(entry) }
-                            runCatching { Files.deleteIfExists(directory.resolve("${parsed.instanceId}.lock")) }
-                            runCatching { Files.deleteIfExists(tokenFile(directory, parsed.instanceId)) }
+                            runQuietly { Files.deleteIfExists(entry) }
+                            runQuietly { Files.deleteIfExists(directory.resolve("${parsed.instanceId}.lock")) }
+                            runQuietly { Files.deleteIfExists(tokenFile(directory, parsed.instanceId)) }
                         }
                     }
                 }
@@ -332,7 +335,7 @@ class AppInstanceRegistry(
                 retryWindowsMove(temp, target)
                 restrictPermissions(target)
             } catch (t: Throwable) {
-                runCatching { Files.deleteIfExists(temp) }
+                runQuietly { Files.deleteIfExists(temp) }
                 throw t
             }
         }
@@ -421,12 +424,14 @@ class AppInstanceRegistry(
         fun restrictPermissions(path: Path) {
             val posix = Files.getFileAttributeView(path, PosixFileAttributeView::class.java)
             if (posix != null) {
-                runCatching { posix.setPermissions(PosixFilePermissions.fromString("rw-------")) }
+                runBestEffort("AppInstanceRegistry.restrictPermissions.posix") {
+                    posix.setPermissions(PosixFilePermissions.fromString("rw-------"))
+                }
                 return
             }
             val acl = Files.getFileAttributeView(path, AclFileAttributeView::class.java)
             if (acl != null) {
-                runCatching {
+                runBestEffort("AppInstanceRegistry.restrictPermissions.acl") {
                     val entry = AclEntry.newBuilder()
                         .setType(AclEntryType.ALLOW)
                         .setPrincipal(acl.owner)

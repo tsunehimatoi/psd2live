@@ -18,6 +18,8 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import io.github.psd2live.rig.model.ParameterId
 import io.github.psd2live.util.SourceCheckout
+import io.github.psd2live.util.runBestEffort
+import io.github.psd2live.util.runQuietly
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
@@ -392,7 +394,7 @@ class CubismSdkPreviewSession constructor(
                     return handle
                 }
             } catch (failure: Throwable) {
-                runCatching { native.Live2D_DestroyModel(handle) }
+                runQuietly { native.Live2D_DestroyModel(handle) }
                 throw failure
             }
         }
@@ -588,7 +590,7 @@ class CubismSdkPreviewSession constructor(
 						val prepared = try {
 							prepareLoad(raw, loadedFingerprint)
 						} catch (failure: Throwable) {
-							binding?.api?.let { native -> runCatching { disposeModels(native) } }
+							binding?.api?.let { native -> runBestEffort("CubismSdkPreviewSession.disposeModels") { disposeModels(native) } }
 							postStatus("compare runtime bundle: ${failure.message ?: failure.javaClass.simpleName}")
 							continue
 						}
@@ -776,7 +778,7 @@ class CubismSdkPreviewSession constructor(
 			}
 			return true
 		} catch (failure: Throwable) {
-			binding?.api?.let { native -> runCatching { disposeModels(native) } }
+			binding?.api?.let { native -> runBestEffort("CubismSdkPreviewSession.disposeModels") { disposeModels(native) } }
 			postStatus("$stage: ${failure.message ?: failure.javaClass.simpleName}")
 			return true
 		}
@@ -1442,7 +1444,7 @@ class CubismSdkPreviewSession constructor(
 					for (relative in runtimeFiles()) extract(directory, relative, customDir, platformDir)
 					SymbolLookup.libraryLookup(directory.resolve(libraryName), Arena.global())
 				} catch (failure: Throwable) {
-					runCatching { directory.toFile().deleteRecursively() }
+					runQuietly { directory.toFile().deleteRecursively() }
 					throw failure
 				}
 			}

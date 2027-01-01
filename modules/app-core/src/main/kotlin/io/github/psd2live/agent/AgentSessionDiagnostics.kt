@@ -1,6 +1,8 @@
 /** Tracks MCP HTTP session lifecycle events with serialized ordering and close reasons. */
 package io.github.psd2live.agent
 
+import io.github.psd2live.util.runBestEffort
+
 enum class AgentSessionEventKind { INITIALIZED, INITIALIZED_REPEATED, DELETE_REQUESTED, CLOSED }
 
 /** A DELETE was being handled, the endpoint stopped, or the transport closed for an unspecified reason. */
@@ -82,6 +84,6 @@ class AgentSessionDiagnostics(
             kind, id, session.client, sessions.values.count { it.initializationCount > 0 },
             session.initializationCount, ((nanoTime() - session.startedAt) / 1_000_000).coerceAtLeast(0), reason, firstClientConnection,
         )
-        runCatching { observer?.onSessionEvent(event) }
+        runBestEffort("AgentSessionDiagnostics.onSessionEvent") { observer?.onSessionEvent(event) }
     }
 }

@@ -3,6 +3,7 @@ package io.github.psd2live.agent
 
 import io.github.psd2live.application.*
 import io.github.psd2live.project.MutationAuthor
+import io.github.psd2live.util.runBestEffort
 import io.modelcontextprotocol.kotlin.sdk.types.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
@@ -168,12 +169,12 @@ class AgentToolCatalog(
         }
         val requestPreview = arguments?.let { (it["request"] as? JsonObject) ?: it }
         val beforeHistoryNodeId = runCatching { workspace.snapshot().historyHeadNodeId }.getOrNull()
-        runCatching { observer.onCallStarted(callId, tool.name, initialOperation, requestPreview, beforeHistoryNodeId) }
+        runBestEffort("AgentToolCatalog.onCallStarted") { observer.onCallStarted(callId, tool.name, initialOperation, requestPreview, beforeHistoryNodeId) }
         val mcpBridge = currentCoroutineContext()[AgentMcpProgressBridge]
         val sink = WorkspaceProgressSink { progress, message, stepIndex, stepTotal ->
-            runCatching { observer.onCallProgress(callId, progress, message, stepIndex, stepTotal) }
+            runBestEffort("AgentToolCatalog.onCallProgress") { observer.onCallProgress(callId, progress, message, stepIndex, stepTotal) }
             mcpBridge?.let { bridge ->
-                runCatching { bridge.send((progress * 100.0).coerceIn(0.0, 100.0), 100.0, message) }
+                runBestEffort("AgentToolCatalog.sendProgress") { bridge.send((progress * 100.0).coerceIn(0.0, 100.0), 100.0, message) }
             }
         }
         val result = withContext(sink) { tool.handler(arguments) }
@@ -190,7 +191,7 @@ class AgentToolCatalog(
             error = structured?.get("error") as? JsonObject,
             images = result.content.filterIsInstance<ImageContent>().mapNotNull { runCatching { Base64.getDecoder().decode(it.data) }.getOrNull() },
         )
-        runCatching { observer.onCallFinished(callId, record) }
+        runBestEffort("AgentToolCatalog.onCallFinished") { observer.onCallFinished(callId, record) }
         result
     }
 
@@ -320,7 +321,7 @@ class AgentToolCatalog(
         val mcpBridge = currentCoroutineContext()[AgentMcpProgressBridge]
         val callContext: CoroutineContext = if (existingSink == null && mcpBridge != null) {
             sessionView + WorkspaceProgressSink { progress, message, _, _ ->
-                runCatching { mcpBridge.send((progress * 100.0).coerceIn(0.0, 100.0), 100.0, message) }
+                runBestEffort("AgentToolCatalog.sendProgress") { mcpBridge.send((progress * 100.0).coerceIn(0.0, 100.0), 100.0, message) }
             }
         } else {
             sessionView

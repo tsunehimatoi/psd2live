@@ -62,8 +62,9 @@ fun ExportPsdDialog(
 	val canvasH = analysis.source.heightPx * selectedScale
 	val layerCount = if (includeGenerated) analysis.layers.size else analysis.source.layers.size
 
-	val export = {
-		runCatching { Path.of(targetPathString) }.getOrNull()?.let { viewModel.exportPsd(it, selectedScale, includeGenerated) }
+	val export: () -> Unit = {
+		val target = runCatching { Path.of(targetPathString) }.getOrNull()
+		if (target != null) viewModel.exportPsd(target, selectedScale, includeGenerated)
 	}
 	ModalDialogFrame(
 		title = tr("exportPsd.title"),

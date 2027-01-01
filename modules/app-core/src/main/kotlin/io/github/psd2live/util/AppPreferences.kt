@@ -150,8 +150,8 @@ object AppPreferences {
 
 	fun flushAll() {
 		if (!resolvedLazy.isInitialized()) return
-		runCatching { resolved.fileStore?.flushIfDirty() }
-		runCatching { resolved.root.flush() }
+		runBestEffort("AppPreferences.flushFileStore") { resolved.fileStore?.flushIfDirty() }
+		runBestEffort("AppPreferences.flushRoot") { resolved.root.flush() }
 	}
 
 	/**
@@ -182,14 +182,14 @@ object AppPreferences {
 		legacyRootProvider: () -> Preferences = { Preferences.userRoot() },
 	) {
 		if (activeBackend != null) {
-			runCatching { clearNodesOn(activeBackend.root) }
+			runBestEffort("AppPreferences.clearActiveNodes") { clearNodesOn(activeBackend.root) }
 			if (!activeBackend.portableSidecar) {
 				activeBackend.fileStore?.let { store ->
-					runCatching { store.deleteBackingFile() }
+					runBestEffort("AppPreferences.deleteBackingFile") { store.deleteBackingFile() }
 				}
 			}
 			if (!activeBackend.isolated && activeBackend.info.kind != BackendKind.PLATFORM) {
-				runCatching { clearNodesOn(legacyRootProvider()) }
+				runBestEffort("AppPreferences.clearLegacyNodes") { clearNodesOn(legacyRootProvider()) }
 			}
 			return
 		}
@@ -209,7 +209,7 @@ object AppPreferences {
 		val portableSidecar = portableSidecarFile(jpackageAppPath)
 		if (portableSidecar != null) {
 			// Preserve the portable sidecar file marker so the next launch remains portable, while clearing its nodes.
-			runCatching {
+			runBestEffort("AppPreferences.clearPortableSidecar") {
 				val store = FilePreferencesStore(portableSidecar)
 				store.verifyWritable()
 				clearNodesOn(store.root)
@@ -218,14 +218,14 @@ object AppPreferences {
 		}
 
 		if (!customPreferencesFactory.isNullOrBlank()) {
-			runCatching { clearNodesOn(legacyRootProvider()) }
+			runBestEffort("AppPreferences.clearFactoryNodes") { clearNodesOn(legacyRootProvider()) }
 			return
 		}
 
 		if (defaultFile != null) {
 			FilePreferencesStore.deleteFilesIfPresent(defaultFile)
 		}
-		runCatching { clearNodesOn(legacyRootProvider()) }
+		runBestEffort("AppPreferences.clearLegacyNodes") { clearNodesOn(legacyRootProvider()) }
 	}
 
 	fun clearNodesOn(root: Preferences) {
@@ -541,7 +541,7 @@ class FilePreferencesStore(rawFile: Path) {
 		try {
 			Files.writeString(probe, "", StandardCharsets.UTF_8)
 		} finally {
-			runCatching { Files.deleteIfExists(probe) }
+			runQuietly { Files.deleteIfExists(probe) }
 		}
 	}
 
@@ -717,7 +717,7 @@ class FilePreferencesStore(rawFile: Path) {
 			Files.writeString(tmp, payload, StandardCharsets.UTF_8)
 			moveWithRetry(tmp, file)
 		} catch (failure: Exception) {
-			runCatching { Files.deleteIfExists(tmp) }
+			runQuietly { Files.deleteIfExists(tmp) }
 			throw failure
 		}
 	}
@@ -764,7 +764,7 @@ class FilePreferencesStore(rawFile: Path) {
 				try {
 					block()
 				} finally {
-					runCatching { fileLock.release() }
+					runQuietly { fileLock.release() }
 				}
 			}
 		} finally {
@@ -785,10 +785,10 @@ class FilePreferencesStore(rawFile: Path) {
 				val fileLock = channel.lock()
 				return channel to fileLock
 			} catch (failure: OverlappingFileLockException) {
-				runCatching { channel?.close() }
+				channel.closeQuietly()
 				lastError = failure
 			} catch (failure: IOException) {
-				runCatching { channel?.close() }
+				channel.closeQuietly()
 				lastError = failure
 			}
 			if (attempt + 1 < LOCK_RETRY_ATTEMPTS) {
@@ -850,7 +850,7 @@ class FilePreferencesStore(rawFile: Path) {
 		dirty = true
 		if (flushScheduled.compareAndSet(false, true)) {
 			scheduler.schedule({
-				runCatching { flushIfDirty() }
+				runBestEffort("AppPreferences.autoFlush") { flushIfDirty() }
 			}, AUTO_FLUSH_DELAY_MS, TimeUnit.MILLISECONDS)
 		}
 	}
@@ -994,17 +994,17 @@ class FilePreferencesStore(rawFile: Path) {
 						channel.use { ch ->
 							val fileLock = runCatching { ch.lock() }.getOrNull()
 							try {
-								runCatching { Files.deleteIfExists(target) }
+								runQuietly { Files.deleteIfExists(target) }
 							} finally {
-								runCatching { fileLock?.release() }
+								runQuietly { fileLock?.release() }
 							}
 						}
 					} else {
-						runCatching { Files.deleteIfExists(target) }
+						runQuietly { Files.deleteIfExists(target) }
 					}
-					runCatching { Files.deleteIfExists(lockPath) }
+					runQuietly { Files.deleteIfExists(lockPath) }
 				} else {
-					runCatching { Files.deleteIfExists(target) }
+					runQuietly { Files.deleteIfExists(target) }
 				}
 			} finally {
 				jvmLock.unlock()
@@ -1044,10 +1044,10 @@ class FilePreferencesStore(rawFile: Path) {
 			liveStores.removeIf { it.get() == null }
 			liveStores.add(WeakReference(store))
 			if (shutdownHookRegistered.compareAndSet(false, true)) {
-				runCatching {
+				runBestEffort("AppPreferences.registerShutdownHook") {
 					Runtime.getRuntime().addShutdownHook(Thread({
 						for (ref in liveStores) {
-							runCatching { ref.get()?.flushIfDirty() }
+							runBestEffort("AppPreferences.shutdownFlush") { ref.get()?.flushIfDirty() }
 						}
 					}, "psd2live-prefs-shutdown-flush"))
 				}

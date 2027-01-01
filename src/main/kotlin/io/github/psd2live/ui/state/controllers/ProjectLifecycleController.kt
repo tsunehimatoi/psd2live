@@ -91,7 +91,7 @@ internal class ProjectLifecycleController(
             try {
                 // Every accepted save for this project still executes; only its UI completion is supersedable.
                 if (!ownsProject()) return@launch
-                saveNow(path)
+                val _ = saveNow(path)
                 if (!ownsRequest()) return@launch
                 updateState { it.copy(showProjectLocationDialog = false) }
                 if (navigation == navigationSequence && !state().projectDirty && !hasUnsavedChanges() &&

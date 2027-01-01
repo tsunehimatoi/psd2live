@@ -2,6 +2,7 @@
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*
+import io.github.psd2live.util.runQuietly
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.atomic.AtomicBoolean
@@ -97,7 +98,7 @@ class PreviewMeshCache(capacity: Int = 1024) {
                 val key = Key(input.width, input.height, knownDigest, threshold, settings, input.unitScale, input.detail, input.coverAllAlpha)
                 val alreadyHandled = synchronized(lock) {
                     if (entries.containsKey(key)) {
-                        entries[key] // Promote LRU order while preserving cached null results.
+                        val _ = entries[key] // Promote LRU order while preserving cached null results.
                         true
                     } else {
                         pending.containsKey(key)
@@ -106,7 +107,7 @@ class PreviewMeshCache(capacity: Int = 1024) {
                 if (alreadyHandled) continue
             }
             val work = RigBuildProfile.propagate {
-                if (!cancelled.get()) runCatching {
+                if (!cancelled.get()) runQuietly {
                     generate(input.width, input.height, input.rgba, threshold, settings, input.unitScale, input.detail, input.coverAllAlpha)
                 }
             }

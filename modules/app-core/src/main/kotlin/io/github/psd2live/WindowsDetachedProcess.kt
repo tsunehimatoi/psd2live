@@ -1,6 +1,7 @@
 /** Launches detached Windows daemon processes via Win32 `CreateProcessW` with job-object breakaway support. */
 package io.github.psd2live
 
+import io.github.psd2live.util.runQuietly
 import java.lang.foreign.Arena
 import java.lang.foreign.FunctionDescriptor
 import java.lang.foreign.Linker
@@ -256,13 +257,13 @@ object WindowsDetachedProcess {
 				val hProcess = processInfo.get(ValueLayout.ADDRESS, 0L)
 				val hThread = processInfo.get(ValueLayout.ADDRESS, 8L)
 				val pid = Integer.toUnsignedLong(processInfo.get(ValueLayout.JAVA_INT, 16L))
-				runCatching { closeHandle.invokeExact(hThread) as Int }
-				runCatching { closeHandle.invokeExact(hProcess) as Int }
+				runQuietly { closeHandle.invokeExact(hThread) as Int }
+				runQuietly { closeHandle.invokeExact(hProcess) as Int }
 				return LaunchResult(pid = pid, detachedFromJob = detachedFromJob, breakawayDenied = breakawayDenied)
 			} finally {
-				runCatching { closeHandle.invokeExact(logHandle) as Int }
+				runQuietly { closeHandle.invokeExact(logHandle) as Int }
 				if (nulHandle.address() != INVALID_HANDLE_VALUE) {
-					runCatching { closeHandle.invokeExact(nulHandle) as Int }
+					runQuietly { closeHandle.invokeExact(nulHandle) as Int }
 				}
 			}
 		}

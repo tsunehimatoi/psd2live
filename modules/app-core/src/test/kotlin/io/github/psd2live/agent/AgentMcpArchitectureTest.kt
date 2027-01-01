@@ -5,6 +5,7 @@
 package io.github.psd2live.agent
 
 import io.github.psd2live.application.*
+import io.github.psd2live.util.runQuietly
 import io.modelcontextprotocol.kotlin.sdk.server.ClientConnection
 import io.modelcontextprotocol.kotlin.sdk.types.ImageContent
 import kotlinx.coroutines.runBlocking
@@ -571,7 +572,7 @@ class AgentMcpArchitectureTest {
             assertEquals(AgentCapabilityScope.CUBISM, reloaded.scope)
             assertTrue(reloaded.strictScope)
         } finally {
-            runCatching { node.removeNode() }
+            runQuietly { node.removeNode() }
         }
     }
 }

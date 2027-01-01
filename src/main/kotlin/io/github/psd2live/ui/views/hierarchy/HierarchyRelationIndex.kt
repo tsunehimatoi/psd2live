@@ -257,7 +257,6 @@ internal class HierarchyRelationIndex(
 			for (winId in knownSeeThroughWindows) {
 				if (winId in presentIds) seeThroughOriginals += winId
 			}
-			val byName = drawables.groupBy { it.name }
 			for (d in drawables) {
 				val id = d.id.raw
 				if (id in seeThroughCopies) continue
@@ -283,8 +282,6 @@ internal class HierarchyRelationIndex(
 					}
 				}
 			}
-			// Suppress unused local if needed
-			byName.size
 
 			val masksByTarget = LinkedHashMap<String, MaskBinding>()
 			val targetsByMaskMut = LinkedHashMap<String, MutableList<MaskedMember>>()

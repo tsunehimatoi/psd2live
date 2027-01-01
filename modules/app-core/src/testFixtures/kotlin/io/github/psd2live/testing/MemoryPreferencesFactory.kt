@@ -4,6 +4,7 @@
  */
 package io.github.psd2live.testing
 
+import io.github.psd2live.util.runQuietly
 import java.util.prefs.AbstractPreferences
 import java.util.prefs.Preferences
 import java.util.prefs.PreferencesFactory
@@ -36,7 +37,7 @@ class MemoryPreferencesFactory : PreferencesFactory {
 		val pluginDirectory: String by lazy {
 			val directory = java.nio.file.Files.createTempDirectory("psd2live-test-plugins-")
 			Runtime.getRuntime().addShutdownHook(Thread {
-				runCatching { java.nio.file.Files.walk(directory).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach(java.nio.file.Files::deleteIfExists) } }
+				runQuietly { java.nio.file.Files.walk(directory).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach(java.nio.file.Files::deleteIfExists) } }
 			})
 			directory.toString()
 		}

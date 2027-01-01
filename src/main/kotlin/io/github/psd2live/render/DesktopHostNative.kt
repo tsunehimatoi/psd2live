@@ -1,6 +1,8 @@
 /** FFM bindings for the standalone desktop-host native library (interop probes, tearing, and overlays). */
 package io.github.psd2live.render
 
+import io.github.psd2live.util.closeQuietly
+import io.github.psd2live.util.runQuietly
 import java.io.File
 import java.lang.foreign.Arena
 import java.lang.foreign.FunctionDescriptor
@@ -430,8 +432,8 @@ internal class DesktopHostNative private constructor(private val native: Binding
 		override fun close() {
 			val ptr = handle ?: return
 			handle = null
-			runCatching { native.overlayDestroy(ptr) }
-			runCatching { scratchArena.close() }
+			runQuietly { native.overlayDestroy(ptr) }
+			scratchArena.closeQuietly()
 		}
 	}
 

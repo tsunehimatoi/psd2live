@@ -5,6 +5,7 @@ import io.github.psd2live.ui.theme.CustomTheme
 import io.github.psd2live.ui.theme.ThemeCatalog
 import io.github.psd2live.ui.theme.ThemeCodec
 import io.github.psd2live.util.AppPreferences
+import io.github.psd2live.util.runBestEffort
 import java.awt.GraphicsEnvironment
 import java.nio.file.Path
 import java.security.MessageDigest
@@ -32,7 +33,7 @@ object AppSettings {
 
 	fun rememberWindowSize(width: Float, height: Float) {
 		if (!width.isFinite() || !height.isFinite()) return
-		runCatching {
+		runBestEffort("AppSettings.rememberWindowSize") {
 			preferences.putFloat("window_width", width); preferences.putFloat("window_height", height)
 			preferences.flush()
 		}
@@ -57,7 +58,7 @@ object AppSettings {
 		get() = windowModeState.value
 		set(value) {
 			windowModeState.value = value
-			runCatching {
+			runBestEffort("AppSettings.setWindowMode") {
 				preferences.put("window_mode", value.name)
 				if (value != WindowMode.FULLSCREEN) preferences.put("window_restore_mode", value.name)
 			}
@@ -95,7 +96,7 @@ object AppSettings {
 		get() = workspaceTabLayoutState.value
 		set(value) {
 			workspaceTabLayoutState.value = value
-			runCatching {
+			runBestEffort("AppSettings.setWorkspaceTabLayout") {
 				preferences.put("workspace_tab_layout", value.name)
 				preferences.flush()
 			}
@@ -112,7 +113,7 @@ object AppSettings {
 		get() = workspaceTabRailExpandedState.value
 		set(value) {
 			workspaceTabRailExpandedState.value = value
-			runCatching {
+			runBestEffort("AppSettings.setWorkspaceTabRailExpanded") {
 				preferences.putBoolean("workspace_tab_rail_expanded", value)
 				preferences.flush()
 			}
@@ -139,13 +140,13 @@ object AppSettings {
 			val clamped = value.coerceIn(24f, 240f)
 			if (cachedParameterNameWidth == clamped) return
 			cachedParameterNameWidth = clamped
-			runCatching { preferences.putFloat("parameter_name_width", clamped) }
+			runBestEffort("AppSettings.setParameterNameWidth") { preferences.putFloat("parameter_name_width", clamped) }
 		}
 
 	private const val KEY_CLEARTYPE_WINDOW_AA_MIGRATED = "window_aa_cleartype_v1"
 
 	private fun migrateLegacyWindowAntialiasingOnce(prefs: Preferences) {
-		runCatching {
+		runBestEffort("AppSettings.migrateLegacyWindowAntialiasingOnce") {
 			if (!prefs.getBoolean(KEY_CLEARTYPE_WINDOW_AA_MIGRATED, false)) {
 				prefs.putBoolean(KEY_CLEARTYPE_WINDOW_AA_MIGRATED, true)
 				if (prefs.get("antialiasing_samples", null) == "4") {
@@ -182,7 +183,7 @@ object AppSettings {
 			previewFrameRateState.value = value.frameRateLimit.fps
 			io.github.psd2live.render.GraphicsSettings.update(value)
 			val toPersist = computePersistedGraphicsOptions(value)
-			runCatching { for ((key, stored) in toPersist.toStored()) preferences.put(key, stored) }
+			runBestEffort("AppSettings.setGraphics") { for ((key, stored) in toPersist.toStored()) preferences.put(key, stored) }
 			// Windows keeps the card per program in its own settings; written now, read when PSD2Live next starts.
 			if (value.gpu != previous.gpu && io.github.psd2live.render.GraphicsSettings.isWindows) {
 				Thread({ io.github.psd2live.render.GraphicsDevices.applyWindowsPreference(value.gpu) }, "psd2live-gpu-preference").apply { isDaemon = true }.start()
@@ -228,7 +229,7 @@ object AppSettings {
 		get() = previewBackendState.value
 		set(value) {
 			previewBackendState.value = value
-			runCatching { preferences.put("preview_backend", value.name) }
+			runBestEffort("AppSettings.setPreviewBackend") { preferences.put("preview_backend", value.name) }
 		}
 
 	private val previewAdvancedState = kotlinx.coroutines.flow.MutableStateFlow(
@@ -242,7 +243,7 @@ object AppSettings {
 		get() = previewAdvancedState.value
 		set(value) {
 			previewAdvancedState.value = value
-			runCatching { preferences.putBoolean("preview_advanced", value) }
+			runBestEffort("AppSettings.setPreviewAdvanced") { preferences.putBoolean("preview_advanced", value) }
 		}
 
 	private val canvasRailState = kotlinx.coroutines.flow.MutableStateFlow(
@@ -256,7 +257,7 @@ object AppSettings {
 		get() = canvasRailState.value
 		set(value) {
 			canvasRailState.value = value
-			runCatching { preferences.put("canvas_rail", CanvasRailEntry.encode(value)) }
+			runBestEffort("AppSettings.setCanvasRail") { preferences.put("canvas_rail", CanvasRailEntry.encode(value)) }
 		}
 
 	/** The preview frame rates offered; 0 follows the display. */
@@ -277,7 +278,7 @@ object AppSettings {
 	var simulationAutoBake: Boolean
 		get() = runCatching { preferences.getBoolean("simulation_auto_bake", false) }.getOrDefault(false)
 		set(value) {
-			runCatching { preferences.putBoolean("simulation_auto_bake", value) }
+			runBestEffort("AppSettings.setSimulationAutoBake") { preferences.putBoolean("simulation_auto_bake", value) }
 		}
 
 	private val iconBitmapCacheState = kotlinx.coroutines.flow.MutableStateFlow(
@@ -291,7 +292,7 @@ object AppSettings {
 		get() = iconBitmapCacheState.value
 		set(value) {
 			iconBitmapCacheState.value = value
-			runCatching { preferences.putBoolean("icon_bitmap_cache", value) }
+			runBestEffort("AppSettings.setIconBitmapCache") { preferences.putBoolean("icon_bitmap_cache", value) }
 		}
 
 	private val parameterPadHeightKeyCache = ConcurrentHashMap<String, String>()
@@ -326,7 +327,7 @@ object AppSettings {
 		val clamped = height.coerceIn(64f, 320f)
 		val key = parameterPadHeightKey(horizontalId, verticalId)
 		if (parameterPadHeightCache.put(key, clamped) == clamped) return
-		runCatching { preferences.putFloat(key, clamped) }
+		runBestEffort("AppSettings.setParameterPadHeight") { preferences.putFloat(key, clamped) }
 	}
 
 	private val parameterRingModeKeyCache = ConcurrentHashMap<String, String>()
@@ -357,7 +358,7 @@ object AppSettings {
 	fun setParameterRingMode(parameterId: String, ring: Boolean) {
 		val key = parameterRingPrefKey("param_ring_mode_", parameterRingModeKeyCache, parameterId)
 		if (parameterRingModeCache.put(key, ring) == ring) return
-		runCatching { preferences.putBoolean(key, ring) }
+		runBestEffort("AppSettings.setParameterRingMode") { preferences.putBoolean(key, ring) }
 	}
 
 	fun parameterRingHeight(parameterId: String): Float {
@@ -374,7 +375,7 @@ object AppSettings {
 		val clamped = height.coerceIn(64f, 220f)
 		val key = parameterRingPrefKey("param_ring_h_", parameterRingHeightKeyCache, parameterId)
 		if (parameterRingHeightCache.put(key, clamped) == clamped) return
-		runCatching { preferences.putFloat(key, clamped) }
+		runBestEffort("AppSettings.setParameterRingHeight") { preferences.putFloat(key, clamped) }
 	}
 
 	data class DisplayMetrics(
@@ -387,7 +388,7 @@ object AppSettings {
 	var hasCustomUiScale: Boolean
 		get() = runCatching { preferences.getBoolean(KEY_CUSTOM_SCALE_SET, false) }.getOrDefault(false)
 		private set(value) {
-			runCatching { preferences.putBoolean(KEY_CUSTOM_SCALE_SET, value) }
+			runBestEffort("AppSettings.setHasCustomUiScale") { preferences.putBoolean(KEY_CUSTOM_SCALE_SET, value) }
 		}
 
 	var uiScale: Float
@@ -400,7 +401,7 @@ object AppSettings {
 		set(value) {
 			val clamped = value.coerceIn(0.75f, 3.0f)
 			hasCustomUiScale = true
-			runCatching {
+			runBestEffort("AppSettings.setUiScale") {
 				preferences.putFloat(KEY_UI_SCALE, clamped)
 				preferences.flush()
 			}
@@ -413,7 +414,7 @@ object AppSettings {
 		}
 		set(value) {
 			val clamped = value.coerceIn(0.85f, 1.5f)
-			runCatching {
+			runBestEffort("AppSettings.setFontScale") {
 				preferences.putFloat(KEY_FONT_SCALE, clamped)
 				preferences.flush()
 			}
@@ -442,7 +443,7 @@ object AppSettings {
 				?: if (preferences.getBoolean(KEY_DARK_THEME, true)) ThemeCatalog.DARK_ID else ThemeCatalog.LIGHT_ID
 		}.getOrDefault(ThemeCatalog.DARK_ID)
 		set(value) {
-			runCatching {
+			runBestEffort("AppSettings.setThemeId") {
 				preferences.put(KEY_THEME_ID, value)
 				preferences.remove(KEY_DARK_THEME)
 				preferences.flush()
@@ -458,7 +459,7 @@ object AppSettings {
 	}
 
 	fun rememberLastThemeId(dark: Boolean, id: String) {
-		runCatching {
+		runBestEffort("AppSettings.rememberLastThemeId") {
 			preferences.put(if (dark) KEY_THEME_LAST_DARK else KEY_THEME_LAST_LIGHT, id)
 			preferences.flush()
 		}
@@ -472,7 +473,7 @@ object AppSettings {
 	}.getOrDefault(emptyList())
 
 	fun saveCustomThemes(themes: List<CustomTheme>) {
-		runCatching {
+		runBestEffort("AppSettings.saveCustomThemes") {
 			val keep = themes.map { THEME_CUSTOM_PREFIX + it.id }.toSet()
 			preferences.keys()
 				.filter { it.startsWith(THEME_CUSTOM_PREFIX) && it != KEY_THEME_CUSTOM_ORDER && it !in keep }
@@ -515,17 +516,17 @@ object AppSettings {
 	}
 
 	fun finishGraphicsStartupSession() {
-		runCatching { graphicsStartupRecovery.finish() }
+		runBestEffort("AppSettings.finishGraphicsStartupSession") { graphicsStartupRecovery.finish() }
 	}
 
 	private val canvasBackgroundRecovery by lazy { CanvasBackgroundRecovery(preferences) }
 
 	fun beginCanvasBackgroundSession() {
-		runCatching { canvasBackgroundRecovery.begin() }
+		runBestEffort("AppSettings.beginCanvasBackgroundSession") { canvasBackgroundRecovery.begin() }
 	}
 
 	fun finishCanvasBackgroundSession() {
-		runCatching { canvasBackgroundRecovery.finish() }
+		runBestEffort("AppSettings.finishCanvasBackgroundSession") { canvasBackgroundRecovery.finish() }
 	}
 	private const val KEY_CANVAS_BG_SOLID = "canvas_bg_solid"
 	private const val KEY_CANVAS_BG_CHECKER_LIGHT = "canvas_bg_checker_light"
@@ -549,8 +550,8 @@ object AppSettings {
 			)
 		}.getOrDefault(CanvasBackground())
 		set(value) {
-			runCatching { canvasBackgroundRecovery.select(value.kind) }
-			runCatching {
+			runBestEffort("AppSettings.setCanvasBackgroundKind") { canvasBackgroundRecovery.select(value.kind) }
+			runBestEffort("AppSettings.setCanvasBackground") {
 				preferences.putInt(KEY_CANVAS_BG_SOLID, value.solidColor ?: -1)
 				preferences.putInt(KEY_CANVAS_BG_CHECKER_LIGHT, value.checkerLight ?: -1)
 				preferences.putInt(KEY_CANVAS_BG_CHECKER_DARK, value.checkerDark ?: -1)
@@ -587,7 +588,7 @@ object AppSettings {
 		set(value) {
 			val normalized = value.normalized()
 			historyCompactionState.value = normalized
-			runCatching {
+			runBestEffort("AppSettings.setHistoryCompaction") {
 				preferences.putBoolean(KEY_HISTORY_COMPACTION_ENABLED, normalized.historyCompactionEnabled)
 				preferences.putInt(KEY_HISTORY_STEP_THRESHOLD, normalized.historyStepThreshold)
 				preferences.putInt(KEY_HISTORY_SIZE_THRESHOLD_MB, normalized.historySizeThresholdMb)
@@ -617,7 +618,7 @@ object AppSettings {
 			PsdImportMode.entries.firstOrNull { it.name == stored } ?: PsdImportMode.AUTO
 		}.getOrDefault(PsdImportMode.AUTO)
 		set(value) {
-			runCatching {
+			runBestEffort("AppSettings.setPsdImportMode") {
 				preferences.put(KEY_PSD_IMPORT_MODE, value.name)
 				preferences.flush()
 			}
@@ -636,7 +637,7 @@ object AppSettings {
 
 	internal fun setPageArrangement(page: AppPage, arrangement: PageArrangement) {
 		val key = "page_${page.name.lowercase()}"
-		runCatching {
+		runBestEffort("AppSettings.setPageArrangement") {
 			// A preference value holds at most 8 KB; a layout past that is left at its previous arrangement.
 			val layout = arrangement.layoutJson
 			if (layout == null) preferences.remove("${key}_layout")
@@ -661,7 +662,7 @@ object AppSettings {
 	internal fun setStartPanelSize(key: String, value: Float) {
 		if (!value.isFinite()) return
 		if (startPanelSizeCache.put(key, value) == value) return
-		runCatching { preferences.putFloat("start_$key", value) }
+		runBestEffort("AppSettings.setStartPanelSize") { preferences.putFloat("start_$key", value) }
 	}
 
 	/** The presets a PSD import applies, as last set on the start page; the default set the first time. */
@@ -669,14 +670,14 @@ object AppSettings {
 		get() = StartPresetChoices.decode(runCatching { preferences.get(KEY_START_CHOICES, null) }.getOrNull())
 			?: StartQuickPreset.RECOMMENDED.choices
 		set(value) {
-			runCatching { preferences.put(KEY_START_CHOICES, value.encode()) }
+			runBestEffort("AppSettings.setStartChoices") { preferences.put(KEY_START_CHOICES, value.encode()) }
 		}
 
 	fun promptEnabled(prompt: AppPrompt): Boolean =
 		runCatching { preferences.getBoolean(prompt.key, true) }.getOrDefault(true)
 
 	fun setPromptEnabled(prompt: AppPrompt, enabled: Boolean) {
-		runCatching {
+		runBestEffort("AppSettings.setPromptEnabled") {
 			preferences.putBoolean(prompt.key, enabled)
 			preferences.flush()
 		}
@@ -691,7 +692,7 @@ object AppSettings {
 	var logColumns: String?
 		get() = runCatching { preferences.get(KEY_LOG_COLUMNS, null) }.getOrNull()
 		set(value) {
-			runCatching {
+			runBestEffort("AppSettings.setLogColumns") {
 				if (value == null) preferences.remove(KEY_LOG_COLUMNS) else preferences.put(KEY_LOG_COLUMNS, value)
 				preferences.flush()
 			}
@@ -707,7 +708,7 @@ object AppSettings {
 	var hierarchySort: String?
 		get() = runCatching { preferences.get(KEY_HIERARCHY_SORT, null) }.getOrNull()
 		set(value) {
-			runCatching {
+			runBestEffort("AppSettings.setHierarchySort") {
 				if (value == null) preferences.remove(KEY_HIERARCHY_SORT) else preferences.put(KEY_HIERARCHY_SORT, value)
 				preferences.flush()
 			}
@@ -717,7 +718,7 @@ object AppSettings {
 	var showHierarchyRelations: Boolean
 		get() = runCatching { preferences.getBoolean(KEY_SHOW_HIERARCHY_RELATIONS, true) }.getOrDefault(true)
 		set(value) {
-			runCatching {
+			runBestEffort("AppSettings.setShowHierarchyRelations") {
 				preferences.putBoolean(KEY_SHOW_HIERARCHY_RELATIONS, value)
 				preferences.flush()
 			}
@@ -727,7 +728,7 @@ object AppSettings {
 	var showDrawOrderRuler: Boolean
 		get() = runCatching { preferences.getBoolean(KEY_SHOW_DRAW_ORDER_RULER, true) }.getOrDefault(true)
 		set(value) {
-			runCatching {
+			runBestEffort("AppSettings.setShowDrawOrderRuler") {
 				preferences.putBoolean(KEY_SHOW_DRAW_ORDER_RULER, value)
 				preferences.flush()
 			}
@@ -737,7 +738,7 @@ object AppSettings {
 	var showDrawOrderNumbers: Boolean
 		get() = runCatching { preferences.getBoolean(KEY_SHOW_DRAW_ORDER_NUMBERS, true) }.getOrDefault(true)
 		set(value) {
-			runCatching {
+			runBestEffort("AppSettings.setShowDrawOrderNumbers") {
 				preferences.putBoolean(KEY_SHOW_DRAW_ORDER_NUMBERS, value)
 				preferences.flush()
 			}
@@ -747,7 +748,7 @@ object AppSettings {
 	var compactSingleChildDeformers: Boolean
 		get() = runCatching { preferences.getBoolean(KEY_COMPACT_SINGLE_CHILD_DEFORMERS, true) }.getOrDefault(true)
 		set(value) {
-			runCatching {
+			runBestEffort("AppSettings.setCompactSingleChildDeformers") {
 				preferences.putBoolean(KEY_COMPACT_SINGLE_CHILD_DEFORMERS, value)
 				preferences.flush()
 			}
@@ -775,7 +776,7 @@ object AppSettings {
 		get() = runCatching { KeymapPreset.fromId(preferences.get(KEY_KEYMAP_PRESET, null)) }
 			.getOrDefault(KeymapPreset.PHOTOSHOP)
 		set(value) {
-			runCatching {
+			runBestEffort("AppSettings.setKeymapPreset") {
 				preferences.put(KEY_KEYMAP_PRESET, value.id)
 				preferences.flush()
 			}
@@ -804,7 +805,7 @@ object AppSettings {
 	}
 
 	internal fun putKeymapOverride(action: ShortcutAction, bindings: List<KeyBinding>) {
-		runCatching {
+		runBestEffort("AppSettings.putKeymapOverride") {
 			preferences.putInt(KEY_KEYMAP_VERSION, KEYMAP_VERSION)
 			preferences.put(
 				KEYMAP_OVERRIDE_PREFIX + action.name,
@@ -815,7 +816,7 @@ object AppSettings {
 	}
 
 	internal fun removeKeymapOverride(action: ShortcutAction) {
-		runCatching {
+		runBestEffort("AppSettings.removeKeymapOverride") {
 			preferences.remove(KEYMAP_OVERRIDE_PREFIX + action.name)
 			preferences.flush()
 		}
@@ -823,7 +824,7 @@ object AppSettings {
 
 	/** Drops the preset and every override, returning the keymap to the shipped defaults. */
 	internal fun clearKeymap() {
-		runCatching {
+		runBestEffort("AppSettings.clearKeymap") {
 			preferences.keys().filter { it.startsWith(KEYMAP_PREFIX) }.forEach { preferences.remove(it) }
 			preferences.flush()
 		}
@@ -857,7 +858,7 @@ object AppSettings {
 	}
 
 	private fun saveRecentFiles(paths: List<String>) {
-		runCatching {
+		runBestEffort("AppSettings.saveRecentFiles") {
 			preferences.put(KEY_RECENT_FILES, paths.joinToString("\n"))
 			preferences.flush()
 		}
@@ -871,7 +872,7 @@ object AppSettings {
 
 	fun resetToDefaults() {
 		hasCustomUiScale = false
-		runCatching {
+		runBestEffort("AppSettings.resetToDefaults") {
 			preferences.remove(KEY_UI_SCALE)
 			preferences.remove(KEY_FONT_SCALE)
 			preferences.remove(KEY_CUSTOM_SCALE_SET)

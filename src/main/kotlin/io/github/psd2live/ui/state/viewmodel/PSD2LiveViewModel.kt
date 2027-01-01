@@ -73,6 +73,8 @@ import io.github.psd2live.ui.EditHierarchyMode
 import java.io.File
 import java.nio.file.Path
 import io.github.psd2live.util.AppPreferences
+import io.github.psd2live.util.runBestEffort
+import io.github.psd2live.util.runQuietly
 import io.github.psd2live.ui.theme.CustomTheme
 
 class PSD2LiveViewModel : AutoCloseable {
@@ -813,7 +815,7 @@ class PSD2LiveViewModel : AutoCloseable {
 	var lastExportDirectory: String?
 		get() = runCatching { preferences.get(PREF_LAST_EXPORT_DIR, null) }.getOrNull()?.takeIf(String::isNotBlank)
 		internal set(value) {
-			runCatching {
+			runBestEffort("PSD2LiveViewModel.saveLastExportDirectory") {
 				if (value.isNullOrBlank()) preferences.remove(PREF_LAST_EXPORT_DIR)
 				else preferences.put(PREF_LAST_EXPORT_DIR, value.trim())
 			}
@@ -1738,7 +1740,7 @@ class PSD2LiveViewModel : AutoCloseable {
 		historySizeRefreshJob?.cancel()
 		historySizeRefreshJob = null
 		scope.cancel()
-		runCatching {
+		runQuietly {
 			if (historyInspectLock.tryLock(5L, java.util.concurrent.TimeUnit.SECONDS)) {
 				historyInspectLock.unlock()
 			}

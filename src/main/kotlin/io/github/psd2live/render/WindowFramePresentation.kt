@@ -5,6 +5,7 @@ package io.github.psd2live.render
 
 import io.github.psd2live.util.PresentationMeasurements
 import io.github.psd2live.util.PresentationFrame
+import io.github.psd2live.util.runBestEffort
 import org.jetbrains.skia.Canvas
 import org.jetbrains.skia.DirectContext
 import org.jetbrains.skiko.SkiaLayer
@@ -50,7 +51,7 @@ internal class WindowFramePresentation(
         val original = originalDrawContent ?: return
         originalDrawContent = null
         installed = null
-        runCatching { SkikoInternals.contextHandlerDrawContentField?.set(handler, original) }
+        runBestEffort("WindowFramePresentation.uninstall") { SkikoInternals.contextHandlerDrawContentField?.set(handler, original) }
     }
 
     private fun install(): Boolean {

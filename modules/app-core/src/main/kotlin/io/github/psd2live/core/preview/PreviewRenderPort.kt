@@ -3,6 +3,7 @@ package io.github.psd2live.core
 
 import io.github.psd2live.format.eval.P2lRuntime
 import io.github.psd2live.util.PresentationFrame
+import io.github.psd2live.util.runBestEffort
 import java.awt.image.BufferedImage
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -70,7 +71,7 @@ class ThreadPreviewGpuExecutor(name: String) : PreviewGpuExecutor {
 
     override fun close() {
         executor.shutdown()
-        runCatching { executor.awaitTermination(2, TimeUnit.SECONDS) }
+        runBestEffort("ThreadPreviewGpuExecutor.awaitTermination") { executor.awaitTermination(2, TimeUnit.SECONDS) }
     }
 }
 

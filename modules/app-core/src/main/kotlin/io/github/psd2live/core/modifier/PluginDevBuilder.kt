@@ -1,6 +1,7 @@
 /** Controlled builder for `MANAGED_BUILD` and `BUILT_PACKAGE` development plugin sources. */
 package io.github.psd2live.core.modifier
 
+import io.github.psd2live.util.runQuietly
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
@@ -300,10 +301,10 @@ object PluginDevBuilder {
         try {
             if (process.isAlive) {
                 val children = process.descendants().toList()
-                children.forEach { runCatching { it.destroyForcibly() } }
-                runCatching { process.destroyForcibly() }
-                runCatching { process.waitFor(5, TimeUnit.SECONDS) }
-                children.forEach { runCatching { it.onExit().get(2, TimeUnit.SECONDS) } }
+                children.forEach { runQuietly { it.destroyForcibly() } }
+                runQuietly { process.destroyForcibly() }
+                runQuietly { process.waitFor(5, TimeUnit.SECONDS) }
+                children.forEach { runQuietly { it.onExit().get(2, TimeUnit.SECONDS) } }
             }
         } finally {
             if (interrupted) Thread.currentThread().interrupt()
@@ -521,6 +522,6 @@ object PluginDevBuilder {
     }
 
     private fun deleteTreeQuietly(path: Path) {
-        runCatching { ModifierPluginStore.deleteTree(path) }
+        runQuietly { ModifierPluginStore.deleteTree(path) }
     }
 }

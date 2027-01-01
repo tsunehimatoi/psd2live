@@ -11,6 +11,7 @@ import io.github.psd2live.core.modifier.PluginDevContracts
 import io.github.psd2live.core.modifier.PluginDevRetention
 import io.github.psd2live.project.MutationAuthor
 import io.github.psd2live.scenario.Characters
+import io.github.psd2live.util.runBestEffort
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
@@ -401,7 +402,7 @@ class PluginDevEndToEndClosedLoopTest {
             val ops = operationsRef
             val sourceId = registeredSourceId
             if (ops != null && sourceId != null) {
-                runCatching {
+                runBestEffort("PluginDevEndToEndClosedLoopTest.detach") {
                     callOp(ops, "plugin_dev_detach", buildJsonObject { put("source_id", sourceId) })
                 }
             }

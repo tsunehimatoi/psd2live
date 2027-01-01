@@ -7,6 +7,7 @@ import io.github.psd2live.format.eval.P2lRuntime
 import io.github.psd2live.rig.model.DrawableId
 import io.github.psd2live.rig.model.packedAlphaModeRig
 import io.github.psd2live.rig.model.packedColorModeRig
+import io.github.psd2live.util.runQuietly
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.ColorAlphaType
 import org.jetbrains.skia.ColorType
@@ -358,7 +359,7 @@ internal class NativeCanvasRenderer(
 				}
 			} catch (failure: Throwable) {
 				for (i in acquired.lastIndex downTo 0) {
-					runCatching { registry.release(acquired[i], defer = false) }
+					runQuietly { registry.release(acquired[i], defer = false) }
 				}
 				throw failure
 			}

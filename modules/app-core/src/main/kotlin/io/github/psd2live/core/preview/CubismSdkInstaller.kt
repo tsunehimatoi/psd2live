@@ -3,6 +3,8 @@ package io.github.psd2live.core
 
 import io.github.psd2live.format.eval.P2lRuntime
 import io.github.psd2live.util.SourceCheckout
+import io.github.psd2live.util.runBestEffort
+import io.github.psd2live.util.runQuietly
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -158,7 +160,7 @@ object CubismSdkInstaller {
 			// Hot-activate in p2l_runtime if loaded in this JVM and targeting the current host platform.
 			val runtime = runCatching { P2lRuntime.load() }.getOrNull()
 			if (tag == platformTag() && runtime != null && runtime.cubismHostEnabled) {
-				runCatching { runtime.setCubismCore(finalTarget.toString()) }
+				runBestEffort("CubismSdkInstaller.activateCore") { runtime.setCubismCore(finalTarget.toString()) }
 			}
 
 			val installedStatus = Status(
@@ -176,7 +178,7 @@ object CubismSdkInstaller {
 			}
 			return installedStatus
 		} finally {
-			runCatching { Files.deleteIfExists(staged) }
+			runQuietly { Files.deleteIfExists(staged) }
 		}
 	}
 
@@ -185,7 +187,7 @@ object CubismSdkInstaller {
 	fun remove(installRoot: Path = userInstallRoot()): Status {
 		if (Files.exists(installRoot)) {
 			Files.walk(installRoot).use { walk ->
-				walk.sorted(Comparator.reverseOrder()).forEach { runCatching { Files.deleteIfExists(it) } }
+				walk.sorted(Comparator.reverseOrder()).forEach { runQuietly { Files.deleteIfExists(it) } }
 			}
 		}
 		return if (installRoot == userInstallRoot()) refresh() else probeStatus(installRoot = installRoot)
@@ -271,7 +273,7 @@ object CubismSdkInstaller {
 					(base.endsWith(".txt", ignoreCase = true) || base.endsWith(".md", ignoreCase = true)) &&
 					lic.size in 1..MAX_LICENSE_BYTES
 				) {
-					runCatching {
+					runBestEffort("CubismSdkInstaller.copyLicense") {
 						val target = licenseDir.resolve(base).normalize()
 						require(target.startsWith(licenseDir) && target != licenseDir) { "Unsafe license path: $base" }
 						Files.createDirectories(licenseDir)
@@ -302,7 +304,7 @@ object CubismSdkInstaller {
 				(base.startsWith("LICENSE", ignoreCase = true) || base.contains("License", ignoreCase = true)) &&
 				(base.endsWith(".txt", ignoreCase = true) || base.endsWith(".md", ignoreCase = true))
 			) {
-				runCatching {
+				runBestEffort("CubismSdkInstaller.copyLicense") {
 					Files.createDirectories(licenseDir)
 					Files.copy(file, licenseDir.resolve(base), StandardCopyOption.REPLACE_EXISTING)
 				}

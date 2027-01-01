@@ -48,6 +48,7 @@ import io.github.psd2live.ui.theme.handCursor
 import io.github.psd2live.ui.utils.NativeFilePicker
 import io.github.psd2live.ui.views.texture.FloatingMenuDivider
 import io.github.psd2live.ui.views.texture.FloatingMenuRow
+import io.github.psd2live.util.runBestEffort
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -107,7 +108,7 @@ internal class ModifierPresetSelectionStore(private val node: java.util.prefs.Pr
         runCatching { json.decodeFromString(ModifierPresetSelection.serializer(), it) }.getOrNull()
     }
     fun save(selection: ModifierPresetSelection) {
-        runCatching {
+        runBestEffort("ModifierPresetSelectionStore.save") {
             node.put("selection", json.encodeToString(ModifierPresetSelection.serializer(), selection))
             node.flush()
         }

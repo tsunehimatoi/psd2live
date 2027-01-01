@@ -1257,7 +1257,7 @@ class PSD2LivePipeline {
 
 		if (config.exportJson) {
 			val report = projectReport(baseName, analysis, rig.copy(puppet = cleaned), atlas, config, physics.map { it.id }, warnings)
-			Json.parseToJsonElement(report)
+			val _ = Json.parseToJsonElement(report)
 			files += writeContained(outputRoot, "$baseName.psd2live.json", report.encodeToByteArray())
 		}
 		progress.update(tr("progress.validated"), 1.0)
@@ -1326,7 +1326,7 @@ class PSD2LivePipeline {
 		manifest.fileReferences.displayInfo?.let { Moc3.readCdi3(byName.getValue(it).bytes.decodeToString()) }
 		manifest.fileReferences.physics?.let { Moc3.readPhysics3(byName.getValue(it).bytes.decodeToString()) }
 		(manifest.fileReferences.motions.orEmpty().values.flatten().map { it.file } + manifest.fileReferences.expressions.orEmpty().map { it.file } +
-			listOfNotNull(manifest.fileReferences.pose)).forEach { Json.parseToJsonElement(byName.getValue(it).bytes.decodeToString()) }
+			listOfNotNull(manifest.fileReferences.pose)).forEach { val _ = Json.parseToJsonElement(byName.getValue(it).bytes.decodeToString()) }
 	}
 
 	private fun validateRigShape(label: String, expected: PuppetModel, actual: PuppetModel): List<String> {

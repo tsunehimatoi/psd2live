@@ -12,6 +12,8 @@ import io.github.psd2live.application.assetbridge.providers.GenericCliProvider
 import io.github.psd2live.application.assetbridge.providers.OpenAiCompatProvider
 import io.github.psd2live.application.assetbridge.providers.ServerlessQueueProvider
 import io.github.psd2live.application.assetbridge.providers.VolcengineArkProvider
+import io.github.psd2live.util.runBestEffort
+import io.github.psd2live.util.runQuietly
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
@@ -237,7 +239,7 @@ class AssetBridgeConfigStore(
             }
             applyUserOnlyPermissions(filePath)
         } finally {
-            runCatching { Files.deleteIfExists(tmp) }
+            runQuietly { Files.deleteIfExists(tmp) }
         }
     }
 
@@ -338,27 +340,29 @@ class AssetBridgeConfigStore(
             }.getOrDefault(false)
             if (posixApplied) return
 
-            runCatching {
-                val aclView = Files.getFileAttributeView(path, AclFileAttributeView::class.java) ?: return@runCatching
-                val owner = aclView.owner
-                val entry = AclEntry.newBuilder()
-                    .setType(AclEntryType.ALLOW)
-                    .setPrincipal(owner)
-                    .setPermissions(
-                        AclEntryPermission.READ_DATA,
-                        AclEntryPermission.WRITE_DATA,
-                        AclEntryPermission.APPEND_DATA,
-                        AclEntryPermission.READ_NAMED_ATTRS,
-                        AclEntryPermission.WRITE_NAMED_ATTRS,
-                        AclEntryPermission.READ_ATTRIBUTES,
-                        AclEntryPermission.WRITE_ATTRIBUTES,
-                        AclEntryPermission.DELETE,
-                        AclEntryPermission.READ_ACL,
-                        AclEntryPermission.WRITE_ACL,
-                        AclEntryPermission.SYNCHRONIZE,
-                    )
-                    .build()
-                aclView.acl = listOf(entry)
+            runBestEffort("AssetBridgeConfigStore.applyAclPermissions") {
+                val aclView = Files.getFileAttributeView(path, AclFileAttributeView::class.java)
+                if (aclView != null) {
+                    val owner = aclView.owner
+                    val entry = AclEntry.newBuilder()
+                        .setType(AclEntryType.ALLOW)
+                        .setPrincipal(owner)
+                        .setPermissions(
+                            AclEntryPermission.READ_DATA,
+                            AclEntryPermission.WRITE_DATA,
+                            AclEntryPermission.APPEND_DATA,
+                            AclEntryPermission.READ_NAMED_ATTRS,
+                            AclEntryPermission.WRITE_NAMED_ATTRS,
+                            AclEntryPermission.READ_ATTRIBUTES,
+                            AclEntryPermission.WRITE_ATTRIBUTES,
+                            AclEntryPermission.DELETE,
+                            AclEntryPermission.READ_ACL,
+                            AclEntryPermission.WRITE_ACL,
+                            AclEntryPermission.SYNCHRONIZE,
+                        )
+                        .build()
+                    aclView.acl = listOf(entry)
+                }
             }
         }
     }

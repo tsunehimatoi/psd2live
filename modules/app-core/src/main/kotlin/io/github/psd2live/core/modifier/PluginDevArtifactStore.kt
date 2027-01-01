@@ -1,6 +1,7 @@
 /** Isolated local store for candidate and adopted development plugin artifacts. */
 package io.github.psd2live.core.modifier
 
+import io.github.psd2live.util.runBestEffort
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.nio.file.Files
@@ -98,7 +99,7 @@ object PluginDevArtifactStore {
                     entries[artifactId] = artifact to emptySet()
                     return artifact
                 } catch (failure: Throwable) {
-                    runCatching { ModifierPluginStore.deleteTree(tempDir) }
+                    runBestEffort("PluginDevArtifactStore.cleanupTempDir") { ModifierPluginStore.deleteTree(tempDir) }
                     throw failure
                 }
             }
@@ -201,7 +202,7 @@ object PluginDevArtifactStore {
             expired.forEach { artifact ->
                 entries.remove(artifact.artifactId)
                 val trash = root.resolve(".pruned-${artifact.artifactId}-${System.nanoTime()}")
-                runCatching {
+                runBestEffort("PluginDevArtifactStore.pruneExpired") {
                     moveDirectory(artifactDir(artifact.artifactId), trash)
                     ModifierPluginStore.deleteTree(trash)
                 }
@@ -233,10 +234,10 @@ object PluginDevArtifactStore {
             if (!Files.isDirectory(root)) return
             Files.list(root).use { stream ->
                 stream.filter { Files.isDirectory(it) && !it.fileName.toString().startsWith(".") }.forEach { dir ->
-                    runCatching {
+                    runBestEffort("PluginDevArtifactStore.loadExisting") {
                         val metaFile = dir.resolve("artifact.json")
                         val payloadDir = dir.resolve("payload")
-                        if (!Files.isRegularFile(metaFile) || !Files.isDirectory(payloadDir)) return@runCatching
+                        if (!Files.isRegularFile(metaFile) || !Files.isDirectory(payloadDir)) return@runBestEffort
                         val meta = codec.decodeFromString(StoredArtifactMetadata.serializer(), Files.readString(metaFile))
                         val checked = ModifierPluginStore.inspectPackageDirectory(payloadDir)
                         val depDigests = meta.packages.firstOrNull()?.dependencyDigests.orEmpty()

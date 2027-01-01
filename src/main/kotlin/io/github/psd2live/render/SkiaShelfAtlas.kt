@@ -1,6 +1,8 @@
 /** Multi-page shared Skia GPU shelf atlas and window-scoped registry for batched UI element caching. */
 package io.github.psd2live.render
 
+import io.github.psd2live.util.closeQuietly
+import io.github.psd2live.util.runQuietly
 import org.jetbrains.skia.BlendMode
 import org.jetbrains.skia.Canvas
 import org.jetbrains.skia.ColorAlphaType
@@ -260,7 +262,7 @@ class SkiaShelfAtlas(
 		if (closed) return
 		closed = true
 		releaseAll(releaseGpuResources)
-		runCatching { clearPaint.close() }
+		clearPaint.closeQuietly()
 	}
 
 	private fun alignBucket(h: Int): Int {
@@ -354,7 +356,7 @@ class SkiaShelfAtlas(
 		while (retired.isNotEmpty() && retired.first().retireAtTurn <= turnCounter) {
 			val item = retired.removeFirst()
 			if (releaseGpuResources) {
-				runCatching { item.image.close() }
+				item.image.closeQuietly()
 			} else {
 				DeadContextRetainer.retain(item.image)
 			}
@@ -366,7 +368,7 @@ class SkiaShelfAtlas(
 		while (retired.isNotEmpty()) {
 			val item = retired.removeFirst()
 			if (releaseGpuResources) {
-				runCatching { item.image.close() }
+				item.image.closeQuietly()
 			} else {
 				DeadContextRetainer.retain(item.image)
 			}
@@ -374,8 +376,8 @@ class SkiaShelfAtlas(
 		for (i in pages.indices) {
 			val page = pages[i]
 			if (releaseGpuResources) {
-				runCatching { page.snapshot?.close() }
-				runCatching { page.surface.close() }
+				page.snapshot.closeQuietly()
+				page.surface.closeQuietly()
 			} else {
 				DeadContextRetainer.retain(page.snapshot)
 				DeadContextRetainer.retain(page.surface)
@@ -429,7 +431,7 @@ object SkiaShelfAtlasRegistry {
 					perWindow.remove(gpu)?.map?.values?.toList().orEmpty()
 				}
 				for (atlas in toClose) {
-					runCatching { atlas.close(releaseGpuResources) }
+					runQuietly { atlas.close(releaseGpuResources) }
 				}
 			}
 			created

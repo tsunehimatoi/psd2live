@@ -118,6 +118,7 @@ import io.github.psd2live.targets.cubism.moc3.format.Moc3
 import io.github.psd2live.targets.cubism.moc3.format.moc.MocVersion
 import io.github.psd2live.targets.cubism.moc3.import.Moc3Import
 import io.github.psd2live.targets.runtime.P2lrtTarget
+import io.github.psd2live.util.runQuietly
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
 import org.junit.jupiter.api.Assumptions.assumeTrue
@@ -285,8 +286,8 @@ class FullPipelineFeatureMatrixTest {
 			val preview = WorkspacePreviewBuilder(deferRuntimeBundles = true).build(headDoc)
 			headDoc to preview
 		} finally {
-			runCatching { reopened.store.closeV3Session() }
-			runCatching { reopened.transferDirectory().toFile().deleteRecursively() }
+			runQuietly { reopened.store.closeV3Session() }
+			runQuietly { reopened.transferDirectory().toFile().deleteRecursively() }
 		}
 	}
 

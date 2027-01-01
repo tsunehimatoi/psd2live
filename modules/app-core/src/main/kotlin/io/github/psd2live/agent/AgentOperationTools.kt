@@ -1,6 +1,7 @@
 /** Registers cataloged workspace operations and progress bridges on an MCP server. */
 package io.github.psd2live.agent
 
+import io.github.psd2live.util.runBestEffort
 import io.modelcontextprotocol.kotlin.sdk.server.Server
 import io.modelcontextprotocol.kotlin.sdk.types.*
 import kotlinx.coroutines.withContext
@@ -24,7 +25,7 @@ fun installOperationTools(server: Server, catalog: AgentToolCatalog) {
                 tool.handler(call.arguments)
             } else {
                 val bridge = AgentMcpProgressBridge { progress, total, message ->
-                    runCatching {
+                    runBestEffort("AgentOperationTools.sendProgress") {
                         notification(
                             ProgressNotification(
                                 ProgressNotificationParams(

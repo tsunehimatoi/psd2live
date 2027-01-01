@@ -27,6 +27,7 @@ import io.github.psd2live.ui.utils.CliLauncherInstaller
 import io.github.psd2live.ui.utils.DesktopUtils
 import io.github.psd2live.ui.utils.NativeFilePicker
 import io.github.psd2live.util.AppPreferences
+import io.github.psd2live.util.runQuietly
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -493,12 +494,12 @@ private fun folderSize(folder: Path): Long = runCatching {
 private fun clearFolder(folder: Path) {
 	if (!Files.isDirectory(folder)) return
 	Files.walk(folder).use { paths ->
-		paths.sorted(Comparator.reverseOrder()).filter { it != folder }.forEach { runCatching { Files.deleteIfExists(it) } }
+		paths.sorted(Comparator.reverseOrder()).filter { it != folder }.forEach { runQuietly { Files.deleteIfExists(it) } }
 	}
 }
 
 /** Deletes a file, or a folder with everything in it. */
 private fun deleteEntry(entry: Path) {
 	if (!Files.exists(entry)) return
-	Files.walk(entry).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach { runCatching { Files.deleteIfExists(it) } } }
+	Files.walk(entry).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach { runQuietly { Files.deleteIfExists(it) } } }
 }

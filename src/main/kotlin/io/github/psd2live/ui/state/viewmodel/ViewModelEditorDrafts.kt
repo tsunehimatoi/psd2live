@@ -25,6 +25,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import io.github.psd2live.ui.state.PSD2LiveViewModel.EditorSessionHold
 import io.github.psd2live.ui.state.PSD2LiveViewModel.TakenDraft
+import io.github.psd2live.util.runBestEffort
 
 /**
  * Ends a field session and records whatever it was holding.
@@ -228,7 +229,7 @@ internal fun PSD2LiveViewModel.checkoutHistorySelection(choose: (WorkspaceHistor
 	synchronized(stateLock) { previewRebuildToken++; previewRebuildJob?.cancel() }
 	scope.launch {
 		try {
-			runCatching { workspaceBackend?.awaitEditorDrafts() }
+			runBestEffort("ViewModelEditorDrafts.awaitEditorDrafts") { workspaceBackend?.awaitEditorDrafts() }
 			val nodeId = choose(_state.value.historySnapshot) ?: return@launch
 			val ws = workspaceBackend ?: throw IllegalStateException("Agent workspace is not attached")
 			val result = withContext(Dispatchers.Default) {

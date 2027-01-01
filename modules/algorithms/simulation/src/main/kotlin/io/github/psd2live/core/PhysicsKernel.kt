@@ -75,7 +75,7 @@ class PhysicsKernel(settings: List<RigPhysicsEdit>, ranges: Map<String, PhysicsE
 
 	init {
 		val slots = LinkedHashMap<String, Int>()
-		for (s in settings) for (o in s.outputs) if (o.vertex in 1 until s.segments.size + 1 && o.parameter in ranges) slots.getOrPut(o.parameter) { slots.size }
+		for (s in settings) for (o in s.outputs) if (o.vertex in 1 until s.segments.size + 1 && o.parameter in ranges && o.parameter !in slots) slots[o.parameter] = slots.size
 		outputs = slots.keys.toList()
 		written = BooleanArray(outputs.size)
 		strands = settings.map { Strand(it, index, ranges, slots) }.toTypedArray()

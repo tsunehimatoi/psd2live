@@ -1,6 +1,8 @@
 /** Discovery, downloading, archive extraction, and verification for user-supplied FFmpeg binaries. */
 package io.github.psd2live.core
 
+import io.github.psd2live.util.runBestEffort
+import io.github.psd2live.util.runQuietly
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -292,7 +294,7 @@ object FfmpegInstaller {
 			}
 			return installedStatus
 		} finally {
-			runCatching { Files.deleteIfExists(staged) }
+			runQuietly { Files.deleteIfExists(staged) }
 		}
 	}
 
@@ -414,14 +416,14 @@ object FfmpegInstaller {
 					winningHost = host
 					break
 				} catch (cancelled: InterruptedIOException) {
-					runCatching { Files.deleteIfExists(archiveFile) }
+					runQuietly { Files.deleteIfExists(archiveFile) }
 					throw cancelled
 				} catch (interrupted: InterruptedException) {
 					Thread.currentThread().interrupt()
-					runCatching { Files.deleteIfExists(archiveFile) }
+					runQuietly { Files.deleteIfExists(archiveFile) }
 					throw InterruptedIOException("FFmpeg download was cancelled")
 				} catch (err: Exception) {
-					runCatching { Files.deleteIfExists(archiveFile) }
+					runQuietly { Files.deleteIfExists(archiveFile) }
 					failures += "$host: ${err.message ?: err.javaClass.simpleName}"
 				}
 			}
@@ -464,7 +466,7 @@ object FfmpegInstaller {
 			emit(DownloadState(phase = DownloadPhase.FAILED, progress = 0f, errorMessage = msg))
 			throw err
 		} finally {
-			tmpArchive?.let { runCatching { Files.deleteIfExists(it) } }
+			tmpArchive?.let { runQuietly { Files.deleteIfExists(it) } }
 			if (publishState) {
 				activeDownloadThread.set(null)
 				activeDownloadCancel.set(null)
@@ -757,7 +759,7 @@ object FfmpegInstaller {
 					isLicenseOrReadmeFile(base) &&
 					lic.size in 1..512_000
 				) {
-					runCatching {
+					runBestEffort("FfmpegInstaller.copyLicense") {
 						Files.createDirectories(licenseDir)
 						zip.getInputStream(lic).use { input ->
 							Files.copy(input, licenseDir.resolve(base), StandardCopyOption.REPLACE_EXISTING)
@@ -820,7 +822,7 @@ object FfmpegInstaller {
 		for ((rel, file) in relMap) {
 			val base = rel.substringAfterLast('/')
 			if (rel.count { it == '/' } <= 2 && isLicenseOrReadmeFile(base) && Files.size(file) in 1..512_000) {
-				runCatching {
+				runBestEffort("FfmpegInstaller.copyLicense") {
 					Files.createDirectories(licenseDir)
 					Files.copy(file, licenseDir.resolve(base), StandardCopyOption.REPLACE_EXISTING)
 				}
@@ -1019,7 +1021,7 @@ object FfmpegInstaller {
 			?: System.getenv("HTTP_PROXY")?.trim()?.takeIf { it.isNotEmpty() }
 			?: System.getenv("http_proxy")?.trim()?.takeIf { it.isNotEmpty() }
 		if (effectiveProxy != null) {
-			runCatching {
+			runQuietly {
 				val uri = URI.create(if ("://" in effectiveProxy) effectiveProxy else "http://$effectiveProxy")
 				val host = uri.host
 				if (!host.isNullOrBlank()) {
@@ -1035,7 +1037,7 @@ object FfmpegInstaller {
 		val process = ProcessBuilder(command).redirectErrorStream(true).start()
 		val output = StringBuilder()
 		val reader = Thread {
-			runCatching {
+			runQuietly {
 				process.inputStream.bufferedReader().forEachLine { line ->
 					if (output.length < 256_000) output.appendLine(line)
 				}
@@ -1051,20 +1053,20 @@ object FfmpegInstaller {
 	}.getOrNull()
 
 	private fun makeExecutableBestEffort(path: Path) {
-		runCatching {
+		runQuietly {
 			val perms = Files.getPosixFilePermissions(path).toMutableSet()
 			perms += PosixFilePermission.OWNER_EXECUTE
 			perms += PosixFilePermission.GROUP_EXECUTE
 			perms += PosixFilePermission.OTHERS_EXECUTE
 			Files.setPosixFilePermissions(path, perms)
 		}
-		runCatching { path.toFile().setExecutable(true, false) }
+		runBestEffort("FfmpegInstaller.setExecutable") { path.toFile().setExecutable(true, false) }
 	}
 
 	private fun clearMacQuarantineBestEffort(path: Path) {
 		val os = System.getProperty("os.name").orEmpty().lowercase()
 		if (!os.contains("mac") && !os.contains("darwin")) return
-		runCatching {
+		runBestEffort("FfmpegInstaller.clearQuarantine") {
 			val proc = ProcessBuilder("xattr", "-d", "com.apple.quarantine", path.toAbsolutePath().toString())
 				.redirectErrorStream(true)
 				.start()
@@ -1075,7 +1077,7 @@ object FfmpegInstaller {
 	private fun deleteTree(root: Path) {
 		if (!Files.exists(root)) return
 		Files.walk(root).use { walk ->
-			walk.sorted(Comparator.reverseOrder()).forEach { runCatching { Files.deleteIfExists(it) } }
+			walk.sorted(Comparator.reverseOrder()).forEach { runQuietly { Files.deleteIfExists(it) } }
 		}
 	}
 

@@ -1,6 +1,7 @@
 /** Detects and manages the user-level `p2l` CLI symlink under `~/.local/bin/p2l`. */
 package io.github.psd2live.ui.utils
 
+import io.github.psd2live.util.runQuietly
 import java.io.File
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
@@ -165,7 +166,7 @@ internal object CliLauncherInstaller {
 				Files.move(tempLink, link, StandardCopyOption.REPLACE_EXISTING)
 			}
 		} finally {
-			runCatching { Files.deleteIfExists(tempLink) }
+			runQuietly { Files.deleteIfExists(tempLink) }
 		}
 		link
 	}

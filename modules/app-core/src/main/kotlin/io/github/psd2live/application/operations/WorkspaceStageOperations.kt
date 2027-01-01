@@ -1,6 +1,7 @@
 /** Registers the `stage_*` operations for managing interactive desktop companion stage windows. */
 package io.github.psd2live.application
 
+import io.github.psd2live.util.runBestEffort
 import kotlinx.serialization.json.*
 
 /** Registers the `stage_*` operations for managing interactive desktop companion windows hosting any Dock module. */
@@ -261,7 +262,7 @@ fun registerStageOperations(
 
         if (!result.skippedUserClosed && (poseMap != null || resetPose || camera != null)) {
             if (poseMap != null || resetPose) {
-                runCatching {
+                runBestEffort("stage_open.applyPose") {
                     val currentState = workspace.snapshot().state
                     if (currentState.isNotEmpty()) {
                         if (resetPose) {

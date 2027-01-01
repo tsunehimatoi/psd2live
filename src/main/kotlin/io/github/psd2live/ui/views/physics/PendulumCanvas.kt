@@ -64,6 +64,7 @@ import io.github.psd2live.ui.views.LiveCompositedHole
 import io.github.psd2live.ui.views.LiveSkiaFonts
 import io.github.psd2live.ui.views.rememberWindowGpu
 import io.github.psd2live.ui.views.toSkiaArgb
+import io.github.psd2live.util.runBestEffort
 import java.awt.Cursor
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
@@ -201,7 +202,7 @@ internal class PendulumRuntime {
 		draftVersion++
 		val ranges = auditionRanges
 		if (ranges.isNotEmpty()) {
-			runCatching { audition.configure(next, ranges, auditionFps) }
+			runBestEffort("PendulumRuntime.updateDraft") { audition.configure(next, ranges, auditionFps) }
 		}
 		liveSettingFlow.value = next
 		if (composited) SkiaGpu.requestAllRedraws() else fallbackDraftTick++
@@ -360,7 +361,7 @@ internal fun PendulumEditor(
 	LaunchedEffect(fps, windowGpu, compositedPanel) {
 		var last = 0L
 		val pacer = FramePacer(frameIntervalNanos(fps))
-		if (compositedPanel && windowGpu != null) {
+		if (compositedPanel) {
 			kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
 				while (true) {
 					val now = windowGpu.awaitFrame()
@@ -516,7 +517,7 @@ internal fun PendulumEditor(
 				}
 			}
 
-		if (compositedPanel && windowGpu != null) {
+		if (compositedPanel) {
 			val resources = remember { PendulumSkiaResources() }
 			val labelBy = { paramId: String -> label(paramId) }
 			val latestLabel by rememberUpdatedState(labelBy)

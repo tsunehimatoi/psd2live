@@ -1,6 +1,8 @@
 /** Centralized, cached reflection access to Skiko and Compose Desktop internals with contract verification. */
 package io.github.psd2live.render
 
+import io.github.psd2live.util.closeQuietly
+import io.github.psd2live.util.runBestEffort
 import org.jetbrains.skiko.SkiaLayer
 import org.jetbrains.skiko.SkikoRenderDelegate
 import java.lang.reflect.Field
@@ -116,7 +118,7 @@ internal object SkikoInternals {
 		runCatching { skiaLayerBackedLayerGetter?.invoke(layer) as? java.awt.Component }.getOrNull()
 
 	fun ensureLayerPixelGeometry(layer: SkiaLayer, wanted: org.jetbrains.skia.PixelGeometry) {
-		runCatching {
+		runBestEffort("SkikoInternals.ensureLayerPixelGeometry") {
 			if (layer.pixelGeometry == org.jetbrains.skia.PixelGeometry.UNKNOWN) {
 				skiaLayerPixelGeometryField?.set(layer, wanted)
 			}
@@ -163,12 +165,12 @@ internal object SkikoInternals {
 		for (i in surfaces.indices) {
 			val s = surfaces[i] as? AutoCloseable
 			surfaces[i] = null
-			runCatching { s?.close() }
+			s.closeQuietly()
 		}
 		contextHandlerClass?.let { findField(it, "renderTarget") }?.let { rtField ->
 			val rt = rtField.get(handler) as? AutoCloseable
 			rtField.set(handler, null)
-			runCatching { rt?.close() }
+			rt.closeQuietly()
 		}
 		true
 	}.getOrDefault(false)

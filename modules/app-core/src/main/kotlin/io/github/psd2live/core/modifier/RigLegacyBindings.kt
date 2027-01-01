@@ -166,7 +166,7 @@ object RigLegacyBindings {
                 (if (spec.knobs.isNotEmpty()) setOf("values") else emptySet()) + (if (spec.mouthOutline) setOf("color") else emptySet()) +
                 (if (spec.type == "mouth/fitted") setOf(ClosedMouthVisibility.CONFIG) else emptySet())
             require(instance.config.keys.all { it in allowed } && "scaffold" in instance.config) { "Specify ${spec.type}'s scaffold and editable values" }
-            instance.config["physicsEnabled"]?.jsonPrimitive?.boolean
+            val _ = instance.config["physicsEnabled"]?.jsonPrimitive?.boolean
             providers(instance); strength(instance); tuning(instance, RigTuning()); values(instance); outlineColor(instance)
             if (spec.type == "mouth/fitted") ClosedMouthVisibility.fromConfig(instance.config)
             require(instance.targets.all { it.kind == "mesh" && source?.hasMesh(it.id) == true }) { "Binding targets must have captured source layers" }

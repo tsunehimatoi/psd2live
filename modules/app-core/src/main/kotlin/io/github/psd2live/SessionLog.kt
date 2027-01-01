@@ -1,6 +1,7 @@
 /** Captures console output to rotating session log files and monitors EDT stalls with a watchdog thread. */
 package io.github.psd2live
 
+import io.github.psd2live.util.runQuietly
 import java.io.OutputStream
 import java.io.PrintStream
 import java.lang.management.ManagementFactory
@@ -55,7 +56,7 @@ object SessionLog {
 		if (acquired) {
 			val primary = directory.resolve("psd2live.log")
 			if (Files.exists(primary)) {
-				runCatching { Files.move(primary, directory.resolve("psd2live.previous.log"), StandardCopyOption.REPLACE_EXISTING) }
+				runQuietly { Files.move(primary, directory.resolve("psd2live.previous.log"), StandardCopyOption.REPLACE_EXISTING) }
 			}
 			return primary
 		}
@@ -64,14 +65,14 @@ object SessionLog {
 	}
 
 	private fun pruneOldPidLogs(directory: Path) {
-		runCatching {
+		runQuietly {
 			val pidLogs = Files.list(directory).use { stream ->
 				stream.filter {
 					val name = it.fileName.toString()
 					Files.isRegularFile(it) && name.startsWith("psd2live-") && name.endsWith(".log")
 				}.sorted(compareByDescending<Path> { runCatching { Files.getLastModifiedTime(it).toMillis() }.getOrDefault(0L) }).toList()
 			}
-			pidLogs.drop(MAX_PID_LOGS).forEach { runCatching { Files.deleteIfExists(it) } }
+			pidLogs.drop(MAX_PID_LOGS).forEach { runQuietly { Files.deleteIfExists(it) } }
 		}
 	}
 
@@ -79,9 +80,9 @@ object SessionLog {
 
 	/** Writes to both streams; a failing file never stops the console. */
 	private class Tee(private val console: OutputStream, private val file: OutputStream) : OutputStream() {
-		override fun write(b: Int) { console.write(b); runCatching { file.write(b) } }
-		override fun write(b: ByteArray, off: Int, len: Int) { console.write(b, off, len); runCatching { file.write(b, off, len) } }
-		override fun flush() { console.flush(); runCatching { file.flush() } }
+		override fun write(b: Int) { console.write(b); runQuietly { file.write(b) } }
+		override fun write(b: ByteArray, off: Int, len: Int) { console.write(b, off, len); runQuietly { file.write(b, off, len) } }
+		override fun flush() { console.flush(); runQuietly { file.flush() } }
 	}
 
 	private class CappedFile(path: Path, private val limit: Long) : OutputStream() {

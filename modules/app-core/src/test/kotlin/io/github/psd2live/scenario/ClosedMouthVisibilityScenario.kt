@@ -15,6 +15,7 @@ import org.junit.jupiter.api.io.TempDir
 import io.github.psd2live.rig.model.RigDeformationEvaluator
 import io.github.psd2live.rig.model.scalarAt
 import io.github.psd2live.rig.model.*
+import io.github.psd2live.util.runQuietly
 import java.nio.file.Path
 import java.nio.file.Files
 import kotlinx.coroutines.runBlocking
@@ -175,7 +176,7 @@ class ClosedMouthVisibilityScenario {
         } finally {
             if (archived && reference != null) {
                 ModifierPluginWorkers.stop(reference)
-                runCatching { ModifierPluginStore.shared.uninstall(reference) }
+                runQuietly { ModifierPluginStore.shared.uninstall(reference) }
             }
         }
     }

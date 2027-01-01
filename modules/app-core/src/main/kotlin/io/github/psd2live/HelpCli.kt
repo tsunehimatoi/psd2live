@@ -16,6 +16,7 @@ import io.github.psd2live.help.HelpOperationEntry
 import io.github.psd2live.help.HelpSearchIndex
 import io.github.psd2live.i18n.AppLanguage
 import io.github.psd2live.i18n.I18n
+import io.github.psd2live.util.runQuietly
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -168,14 +169,14 @@ Exit Codes:
 				val docs = agentOperationDocs(defs)
 				HelpSnapshot(defs, docs, HelpCatalogGuideSource).also { cachedOfflineSnapshot = it }
 			} finally {
-				runCatching { operations.close() }
-				runCatching { host.close() }
-				runCatching { presentation.close() }
+				runQuietly { operations.close() }
+				runQuietly { host.close() }
+				runQuietly { presentation.close() }
 			}
 		} finally {
-			runCatching {
+			runQuietly {
 				Files.walk(tempDir).use { stream ->
-					stream.sorted(Comparator.reverseOrder()).forEach { runCatching { Files.deleteIfExists(it) } }
+					stream.sorted(Comparator.reverseOrder()).forEach { runQuietly { Files.deleteIfExists(it) } }
 				}
 			}
 		}

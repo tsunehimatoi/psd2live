@@ -2,6 +2,9 @@
 package io.github.psd2live.render
 
 import io.github.psd2live.format.eval.P2lRuntime
+import io.github.psd2live.util.closeQuietly
+import io.github.psd2live.util.runBestEffort
+import io.github.psd2live.util.runQuietly
 import org.jetbrains.skia.BackendRenderTarget
 import org.jetbrains.skia.BackendTexture
 import org.jetbrains.skia.Bitmap
@@ -319,7 +322,7 @@ internal class GpuTarget(
 			if (backend != null && needsNativeSkiaReadFlush(backend)) {
 				ownerResources?.flushPendingNativeSkiaReads()
 				if (nativeSkiaReadPending) {
-					runCatching {
+					runBestEffort("GpuTarget.flushSkiaRead") {
 						lastSkia?.let { flushSkiaReadForBackend(backend, it) }
 					}
 					nativeSkiaReadPending = false
@@ -416,23 +419,23 @@ internal class GpuTarget(
 			if (backend != null && needsNativeSkiaReadFlush(backend)) {
 				ownerResources?.flushPendingNativeSkiaReads()
 				if (nativeSkiaReadPending) {
-					runCatching {
+					runBestEffort("GpuTarget.disposeFlushSkiaRead") {
 						lastSkia?.let { flushSkiaReadForBackend(backend, it) }
 					}
 				}
 			}
 			nativeSkiaReadPending = false
 			lastSkia = null
-			runCatching { image?.close() }
+			image.closeQuietly()
 			image = null
-			runCatching { nativeSurface?.close() }
+			nativeSurface.closeQuietly()
 			nativeSurface = null
-			runCatching { nativeBackendRenderTarget?.close() }
+			nativeBackendRenderTarget.closeQuietly()
 			nativeBackendRenderTarget = null
 			if (backend == P2lRuntime.GPU_BACKEND_D3D12 && nativeTexturePtr != 0L) {
 				overlayRenderer?.notifyD3d12State(nativeTexturePtr, 0)
 			}
-			runCatching { nativeTarget?.close() }
+			nativeTarget.closeQuietly()
 			nativeTarget = null
 			nativeTexturePtr = 0L
 			nativeFramebufferId = 0
@@ -466,7 +469,7 @@ internal class GpuTarget(
 			overlayRenderer?.notifyD3d12State(nativeTexturePtr, 0)
 		}
 		if (nativeDevice?.backend != P2lRuntime.GPU_BACKEND_OPENGL) {
-			runCatching { nativeTarget?.close() }
+			nativeTarget.closeQuietly()
 		}
 		nativeTarget = null
 		nativeTexturePtr = 0L
@@ -632,13 +635,13 @@ class GpuResources internal constructor(private val gpu: WindowGpu) {
 	/** Frees all GPU and Skia resources while this context is active. */
 	internal fun close() {
 		flushPendingNativeSkiaReads()
-		targets.values.forEach { runCatching { it.dispose() } }
+		targets.values.forEach { runQuietly { it.dispose() } }
 		targets.clear()
-		runCatching { canvas?.close() }
+		canvas.closeQuietly()
 		canvas = null
-		services.values.forEach { runCatching { it.close() } }
+		services.values.forEach { it.closeQuietly() }
 		services.clear()
-		runCatching { sharedTextures?.close() }
+		sharedTextures.closeQuietly()
 		sharedTextures = null
 	}
 
@@ -649,14 +652,14 @@ class GpuResources internal constructor(private val gpu: WindowGpu) {
 		targets.clear()
 		for (svc in services.values) {
 			if (svc is ContextBoundService) {
-				runCatching { svc.closeWithoutContext() }
+				runQuietly { svc.closeWithoutContext() }
 			} else if (!gpu.isOpenGl) {
-				runCatching { svc.close() }
+				svc.closeQuietly()
 			}
 		}
 		if (!gpu.isOpenGl) {
-			runCatching { canvas?.close() }
-			runCatching { sharedTextures?.close() }
+			canvas.closeQuietly()
+			sharedTextures.closeQuietly()
 		} else {
 			sharedTextures?.clearWithoutFree()
 		}
@@ -715,7 +718,7 @@ class GpuResources internal constructor(private val gpu: WindowGpu) {
 	fun serviceOrNull(key: Any): AutoCloseable? = services[key]
 
 	fun closeService(key: Any) {
-		services.remove(key)?.let { runCatching { it.close() } }
+		services.remove(key)?.closeQuietly()
 	}
 
 	/** Frees [viewId]'s target and what the editing renderer keeps for it. */

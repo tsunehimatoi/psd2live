@@ -1,6 +1,7 @@
 /** Staged, cancellable export sessions for models, targets, and PSDs with atomic publish-and-backup semantics. */
 package io.github.psd2live.application
 
+import io.github.psd2live.util.runQuietly
 import io.github.psd2live.core.*
 import io.github.psd2live.project.config
 import kotlinx.coroutines.*
@@ -172,8 +173,7 @@ class WorkspaceExportSession(
     }
 
     private suspend fun cleanup(stage: Path) = withContext(NonCancellable + Dispatchers.IO) {
-        runCatching { Files.walk(stage).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists) } }
-        Unit
+        runQuietly { Files.walk(stage).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists) } }
     }
 
     companion object {
@@ -246,7 +246,7 @@ object WorkspaceExportFiles {
             }
             throw failure
         } finally {
-            backups.values.filterNotNull().filterNot { it in keepBackups }.forEach { runCatching { Files.deleteIfExists(it) } }
+            backups.values.filterNotNull().filterNot { it in keepBackups }.forEach { runQuietly { Files.deleteIfExists(it) } }
         }
     }
 }

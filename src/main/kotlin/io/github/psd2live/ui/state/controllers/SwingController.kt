@@ -16,6 +16,7 @@ import io.github.psd2live.i18n.tr
 import io.github.psd2live.project.MutationAuthor
 import io.github.psd2live.project.WorkspaceMutationResult
 import io.github.psd2live.rig.model.ParameterId
+import io.github.psd2live.util.runBestEffort
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -65,7 +66,7 @@ internal class SwingController(private val vm: PSD2LiveViewModel) {
 		if (session != null) {
 			vm.scope.launch {
 				val state = vm.currentWorkspaceState() ?: return@launch
-				runCatching {
+				runBestEffort("SwingController.cancelPreview") {
 					vm.workspaceBackend?.controlSwingPreview(
 						buildJsonObject {
 							put("state", state)

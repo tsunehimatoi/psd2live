@@ -1,6 +1,7 @@
 /** Multi-mirror downloader, verifier, and offline ZIP installer for permissive NCNN-Vulkan runtimes. */
 package io.github.psd2live.application.assetbridge
 
+import io.github.psd2live.util.runQuietly
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -537,7 +538,7 @@ class AssetRuntimeInstaller(
                     val reason = AssetBridgeSecrets.redact(e.message ?: e::class.simpleName.orEmpty())
                     failures += "$mirrorHost -> $reason"
                     onLog(BridgeLogEntry.warn("Mirror $mirrorHost failed: $reason"))
-                    runCatching { Files.deleteIfExists(tmpZip) }
+                    runQuietly { Files.deleteIfExists(tmpZip) }
                 }
             }
             if (!downloaded) {
@@ -585,7 +586,7 @@ class AssetRuntimeInstaller(
             }
             throw e
         } finally {
-            runCatching { Files.deleteIfExists(tmpZip) }
+            runQuietly { Files.deleteIfExists(tmpZip) }
         }
     }
 
@@ -755,19 +756,19 @@ class AssetRuntimeInstaller(
     private fun hasFiles(dir: Path): Boolean = Files.list(dir).use { it.findAny().isPresent }
 
     private fun makeExecutableBestEffort(path: Path) {
-        runCatching {
+        runQuietly {
             val perms = Files.getPosixFilePermissions(path).toMutableSet()
             perms += PosixFilePermission.OWNER_EXECUTE
             perms += PosixFilePermission.GROUP_EXECUTE
             Files.setPosixFilePermissions(path, perms)
         }
-        runCatching { path.toFile().setExecutable(true, true) }
+        runQuietly { path.toFile().setExecutable(true, true) }
     }
 
     private fun deleteRecursively(dir: Path) {
         if (!dir.exists()) return
         Files.walk(dir).use { stream ->
-            stream.sorted(Comparator.reverseOrder()).forEach { runCatching { Files.deleteIfExists(it) } }
+            stream.sorted(Comparator.reverseOrder()).forEach { runQuietly { Files.deleteIfExists(it) } }
         }
     }
 

@@ -41,7 +41,7 @@ class ReleasedBindingCompatibilityTest {
             val probe = RigModifierInstance("probe", definition.type, definition.version,
                 listOf(ModifierTarget("mesh", "probe")), plugin = definition.pluginReference)
             try {
-                definition.providers(probe)
+                val _ = definition.providers(probe)
             } catch (e: IllegalArgumentException) {
                 if (e.message?.startsWith("Source adapter contract mismatch:") == true) {
                     throw AssertionError(e.message, e)

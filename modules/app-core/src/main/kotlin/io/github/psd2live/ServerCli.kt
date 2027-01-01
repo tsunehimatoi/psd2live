@@ -5,6 +5,8 @@ import io.github.psd2live.agent.AgentToolProfile
 import io.github.psd2live.agent.DEFAULT_MCP_PORT
 import io.github.psd2live.application.AppInstanceRegistry
 import io.github.psd2live.application.RunningInstanceInfo
+import io.github.psd2live.util.closeQuietly
+import io.github.psd2live.util.runQuietly
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
@@ -487,7 +489,7 @@ Exit codes: 0 success, 1 runtime failure, 2 usage error, 3 server unreachable or
 				warning = spawned.warning,
 			)
 		} catch (t: Throwable) {
-			runCatching { if (spawned.isAlive()) spawned.destroy() }
+			runQuietly { if (spawned.isAlive()) spawned.destroy() }
 			throw t
 		}
 	}
@@ -524,7 +526,7 @@ Exit codes: 0 success, 1 runtime failure, 2 usage error, 3 server unreachable or
 			.redirectErrorStream(true)
 		extraEnv.forEach { (k, v) -> pb.environment()[k] = v }
 		val process = pb.start()
-		runCatching { process.outputStream.close() }
+		process.outputStream.closeQuietly()
 		return SpawnedDaemon(
 			pid = process.pid(),
 			isAlive = { process.isAlive },
@@ -738,8 +740,8 @@ Exit codes: 0 success, 1 runtime failure, 2 usage error, 3 server unreachable or
 		val results = targets.map { info ->
 			val stopped = stopProcess(info.pid, options.force)
 			if (stopped) {
-				runCatching { Files.deleteIfExists(dir.resolve("${info.instanceId}.json")) }
-				runCatching { Files.deleteIfExists(dir.resolve("${info.instanceId}.lock")) }
+				runQuietly { Files.deleteIfExists(dir.resolve("${info.instanceId}.json")) }
+				runQuietly { Files.deleteIfExists(dir.resolve("${info.instanceId}.lock")) }
 				AppInstanceRegistry.deleteTokenFile(dir, info.instanceId)
 			}
 			info to stopped

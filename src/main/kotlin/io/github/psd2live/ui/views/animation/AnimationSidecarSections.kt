@@ -102,6 +102,7 @@ import io.github.psd2live.ui.theme.LocalToolColors
 import io.github.psd2live.ui.theme.LocalToolTypography
 import io.github.psd2live.ui.theme.Motion
 import io.github.psd2live.ui.theme.handCursor
+import io.github.psd2live.util.runBestEffort
 
 /*
  * The animation panel's sections after the motions: the model's expressions (exp3), its pose groups (pose3) and an
@@ -241,7 +242,7 @@ private fun SidecarRow(
 		val trimmed = draft.trim()
 		if (trimmed.isNotEmpty() && trimmed != title) onRename?.invoke(trimmed)
 	}
-	LaunchedEffect(renaming) { if (renaming) runCatching { focus.requestFocus() } }
+	LaunchedEffect(renaming) { if (renaming) runBestEffort("AnimationSidecarSections.focusRename") { focus.requestFocus() } }
 	Column(Modifier.fillMaxWidth()) {
 		Box {
 			Row(

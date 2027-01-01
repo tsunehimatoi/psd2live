@@ -22,6 +22,7 @@ import io.github.psd2live.project.WorkspaceDocument
 import io.github.psd2live.document.settings.WorkspaceSettingsCodec
 import io.github.psd2live.project.rawConfig
 import io.github.psd2live.scenario.Characters
+import io.github.psd2live.util.runQuietly
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.*
 import org.junit.jupiter.api.Assumptions.assumeTrue
@@ -409,7 +410,7 @@ class NativeCoreBatchAndPresetE2ETest {
 
         } finally {
             coreRef?.let {
-                runCatching { store.uninstall(it) }
+                runQuietly { store.uninstall(it) }
                 ModifierPluginWorkers.stop(it)
             }
             ModifierPluginStore.deleteTree(dir)

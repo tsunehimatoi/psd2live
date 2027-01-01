@@ -18,6 +18,9 @@ import org.jetbrains.skia.Rect as SkiaRect
 import org.jetbrains.skia.Surface
 import org.jetbrains.skia.SurfaceOrigin
 import io.github.psd2live.util.UiThreadDispatch
+import io.github.psd2live.util.closeQuietly
+import io.github.psd2live.util.runBestEffort
+import io.github.psd2live.util.runQuietly
 import java.awt.image.BufferedImage
 import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
@@ -177,7 +180,7 @@ object GpuThumbnailService {
 				state.batchListeners.toList()
 			}
 			for (listener in listeners) {
-				runCatching { listener() }
+				runBestEffort("GpuThumbnailService.notifyBatchListeners") { listener() }
 			}
 		}
 	}
@@ -459,7 +462,7 @@ object GpuThumbnailService {
 
 		private fun reclaimRetired() {
 			while (retired.isNotEmpty() && retired.first().retireAtTurn <= turnCounter) {
-				runCatching { retired.removeFirst().image.close() }
+				retired.removeFirst().image.closeQuietly()
 			}
 		}
 
@@ -486,26 +489,26 @@ object GpuThumbnailService {
 			for (key in lruOrder.keys) publishedSlots.remove(key)
 			lruOrder.clear()
 			if (releaseGpuResources) {
-				runCatching { resources.release(SCRATCH_VIEW_ID) }
+				runQuietly { resources.release(SCRATCH_VIEW_ID) }
 			}
 			while (retired.isNotEmpty()) {
 				val img = retired.removeFirst().image
-				if (releaseGpuResources) runCatching { img.close() } else DeadContextRetainer.retain(img)
+				if (releaseGpuResources) img.closeQuietly() else DeadContextRetainer.retain(img)
 			}
 			for (page in pages) {
 				val snap = page.snapshot
 				page.snapshot = null
 				if (releaseGpuResources) {
-					runCatching { snap?.close() }
-					runCatching { page.surface.close() }
+					snap.closeQuietly()
+					page.surface.closeQuietly()
 				} else {
 					DeadContextRetainer.retain(snap)
 					DeadContextRetainer.retain(page.surface)
 				}
 			}
 			pages.clear()
-			runCatching { clearPaint.close() }
-			runCatching { copyPaint.close() }
+			clearPaint.closeQuietly()
+			copyPaint.closeQuietly()
 		}
 	}
 }

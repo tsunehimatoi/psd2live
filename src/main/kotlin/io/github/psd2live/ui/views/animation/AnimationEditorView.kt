@@ -1302,7 +1302,7 @@ private fun Timeline(
 			}
 		}
 
-		if (compositedTimeline && windowGpu != null) {
+		if (compositedTimeline) {
 			val resources = remember { TimelineSkiaResources() }
 			val latestFocusedCurve by rememberUpdatedState(editor.focusedCurve)
 			val latestView by rememberUpdatedState(editor.view)

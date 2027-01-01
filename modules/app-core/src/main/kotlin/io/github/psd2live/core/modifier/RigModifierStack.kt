@@ -2,6 +2,7 @@
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.format.model.Channel
+import io.github.psd2live.util.runBestEffort
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -358,7 +359,7 @@ data class RigModifierStack(
             })
         }
         (config["bake"] as? JsonObject)?.let { bakeObj ->
-            runCatching {
+            runBestEffort("RigModifierStack.retargetParameters.bake") {
                 val bake = io.github.psd2live.algorithms.simulation.SimBakeResult.fromJson(bakeObj)
                 updated["bake"] = io.github.psd2live.core.RigIdConversion.forwardBake(bake, emptyMap(), parameters).toJson()
             }
@@ -397,7 +398,7 @@ data class RigModifierStack(
             })
         }
         (config["bake"] as? JsonObject)?.let { bakeObj ->
-            runCatching {
+            runBestEffort("RigModifierStack.retargetSimulation.bake") {
                 val bake = io.github.psd2live.algorithms.simulation.SimBakeResult.fromJson(bakeObj)
                 updated["bake"] = io.github.psd2live.core.RigIdConversion.forwardBake(bake, mapOf(source to back), emptyMap()).toJson()
             }

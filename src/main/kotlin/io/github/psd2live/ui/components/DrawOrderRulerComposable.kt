@@ -78,6 +78,7 @@ import io.github.psd2live.ui.tutorial.TutorialTargetId
 import io.github.psd2live.ui.tutorial.tutorialTarget
 import io.github.psd2live.ui.views.LiveCompositedHole
 import io.github.psd2live.ui.views.SkiaStaticLayerCache
+import io.github.psd2live.util.runBestEffort
 import io.github.psd2live.ui.views.compositeOverArgb
 import io.github.psd2live.ui.views.rememberWindowGpu
 import io.github.psd2live.ui.views.texture.menuAppearance
@@ -1115,7 +1116,7 @@ fun InlineDrawOrderInput(
 		mutableStateOf(TextFieldValue(text = text, selection = TextRange(0, text.length)))
 	}
 	LaunchedEffect(targetId, autoFocus) {
-		if (autoFocus) runCatching { inputFocus.requestFocus() }
+		if (autoFocus) runBestEffort("InlineDrawOrderInput.focus") { inputFocus.requestFocus() }
 	}
 
 	val parsedInt = field.text.toIntOrNull()

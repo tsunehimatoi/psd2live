@@ -30,6 +30,8 @@ public object VTubeStudioTarget : ExportTarget {
 		TargetSetting.Flag("vts_position", false), TargetSetting.Flag("vts_angry", false),
 	)
 
+	private val prettyJson = Json { prettyPrint = true }
+
 	/** One tracking input driving a parameter over its whole range. */
 	private class Mapping(
 		val name: String, val input: String, val parameter: String, val inputLower: Float, val inputUpper: Float,
@@ -195,7 +197,7 @@ public object VTubeStudioTarget : ExportTarget {
 			put("ParameterSettings", JsonArray(settings))
 			put("Hotkeys", JsonArray(hotkeys))
 		}
-		return Json { prettyPrint = true }.encodeToString(JsonElement.serializer(), json)
+		return prettyJson.encodeToString(JsonElement.serializer(), json)
 	}
 
 	override fun plan(ir: RigIR, options: ExportOptions): LoweredExport {

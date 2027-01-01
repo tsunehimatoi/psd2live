@@ -1,6 +1,7 @@
 /** Bridges line-delimited JSON-RPC over stdio to a local Streamable HTTP MCP endpoint. */
 package io.github.psd2live
 
+import io.github.psd2live.util.runBestEffort
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -388,7 +389,7 @@ Exit codes: 0 clean EOF, 1 initialize/transport failure, 2 usage error, 3 server
 		} finally {
 			val sid = sessionId
 			if (sid != null) {
-				runCatching {
+				runBestEffort("StdioMcpCli.deleteSession") {
 					val del = HttpRequest.newBuilder(URI(endpoint))
 						.timeout(Duration.ofSeconds(2))
 						.header("Authorization", "Bearer $token")

@@ -176,7 +176,7 @@ class KeyformToolsTest {
     @Test fun anotherObjectTakesAShapeOnlyWithTheSameTrianglesAndParent() {
         val model = fixture()
         val paste = tool("paste", "mesh:eye") { put("from", key("ParamEyeOpen" to 0f)); put("destination", "mesh:twin"); put("key", key("ParamAngleX" to 30f)) }
-        val shuffled = model.withDrawable("twin") { it.copy(mesh = DrawableMesh(it.mesh!!.positions, it.mesh!!.uvs, intArrayOf(0, 1, 3, 1, 2, 3))) }
+        val shuffled = model.withDrawable("twin") { it.copy(mesh = DrawableMesh(it.mesh!!.positions, it.mesh.uvs, intArrayOf(0, 1, 3, 1, 2, 3))) }
         assertTrue(KeyformTools.misfit(shuffled, KeyformTools.snapshot(shuffled, "mesh:eye", mapOf("ParamEyeOpen" to 0f)), "mesh:twin")!!.contains("triangles"))
         assertFailsWith<IllegalArgumentException> { KeyformTools.compile(shuffled, paste) }
         val elsewhere = model.withDrawable("twin") { it.copy(parentDeformerId = null) }

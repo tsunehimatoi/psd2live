@@ -1,6 +1,7 @@
 /** Core headless workspace host coordinating runtime state, commands, persistence, and project lifecycle. */
 package io.github.psd2live.application
 
+import io.github.psd2live.util.runQuietly
 import io.github.psd2live.project.preview
 
 import io.github.psd2live.project.MutationAuthor
@@ -579,7 +580,7 @@ class WorkspaceHost<V>(
             val activeRoot = workspaceStore.root
             projectDirectories.filterNot { directory ->
                 protectedRoots.any { it.startsWith(directory) } || activeRoot.startsWith(directory)
-            }.forEach { directory -> runCatching { resources.release(directory) } }
+            }.forEach { directory -> runQuietly { resources.release(directory) } }
             projectDirectories.removeIf { directory -> !Files.exists(directory) }
         }
     }

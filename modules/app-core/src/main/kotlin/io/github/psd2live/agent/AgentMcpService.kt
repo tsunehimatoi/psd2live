@@ -9,6 +9,8 @@ import io.github.psd2live.application.helpIndexMarkdown
 import io.github.psd2live.application.helpPageMarkdown
 import io.github.psd2live.application.helpWorkflowsMarkdown
 import io.github.psd2live.application.toJson
+import io.github.psd2live.util.runBestEffort
+import io.github.psd2live.util.runQuietly
 import io.ktor.http.HttpStatusCode
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.application.Application
@@ -205,13 +207,13 @@ class AgentMcpService constructor(
 						writtenRuntimeEndpoint = info.endpoint
 						val hook = Thread({ removeRuntimeFile(file, currentPid, info.endpoint) }, "psd2live-mcp-runtime-cleanup")
 						shutdownHook = hook
-						runCatching { Runtime.getRuntime().addShutdownHook(hook) }
+						runBestEffort("AgentMcpService.addShutdownHook") { Runtime.getRuntime().addShutdownHook(hook) }
 					}
 				}
 				return info
 			} catch (t: Throwable) {
 				cleanupRuntimeFile()
-				runCatching { started.stop(gracePeriodMillis = 50, timeoutMillis = 200) }
+				runQuietly { started.stop(gracePeriodMillis = 50, timeoutMillis = 200) }
 				engine = null
 				if (isAddressInUse(t) && candidatePort != candidates.last()) {
 					lastBindFailure = t
@@ -241,7 +243,7 @@ class AgentMcpService constructor(
 	override fun close() {
 		if (!isClosed.compareAndSet(false, true)) return
 		cleanupRuntimeFile()
-		runCatching {
+		runQuietly {
 			engine?.stop(SHUTDOWN_GRACE_MILLIS, SHUTDOWN_TIMEOUT_MILLIS)
 		}
 		engine = null
@@ -249,7 +251,7 @@ class AgentMcpService constructor(
 
 	private fun cleanupRuntimeFile() {
 		shutdownHook?.let { hook ->
-			runCatching { Runtime.getRuntime().removeShutdownHook(hook) }
+			runQuietly { Runtime.getRuntime().removeShutdownHook(hook) }
 			shutdownHook = null
 		}
 		val endpoint = writtenRuntimeEndpoint
@@ -286,13 +288,13 @@ fun writeRuntimeFile(path: Path, pid: Long, info: AgentMcpConnectionInfo) {
 		Files.move(temp, absolute, StandardCopyOption.REPLACE_EXISTING)
 		restrictRuntimeFilePermissions(absolute)
 	} catch (t: Throwable) {
-		runCatching { Files.deleteIfExists(temp) }
+		runQuietly { Files.deleteIfExists(temp) }
 		throw t
 	}
 }
 
 fun removeRuntimeFile(path: Path, pid: Long, endpoint: String) {
-	runCatching {
+	runBestEffort("AgentMcpService.removeRuntimeFile") {
 		if (!Files.exists(path)) return
 		val parsed = Json.parseToJsonElement(Files.readString(path, Charsets.UTF_8)).jsonObject
 		val filePid = parsed["pid"]?.jsonPrimitive?.longOrNull
@@ -306,12 +308,12 @@ fun removeRuntimeFile(path: Path, pid: Long, endpoint: String) {
 private fun restrictRuntimeFilePermissions(path: Path) {
 	val posix = Files.getFileAttributeView(path, PosixFileAttributeView::class.java)
 	if (posix != null) {
-		runCatching { posix.setPermissions(PosixFilePermissions.fromString("rw-------")) }
+		runBestEffort("AgentMcpService.restrictPosixPermissions") { posix.setPermissions(PosixFilePermissions.fromString("rw-------")) }
 		return
 	}
 	val acl = Files.getFileAttributeView(path, AclFileAttributeView::class.java)
 	if (acl != null) {
-		runCatching {
+		runBestEffort("AgentMcpService.restrictAclPermissions") {
 			val entry = AclEntry.newBuilder()
 				.setType(AclEntryType.ALLOW)
 				.setPrincipal(acl.owner)

@@ -72,10 +72,10 @@ object RigMouthOutlineSource {
                 topologies.putIfAbsent(resource.digest, resource)
                 resource.digest
             }
-            layers.getOrPut(owner.layer) {
+            if (owner.layer !in layers) {
                 val pixels = ModifierAlgorithmResource(source.raster.rgba)
                 resources.putIfAbsent(pixels.digest, pixels)
-                ModifierSourceLayer(owner.layer, layer.semantic.tag.name, layer.semantic.side.name,
+                layers[owner.layer] = ModifierSourceLayer(owner.layer, layer.semantic.tag.name, layer.semantic.side.name,
                     layer.semantic.role?.name, source.bounds.left.toFloat(), source.bounds.top.toFloat(),
                     source.raster.width, source.raster.height, pixels.digest, layer.bounds.observation(),
                     layer.centroidX, layer.centroidY, layer.opaquePixels)

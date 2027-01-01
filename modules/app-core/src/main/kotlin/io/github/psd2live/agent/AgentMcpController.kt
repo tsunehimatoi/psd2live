@@ -4,6 +4,8 @@ package io.github.psd2live.agent
 import io.github.psd2live.application.WorkspaceBackend
 import io.github.psd2live.application.WorkspaceOperations
 import io.github.psd2live.util.AppPreferences
+import io.github.psd2live.util.closeQuietly
+import io.github.psd2live.util.runBestEffort
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -45,7 +47,7 @@ class PreferencesAgentMcpSettingsStore(
             ?: fallbackToken?.takeIf(AgentMcpCredentials::isValidToken)
             ?: AgentMcpCredentials.generateToken().also { generated ->
                 fallbackToken = generated
-                runCatching { preferences.put(TOKEN_KEY, generated) }
+                runBestEffort("AgentMcpSettingsStore.persistToken") { preferences.put(TOKEN_KEY, generated) }
             }
         val profile = AgentToolProfile.fromKey(runCatching { preferences.get(PROFILE_KEY, null) }.getOrNull()) ?: AgentToolProfile.CORE
         val shape = AgentToolShape.fromKey(runCatching { preferences.get(SHAPE_KEY, null) }.getOrNull()) ?: AgentToolShape.fromProfile(profile)
@@ -64,7 +66,7 @@ class PreferencesAgentMcpSettingsStore(
 
     override fun save(settings: AgentMcpSettings) {
         fallbackToken = settings.token
-        runCatching {
+        runBestEffort("AgentMcpSettingsStore.save") {
             preferences.putBoolean(ENABLED_KEY, settings.enabled)
             preferences.putInt(PORT_KEY, settings.port)
             preferences.put(TOKEN_KEY, settings.token)
@@ -150,7 +152,7 @@ class AgentMcpController(
             try {
                 AgentMcpStatus.Running(next.start()).also { service = next }
             } catch (failure: Exception) {
-                runCatching { next.close() }
+                next.closeQuietly()
                 AgentMcpStatus.Failed(failure.message ?: failure.javaClass.simpleName)
             }
         }
@@ -162,10 +164,10 @@ class AgentMcpController(
     override fun close() {
         if (closed) return
         closed = true
-        runCatching { service?.close() }
+        service.closeQuietly()
         service = null
         _status.value = AgentMcpStatus.Stopped
         operations.close()
-        runCatching { (workspace as? AutoCloseable)?.close() }
+        (workspace as? AutoCloseable).closeQuietly()
     }
 }

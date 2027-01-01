@@ -30,6 +30,7 @@ import io.github.psd2live.ui.components.CompactTextField
 import io.github.psd2live.ui.theme.LocalToolColors
 import io.github.psd2live.ui.theme.LocalToolTypography
 import io.github.psd2live.rig.model.EPS_SPAN
+import io.github.psd2live.util.runQuietly
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -634,7 +635,7 @@ private fun AxisEndNumber(
     val fieldFocus = remember { FocusRequester() }
     var draft by remember(value, editing) { mutableStateOf(formatAxisValue(value)) }
     var committed by remember(editing) { mutableStateOf(false) }
-    LaunchedEffect(editing) { if (editing) runCatching { fieldFocus.requestFocus() } }
+    LaunchedEffect(editing) { if (editing) runQuietly { fieldFocus.requestFocus() } }
     fun commit() {
         if (!editing || committed) return
         committed = true

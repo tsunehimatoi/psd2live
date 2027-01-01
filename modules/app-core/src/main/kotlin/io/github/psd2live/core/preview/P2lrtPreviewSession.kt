@@ -4,6 +4,7 @@ package io.github.psd2live.core
 import io.github.psd2live.format.eval.P2lRuntime
 import io.github.psd2live.rig.model.ParameterId
 import io.github.psd2live.targets.runtime.P2lrt
+import io.github.psd2live.util.runQuietly
 import java.awt.image.BufferedImage
 import java.io.ByteArrayInputStream
 import java.security.MessageDigest
@@ -52,7 +53,7 @@ class P2lrtPreviewSession(
 		}
 
 		fun release() {
-			if (refs.decrementAndGet() == 0) runCatching { model.close() }
+			if (refs.decrementAndGet() == 0) runQuietly { model.close() }
 		}
 	}
 
@@ -146,7 +147,7 @@ class P2lrtPreviewSession(
 				if (nativeClosed) return
 				nativeClosed = true
 				toRelease = owner
-				runCatching { rig.close() }
+				runQuietly { rig.close() }
 			}
 			toRelease.release()
 		}

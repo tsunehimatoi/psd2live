@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import io.github.psd2live.render.CompositedView
 import io.github.psd2live.render.DeadContextRetainer
 import io.github.psd2live.render.WindowGpu
+import io.github.psd2live.util.closeQuietly
 import org.jetbrains.skia.Picture
 import org.jetbrains.skia.PictureRecorder
 import org.jetbrains.skia.Rect
@@ -166,7 +167,7 @@ internal class CompositedDraw(
 		picture = null
 		stale.set(true)
 		if (releaseGpuResources) {
-			runCatching { current.close() }
+			current.closeQuietly()
 		} else {
 			DeadContextRetainer.retain(current)
 		}
@@ -186,9 +187,9 @@ internal class CompositedDraw(
 		picture = null
 		if (current != null) {
 			val windowGpu = gpu
-			if (windowGpu != null) windowGpu.releaseGpuManaged(current) else runCatching { current.close() }
+			if (windowGpu != null) windowGpu.releaseGpuManaged(current) else current.closeQuietly()
 		}
-		runCatching { recorder.close() }
+		recorder.closeQuietly()
 	}
 
 	private fun hide() {

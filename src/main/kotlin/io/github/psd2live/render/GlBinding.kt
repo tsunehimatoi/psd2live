@@ -1,6 +1,8 @@
 /** Window GPU backend bindings (OpenGL WGL/GLX/GLFW, Metal, and Direct3D 12) shared with Skiko. */
 package io.github.psd2live.render
 
+import io.github.psd2live.util.runBestEffort
+import io.github.psd2live.util.runQuietly
 import org.jetbrains.skiko.SkiaLayer
 import java.lang.reflect.Field
 
@@ -132,7 +134,7 @@ internal sealed class GlBinding : WindowBackend {
 				runCatching { field.getLong(target) }.getOrDefault(0L)
 			} else staticDevice
 			if (device == 0L) return false
-			runCatching { org.lwjgl.opengl.WGL.wglMakeCurrent(null, device, context) }
+			runBestEffort("GlBinding.wglMakeCurrent") { org.lwjgl.opengl.WGL.wglMakeCurrent(null, device, context) }
 			return isCurrent()
 		}
 	}
@@ -176,7 +178,7 @@ internal sealed class GlBinding : WindowBackend {
 			} catch (failure: Exception) {
 				return failed("glXMakeCurrent failed: ${failure.cause ?: failure}")
 			} finally {
-				runCatching { unlock.invoke(null, surface) }
+				runQuietly { unlock.invoke(null, surface) }
 			}
 			return isCurrent() || failed("the context is still not current")
 		}

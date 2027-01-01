@@ -30,6 +30,7 @@ import io.github.psd2live.rig.model.Parameter
 import io.github.psd2live.rig.model.ParameterId
 import io.github.psd2live.ui.MotionTimelineGeometry
 import io.github.psd2live.ui.utils.NativeFilePicker
+import io.github.psd2live.util.runBestEffort
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -311,7 +312,7 @@ internal class MotionEditorController(private val vm: PSD2LiveViewModel) {
 				}
 				if (!projected) return@launch
 				if (shouldSeek) {
-					runCatching {
+					runBestEffort("MotionEditorController.seekBakedClip") {
 						workspace.controlPlayback(
 							buildJsonObject {
 								put("state", completedSnapshot.state)
@@ -622,7 +623,7 @@ internal class MotionEditorController(private val vm: PSD2LiveViewModel) {
 					}
 				}
 			}
-			runCatching {
+			runBestEffort("MotionEditorController.copyMotionKeys") {
 				val meta = CrossProjectClipboard.shared.writeMotionClip(vm._state.value.projectId, payload)
 				lastSyncedMotionClipId = meta.clipId
 			}

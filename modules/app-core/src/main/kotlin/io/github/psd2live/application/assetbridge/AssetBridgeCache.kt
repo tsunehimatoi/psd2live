@@ -3,6 +3,8 @@
  */
 package io.github.psd2live.application.assetbridge
 
+import io.github.psd2live.util.runBestEffort
+import io.github.psd2live.util.runQuietly
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -86,8 +88,8 @@ class AssetBridgeCache(
                 return null
             }
             val now = FileTime.from(Instant.now())
-            runCatching { Files.setLastModifiedTime(png, now) }
-            runCatching { Files.setLastModifiedTime(metaFile, now) }
+            runBestEffort("AssetBridgeCache.touchPng") { Files.setLastModifiedTime(png, now) }
+            runBestEffort("AssetBridgeCache.touchMeta") { Files.setLastModifiedTime(metaFile, now) }
             BridgeItemOutput(
                 raster = AlphaSafePipeline.zeroTransparentRgb(raster),
                 providerMeta = meta.providerMeta,
@@ -176,13 +178,13 @@ class AssetBridgeCache(
     fun clear() {
         if (!cacheDir.exists()) return
         Files.list(cacheDir).use { stream ->
-            stream.filter { it.isRegularFile() }.forEach { runCatching { Files.deleteIfExists(it) } }
+            stream.filter { it.isRegularFile() }.forEach { runQuietly { Files.deleteIfExists(it) } }
         }
     }
 
     private fun deleteEntry(key: String) {
-        runCatching { Files.deleteIfExists(pngPath(key)) }
-        runCatching { Files.deleteIfExists(metaPath(key)) }
+        runQuietly { Files.deleteIfExists(pngPath(key)) }
+        runQuietly { Files.deleteIfExists(metaPath(key)) }
     }
 
     private fun writeAtomically(target: Path, bytes: ByteArray) {
@@ -195,7 +197,7 @@ class AssetBridgeCache(
                 Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING)
             }
         } finally {
-            runCatching { Files.deleteIfExists(tmp) }
+            runQuietly { Files.deleteIfExists(tmp) }
         }
     }
 

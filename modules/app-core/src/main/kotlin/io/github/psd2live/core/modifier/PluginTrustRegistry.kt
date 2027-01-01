@@ -1,6 +1,7 @@
 /** Offline-first SHA-256 verified plugin registry and local user trust store. */
 package io.github.psd2live.core.modifier
 
+import io.github.psd2live.util.runBestEffort
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.nio.file.AtomicMoveNotSupportedException
@@ -314,12 +315,12 @@ class PluginTrustRegistry(
 
     private fun loadUserTrustStoreLocked() {
         if (!Files.isRegularFile(userTrustStorePath, NOFOLLOW_LINKS)) return
-        runCatching {
+        runBestEffort("PluginTrustRegistry.loadUserTrustStore") {
             val parsed = codec.decodeFromString(
                 UserTrustStoreFile.serializer(),
                 Files.readString(userTrustStorePath, Charsets.UTF_8),
             )
-            if (parsed.schemaVersion != 1) return@runCatching
+            if (parsed.schemaVersion != 1) return@runBestEffort
             for (record in parsed.trusted) {
                 val normalized = record.copy(sha256 = record.sha256.lowercase())
                 userTrustedBySha256[normalized.sha256] = normalized

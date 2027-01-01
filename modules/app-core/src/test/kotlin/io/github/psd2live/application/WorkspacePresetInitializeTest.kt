@@ -18,6 +18,7 @@ import io.github.psd2live.rig.model.BlendMode
 import io.github.psd2live.rig.model.OrgChild
 import kotlin.test.*
 import io.github.psd2live.document.settings.WorkspaceSettingsCodec
+import io.github.psd2live.util.runQuietly
 
 @org.junit.jupiter.api.Tag("integration")
 class WorkspacePresetInitializeTest {
@@ -464,7 +465,7 @@ class WorkspacePresetInitializeTest {
                 assertNull(registry.definitionOrNull(instance.copy(plugin = historical.copy(digest = "0".repeat(64)))))
             }
         } finally {
-            runCatching { prefs.removeNode() }
+            runQuietly { prefs.removeNode() }
             ModifierPluginStore.deleteTree(tempRoot)
         }
     }

@@ -3,6 +3,7 @@ package io.github.psd2live.project
 
 import io.github.psd2live.document.RigObjects
 import io.github.psd2live.history.WorkspaceHistoryState
+import io.github.psd2live.util.closeQuietly
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.ensureActive
@@ -711,7 +712,7 @@ class ProjectRepository(
 				}
 				Triple(containerVersion, zip, manifest)
 			} catch (failure: Throwable) {
-				runCatching { zip.close() }
+				zip.closeQuietly()
 				throw failure
 			}
 		}
@@ -725,7 +726,7 @@ class ProjectRepository(
 				snapshotUpgrader = snapshotUpgrader,
 			)
 		}
-		runCatching { zip.close() }
+		zip.closeQuietly()
 		throw LegacyProjectConversionRequiredException(
 			archivePath = normalized,
 			containerVersion = version,
@@ -848,8 +849,8 @@ class ProjectRepository(
 				)
 			}
 		} catch (failure: Throwable) {
-			runCatching { session?.close() }
-			if (session == null) runCatching { preopenedZip?.close() }
+			session.closeQuietly()
+			if (session == null) preopenedZip.closeQuietly()
 			tempRoot?.let { withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { ProjectArchive.deleteTemporaryDirectory(it) } }
 			throw failure
 		}
@@ -932,7 +933,7 @@ class OpenedProject(
 
 	override fun close() {
 		if (owned) {
-			runCatching { v3Session?.close() }
+			v3Session.closeQuietly()
 			store.closeV3Session()
 			ProjectArchive.deleteTemporaryDirectory(directory)
 			owned = false

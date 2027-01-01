@@ -18,6 +18,7 @@ import io.github.psd2live.rig.model.RigDeformationEvaluator
 import io.github.psd2live.rig.model.DrawableId
 import io.github.psd2live.rig.model.ParameterId
 import io.github.psd2live.rig.model.PuppetModel
+import io.github.psd2live.util.runQuietly
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.math.abs
@@ -317,8 +318,8 @@ class Studio(private val temp: Path, private val checks: Set<Check> = Check.EVER
 	override fun close() {
 		if (timings.isNotEmpty()) println("Studio time: " + timings.entries.joinToString { "${it.key} ${it.value / 1_000_000} ms" })
 		forgetBuilds()
-		openedStores.forEach { runCatching { it.closeV3Session() } }
-		opened.forEach { runCatching { ProjectArchive.deleteTemporaryDirectory(it) } }
+		openedStores.forEach { runQuietly { it.closeV3Session() } }
+		opened.forEach { runQuietly { ProjectArchive.deleteTemporaryDirectory(it) } }
 	}
 
 	companion object {

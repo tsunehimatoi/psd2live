@@ -373,7 +373,7 @@ object CanvasEdits {
                         if (d.id != childId) d else when (d) {
                             is Deformer.Warp -> {
                                 val lattice = d.geometryGrid
-                                lattice?.cells?.firstOrNull() ?: return@map d.copy(parent = warp.id)
+                                if (lattice == null || lattice.cells.isEmpty()) return@map d.copy(parent = warp.id)
                                 d.copy(
                                     parent = warp.id,
                                     geometryGrid = lattice.let { grid ->

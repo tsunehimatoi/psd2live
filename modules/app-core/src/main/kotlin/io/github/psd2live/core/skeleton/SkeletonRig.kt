@@ -215,7 +215,7 @@ object SkeletonRig {
 	 * Marks the bake under [key] most recently used, as a hit would: a caller that reuses a rig with that bake
 	 * without asking again (the rig builder's stage cache) keeps it the one [storedBake] hands a saved project.
 	 */
-	fun touch(key: String) { synchronized(bakes) { bakes[key] } }
+	fun touch(key: String) { synchronized(bakes) { val _ = bakes[key] } }
 
 	/** [apply] through the bake cache. The key covers every input the bake reads, including the names' language. */
 	fun generate(
@@ -985,7 +985,7 @@ object SkeletonRig {
 		var result = model
 		for (deformer in model.deformers) {
 			if (deformer !is Deformer.Rotation || deformer.parent !in hosts) continue
-			byDeformer[deformer.id.raw] ?: continue
+			if (deformer.id.raw !in byDeformer) continue
 			val grid = deformer.geometryGrid ?: continue
 			if (grid.axes.any { it.parameterId == StandardParameters.BODY_X }) continue
 			fun turned(by: Float) = result.copy(deformers = result.deformers.map { d ->

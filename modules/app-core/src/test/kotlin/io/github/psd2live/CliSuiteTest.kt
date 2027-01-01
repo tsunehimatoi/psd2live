@@ -4,6 +4,7 @@ package io.github.psd2live
 import com.sun.net.httpserver.HttpServer
 import io.github.psd2live.agent.AgentToolProfile
 import io.github.psd2live.application.RunningInstanceInfo
+import io.github.psd2live.util.runQuietly
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -323,7 +324,7 @@ class CliSuiteTest {
 		} finally {
 			server.stop(0)
 			Files.walk(outDir).use { stream ->
-				stream.sorted(Comparator.reverseOrder()).forEach { runCatching { Files.deleteIfExists(it) } }
+				stream.sorted(Comparator.reverseOrder()).forEach { runQuietly { Files.deleteIfExists(it) } }
 			}
 		}
 	}

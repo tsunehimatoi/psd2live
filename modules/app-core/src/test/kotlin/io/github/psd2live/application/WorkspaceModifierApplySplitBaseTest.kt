@@ -133,8 +133,8 @@ class WorkspaceModifierApplySplitBaseTest {
 
 	@Test
 	fun theModulesOfAnAppliedMouthBaseCanBeAppliedOneAfterAnother() {
-		listOf("mouth/fitted", "mouth.vowel", "mouth.jaw", "mouth.spring")
-			.fold(import(left = setOf("mouth.outline", "expression.gloom"))) { project, type -> project.applyThrough(type) }
+		var project = import(left = setOf("mouth.outline", "expression.gloom"))
+		for (type in listOf("mouth/fitted", "mouth.vowel", "mouth.jaw", "mouth.spring")) project = project.applyThrough(type)
 	}
 
 	// The outline draws its ribbons as artwork of their own, which becomes source layers of the document.
@@ -165,8 +165,8 @@ class WorkspaceModifierApplySplitBaseTest {
 
 	@Test
 	fun applyingTheMouthOutlineKeepsTheModulesThatFollowIt() {
-		listOf("mouth.outline", "mouth.vowel", "mouth.capture", "mouth.jaw", "mouth.spring")
-			.fold(import(left = setOf("body.bust"))) { project, type -> project.applyThrough(type) }
+		var project = import(left = setOf("body.bust"))
+		for (type in listOf("mouth.outline", "mouth.vowel", "mouth.capture", "mouth.jaw", "mouth.spring")) project = project.applyThrough(type)
 	}
 
 	@Test

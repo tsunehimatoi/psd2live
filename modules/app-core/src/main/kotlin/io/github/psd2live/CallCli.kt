@@ -34,6 +34,7 @@ import java.util.Base64
 import java.util.Locale
 import java.util.UUID
 import io.github.psd2live.util.AppPreferences
+import io.github.psd2live.util.runBestEffort
 
 const val CLI_EXIT_OK = 0
 const val CLI_EXIT_OPERATION_ERROR = 1
@@ -422,7 +423,7 @@ class StreamableHttpMcpClient(
 	override fun close() {
 		val sid = sessionId ?: return
 		sessionId = null
-		runCatching {
+		runBestEffort("CallCli.closeSession") {
 			val request = HttpRequest.newBuilder(URI(endpoint))
 				.timeout(Duration.ofSeconds(2))
 				.header("Authorization", "Bearer $token")

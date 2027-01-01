@@ -96,6 +96,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.FastOutLinearInEasing
 import io.github.psd2live.ui.theme.Motion
+import io.github.psd2live.util.runBestEffort
 
 internal const val MOTION_SETTINGS_FIELD = "motion-settings"
 private const val BUILTIN_SECTION = "builtin"
@@ -374,7 +375,7 @@ private fun MotionRow(
 		if (trimmed.isNotEmpty() && trimmed != entry.title) entry.onRename?.invoke(trimmed)
 	}
 	LaunchedEffect(renaming) {
-		if (renaming) runCatching { renameFocus.requestFocus() }
+		if (renaming) runBestEffort("AnimationPanelView.focusRename") { renameFocus.requestFocus() }
 	}
 
 	Column(Modifier.fillMaxWidth()) {

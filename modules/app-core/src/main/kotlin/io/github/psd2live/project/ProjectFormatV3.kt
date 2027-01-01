@@ -6,6 +6,8 @@ package io.github.psd2live.project
 import io.github.psd2live.AppVersion
 import io.github.psd2live.document.RigObjects
 import io.github.psd2live.history.WorkspaceHistoryNode
+import io.github.psd2live.util.closeQuietly
+import io.github.psd2live.util.runQuietly
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -522,7 +524,7 @@ object ProjectFormatV3 {
 					}
 				}.isSuccess
 				if (rolledBack) {
-					runCatching { Files.deleteIfExists(journalPath) }
+					runQuietly { Files.deleteIfExists(journalPath) }
 				}
 				throw failure
 			}
@@ -678,7 +680,7 @@ object ProjectFormatV3 {
 			}
 			tempFile
 		} catch (failure: Throwable) {
-			runCatching { Files.deleteIfExists(tempFile) }
+			runQuietly { Files.deleteIfExists(tempFile) }
 			throw failure
 		}
 	}
@@ -1252,7 +1254,7 @@ object ProjectFormatV3 {
 			)
 			}
 			} finally {
-				tempCopy?.let { runCatching { Files.deleteIfExists(it) } }
+				tempCopy?.let { runQuietly { Files.deleteIfExists(it) } }
 			}
 		}
 	}.getOrNull()
@@ -1446,7 +1448,7 @@ object ProjectFormatV3 {
 				beforeReplace = { session.close() },
 			)
 		} finally {
-			runCatching { session.close() }
+			session.closeQuietly()
 		}
 		val afterSize = Files.size(path)
 		val stats = requireNotNull(inspectStats(path)) { "Failed to inspect repacked archive" }
@@ -1490,7 +1492,7 @@ object ProjectFormatV3 {
 				beforeReplace = { session.close() },
 			)
 		} finally {
-			runCatching { session.close() }
+			session.closeQuietly()
 		}
 		return requireNotNull(inspectStats(path)) { "Failed to inspect archive after clearing cache" }
 	}
@@ -1723,9 +1725,9 @@ class V3ArchiveSession private constructor(
 		if (closed) return
 		closed = true
 		io.github.psd2live.document.RigObjects.removeSource(this)
-		packReaders.forEach { runCatching { it.close() } }
-		runCatching { channel.close() }
-		runCatching { zipFile.close() }
+		packReaders.forEach { it.closeQuietly() }
+		channel.closeQuietly()
+		zipFile.closeQuietly()
 	}
 
 	companion object {
@@ -1786,9 +1788,9 @@ class V3ArchiveSession private constructor(
 
 				return V3ArchiveSession(normalized, zip, channel, storedIndex, manifest, refs, nodeOrder, commits, readers, packPairs)
 			} catch (failure: Throwable) {
-				readers.forEach { runCatching { it.close() } }
-				runCatching { channel?.close() }
-				runCatching { zip.close() }
+				readers.forEach { it.closeQuietly() }
+				channel.closeQuietly()
+				zip.closeQuietly()
 				throw failure
 			}
 		}

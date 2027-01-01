@@ -5,6 +5,7 @@ import io.github.psd2live.agent.AgentToolProfile
 import io.github.psd2live.agent.DEFAULT_MCP_PORT
 import io.github.psd2live.application.AppInstanceRegistry
 import io.github.psd2live.application.RunningInstanceInfo
+import io.github.psd2live.util.runQuietly
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.AclFileAttributeView
@@ -232,7 +233,7 @@ class HeadlessMcpCliTest {
 			assertFalse(Files.exists(dir.resolve("$deadId.json")))
 		} finally {
 			Files.walk(dir).use { stream ->
-				stream.sorted(Comparator.reverseOrder()).forEach { runCatching { Files.deleteIfExists(it) } }
+				stream.sorted(Comparator.reverseOrder()).forEach { runQuietly { Files.deleteIfExists(it) } }
 			}
 		}
 	}

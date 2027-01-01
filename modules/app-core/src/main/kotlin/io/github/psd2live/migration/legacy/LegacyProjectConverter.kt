@@ -125,6 +125,8 @@ import io.github.psd2live.project.WorkspaceLayoutCodec
 import io.github.psd2live.project.WorkspaceRevisions
 import io.github.psd2live.project.WorkspaceStore
 import io.github.psd2live.project.config
+import io.github.psd2live.util.closeQuietly
+import io.github.psd2live.util.runQuietly
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -320,7 +322,7 @@ object LegacyProjectConverter {
 			try {
 				ProjectArchive.copyKeepingTime(normalized, target, StandardCopyOption.REPLACE_EXISTING)
 			} catch (t: Throwable) {
-				runCatching { ProjectArchive.deleteTemporaryDirectory(tempDir) }
+				runQuietly { ProjectArchive.deleteTemporaryDirectory(tempDir) }
 				throw t
 			}
 		} else {
@@ -389,10 +391,10 @@ object LegacyProjectConverter {
 				pluginPackageResolverOverride = extracted.pluginResolver,
 			)
 		} catch (t: Throwable) {
-			readOnlyTempDir?.let { runCatching { ProjectArchive.deleteTemporaryDirectory(it) } }
+			readOnlyTempDir?.let { runQuietly { ProjectArchive.deleteTemporaryDirectory(it) } }
 			throw t
 		} finally {
-			runCatching { ProjectArchive.deleteTemporaryDirectory(tempWorkspace) }
+			runQuietly { ProjectArchive.deleteTemporaryDirectory(tempWorkspace) }
 		}
 
 		skippedEdits.forEach { logger.log(System.Logger.Level.WARNING, "Left out of the converted project: $it") }
@@ -703,10 +705,10 @@ object LegacyProjectConverter {
 					evaluatedAtlas = shown.atlas
 					evaluatedPhysics = PhysicsCatalog.active(shown)
 				} finally {
-					if (shown.modifierBuildOwner !== model.modifierBuildOwner) runCatching { shown.modifierBuildOwner?.close() }
+					if (shown.modifierBuildOwner !== model.modifierBuildOwner) shown.modifierBuildOwner.closeQuietly()
 				}
 			} finally {
-				runCatching { model.modifierBuildOwner?.close() }
+				model.modifierBuildOwner.closeQuietly()
 			}
 		}
 		var cachedAnalysis: PipelineAnalysis? = null
@@ -1187,7 +1189,7 @@ object LegacyProjectConverter {
 						if (activePhysics.isNotEmpty()) mergedPhysics = activePhysics
 						evaluated.rig.puppet
 					} finally {
-						runCatching { evaluated.modifierBuildOwner?.close() }
+						evaluated.modifierBuildOwner.closeQuietly()
 					}
 				}
 				else -> onPages.rig.puppet

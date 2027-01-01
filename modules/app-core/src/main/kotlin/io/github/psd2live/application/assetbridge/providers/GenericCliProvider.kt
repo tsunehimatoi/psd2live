@@ -18,6 +18,7 @@ import io.github.psd2live.application.assetbridge.ImageBridgeProvider
 import io.github.psd2live.application.assetbridge.providers.ProviderHttpSupport.bool
 import io.github.psd2live.application.assetbridge.providers.ProviderHttpSupport.int
 import io.github.psd2live.application.assetbridge.providers.ProviderHttpSupport.str
+import io.github.psd2live.util.runQuietly
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
@@ -153,14 +154,14 @@ class GenericCliProvider : ImageBridgeProvider {
             val stderrBuf = StringBuilder()
             val stdoutBuf = StringBuilder()
             val outThread = Thread {
-                runCatching {
+                runQuietly {
                     process.inputStream.bufferedReader().use { r ->
                         r.forEachLine { line -> if (stdoutBuf.length < 16_384) stdoutBuf.appendLine(line) }
                     }
                 }
             }.apply { isDaemon = true; start() }
             val errThread = Thread {
-                runCatching {
+                runQuietly {
                     process.errorStream.bufferedReader().use { r ->
                         r.forEachLine { line -> if (stderrBuf.length < 16_384) stderrBuf.appendLine(line) }
                     }
@@ -228,7 +229,7 @@ class GenericCliProvider : ImageBridgeProvider {
     private fun deleteRecursively(dir: Path) {
         if (!dir.exists()) return
         Files.walk(dir).use { stream ->
-            stream.sorted(Comparator.reverseOrder()).forEach { runCatching { Files.deleteIfExists(it) } }
+            stream.sorted(Comparator.reverseOrder()).forEach { runQuietly { Files.deleteIfExists(it) } }
         }
     }
 

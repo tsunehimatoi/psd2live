@@ -13,6 +13,8 @@ import io.github.psd2live.project.CrossProjectClipboard
 import io.github.psd2live.project.MutationAuthor
 import io.github.psd2live.rig.model.Deformer
 import io.github.psd2live.rig.model.ParameterId
+import io.github.psd2live.util.runBestEffort
+import io.github.psd2live.util.runQuietly
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -154,8 +156,8 @@ internal class ClipboardController(private val vm: PSD2LiveViewModel) {
 		if (workspace != null) {
 			val prev = pendingClipboardWrite
 			pendingClipboardWrite = vm.scope.launch(Dispatchers.IO) {
-				runCatching { prev?.join() }
-				runCatching { workspace.copyObjectsToCrossProjectClipboard(unique) }
+				runQuietly { prev?.join() }
+				runBestEffort("ClipboardController.copyObjects") { workspace.copyObjectsToCrossProjectClipboard(unique) }
 			}
 		}
 		return true

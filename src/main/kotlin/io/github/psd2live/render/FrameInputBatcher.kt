@@ -2,6 +2,7 @@
 package io.github.psd2live.render
 
 import io.github.psd2live.util.UiThreadDispatch
+import io.github.psd2live.util.runBestEffort
 
 
 /**
@@ -137,9 +138,9 @@ internal object FrameInputBatcher {
 				latestEntries.clear()
 			}
 		}
-		for ((total, fn) in deltas) runCatching { fn(total) }
-		for ((map, fn) in maps) runCatching { fn(map) }
-		for (fn in latests) runCatching { fn() }
+		for ((total, fn) in deltas) runBestEffort("FrameInputBatcher.flushDelta") { fn(total) }
+		for ((map, fn) in maps) runBestEffort("FrameInputBatcher.flushMapDelta") { fn(map) }
+		for (fn in latests) runBestEffort("FrameInputBatcher.flushLatest") { fn() }
 	}
 
 	private fun isEmptyLocked(): Boolean =

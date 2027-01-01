@@ -236,7 +236,8 @@ internal class BlendShapeLayout(doc: MocDocument) {
 		val distinctLimits = LinkedHashMap<List<Any>, BlendShapeLimit>()
 		for (record in recordsInFileOrder) {
 			for (limit in record.limits) {
-				distinctLimits.getOrPut(identityOf(limit)) { limit }
+				val id = identityOf(limit)
+				if (id !in distinctLimits) distinctLimits[id] = limit
 			}
 		}
 		pool = distinctLimits.values.sortedBy { it.parameterIndex }

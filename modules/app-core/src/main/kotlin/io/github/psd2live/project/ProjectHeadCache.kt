@@ -7,6 +7,7 @@ import io.github.psd2live.document.SkeletonBakeMemo
 import io.github.psd2live.document.SkeletonStoredBake
 import io.github.psd2live.format.compile.Compiler
 import io.github.psd2live.format.compile.RigIrBinary
+import io.github.psd2live.util.runBestEffort
 import kotlinx.serialization.json.*
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
@@ -195,7 +196,7 @@ object ProjectHeadCache {
 			logger.log(System.Logger.Level.WARNING, "Project head cache discarded", failure)
 			return emptyList()
 		} finally {
-			runCatching { deleteTree(root.resolve("cache")) }
+			runBestEffort("ProjectHeadCache.cleanupCache") { deleteTree(root.resolve("cache")) }
 		}
 	}
 

@@ -4,6 +4,7 @@ package io.github.psd2live.core.modifier
 import io.github.psd2live.algorithm.worker.AlgorithmWorker
 import io.github.psd2live.format.model.RigIR
 import io.github.psd2live.util.SourceCheckout
+import io.github.psd2live.util.runBestEffort
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.add
@@ -99,7 +100,7 @@ object PluginDevContracts {
         val gradleOk = gradleCmd.isNotEmpty()
 
         if (stageSdkIfMissing && (sdkDir.toAbsolutePath().normalize() == defaultSdkDir().toAbsolutePath().normalize() || !isSdkDirPopulated(sdkDir))) {
-            runCatching { stageSdkDirectory(sdkDir) }
+            runBestEffort("PluginDevContracts.stageSdkDirectory") { stageSdkDirectory(sdkDir) }
         }
         val sdkJars = if (Files.isDirectory(sdkDir)) {
             Files.list(sdkDir).use { stream ->

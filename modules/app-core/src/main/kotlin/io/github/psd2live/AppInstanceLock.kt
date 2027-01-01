@@ -1,6 +1,8 @@
 /** OS-backed file locks for concurrent GUI instance tracking and exclusive cleanup. */
 package io.github.psd2live
 
+import io.github.psd2live.util.closeQuietly
+import io.github.psd2live.util.runQuietly
 import java.io.IOException
 import java.nio.channels.FileChannel
 import java.nio.channels.FileLock
@@ -20,10 +22,10 @@ class AppInstanceLock private constructor(
 	private val deleteOnClose: Boolean = false,
 ) : AutoCloseable {
 	override fun close() {
-		runCatching { lock.release() }
-		runCatching { channel.close() }
+		runQuietly { lock.release() }
+		channel.closeQuietly()
 		if (deleteOnClose && lockFile != null) {
-			runCatching { Files.deleteIfExists(lockFile) }
+			runQuietly { Files.deleteIfExists(lockFile) }
 		}
 	}
 
@@ -74,9 +76,9 @@ class AppInstanceLock private constructor(
 				channel.close()
 				return true
 			}
-			runCatching { lock.release() }
-			runCatching { channel.close() }
-			runCatching { Files.deleteIfExists(file) }
+			runQuietly { lock.release() }
+			channel.closeQuietly()
+			runQuietly { Files.deleteIfExists(file) }
 			return false
 		}
 

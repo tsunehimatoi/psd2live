@@ -1,6 +1,8 @@
 /** Loopback TCP server and client for inter-instance control actions such as window focus. */
 package io.github.psd2live.application
 
+import io.github.psd2live.util.closeQuietly
+import io.github.psd2live.util.runBestEffort
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -56,7 +58,7 @@ class InstanceIpcServer(
 
     private fun handleClient(client: Socket) {
         client.use { socket ->
-            runCatching {
+            runBestEffort("InstanceIpcServer.handleClient") {
                 socket.soTimeout = IO_TIMEOUT_MILLIS
                 val reader = BufferedReader(InputStreamReader(socket.getInputStream(), Charsets.UTF_8))
                 val line = reader.readLine()?.take(MAX_LINE_LENGTH) ?: return
@@ -75,7 +77,7 @@ class InstanceIpcServer(
                         writer.flush()
                     }
                     "focus" -> {
-                        runCatching { onFocusRequested() }
+                        runBestEffort("InstanceIpcServer.onFocusRequested") { onFocusRequested() }
                         writer.write("""{"ok":true}""" + "\n")
                         writer.flush()
                     }
@@ -90,7 +92,7 @@ class InstanceIpcServer(
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
-        runCatching { serverSocket?.close() }
+        serverSocket.closeQuietly()
         serverSocket = null
         acceptThread?.interrupt()
         acceptThread = null

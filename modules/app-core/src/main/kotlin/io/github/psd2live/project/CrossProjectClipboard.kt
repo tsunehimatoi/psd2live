@@ -1,6 +1,8 @@
 /** Cross-process persistent clipboard store under `~/.psd2live/clipboard/` for rig objects, keyforms, and motion keys. */
 package io.github.psd2live.project
 
+import io.github.psd2live.util.runBestEffort
+import io.github.psd2live.util.runQuietly
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -90,7 +92,7 @@ class CrossProjectClipboard(
         val rasters = LinkedHashMap<String, ByteArray>()
         val rastersDir = pkgDir.resolve("rasters")
         if (Files.isDirectory(rastersDir)) {
-            runCatching {
+            runBestEffort("CrossProjectClipboard.readRasters") {
                 Files.list(rastersDir).use { stream ->
                     stream.filter { Files.isRegularFile(it) && it.fileName.toString().endsWith(".png") }.forEach { png ->
                         val key = png.fileName.toString().removeSuffix(".png")
@@ -157,7 +159,7 @@ class CrossProjectClipboard(
 
     private fun pruneOldPackages(keepId: String) {
         if (!Files.isDirectory(packagesDir)) return
-        runCatching {
+        runBestEffort("CrossProjectClipboard.pruneOldPackages") {
             val dirs = Files.list(packagesDir).use { stream ->
                 stream.filter(Files::isDirectory)
                     .sorted(compareByDescending<Path> { runCatching { Files.getLastModifiedTime(it).toMillis() }.getOrDefault(0L) })
@@ -178,7 +180,7 @@ class CrossProjectClipboard(
             Files.writeString(temp, content, Charsets.UTF_8)
             retryWindowsMove(temp, target)
         } finally {
-            runCatching { Files.deleteIfExists(temp) }
+            runQuietly { Files.deleteIfExists(temp) }
         }
     }
 

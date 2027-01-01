@@ -26,6 +26,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.coroutines.coroutineContext
 import io.github.psd2live.ui.state.PSD2LiveViewModel.Quadruple
+import io.github.psd2live.util.runBestEffort
 
 internal suspend fun PSD2LiveViewModel.saveProjectNowImpl(path: Path?) : String {
     val started = _state.value
@@ -716,7 +717,7 @@ internal fun PSD2LiveViewModel.attachWorkspaceImpl(workspace: WorkspaceBackend) 
     }
     (workspace as? DesktopWorkspace)?.attachCurrentWorkspace()
 	recoveryOffer.value = (workspace as? DesktopWorkspace)?.sessionRecovery?.pendingForRecovery()
-	runCatching {
+	runBestEffort("ViewModelProjectLifecycle.loadHistory") {
 		val snapshot = workspace.history()
 		updateState { it.copy(historySnapshot = snapshot, projectDirty = it.projectDirty || (it.historySnapshot != null && it.historySnapshot.headNodeId != snapshot.headNodeId), projectEditVersion = it.projectEditVersion + if (it.historySnapshot?.headNodeId != snapshot.headNodeId) 1 else 0) }
 	}

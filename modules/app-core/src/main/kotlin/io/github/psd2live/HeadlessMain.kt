@@ -281,7 +281,7 @@ fun runAotTraining() {
 	tr("cli.usage")
 	val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true; encodeDefaults = true }
 	val element = json.parseToJsonElement("""{"aot":true,"version":25}""")
-	json.encodeToString(kotlinx.serialization.json.JsonElement.serializer(), element)
+	val _ = json.encodeToString(kotlinx.serialization.json.JsonElement.serializer(), element)
 	PipelineConfig()
 	io.github.psd2live.format.model.RigIR(
 		canvas = io.github.psd2live.format.model.Canvas(1024f, 1024f),

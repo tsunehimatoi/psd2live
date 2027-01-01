@@ -72,6 +72,7 @@ import java.awt.Cursor
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import io.github.psd2live.ui.theme.handCursor
+import io.github.psd2live.util.runQuietly
 
 /** How far a pressed tab or header must travel before it starts dragging. */
 private val DockDragSlop = 16.dp
@@ -144,7 +145,7 @@ private class DockSession(initial: DockNode) {
                 setSize(area?.width?.toInt()?.coerceIn(160, 520) ?: 260,
                     area?.height?.toInt()?.coerceIn(80, 420) ?: 160)
                 setLocation(point.x + 16, point.y + 16)
-                runCatching { opacity = .72f }
+                runQuietly { opacity = .72f }
                 isVisible = true
             }
         }

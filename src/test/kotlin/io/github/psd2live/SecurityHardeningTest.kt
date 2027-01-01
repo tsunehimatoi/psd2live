@@ -8,6 +8,7 @@ import io.github.psd2live.core.modifier.PluginDevSourceStore
 import io.github.psd2live.ui.state.GitHubReleaseChecker
 import io.github.psd2live.ui.state.UpdateCheckState
 import io.github.psd2live.ui.utils.DesktopUtils
+import io.github.psd2live.util.runQuietly
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
@@ -80,7 +81,7 @@ class SecurityHardeningTest {
 			zip.closeEntry()
 		}
 		// Install fails during native symbol check (dummy binary), which runs after license extraction.
-		runCatching { CubismSdkInstaller.install(zipPath, installRoot = installRoot, tag = "windows-x86_64", libName = libName) }
+		runQuietly { CubismSdkInstaller.install(zipPath, installRoot = installRoot, tag = "windows-x86_64", libName = libName) }
 		assertFalse(Files.exists(temp.resolve("escaped-License.txt")), "Backslash Zip Slip must not write outside licenses/")
 	}
 }

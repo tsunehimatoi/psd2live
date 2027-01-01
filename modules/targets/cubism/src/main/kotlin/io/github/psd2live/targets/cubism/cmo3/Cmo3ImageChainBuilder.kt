@@ -1146,8 +1146,9 @@ internal object Cmo3ImageChainBuilder {
 		val patchJobs = LinkedHashMap<PatchWebKey, () -> PatchPixels>()
 		for (region in regions) {
 			val patch = patchRectOf(region.uvs, page.width, page.height) ?: continue
-			patchJobs.getOrPut(PatchWebKey(patch, region.uvs, region.indices)) {
-				{
+			val key = PatchWebKey(patch, region.uvs, region.indices)
+			if (key !in patchJobs) {
+				patchJobs[key] = {
 					val cropWidth = patch[2] - patch[0]
 					val cropHeight = patch[3] - patch[1]
 					val coverage = coverageMaskOf(region.uvs, region.indices, page.width, page.height, patch[0], patch[1], cropWidth, cropHeight)

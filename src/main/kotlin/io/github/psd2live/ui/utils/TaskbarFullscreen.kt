@@ -1,6 +1,7 @@
 /** Notifies the Windows shell via ITaskbarList2 when a native-framed window enters or leaves fullscreen. */
 package io.github.psd2live.ui.utils
 
+import io.github.psd2live.util.runBestEffort
 import java.awt.Window
 import java.lang.foreign.Arena
 import java.lang.foreign.FunctionDescriptor
@@ -86,10 +87,10 @@ internal object TaskbarFullscreen {
 	fun mark(window: Window, fullscreen: Boolean) {
 		if (!window.isDisplayable) return
 		val list = taskbar ?: return
-		runCatching {
+		runBestEffort("TaskbarFullscreen.mark") {
 			val hwndValue = WindowsWindowChrome.hwndOf(window)
 			if (hwndValue == 0L) return
-			list.markFullscreen.invokeExact(list.instance, MemorySegment.ofAddress(hwndValue), if (fullscreen) 1 else 0) as Int
+			val _ = list.markFullscreen.invokeExact(list.instance, MemorySegment.ofAddress(hwndValue), if (fullscreen) 1 else 0) as Int
 		}
 	}
 }

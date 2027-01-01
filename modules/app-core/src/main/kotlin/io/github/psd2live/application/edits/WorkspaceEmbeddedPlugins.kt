@@ -14,6 +14,7 @@ import io.github.psd2live.project.ProjectEmbeddedPlugins
 import io.github.psd2live.project.ProjectPluginEmbedPolicy
 import io.github.psd2live.project.ResolvedPluginPackage
 import io.github.psd2live.project.V3ArchiveSession
+import io.github.psd2live.util.runQuietly
 import kotlinx.serialization.json.JsonObject
 import java.nio.file.Files
 import java.nio.file.Path
@@ -130,7 +131,7 @@ class StorePluginPackageResolver(
             ModifierPluginZip.write(entry, zipPath)
             return Files.readAllBytes(zipPath)
         } finally {
-            runCatching { ModifierPluginStore.deleteTree(tempDir) }
+            runQuietly { ModifierPluginStore.deleteTree(tempDir) }
         }
     }
 }

@@ -1,6 +1,7 @@
 /** Reusable off-heap binary command encoder for native GPU/software editor vector overlays. */
 package io.github.psd2live.render
 
+import io.github.psd2live.util.closeQuietly
 import java.lang.foreign.Arena
 import java.lang.foreign.MemorySegment
 import java.lang.foreign.ValueLayout
@@ -123,7 +124,7 @@ internal class DesktopOverlayEncoder(initialWords: Int = 4096) : AutoCloseable {
 
 	override fun close() {
 		wordCount = 0
-		runCatching { arena.close() }
+		arena.closeQuietly()
 	}
 
 	companion object {

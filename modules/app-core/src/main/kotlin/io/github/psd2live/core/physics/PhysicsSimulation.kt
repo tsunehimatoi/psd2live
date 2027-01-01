@@ -37,7 +37,7 @@ object PhysicsSimulation {
         val rest = parameters.associate { it.id.raw to it.default }
         val frames = (duration * FPS).toInt()
         val traces = LinkedHashMap<String, FloatArray>()
-        for (group in chosen) for (o in group.setting.outputs) traces.getOrPut(o.parameter) { FloatArray(frames + 1) }
+        for (group in chosen) for (o in group.setting.outputs) if (o.parameter !in traces) traces[o.parameter] = FloatArray(frames + 1)
         engine.settle(rest, progress = { progress(0.1f * it) }, cancelled = cancelled).forEach { (p, v) -> traces[p]?.set(0, v) }
         for (f in 1..frames) {
             check()

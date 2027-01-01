@@ -6,6 +6,8 @@ package io.github.psd2live.project
 
 import io.github.psd2live.document.*
 import io.github.psd2live.util.IdentityWeakCache
+import io.github.psd2live.util.runBestEffort
+import io.github.psd2live.util.runQuietly
 import io.github.psd2live.history.WorkspaceHistoryNode
 import io.github.psd2live.history.WorkspaceHistorySelection
 import io.github.psd2live.history.WorkspaceHistoryState
@@ -77,7 +79,7 @@ class WorkspaceStore(
 		val previous = v3Session
 		v3Session = session
 		if (previous != null && previous !== session) {
-			runCatching { previous.close() }
+			runQuietly { previous.close() }
 		}
 		// Rig objects and authored revisions of an archive are read lazily; every newly attached session
 		// (open, save-over-open, repack/GC reattach) must be registered with RigObjects.
@@ -88,7 +90,7 @@ class WorkspaceStore(
 	}
 
 	fun closeV3Session() {
-		v3Session?.let { runCatching { it.close() } }
+		v3Session?.let { runQuietly { it.close() } }
 		v3Session = null
 	}
 
@@ -105,7 +107,7 @@ class WorkspaceStore(
 			block()
 		} finally {
 			if (Files.isRegularFile(normalized)) {
-				runCatching { attachV3Session(V3ArchiveSession.open(normalized)) }
+				runBestEffort("WorkspaceStore.reattachV3Session") { attachV3Session(V3ArchiveSession.open(normalized)) }
 			}
 		}
 	}
@@ -1201,7 +1203,7 @@ class WorkspaceStore(
 	private fun loadRasters(project: Path, snapshots: Collection<JsonObject>, loaded: Set<String> = emptySet()): Map<String, ByteArray> {
 		class Blob(val hash: String, val width: Int, val height: Int)
 		val blobs = LinkedHashMap<String, Blob>()
-		for (snapshot in snapshots) for ((hash, width, height) in rasterRefs(snapshot)) if (hash !in loaded) blobs.getOrPut(hash) { Blob(hash, width, height) }
+		for (snapshot in snapshots) for ((hash, width, height) in rasterRefs(snapshot)) if (hash !in loaded && hash !in blobs) blobs[hash] = Blob(hash, width, height)
 		if (blobs.isEmpty()) return emptyMap()
 		val largest = blobs.values.maxOf { it.width.toLong() * it.height * 4 }
 		val threads = minOf(Runtime.getRuntime().availableProcessors().toLong(), 16L, blobs.size.toLong(),

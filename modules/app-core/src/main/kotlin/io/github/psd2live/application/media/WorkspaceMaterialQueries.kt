@@ -181,7 +181,9 @@ object WorkspaceMaterialQueries {
             val path = pool.path(item.folderId).drop(root)
             for (depth in 1..path.size) {
                 val prefix = path.take(depth).joinToString("/")
-                groups.getOrPut(prefix) { WorkspaceSourceGroup(prefix, path[depth - 1], true, 1f, false, LayerBlend.Normal, true) }
+                if (prefix !in groups) {
+                    groups[prefix] = WorkspaceSourceGroup(prefix, path[depth - 1], true, 1f, false, LayerBlend.Normal, true)
+                }
             }
             val bounds = WorkspaceMaterialEdits.enclosing(rect)
             WorkspaceSourceLayer(LayerId(item.id.raw), item.name, path.joinToString("/"), SourceLayerKind.Raster, item.visible, placed.lastIndex - index,

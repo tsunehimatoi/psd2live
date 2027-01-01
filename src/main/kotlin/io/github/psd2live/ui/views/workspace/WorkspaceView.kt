@@ -76,6 +76,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.core.RigCanvasSupport
+import io.github.psd2live.util.runBestEffort
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.CreatePlacementKind
 import io.github.psd2live.ui.CreateRelation
@@ -1600,7 +1601,7 @@ private fun HierarchyTreeList(
 					}
 				}
 				.onPointerEvent(PointerEventType.Press, PointerEventPass.Initial) {
-					runCatching { treeFocusRequester.requestFocus() }
+					runBestEffort("WorkspaceView.requestTreeFocus") { treeFocusRequester.requestFocus() }
 				}
 				.onGloballyPositioned { treeRowCoords = it },
 		) {

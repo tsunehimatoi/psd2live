@@ -2,6 +2,7 @@
 package io.github.psd2live.i18n
 
 import io.github.psd2live.util.AppPreferences
+import io.github.psd2live.util.runBestEffort
 import java.text.MessageFormat
 import java.util.Locale
 import java.util.Properties
@@ -50,7 +51,7 @@ object I18n {
 	@Synchronized
 	fun setLanguage(value: AppLanguage, persist: Boolean = true) {
 		if (value != state.language) state = State(value, loadMergedEntries(value))
-		if (persist) runCatching { preferences.put(PREFERENCE_KEY, value.tag) }
+		if (persist) runBestEffort("I18n.setLanguage") { preferences.put(PREFERENCE_KEY, value.tag) }
 	}
 
 	fun text(key: String, vararg arguments: Any?): String {

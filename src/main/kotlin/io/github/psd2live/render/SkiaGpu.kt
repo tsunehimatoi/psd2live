@@ -3,6 +3,9 @@ package io.github.psd2live.render
 
 import io.github.psd2live.format.eval.P2lRuntime
 import io.github.psd2live.util.UiThreadDispatch
+import io.github.psd2live.util.closeQuietly
+import io.github.psd2live.util.runBestEffort
+import io.github.psd2live.util.runQuietly
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -590,7 +593,7 @@ class WindowGpu internal constructor(
 			}
 		}
 		if (alreadyDisposed) {
-			runCatching { onDispose(false) }
+			runQuietly { onDispose(false) }
 			return {}
 		}
 		return { synchronized(gpuPictureHolders) { gpuPictureHolders.remove(onDispose) } }
@@ -641,11 +644,11 @@ class WindowGpu internal constructor(
 			val canReleaseGpu = redrawerAlive && liveContext != null &&
 				(isCurrent() || (onUi && isDisplayable && makeCurrent()))
 			if (canReleaseGpu) {
-				if (isOpenGl) capabilities?.let { runCatching { GL.setCapabilities(it) } }
-				runCatching { liveContext.flush() }
+				if (isOpenGl) capabilities?.let { runBestEffort("WindowGpu.setGlCapabilities") { GL.setCapabilities(it) } }
+				runBestEffort("WindowGpu.flushContextOnDispose") { liveContext.flush() }
 				// Drop cached SkPictures (CompositedCanvas and SkiaLayer's last frame) before closing GpuTargets so
 				// GPU SkImage refcounts reach zero while DirectContext is still alive and current.
-				holders.forEach { runCatching { it(true) } }
+				holders.forEach { runQuietly { it(true) } }
 				clearLayerPicture(releaseGpuResources = true)
 				compositor?.close(releaseGpuResources = true)
 				compositor = null
@@ -653,7 +656,7 @@ class WindowGpu internal constructor(
 				externalCompositorDelegate = null
 				externalHasInvalidations = null
 				externalSceneObject = null
-				retiredCompositors.forEach { runCatching { it.close(releaseGpuResources = true) } }
+				retiredCompositors.forEach { runQuietly { it.close(releaseGpuResources = true) } }
 				retiredCompositors.clear()
 				multisampled.close(releaseGpuResources = true)
 				if (gl33Supported && !capabilitiesFailed) {
@@ -663,20 +666,20 @@ class WindowGpu internal constructor(
 					tasks.clear()
 					resources.closeWithoutContext()
 				}
-				runCatching { desktopOverlay?.close() }
+				desktopOverlay.closeQuietly()
 				desktopOverlay = null
-				runCatching { nativeGpu?.close() }
+				nativeGpu.closeQuietly()
 				nativeGpu = null
-				runCatching { liveContext.flush() }
-				if (isOpenGl) runCatching { liveContext.resetGLAll() }
+				runBestEffort("WindowGpu.flushContextAfterDispose") { liveContext.flush() }
+				if (isOpenGl) runBestEffort("WindowGpu.resetGlAll") { liveContext.resetGLAll() }
 			} else {
-				holders.forEach { runCatching { it(false) } }
+				holders.forEach { runQuietly { it(false) } }
 				clearLayerPicture(releaseGpuResources = false)
 				tasks.clear()
 				resources.closeWithoutContext()
 				if (!isOpenGl) {
-					runCatching { desktopOverlay?.close() }
-					runCatching { nativeGpu?.close() }
+					desktopOverlay.closeQuietly()
+					nativeGpu.closeQuietly()
 				} else {
 					DeadContextRetainer.retain(desktopOverlay)
 					DeadContextRetainer.retain(nativeGpu)
@@ -689,7 +692,7 @@ class WindowGpu internal constructor(
 				externalCompositorDelegate = null
 				externalHasInvalidations = null
 				externalSceneObject = null
-				retiredCompositors.forEach { runCatching { it.close(releaseGpuResources = false) } }
+				retiredCompositors.forEach { runQuietly { it.close(releaseGpuResources = false) } }
 				retiredCompositors.clear()
 				multisampled.close(releaseGpuResources = false)
 			}
@@ -707,12 +710,12 @@ class WindowGpu internal constructor(
 		val lock = runCatching { SkikoInternals.skiaLayerPictureLockField?.get(skiaLayer) }.getOrNull() ?: skiaLayer
 		val holder = synchronized(lock) {
 			val current = runCatching { pictureField.get(skiaLayer) }.getOrNull()
-			if (current != null) runCatching { pictureField.set(skiaLayer, null) }
+			if (current != null) runBestEffort("WindowGpu.clearLayerPictureField") { pictureField.set(skiaLayer, null) }
 			current
 		} ?: return
 		val pic = SkikoInternals.pictureOf(holder) ?: return
 		if (releaseGpuResources) {
-			runCatching { pic.close() }
+			pic.closeQuietly()
 		} else {
 			DeadContextRetainer.retain(pic)
 		}
@@ -797,7 +800,7 @@ class WindowGpu internal constructor(
 					val overlay = try {
 						host.createMetalOverlay(mtlDev, mtlQueue)
 					} catch (failure: Throwable) {
-						runCatching { created.close() }
+						created.closeQuietly()
 						throw failure
 					}
 					nativeGpu = created
@@ -822,7 +825,7 @@ class WindowGpu internal constructor(
 					// when VSync is OFF or Adaptive-managed so VSync=OFF runs uncapped (>240 FPS) on D3D12,
 					// while leaving explicit VSync=ON on Skiko's native SyncInterval=1 swapchain without tearing.
 					if (GraphicsSettings.startup?.vsync != VsyncMode.ON || GraphicsSettings.windowsVsyncManagedByPacer) {
-						runCatching {
+						runBestEffort("WindowGpu.enableD3d12Tearing") {
 							val ctx = directContext()?.takeIf { !it.isClosed }
 							if (ctx != null) {
 								ctx.flush()
@@ -839,7 +842,7 @@ class WindowGpu internal constructor(
 					val overlay = try {
 						host.createD3d12Overlay(d3dDev, d3dQueue)
 					} catch (failure: Throwable) {
-						runCatching { created.close() }
+						created.closeQuietly()
 						throw failure
 					}
 					nativeGpu = created
@@ -878,7 +881,7 @@ class WindowGpu internal constructor(
 					val overlay = try {
 						host.createOpenGlOverlay()
 					} catch (failure: Throwable) {
-						runCatching { created.close() }
+						created.closeQuietly()
 						throw failure
 					}
 					nativeGpu = created
@@ -1096,7 +1099,7 @@ class WindowGpu internal constructor(
 			ArrayList(frameWaiters).also { frameWaiters.clear() }
 		}
 		lastWaitedFrame = System.nanoTime()
-		for (waiter in ready) if (waiter.isActive) runCatching { waiter.resume(nanoTime) }
+		for (waiter in ready) if (waiter.isActive) runQuietly { waiter.resume(nanoTime) }
 	}
 
 	/** Makes the window's context current for work before Skiko's own draw does; true when it is. */
@@ -1127,7 +1130,7 @@ class WindowGpu internal constructor(
 					pendingCarriedViews = pendingCarriedViews.orEmpty() + carried
 				}
 				compositor = null
-				runCatching { active.close(releaseGpuResources) }
+				runQuietly { active.close(releaseGpuResources) }
 			}
 			return null
 		}
@@ -1227,12 +1230,12 @@ class WindowGpu internal constructor(
 			}
 			frameStats.record(started, System.nanoTime())
 			if (GraphicsSettings.current.performanceOverlay) {
-				runCatching { PerformanceOverlay.draw(canvas, width, frameStats, contentScale, description) }
+				runBestEffort("WindowGpu.drawPerformanceOverlay") { PerformanceOverlay.draw(canvas, width, frameStats, contentScale, description) }
 			}
 		} finally {
 			if (canvasFrame) resources.endCanvasFrame { turn { it.finishPageHandoff() } }
 			if (retiredCompositors.isNotEmpty()) {
-				retiredCompositors.forEach { runCatching { it.close() } }
+				retiredCompositors.forEach { runQuietly { it.close() } }
 				retiredCompositors.clear()
 			}
 		}
@@ -1337,13 +1340,13 @@ class WindowGpu internal constructor(
 							requestRedraw()
 						}
 						frameStats.record(started, System.nanoTime())
-						if (GraphicsSettings.current.performanceOverlay) runCatching { PerformanceOverlay.draw(canvas, width, frameStats, contentScale, description) }
+						if (GraphicsSettings.current.performanceOverlay) runBestEffort("WindowGpu.drawPerformanceOverlay") { PerformanceOverlay.draw(canvas, width, frameStats, contentScale, description) }
 						presented = true
 					} finally {
 						try {
 							if (canvasFrame) resources.endCanvasFrame { turn { it.finishPageHandoff() } }
 							if (retiredCompositors.isNotEmpty() && installed === this) {
-								retiredCompositors.forEach { runCatching { it.close() } }
+								retiredCompositors.forEach { runQuietly { it.close() } }
 								retiredCompositors.clear()
 							}
 						} finally { presentation?.end(presented) }
@@ -1381,7 +1384,7 @@ class WindowGpu internal constructor(
 			ext.requestRedraw()
 			return
 		}
-		runCatching { layer?.needRender() }
+		runBestEffort("WindowGpu.requestRedraw") { layer?.needRender() }
 	}
 
 	private val pacing: AdaptiveVsync? = layer?.let { AdaptiveVsync(it) }
@@ -1425,7 +1428,7 @@ internal class CacheBudget {
 		val megabytes = GraphicsSettings.current.gpuCache.megabytes
 		val wanted = if (megabytes == 0) initial else megabytes * 1024L * 1024L
 		if (wanted != applied) {
-			runCatching { skia.resourceCacheLimit = wanted }
+			runBestEffort("CacheBudget.setResourceCacheLimit") { skia.resourceCacheLimit = wanted }
 			applied = wanted
 		}
 	}
@@ -1492,7 +1495,7 @@ internal class MultisampledWindow(private val gpu: WindowGpu) : AutoCloseable {
 	fun close(releaseGpuResources: Boolean) {
 		for (i in 0 until WindowCompositor.RING_SLOTS) {
 			if (releaseGpuResources) {
-				runCatching { surfaces[i]?.close() }
+				surfaces[i].closeQuietly()
 			} else {
 				DeadContextRetainer.retain(surfaces[i])
 			}
@@ -1569,7 +1572,7 @@ internal object WindowsDwm {
 		val handle = Native.dwmFlush ?: return
 		kotlinx.coroutines.suspendCancellableCoroutine<Unit> { cont ->
 			val future = executor.submit {
-				runCatching { handle.invokeExact() as Int }
+				runQuietly { handle.invokeExact() as Int }
 				if (cont.isActive) cont.resume(Unit)
 			}
 			cont.invokeOnCancellation { future.cancel(false) }

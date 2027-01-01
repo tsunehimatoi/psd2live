@@ -5,6 +5,7 @@ import io.github.psd2live.core.ExportService
 import io.github.psd2live.core.scene.SceneBezierEdits
 import io.github.psd2live.document.PipelineConfig
 import io.github.psd2live.format.compile.TargetSetting
+import io.github.psd2live.util.runQuietly
 import kotlinx.coroutines.runBlocking
 import java.nio.file.Path
 
@@ -112,7 +113,7 @@ Exit codes: 0 success, 1 export failure, 2 usage error."""
 				}
 				0
 			} finally {
-				runCatching { preview.modifierBuildOwner?.close() }
+				runQuietly { preview.modifierBuildOwner?.close() }
 			}
 		} catch (failure: Exception) {
 			System.err.println("Export failed: ${failure.message ?: failure.javaClass.simpleName}")

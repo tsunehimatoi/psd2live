@@ -44,6 +44,7 @@ import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.state.AppPrompt
 import io.github.psd2live.ui.theme.LocalToolColors
 import io.github.psd2live.ui.theme.LocalToolTypography
+import io.github.psd2live.util.runBestEffort
 
 /** What a modal reports; sets the badge before the title and, for an error, the frame's border. */
 enum class ModalTone { NONE, SUCCESS, WARNING, ERROR }
@@ -132,7 +133,7 @@ internal fun ModalPanel(
 	val typography = LocalToolTypography.current
 	val shape = RoundedCornerShape(8.dp)
 	val focus = remember { FocusRequester() }
-	LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+	LaunchedEffect(Unit) { runBestEffort("ModalPanel.focus") { focus.requestFocus() } }
 
 	Column(
 		modifier

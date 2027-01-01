@@ -18,7 +18,7 @@ class PresentationToken(
     private val views = mutableMapOf<String, Any>()
     private val reported = mutableSetOf<Any>()
 
-    @Synchronized fun retain(viewId: String) { views.getOrPut(viewId) { Any() } }
+    @Synchronized fun retain(viewId: String) { if (viewId !in views) views[viewId] = Any() }
     @Synchronized fun remove(viewId: String) { views.remove(viewId)?.let(reported::remove) }
     @Synchronized fun invalidate() { active = false; views.clear(); reported.clear() }
     @Synchronized fun frame(viewId: String, camera: PresentationCamera? = null): PresentationFrame? =

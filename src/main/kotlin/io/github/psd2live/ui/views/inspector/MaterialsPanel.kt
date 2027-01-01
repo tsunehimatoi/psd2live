@@ -93,6 +93,7 @@ import io.github.psd2live.ui.views.texture.FloatingMenuSection
 import io.github.psd2live.ui.views.tooloptions.CascadingContextMenu
 import io.github.psd2live.ui.views.tooloptions.ContextMenuBuilder
 import io.github.psd2live.ui.views.tooloptions.contextMenuItems
+import io.github.psd2live.util.runQuietly
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import io.github.psd2live.document.art.LayerRaster
@@ -551,7 +552,7 @@ internal fun MaterialsPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
 										{ folderId = folder.id; query = "" }, { expanded[folder.id] = expanded[folder.id] == false }, { at -> openMenu(folder.id, origin + at) })
 								}
 								is TreeLine.Item -> TreeItemRow(line.item, line.depth + 1, line.item.id.raw == selected, vm,
-									{ runCatching { focusRequester.requestFocus() }; selected = line.item.id.raw; vm.showInMaterialEditor(line.item.id.raw) }, { vm.openMaterialEditor(line.item.id.raw) },
+									{ runQuietly { focusRequester.requestFocus() }; selected = line.item.id.raw; vm.showInMaterialEditor(line.item.id.raw) }, { vm.openMaterialEditor(line.item.id.raw) },
 									{ at -> openMenu(line.item.id.raw, at) }, ::drop)
 							}
 						}
@@ -578,7 +579,7 @@ internal fun MaterialsPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
 					if (shown.isEmpty()) Text(if (query.isBlank()) tr("materials.empty") else tr("materials.noMatch"), style = typography.caption.copy(fontSize = 11.sp),
 						color = colors.textMuted, modifier = Modifier.align(Alignment.Center).padding(12.dp))
 					val select: (MaterialEntry) -> Unit = { entry ->
-						runCatching { focusRequester.requestFocus() }
+						runQuietly { focusRequester.requestFocus() }
 						selected = entry.id
 						if (entry is MaterialEntry.Item) vm.showInMaterialEditor(entry.id)
 					}

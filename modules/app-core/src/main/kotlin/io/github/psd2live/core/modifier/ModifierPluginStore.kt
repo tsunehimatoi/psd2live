@@ -28,6 +28,8 @@ import java.util.concurrent.Callable
 import java.util.concurrent.CancellationException
 import java.util.concurrent.ExecutionException
 import io.github.psd2live.util.AppPreferences
+import io.github.psd2live.util.runBestEffort
+import io.github.psd2live.util.runQuietly
 import java.util.concurrent.Executors
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
@@ -457,7 +459,7 @@ class ModifierPluginStore(val root: Path, private val preferences: Preferences,
                 return materialized
             }
         } finally {
-            runCatching { deleteTree(staging) }
+            runQuietly { deleteTree(staging) }
         }
     }
 
@@ -654,7 +656,7 @@ class ModifierPluginStore(val root: Path, private val preferences: Preferences,
             // A damaged installation is not active. Retain it outside the catalog until cleanup succeeds.
             val damaged = root.resolve(".damaged-${checked.reference.digest}-${System.nanoTime()}")
             movePackage(destination, damaged)
-            runCatching { deleteTree(damaged) }
+            runBestEffort("ModifierPluginStore.deleteDamagedPackage") { deleteTree(damaged) }
         }
         movePackage(checked.directory, destination)
         val result = checked.copy(directory = destination, dependencyLock = dependencies, reference = checked.reference.copy(
@@ -813,7 +815,7 @@ class ModifierPluginStore(val root: Path, private val preferences: Preferences,
     }
 
     private fun writeStatCache(entries: Map<String, Map<String, CachedFileStat>>) {
-        runCatching {
+        runBestEffort("ModifierPluginStore.writeStatCache") {
             if (!Files.isDirectory(root)) return
             val now = System.currentTimeMillis()
             val payload = buildJsonObject {
@@ -1107,7 +1109,7 @@ class ModifierPluginStore(val root: Path, private val preferences: Preferences,
                     val children = process.descendants().toList()
                     children.forEach { it.destroyForcibly() }; process.destroyForcibly()
                     process.waitFor(5, TimeUnit.SECONDS)
-                    children.forEach { runCatching { it.onExit().get(5, TimeUnit.SECONDS) } }
+                    children.forEach { runQuietly { it.onExit().get(5, TimeUnit.SECONDS) } }
                 }
                 Files.deleteIfExists(output)
             } finally { if (interrupted) Thread.currentThread().interrupt() }

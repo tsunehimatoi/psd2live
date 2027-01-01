@@ -180,7 +180,7 @@ internal class InteriorCanvasTool(private val editor: CanvasEditor) {
 			bindingMap = scene.map
 			bindingCache.clear()
 		}
-		for (p in points) bindingCache.getOrPut(p) { scene.map.bind(p) }
+		for (p in points) if (p !in bindingCache) bindingCache[p] = scene.map.bind(p)
 		return bindingCache
 	}
 

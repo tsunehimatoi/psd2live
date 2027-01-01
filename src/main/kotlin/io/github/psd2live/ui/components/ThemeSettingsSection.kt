@@ -50,6 +50,7 @@ import java.awt.Toolkit
 import java.awt.datatransfer.DataFlavor
 import java.awt.datatransfer.StringSelection
 import io.github.psd2live.ui.theme.handCursor
+import io.github.psd2live.util.runBestEffort
 
 private const val THEME_CARD_COLUMNS = 4
 
@@ -363,5 +364,7 @@ private fun readClipboardText(): String? = runCatching {
 }.getOrNull()
 
 private fun writeClipboardText(text: String) {
-	runCatching { Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(text), null) }
+	runBestEffort("ThemeSettingsSection.writeClipboard") {
+		Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(text), null)
+	}
 }

@@ -13,6 +13,7 @@ import io.github.psd2live.rig.model.RigIrMapper
 import io.github.psd2live.rig.model.ChannelValue
 import io.github.psd2live.rig.model.FormChannel
 import io.github.psd2live.rig.model.visibleDrawableIds
+import io.github.psd2live.util.closeQuietly
 import kotlinx.coroutines.asContextElement
 import kotlinx.serialization.json.*
 import java.nio.ByteBuffer
@@ -840,9 +841,9 @@ object ModifierPluginWorkers {
                 check(process.waitFor(5, TimeUnit.SECONDS)) { "Plugin worker did not exit; package remains installed" }
                 descendantHandles.forEach { it.onExit().get(5, TimeUnit.SECONDS) }
                 stderr.cancel(true)
-                runCatching { process.inputStream.close() }
-                runCatching { process.outputStream.close() }
-                runCatching { process.errorStream.close() }
+                process.inputStream.closeQuietly()
+                process.outputStream.closeQuietly()
+                process.errorStream.closeQuietly()
                 // Active request cleanup uses the same short filesystem lock. Waiting on the whole
                 // request here would invert the store lock held by synchronous uninstall/disable.
                 resourceFiles.close()

@@ -1,6 +1,7 @@
 /** Asynchronous queue for retiring plugin worker processes outside locks. */
 package io.github.psd2live.core.modifier
 
+import io.github.psd2live.util.runBestEffort
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
@@ -90,7 +91,9 @@ class WorkerRetirementQueue(
             }
             completion
         }
-        runCatching { CompletableFuture.allOf(*attempts.toTypedArray()).get(timeoutMillis, TimeUnit.MILLISECONDS) }
+        runBestEffort("WorkerRetirementQueue.shutdown") {
+            CompletableFuture.allOf(*attempts.toTypedArray()).get(timeoutMillis, TimeUnit.MILLISECONDS)
+        }
         return pending.filter { entries[it.key] === it }.map { entry -> synchronized(entry) {
             Snapshot(entry.key.pid, entry.attempts, entry.state,
                 entry.failure?.let { "${it.javaClass.simpleName}: ${it.message}" } ?: "Shutdown cleanup did not complete within ${timeoutMillis}ms")

@@ -238,7 +238,9 @@ internal class Cmo3AtlasWebLowering(
 		}
 		val oldInputByRegion = IdentityHashMap<CTextureInput_TextureAtlasRegion, FloatArray>()
 		for (candidate in candidates) {
-			oldInputByRegion.getOrPut(candidate.region) { candidate.input.toAffineArray() }
+			if (candidate.region !in oldInputByRegion) {
+				oldInputByRegion[candidate.region] = candidate.input.toAffineArray()
+			}
 		}
 
 		val retainedCount = minOf(atlasList.size, newPageCount)

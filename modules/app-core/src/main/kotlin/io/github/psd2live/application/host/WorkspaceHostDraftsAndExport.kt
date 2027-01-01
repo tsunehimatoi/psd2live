@@ -1,6 +1,7 @@
 /** Export, editor draft queue, skeleton draft, legacy PSD recovery, and project install/capture helpers for [WorkspaceHost]. */
 package io.github.psd2live.application
 
+import io.github.psd2live.util.runQuietly
 import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.history.HistoryRefsState
 import io.github.psd2live.history.WorkspaceHistoryTree
@@ -814,7 +815,7 @@ fun <V> WorkspaceHost<V>.doClose() {
             synchronized(historyLock) {
                 projectDirectories.filterNot { directory ->
                     protectedRoots.any { it.startsWith(directory) } || activeRoot?.startsWith(directory) == true
-                }.forEach { directory -> runCatching { resources.release(directory) } }
+                }.forEach { directory -> runQuietly { resources.release(directory) } }
                 projectDirectories.removeIf { directory -> !Files.exists(directory) }
             }
         }

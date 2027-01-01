@@ -79,6 +79,7 @@ import io.github.psd2live.ui.views.texture.FloatingMenuSection
 import io.github.psd2live.ui.views.texture.FloatingMenuSlider
 import io.github.psd2live.ui.views.texture.canvasChrome
 import io.github.psd2live.ui.views.tooloptions.ToolOptionsBar
+import io.github.psd2live.util.runQuietly
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -205,7 +206,7 @@ internal fun MaterialEditor(item: ImageAsset, state: PSD2LiveState, vm: PSD2Live
 	val dirty = editor.paintSession?.isDirty == true
 
 	val focus = remember { FocusRequester() }
-	val refocus: () -> Unit = { runCatching { focus.requestFocus() } }
+	val refocus: () -> Unit = { runQuietly { focus.requestFocus() } }
 	LaunchedEffect(Unit) { refocus() }
 	// The canvas's keys, as the canvas runs them in Paint mode.
 	fun onKey(event: KeyEvent): Boolean {

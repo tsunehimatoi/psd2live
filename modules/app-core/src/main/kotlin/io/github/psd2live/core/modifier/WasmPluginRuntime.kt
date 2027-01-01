@@ -9,6 +9,8 @@ import io.github.psd2live.algorithm.worker.AlgorithmResultValidation
 import io.github.psd2live.core.RigBuildProfile
 import io.github.psd2live.format.model.Parameter
 import io.github.psd2live.format.model.RigIR
+import io.github.psd2live.util.runBestEffort
+import io.github.psd2live.util.runQuietly
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.add
@@ -67,7 +69,7 @@ class WasmPluginRuntime(
         val shared: WasmPluginRuntime by lazy {
             WasmPluginRuntime().also { runtime ->
                 Runtime.getRuntime().addShutdownHook(Thread {
-                    runCatching { runtime.close() }
+                    runQuietly { runtime.close() }
                 })
             }
         }
@@ -273,8 +275,12 @@ class WasmPluginRuntime(
             )
         } finally {
             if (deallocFn != null) {
-                if (requestPtr >= 0) runCatching { deallocFn.apply(requestPtr.toLong(), requestBytes.size.toLong()) }
-                if (responsePtr >= 0 && responseLen > 0) runCatching { deallocFn.apply(responsePtr.toLong(), responseLen.toLong()) }
+                if (requestPtr >= 0) runBestEffort("WasmPluginRuntime.deallocRequest") {
+                    deallocFn.apply(requestPtr.toLong(), requestBytes.size.toLong())
+                }
+                if (responsePtr >= 0 && responseLen > 0) runBestEffort("WasmPluginRuntime.deallocResponse") {
+                    deallocFn.apply(responsePtr.toLong(), responseLen.toLong())
+                }
             }
         }
     }

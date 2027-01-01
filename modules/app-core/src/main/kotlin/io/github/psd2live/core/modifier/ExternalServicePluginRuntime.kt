@@ -4,6 +4,7 @@ package io.github.psd2live.core.modifier
 import io.github.psd2live.core.RigBuildProfile
 import io.github.psd2live.format.model.Parameter
 import io.github.psd2live.format.model.RigIR
+import io.github.psd2live.util.runQuietly
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import java.nio.file.Files
@@ -203,7 +204,7 @@ class ExternalServicePluginRuntime(
         } catch (failure: Throwable) {
             if (failure is Error) throw failure
             // Ensure the crashed worker is stopped and evicted so subsequent calls start clean.
-            runCatching { ModifierPluginWorkers.stop(entry.reference) }
+            runQuietly { ModifierPluginWorkers.stop(entry.reference) }
             throw ExternalServiceCrashException(
                 pluginId = entry.reference.id,
                 details = failure.message ?: failure.javaClass.simpleName,

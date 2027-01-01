@@ -1,6 +1,7 @@
 /** FIFO async persistence coordinator with snapshot coalescing, receipts, and destination failure tracking. */
 package io.github.psd2live.application
 
+import io.github.psd2live.util.runBestEffort
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -132,6 +133,8 @@ class WorkspacePersistenceCoordinator(dispatcher: CoroutineDispatcher = Dispatch
         if (worker.isCompleted) return
         val done = java.util.concurrent.CompletableFuture<Unit>()
         worker.invokeOnCompletion { done.complete(Unit) }
-        runCatching { done.get(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS) }
+        runBestEffort("WorkspacePersistenceCoordinator.cancelAndAwaitIdle") {
+            done.get(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+        }
     }
 }

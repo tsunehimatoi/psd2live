@@ -5,6 +5,9 @@ import io.github.psd2live.algorithm.worker.AlgorithmResultValidation
 import io.github.psd2live.core.RigBuildProfile
 import io.github.psd2live.format.model.Parameter
 import io.github.psd2live.format.model.RigIR
+import io.github.psd2live.util.closeQuietly
+import io.github.psd2live.util.runBestEffort
+import io.github.psd2live.util.runQuietly
 import java.net.URL
 import java.net.URLClassLoader
 import java.nio.file.Files
@@ -106,7 +109,7 @@ class InProcessPluginRuntime(
         val shared: InProcessPluginRuntime by lazy {
             InProcessPluginRuntime().also { runtime ->
                 Runtime.getRuntime().addShutdownHook(Thread {
-                    runCatching { runtime.close() }
+                    runQuietly { runtime.close() }
                 })
             }
         }
@@ -535,7 +538,7 @@ class InProcessPluginRuntime(
             if (loader != null) {
                 closeLoaderQuietly(loader)
             } else {
-                runCatching { ModifierPluginStore.deleteTree(shadowDir) }
+                runBestEffort("InProcessPluginRuntime.deleteShadowDir") { ModifierPluginStore.deleteTree(shadowDir) }
             }
             if (failure is LinkageError) {
                 throw IllegalStateException(
@@ -610,7 +613,7 @@ class InProcessPluginRuntime(
     }
 
     private fun closeLoaderQuietly(loader: PluginClassLoader) {
-        runCatching { loader.close() }
-        runCatching { ModifierPluginStore.deleteTree(loader.shadowDirectory) }
+        loader.closeQuietly()
+        runBestEffort("InProcessPluginRuntime.deleteShadowDir") { ModifierPluginStore.deleteTree(loader.shadowDirectory) }
     }
 }

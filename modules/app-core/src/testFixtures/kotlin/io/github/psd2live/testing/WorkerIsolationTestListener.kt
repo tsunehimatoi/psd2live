@@ -3,6 +3,8 @@
  */
 package io.github.psd2live.testing
 
+import io.github.psd2live.util.runBestEffort
+import io.github.psd2live.util.runQuietly
 import org.junit.jupiter.api.extension.BeforeAllCallback
 import org.junit.jupiter.api.extension.ExtensionContext
 import java.nio.file.Files
@@ -38,14 +40,14 @@ class WorkerIsolationTestListener : BeforeAllCallback {
 				val base = Path.of(raw).toAbsolutePath().normalize()
 				if (base.fileName?.toString() == workerTag) continue
 				val isolated = base.resolve(workerTag)
-				runCatching { Files.createDirectories(isolated) }
+				runBestEffort("WorkerIsolationTestListener.createDir") { Files.createDirectories(isolated) }
 				System.setProperty(prop, isolated.toString())
 				dirsToCleanup.add(isolated)
 			}
 			if (dirsToCleanup.isNotEmpty()) {
 				Runtime.getRuntime().addShutdownHook(Thread {
 					for (dir in dirsToCleanup) {
-						runCatching {
+						runQuietly {
 							if (Files.exists(dir)) {
 								Files.walk(dir).use { paths ->
 									paths.sorted(Comparator.reverseOrder()).forEach { Files.deleteIfExists(it) }

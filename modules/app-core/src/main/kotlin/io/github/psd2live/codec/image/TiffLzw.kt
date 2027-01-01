@@ -235,7 +235,7 @@ private class LzwDecoder(
 				val entry = table[code] ?: throw IllegalArgumentException("Corrupted TIFF LZW code $code")
 				position = entry.writeTo(out, position)
 			} else {
-				table[oldCode] ?: throw IllegalArgumentException("Corrupted TIFF LZW code $oldCode")
+				if (table[oldCode] == null) throw IllegalArgumentException("Corrupted TIFF LZW code $oldCode")
 				if (code < tableLength) {
 					val entry = table[code]!!
 					position = entry.writeTo(out, position)

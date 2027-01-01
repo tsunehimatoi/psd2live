@@ -18,7 +18,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Tray
@@ -45,6 +44,7 @@ import io.github.psd2live.ui.state.DesktopStageWindowController
 import io.github.psd2live.ui.state.DesktopWorkspace
 import io.github.psd2live.ui.views.StageWindowsHost
 import io.github.psd2live.i18n.tr
+import io.github.psd2live.ui.components.rememberAppIconPainter
 import io.github.psd2live.ui.state.PSD2LiveViewModel
 import io.github.psd2live.ui.state.UiFailureReports
 import io.github.psd2live.ui.state.reportingWindowExceptionHandler
@@ -67,6 +67,8 @@ import kotlin.system.exitProcess
 import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.Alignment
 import io.github.psd2live.ui.state.AppSettings
+import io.github.psd2live.util.runBestEffort
+import io.github.psd2live.util.runQuietly
 
 fun main(arguments: Array<String>) {
 	WindowsProgramSearch.excludeWorkingDirectory()
@@ -109,7 +111,7 @@ fun main(arguments: Array<String>) {
 			runGui()
 		} finally {
 			// Reached only on normal/Java-exception exits; native GPU driver crashes terminate the OS process directly.
-			runCatching { AppSettings.finishGraphicsStartupSession() }
+			runBestEffort("Main.finishGraphicsStartup") { AppSettings.finishGraphicsStartupSession() }
 		}
 		return
 	}
@@ -208,7 +210,7 @@ private fun useAppIconInDock() {
 	if (!java.awt.Taskbar.isTaskbarSupported()) return
 	val taskbar = java.awt.Taskbar.getTaskbar()
 	if (!taskbar.isSupported(java.awt.Taskbar.Feature.ICON_IMAGE)) return
-	runCatching {
+	runBestEffort("Main.dockIcon") {
 		val loader = Thread.currentThread().contextClassLoader
 		val mac = System.getProperty("os.name").orEmpty().contains("mac", ignoreCase = true)
 		val stream = (if (mac) loader.getResourceAsStream("icons/psd2live-macos.png") else null)
@@ -386,23 +388,23 @@ private fun runGui(
 
 	// Both close() calls are idempotent, so the hook (Ctrl+C, SIGTERM, logoff) and the normal exit can race.
 	val shutdown = {
-		runCatching { stageController.close() }
-		runCatching { viewModel.close() }
-		runCatching { agentMcp?.close() }
-		runCatching { companionService?.close() }
-		runCatching { companionOperations?.close() }
-		runCatching { ipcServer.close() }
-		runCatching { if (companionMode) instanceRegistry?.deleteToken() }
-		runCatching { instanceRegistry?.close() }
-		companionOptions?.pidFile?.let { runCatching { Files.deleteIfExists(it) } }
+		runQuietly { stageController.close() }
+		runQuietly { viewModel.close() }
+		runQuietly { agentMcp?.close() }
+		runQuietly { companionService?.close() }
+		runQuietly { companionOperations?.close() }
+		runQuietly { ipcServer.close() }
+		runQuietly { if (companionMode) instanceRegistry?.deleteToken() }
+		runQuietly { instanceRegistry?.close() }
+		companionOptions?.pidFile?.let { runQuietly { Files.deleteIfExists(it) } }
 		Unit
 	}
 	val watchdog = ExitWatchdog()
 	val shutdownHook = Thread({
 		watchdog.arm()
 		// A JVM shutdown hook runs on SIGTERM/Ctrl+C/logoff and never runs on a native GPU crash (SIGSEGV/AV).
-		runCatching { AppSettings.finishGraphicsStartupSession() }
-		runCatching { io.github.psd2live.util.AppPreferences.flushAll() }
+		runQuietly { AppSettings.finishGraphicsStartupSession() }
+		runQuietly { io.github.psd2live.util.AppPreferences.flushAll() }
 		shutdown()
 	}, "psd2live-shutdown-hook")
 	Runtime.getRuntime().addShutdownHook(shutdownHook)
@@ -462,7 +464,7 @@ private fun runGui(
 				if (viewModel.state.value.projectDirty) io.github.psd2live.application.WorkspaceCloseReason.DISCARDED
 				else io.github.psd2live.application.WorkspaceCloseReason.SAVED,
 			)
-			if (quitByUser.get()) runCatching { viewModel.close() }
+			if (quitByUser.get()) runQuietly { viewModel.close() }
 		}
 		return
 	}
@@ -626,7 +628,7 @@ private fun runGui(
 				if (companionMode || !mainVisible) {
 					if (traySupported) {
 						Tray(
-							icon = painterResource("icons/psd2live.png"),
+							icon = rememberAppIconPainter(),
 							tooltip = tr("stage.tray.tooltip"),
 							onAction = { stageController.setMainWindow(visible = true, focus = true) },
 						) {
@@ -674,7 +676,7 @@ private fun runGui(
 						Window(
 							onCloseRequest = mainCloseAction,
 							title = tr("app.title"),
-							icon = painterResource("icons/psd2live.png"),
+							icon = rememberAppIconPainter(),
 							state = windowState,
 							undecorated = windowTransparent || (!NativeTitleBar.supported && !io.github.psd2live.ui.utils.MacShell.active &&
 								!NativeTitleBar.useSystemTitleBar(windowTransparent)),
@@ -743,8 +745,8 @@ private fun runGui(
 	if (status == 0 && (quitByUser.get() || companionMode)) {
 		runCatching { AppSettings.finishCanvasBackgroundSession() }.onFailure { it.printStackTrace() }
 	}
-	runCatching { io.github.psd2live.util.AppPreferences.flushAll() }
-	runCatching { Runtime.getRuntime().removeShutdownHook(shutdownHook) }
+	runQuietly { io.github.psd2live.util.AppPreferences.flushAll() }
+	runQuietly { Runtime.getRuntime().removeShutdownHook(shutdownHook) }
 	instanceLock?.close()
 	// AWT, Skiko and pooled threads would otherwise keep the JVM alive.
 	exitProcess(status)

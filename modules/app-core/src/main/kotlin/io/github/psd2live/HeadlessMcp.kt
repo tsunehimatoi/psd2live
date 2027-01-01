@@ -15,6 +15,7 @@ import io.github.psd2live.application.WorkspaceHost
 import io.github.psd2live.application.WorkspaceOperations
 import io.github.psd2live.application.WorkspaceViewCaptureSandbox
 import io.github.psd2live.core.CubismSdkPreviewSession
+import io.github.psd2live.util.runQuietly
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Locale
@@ -287,13 +288,13 @@ Exit codes: 0 clean shutdown, 1 startup/runtime failure, 2 usage error."""
 				Runtime.getRuntime().halt(1)
 			}, "psd2live-mcp-exit-watchdog").apply { isDaemon = true }
 			watchdog.start()
-			runCatching { service.close() }
-			runCatching { operations.close() }
-			runCatching { host.close() }
-			runCatching { presentation.close() }
-			runCatching { instanceRegistry?.deleteToken() }
-			runCatching { instanceRegistry?.close() }
-			parsed.pidFile?.let { runCatching { Files.deleteIfExists(it) } }
+			runQuietly { service.close() }
+			runQuietly { operations.close() }
+			runQuietly { host.close() }
+			runQuietly { presentation.close() }
+			runQuietly { instanceRegistry?.deleteToken() }
+			runQuietly { instanceRegistry?.close() }
+			parsed.pidFile?.let { runQuietly { Files.deleteIfExists(it) } }
 			watchdog.interrupt()
 			stopped.countDown()
 		}
@@ -331,7 +332,7 @@ Exit codes: 0 clean shutdown, 1 startup/runtime failure, 2 usage error."""
 		}
 
 		stopped.await()
-		runCatching { Runtime.getRuntime().removeShutdownHook(shutdownHook) }
+		runQuietly { Runtime.getRuntime().removeShutdownHook(shutdownHook) }
 		return 0
 	}
 }
