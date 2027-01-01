@@ -101,7 +101,6 @@ private fun InteriorToolbar(
 		vm.canvasEditorFor(state.activeCanvas.id).tool == io.github.psd2live.ui.CanvasTool.INTERIOR
 	PanelToolbar(
 		labels = labels,
-		iconCount = 6,
 	) { labelsShown ->
 		PanelToolSwitch(
 			labels[0],

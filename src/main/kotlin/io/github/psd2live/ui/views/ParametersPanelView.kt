@@ -100,6 +100,7 @@ import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalFocusManager
@@ -627,18 +628,21 @@ internal fun ParametersListView(
 	val nameWidthRange = (ParamRowNameWidthRange.start + (maxDepth * ParamRowDepthIndent).dp).let { min ->
 		min..maxOf(min, ParamRowNameWidthRange.endInclusive)
 	}
-	val shownNameWidth = nameWidth.coerceIn(nameWidthRange.start, nameWidthRange.endInclusive)
+	val nameColumn = ParameterNameColumn(nameWidth.coerceIn(nameWidthRange.start, nameWidthRange.endInclusive), nameWidthRange.start)
 	val density = LocalDensity.current
-	val dividerCenter = with(density) { (ParamRowNameStart + shownNameWidth + ParamRowDividerWidth / 2).toPx() }
+	// What the column measures in a list this wide, where a narrow panel gives it less than its set width.
+	fun shownNameWidth(listWidthPx: Float): Dp = nameColumn.widthIn(with(density) { listWidthPx.toDp() } - ParamListScrollbarWidth)
+	fun dividerCenter(listWidthPx: Float): Float =
+		with(density) { (ParamRowNameStart + shownNameWidth(listWidthPx) + ParamRowDividerWidth / 2).toPx() }
 	val dividerHalfWidth = with(density) { (ParamRowDividerWidth / 2).toPx() }
 	var dividerHovered by remember { mutableStateOf(false) }
-	var dividerDrag by remember { mutableStateOf<Pair<Float, Dp>?>(null) }
+	var dividerDrag by remember { mutableStateOf<NameDividerDrag?>(null) }
 	val nameDividerBatchKey = remember { Any() }
 	DisposableEffect(nameDividerBatchKey) {
 		onDispose { io.github.psd2live.render.FrameInputBatcher.cancelKey(nameDividerBatchKey) }
 	}
 	CompositionLocalProvider(
-		LocalParameterNameWidth provides shownNameWidth,
+		LocalParameterNameColumn provides nameColumn,
 		LocalInlineEditorRegions provides renameEditorRegions,
 		LocalParameterPhysicsStatus provides physicsStatus,
 		LocalParameterPanelFocus provides restorePanelFocus,
@@ -662,7 +666,6 @@ internal fun ParametersListView(
 		val labels = listOf(tr("parameters.newParameterShort"), tr("parameters.newFolderShort"), tr("parameters.relatedOnly"))
 		PanelToolbar(
 			labels = labels,
-			iconCount = if (state.previewLive) 9 else 8,
 			search = PanelSearch(state.parameterSearchQuery, viewModel::setParameterSearchQuery, tr("parameters.search")),
 			secondary = { ParameterSnapshotBar(state, viewModel, renamingSnapshotId) { renamingSnapshotId = it } },
 		) { labelsShown ->
@@ -747,15 +750,18 @@ internal fun ParametersListView(
 							val change = event.changes.firstOrNull() ?: return@onPointerEvent
 							val drag = dividerDrag
 							if (drag != null) {
-								val next = (drag.second + with(density) { (change.position.x - drag.first).toDp() })
-									.coerceIn(nameWidthRange.start, nameWidthRange.endInclusive)
+								val limit = nameColumn.copy(width = nameWidthRange.endInclusive)
+									.widthIn(with(density) { size.width.toDp() } - ParamListScrollbarWidth)
+								val wanted = drag.shownWidth + with(density) { (change.position.x - drag.x).toDp() }
+								// At a narrow panel's limit a wider set width stays, for when the panel widens again.
+								val next = if (wanted >= limit) maxOf(limit, drag.setWidth) else maxOf(wanted, nameWidthRange.start)
 								io.github.psd2live.render.FrameInputBatcher.setLatest(nameDividerBatchKey) {
 									if (nameWidth != next) nameWidth = next
 								}
 								change.consume()
 							} else if (change.pressed || dragState.isPressed) {
 								if (dividerHovered) dividerHovered = false
-							} else if (abs(change.position.x - dividerCenter) > dividerHalfWidth) {
+							} else if (abs(change.position.x - dividerCenter(size.width.toFloat())) > dividerHalfWidth) {
 								if (dividerHovered) dividerHovered = false
 							} else {
 								val visibleItems = listState.layoutInfo.visibleItemsInfo
@@ -771,7 +777,7 @@ internal fun ParametersListView(
 						.onPointerEvent(PointerEventType.Press, pass = PointerEventPass.Initial) { event ->
 							val change = event.changes.firstOrNull() ?: return@onPointerEvent
 							if (dividerHovered && event.button == PointerButton.Primary) {
-								dividerDrag = change.position.x to shownNameWidth
+								dividerDrag = NameDividerDrag(change.position.x, shownNameWidth(size.width.toFloat()), nameColumn.width)
 								change.consume()
 							}
 						}
@@ -807,7 +813,7 @@ internal fun ParametersListView(
 							overrideDescendants = dividerHovered || dividerDrag != null,
 						),
 				) {
-				LazyColumn(state = listState, modifier = Modifier.fillMaxSize().padding(end = 6.dp)) {
+				LazyColumn(state = listState, modifier = Modifier.fillMaxSize().padding(end = ParamListScrollbarWidth)) {
 					items(
 						items = rows,
 						key = { row -> rowKey(row) },
@@ -1069,10 +1075,11 @@ internal fun ParametersListView(
 						val rowsTop = minTop.coerceAtLeast(0f)
 						val rowsBottom = maxBottom.coerceAtMost(size.height)
 						if (rowsBottom > rowsTop) {
+							val x = dividerCenter(size.width)
 							drawLine(
 								lineColor,
-								Offset(dividerCenter, rowsTop),
-								Offset(dividerCenter, rowsBottom),
+								Offset(x, rowsTop),
+								Offset(x, rowsBottom),
 								strokeWidth = (if (active) 1.5.dp else 1.dp).toPx(),
 							)
 						}
@@ -1081,7 +1088,7 @@ internal fun ParametersListView(
 
 				VerticalScrollbar(
 					adapter = rememberScrollbarAdapter(listState),
-					modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(6.dp),
+					modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(ParamListScrollbarWidth),
 				)
 
 				ParameterDragPreview(dragState, dragPreview)
@@ -1706,6 +1713,26 @@ private val ParamRowHandleWidth = 14.dp
 private val ParamRowDepthIndent = 8
 /** Where the name column starts in a depth-0 row: row padding, then the link slot. */
 private val ParamRowNameStart = 2.dp + ParamRowLinkWidth + ParamRowLinkSpacer
+/** What a row keeps beside its name and track: the divider, the value box, its reset and the drag handle. */
+private val ParamRowFixedWidth = ParamRowDividerWidth + ParamRowInputWidth + ParamRowInputSpacer + ParamRowResetWidth + ParamRowHandleWidth
+/** A track narrower than this is hard to aim at; the name column gives way to keep it. */
+private val ParamTrackMinWidth = 48.dp
+private val ParamListScrollbarWidth = 6.dp
+
+/**
+ * The narrowest parameters panel that still shows a usable track beside the shortest name column. The rows of
+ * [folderDepth] nested folders are indented as many times, and the column is that much wider for the names in them.
+ */
+internal fun parametersPanelMinWidth(folderDepth: Int): Dp =
+	ParamRowNameStart + ParamRowNameWidthRange.start + (folderDepth * ParamRowDepthIndent).dp + ParamRowFixedWidth +
+		ParamTrackMinWidth + ParamListScrollbarWidth
+
+/** How many folders deep the parameters of [puppet] go, whether or not the folders are open. */
+internal fun parameterFolderDepth(puppet: PuppetModel?): Int {
+	/** Null without a parameter below. */
+	fun depth(nodes: List<ParameterNode>): Int? = nodes.mapNotNull { if (it is ParameterNode.Group) depth(it.children)?.plus(1) else 0 }.maxOrNull()
+	return puppet?.let { depth(it.materializedParameterTree()) } ?: 0
+}
 
 private val ParamTrackInsetHorizontal = 6.dp
 private val ParamPadInsetVertical = 14.dp
@@ -2496,8 +2523,31 @@ internal fun ParameterTooltip(text: String) {
 	}
 }
 
-/** Width of the name column at depth 0; deeper rows are narrower by their indent so the divider lines up. */
-private val LocalParameterNameWidth = compositionLocalOf { ParamRowNameWidth }
+/**
+ * The name column: the [width] set for it at depth 0 (deeper rows are narrower by their indent so the divider lines
+ * up), which a narrow panel takes from, down to [min], before the tracks lose their usable width.
+ */
+internal data class ParameterNameColumn(val width: Dp, val min: Dp) {
+	/** The width shown in rows [rowWidth] wide. */
+	fun widthIn(rowWidth: Dp): Dp =
+		minOf(width, maxOf(min, rowWidth - ParamRowNameStart - ParamRowFixedWidth - ParamTrackMinWidth))
+}
+
+/** A press on the name divider at [x]: the name column's width as shown, and as set for a panel with room for it. */
+private class NameDividerDrag(val x: Float, val shownWidth: Dp, val setWidth: Dp)
+
+private val LocalParameterNameColumn = compositionLocalOf { ParameterNameColumn(ParamRowNameWidth, ParamRowNameWidthRange.start) }
+
+/**
+ * Sizes a name [indent] into [column]. Resolved while measuring, from the room the row has left, so resizing the
+ * panel never recomposes the rows.
+ */
+internal fun Modifier.parameterNameWidth(column: ParameterNameColumn, indent: Dp = 0.dp): Modifier = layout { measurable, constraints ->
+	val shown = if (constraints.hasBoundedWidth) column.widthIn(ParamRowNameStart + indent + constraints.maxWidth.toDp()) else column.width
+	val width = (shown - indent).coerceAtLeast(8.dp).roundToPx()
+	val placeable = measurable.measure(constraints.copy(minWidth = width, maxWidth = width))
+	layout(width, placeable.height) { placeable.placeRelative(0, 0) }
+}
 
 /** Thin line between the names and the tracks; the list hovers and drags it for every row at once. */
 @Composable
@@ -2980,7 +3030,8 @@ internal fun ParameterPairPad(
 			.height(padHeight),
 		verticalAlignment = Alignment.CenterVertically,
 	) {
-		Column(Modifier.width(AppSettings.parameterNameWidth.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+		val nameColumn = ParameterNameColumn(AppSettings.parameterNameWidth.dp, ParamRowNameWidthRange.start)
+		Column(Modifier.parameterNameWidth(nameColumn), verticalArrangement = Arrangement.spacedBy(8.dp)) {
 			ParameterName(horizontal)
 			ParameterName(vertical)
 		}
@@ -3561,7 +3612,7 @@ private fun EditableParameterName(
     TooltipArea(
         tooltip = { ParameterTooltip(param.name + if (physicsOutput) " · " +
             tr(if (controlled) "parameters.physicsControlled" else "parameters.physicsOutput") else "") },
-        modifier = Modifier.width((LocalParameterNameWidth.current - (depth * ParamRowDepthIndent).dp - leadingExtraWidth).coerceAtLeast(16.dp)),
+        modifier = Modifier.parameterNameWidth(LocalParameterNameColumn.current, indent = (depth * ParamRowDepthIndent).dp + leadingExtraWidth),
         delayMillis = Motion.TooltipDelay,
     ) {
     Row(verticalAlignment = Alignment.CenterVertically) {

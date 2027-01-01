@@ -195,7 +195,7 @@ internal fun ModifierStackPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
     }
     Column(Modifier.fillMaxSize()) {
         val labels = listOf(tr("modifier.add"), tr("modifier.switch"), tr("modifier.apply.all"))
-        PanelToolbar(labels = labels, iconCount = 3) { labelsShown ->
+        PanelToolbar(labels = labels) { labelsShown ->
             Box {
                 PanelToolButton(labels[0], labelsShown > 0, { vm.openModifierAddition() }, enabled, labels[0]) { IconAdd() }
                 if (vm.modifierAddition?.group == null && vm.modifierAddition != null) ModifierAdditionMenu(state, vm) { newId ->

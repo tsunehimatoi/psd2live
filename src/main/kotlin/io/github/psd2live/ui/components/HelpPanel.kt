@@ -212,7 +212,7 @@ internal fun HelpNav(selected: HelpTab, page: String, onSelect: (HelpTab) -> Uni
 
 	Column(Modifier.fillMaxSize()) {
 		val folders = remember { HelpCatalog.trees.values.flatMap { HelpCatalog.flatten(it) }.filterIsInstance<HelpCatalog.Folder>().map { it.id } }
-		PanelToolbar(iconCount = 2, search = PanelSearch(query, { query = it }, tr("help.manual.filter"))) {
+		PanelToolbar(search = PanelSearch(query, { query = it }, tr("help.manual.filter"))) {
 			Spacer(Modifier.weight(1f))
 			PanelExpandCollapseButtons(
 				onExpandAll = { expanded.clear(); expanded += folders },

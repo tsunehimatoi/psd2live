@@ -674,7 +674,7 @@ internal fun LayersTableView(
 		// Only layers the generator has not read move in the stack; a generated layer's drawing order is the ruler's.
 		val movable = viewModel.reorderableSelection(state).isNotEmpty()
 		fun withKey(label: String, action: ShortcutAction) = state.keymap.labelFor(action)?.let { "$label ($it)" } ?: label
-		PanelToolbar(labels = labels, iconCount = labels.size, reservedWidth = 120.dp) { labelsShown ->
+		PanelToolbar(labels = labels, reservedWidth = 120.dp) { labelsShown ->
 			PanelToolButton(labels[0], showLabel = labelsShown > 0, onClick = { viewModel.setAllLayersVisibility(true) },
 				enabled = layers.isNotEmpty(), tooltip = labels[0]) {
 				IconEye(visible = true, modifier = Modifier.size(12.dp), tint = colors.textPrimary)

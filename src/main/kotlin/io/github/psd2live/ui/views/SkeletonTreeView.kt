@@ -137,7 +137,7 @@ internal fun SkeletonTreeView(state: PSD2LiveState, viewModel: PSD2LiveViewModel
 
 	Column(Modifier.fillMaxSize()) {
 		val addLabel = tr("skeleton.panel.add")
-		PanelToolbar(labels = if (draft != null) listOf(addLabel) else emptyList(), iconCount = 5, reservedWidth = 96.dp) { labelsShown ->
+		PanelToolbar(labels = if (draft != null) listOf(addLabel) else emptyList()) { labelsShown ->
 			if (draft != null) {
 				PanelToolButton(addLabel, showLabel = labelsShown > 0, onClick = { editor.addBone() },
 					enabled = editor.selectedBoneId != null, tooltip = addLabel) {

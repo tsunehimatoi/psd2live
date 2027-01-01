@@ -112,7 +112,7 @@ internal fun ShadowPanelView(
     val labels = listOf(tr("shadow.auto"), tr("shadow.new.cast"), tr("shadow.new.form"), tr("shadow.preview"))
 
     Column(modifier = Modifier.fillMaxSize().background(colors.panelBackground)) {
-        PanelToolbar(labels = labels, iconCount = 6) { labelsShown ->
+        PanelToolbar(labels = labels) { labelsShown ->
             PanelToolButton(
                 label = labels[0],
                 showLabel = labelsShown > 0,

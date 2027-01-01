@@ -217,7 +217,7 @@ internal fun ModifierStackList(stack: RigModifierStack, reports: Map<String, Jso
 
     Column(Modifier.fillMaxSize()) {
         if (!ordering) {
-            PanelToolbar(labels = listOf(tr("parameters.newFolderShort")), iconCount = 3) { labels ->
+            PanelToolbar(labels = listOf(tr("parameters.newFolderShort"))) { labels ->
                 PanelToolButton(tr("parameters.newFolderShort"), labels > 0, { newFolder(null) }, enabled, tr("parameters.newFolder")) { IconFolder() }
                 Spacer(Modifier.weight(1f))
                 PanelExpandCollapseButtons(

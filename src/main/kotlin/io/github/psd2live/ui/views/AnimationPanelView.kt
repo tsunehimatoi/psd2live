@@ -154,7 +154,6 @@ internal fun AnimationPanelView(
 		val labels = listOf(tr("animation.new"))
 		PanelToolbar(
 			labels = labels,
-			iconCount = if (state.previewLive) 4 else 5,
 			search = PanelSearch(query, { query = it }, tr("animation.search")),
 		) { labelsShown ->
 			Box {
