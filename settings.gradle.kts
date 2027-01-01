@@ -16,6 +16,7 @@ dependencyResolutionManagement {
 
 rootProject.name = "psd2live"
 
+include(":app-core")
 include(":format-model")
 include(":algorithm-api")
 include(":algorithm-worker")

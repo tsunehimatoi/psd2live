@@ -1865,9 +1865,10 @@ private fun ReviewItemRow(
 				StatusPill(tr("enhance.badge.cached"), colors.highlight, colors.highlightContainer)
 			}
 		}
-		if (result.succeeded && result.output != null) {
+		val out = result.output
+		if (result.succeeded && out != null) {
 			Text(
-				text = "${result.planItem.sourceWidth}×${result.planItem.sourceHeight} → ${result.output.raster.width}×${result.output.raster.height}",
+				text = "${result.planItem.sourceWidth}×${result.planItem.sourceHeight} → ${out.raster.width}×${out.raster.height}",
 				style = typography.monoSmall.copy(fontSize = 10.sp),
 				color = colors.textMuted,
 			)

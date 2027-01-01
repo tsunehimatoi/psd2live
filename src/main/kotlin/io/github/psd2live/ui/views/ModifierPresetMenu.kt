@@ -181,8 +181,9 @@ internal object ModifierPresetMenuModel {
         if (entry == null || entry.baseline == "empty" || (countTier == ModifierCountTier.EMPTY && !isCustom(entry))) {
             return ModifierPresetParameterEstimate(ordinary = 0, physics = 0)
         }
-        if (entry.stack != null) {
-            val stack = runCatching { RigModifierStack.fromJson(entry.stack) }.getOrNull()
+        val entryStack = entry.stack
+        if (entryStack != null) {
+            val stack = runCatching { RigModifierStack.fromJson(entryStack) }.getOrNull()
                 ?: return ModifierPresetParameterEstimate(0, 0)
             val ordinaryIds = LinkedHashSet<String>()
             val physicsIds = LinkedHashSet<String>()

@@ -70,29 +70,11 @@ kotlin {
 }
 
 dependencies {
-	implementation(project(":algorithm-api"))
-	implementation(project(":algorithm-worker"))
-	implementation(project(":algorithms:physics"))
-	implementation(project(":algorithms:motion"))
-	implementation(project(":algorithms:swing"))
-	implementation(project(":algorithms:simulation"))
-	implementation(project(":algorithms:geometry"))
-	implementation(project(":algorithms:shadow"))
-	implementation(project(":algorithms:binding"))
-	implementation(platform("io.ktor:ktor-bom:3.5.1"))
-	// Neutral rig IR, export framework and targets (see docs/zh/spec/EXPORT_TARGETS.md).
-	implementation(project(":targets:cubism"))
-	implementation(project(":targets:raster"))
-	implementation(project(":targets:psd"))
-	implementation(project(":targets:spine"))
-	implementation(project(":targets:runtime"))
-	implementation(project(":format-eval"))
-	implementation(project(":targets:web"))
-	implementation(project(":targets:gltf"))
-	implementation(project(":targets:unity"))
-	implementation(project(":targets:dragonbones"))
+	// Pure-JVM headless engine, document/rig/project/migration/application/agent/CLI layers (no Compose/Skiko/LWJGL).
+	implementation(project(":app-core"))
+	testImplementation(testFixtures(project(":app-core")))
 
-	// LWJGL (OpenGL rendering pipeline)
+	// LWJGL (OpenGL rendering pipeline + desktop STB fallback decoder + native file dialogs)
 	val lwjglNatives = "natives-$hostOs" + if (hostArm) "-arm64" else ""
 	implementation(platform("org.lwjgl:lwjgl-bom:3.4.2"))
 	implementation("org.lwjgl:lwjgl")
@@ -107,23 +89,8 @@ dependencies {
 	runtimeOnly("org.lwjgl:lwjgl-glfw::$lwjglNatives")
 	runtimeOnly("org.lwjgl:lwjgl-stb::$lwjglNatives")
 	runtimeOnly("org.lwjgl:lwjgl-nfd::$lwjglNatives")
-	implementation("com.github.weisj:jsvg:2.2.0")
-	implementation("com.twelvemonkeys.imageio:imageio-webp:3.13.1")
-	implementation("com.squareup.okio:okio:3.17.0")
-	implementation("com.github.luben:zstd-jni:1.5.7-2")
-	implementation("io.modelcontextprotocol:kotlin-sdk-server:0.15.0")
-	implementation("io.ktor:ktor-server-cio")
-	implementation("io.ktor:ktor-server-auth")
-	implementation("io.ktor:ktor-server-content-negotiation")
-	implementation("io.ktor:ktor-server-sse")
-	implementation("io.ktor:ktor-serialization-kotlinx-json")
-	runtimeOnly("org.slf4j:slf4j-nop:2.0.18")
 	// The main window's custom title bar on the JetBrains Runtime (Compose already brings this version).
 	implementation("org.jetbrains.runtime:jbr-api:1.12.0")
-	implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.11.0")
-	// Tiny pure-JVM WebAssembly interpreter for sandboxed wasm-inprocess-v1 modifier plugins (zero native deps).
-	implementation("com.dylibso.chicory:runtime:1.7.5")
-	implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0")
 	implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.11.0")
 	implementation(compose.desktop.currentOs) {
 		exclude(group = "org.jetbrains.compose.material")
@@ -234,12 +201,14 @@ allprojects {
 // Preserve the module-level quickTest entry points, keep subproject test JVMs lean and fast-starting,
 // and keep algorithm module JARs reproducible so bundled plugin manifests can reference runtimeClasspath JARs.
 subprojects {
-	tasks.withType<Test>().configureEach {
-		// Subproject suites are small (10-500ms); skip C2 JIT and cap threads/heap so parallel module
-		// test runs do not spawn hundreds of GC/compiler threads on modest developer machines or CI runners.
-		maxHeapSize = "512m"
-		maxParallelForks = 1
-		jvmArgs("-XX:TieredStopAtLevel=1", "-XX:ActiveProcessorCount=2")
+	if (path != ":app-core") {
+		tasks.withType<Test>().configureEach {
+			// Small subproject suites (10-500ms); skip C2 JIT and cap threads/heap so parallel module
+			// test runs do not spawn hundreds of GC/compiler threads on modest developer machines or CI runners.
+			maxHeapSize = "512m"
+			maxParallelForks = 1
+			jvmArgs("-XX:TieredStopAtLevel=1", "-XX:ActiveProcessorCount=2")
+		}
 	}
 	if (path.startsWith(":format-") || path.startsWith(":targets:")) {
 		plugins.withId("org.jetbrains.kotlin.jvm") {
@@ -372,59 +341,14 @@ val pluginBuildTest = tasks.register<Test>("pluginBuildTest") {
 	maxHeapSize = "768m"
 	useJUnitPlatform { includeTags("plugin-build") }
 	maxParallelForks = 1
-	mustRunAfter(tasks.test, unitTest, integrationTest)
+	mustRunAfter(tasks.test, unitTest, integrationTest, ":app-core:test", ":app-core:unitTest", ":app-core:integrationTest")
 }
 tasks.check { dependsOn(pluginBuildTest) }
 
 // Never embed proprietary Cubism binaries in classpath resources.
+// Bundled algorithm plugins and version.properties are assembled in :app-core:processResources.
 tasks.processResources {
-    dependsOn(":algorithms:binding:pluginPackages")
-    val bindingPackagesDir = project(":algorithms:binding").layout.buildDirectory.dir("plugin-packages")
-    from(bindingPackagesDir) {
-        into("algorithm-plugins")
-        exclude("index.txt", "**/*.jar")
-    }
-    val bundledAlgorithms = mutableListOf<String>()
-    fun bundledAlgorithm(name: String, module: String, directory: String = "plugin") {
-        bundledAlgorithms += name
-        from(project(module).layout.buildDirectory.dir(directory)) {
-            into("algorithm-plugins/$name")
-            exclude("**/*.jar")
-        }
-    }
-    dependsOn(":algorithms:physics:pluginPackage")
-    bundledAlgorithm("physics", module = ":algorithms:physics")
-    dependsOn(":algorithms:motion:pluginPackage")
-    bundledAlgorithm("motion", module = ":algorithms:motion")
-    dependsOn(":algorithms:swing:pluginPackage")
-    bundledAlgorithm("swing", module = ":algorithms:swing")
-    dependsOn(":algorithms:simulation:pluginPackage")
-    bundledAlgorithm("simulation", module = ":algorithms:simulation")
-    dependsOn(":algorithms:geometry:pluginPackage")
-    bundledAlgorithm("geometry", module = ":algorithms:geometry")
-    dependsOn(":algorithms:shadow:pluginPackages")
-    val shadowPackagesDir = project(":algorithms:shadow").layout.buildDirectory.dir("plugin-packages")
-    from(shadowPackagesDir) {
-        into("algorithm-plugins")
-        exclude("index.txt", "**/*.jar")
-    }
-    doLast {
-        val bundle = destinationDir.resolve("algorithm-plugins")
-        val bindingSlugs = bindingPackagesDir.get().asFile.resolve("index.txt").readLines(Charsets.UTF_8).filter { it.isNotBlank() }
-        val shadowSlugs = shadowPackagesDir.get().asFile.resolve("index.txt").readLines(Charsets.UTF_8).filter { it.isNotBlank() }
-        val packageNames = (bindingSlugs + shadowSlugs + bundledAlgorithms).sorted()
-        require(packageNames.distinct() == packageNames) { "Duplicate bundled algorithm directory" }
-        for (name in packageNames) {
-            check(bundle.resolve("$name/plugin.json").isFile) { "Missing bundled algorithm manifest: $name" }
-        }
-        bundle.resolve("index.txt").writeText(packageNames.joinToString("\n", postfix = "\n"), Charsets.UTF_8)
-    }
-
 	exclude("cubism/**")
-	// The app reads its own version from here (AppVersion), so the about page cannot disagree with the build.
-	val appVersion = project.version.toString()
-	inputs.property("appVersion", appVersion)
-	filesMatching("psd2live/version.properties") { expand("version" to appVersion) }
 }
 
 tasks.named<Jar>("jar") {
@@ -804,11 +728,11 @@ fun org.jetbrains.compose.desktop.application.tasks.AbstractJLinkTask.retainWork
 }
 tasks.withType<org.jetbrains.compose.desktop.application.tasks.AbstractJLinkTask>().configureEach {
 	retainWorkerJavaLauncher()
-	mustRunAfter(tasks.test, unitTest, integrationTest, pluginBuildTest)
+	mustRunAfter(tasks.test, unitTest, integrationTest, pluginBuildTest, ":app-core:test", ":app-core:unitTest", ":app-core:integrationTest", ":app-core:pluginBuildTest")
 }
 // Serialize jlink/jpackage + JDK 25 AOT training after JVM test suites so TestWorker heaps exit before packaging.
 tasks.withType<org.jetbrains.compose.desktop.application.tasks.AbstractJPackageTask>().configureEach {
-	mustRunAfter(tasks.test, unitTest, integrationTest, pluginBuildTest)
+	mustRunAfter(tasks.test, unitTest, integrationTest, pluginBuildTest, ":app-core:test", ":app-core:unitTest", ":app-core:integrationTest", ":app-core:pluginBuildTest")
 }
 
 compose.desktop {
@@ -1438,6 +1362,7 @@ afterEvaluate {
 		dependsOn(run.taskDependencies)
 		val runDir = layout.buildDirectory.dir("run")
 		val jarFile = tasks.named<Jar>("jar").flatMap { it.archiveFile }
+		val coreJarFile = project(":app-core").tasks.named<Jar>("jar").flatMap { it.archiveFile }
 		val runClasspath = run.classpath
 		val runMainClass = run.mainClass
 		val runLauncher = run.javaLauncher
@@ -1446,20 +1371,32 @@ afterEvaluate {
 		doLast {
 			val dir = runDir.get().asFile.apply { mkdirs() }
 			fun quote(arg: String) = "\"" + arg.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
-			// Launch from a content-named copy of the app jar: a build while the app runs rewrites
-			// build/libs, and classes loaded lazily from the rewritten jar fail (Windows refuses the
+			fun snapshotJar(prefix: String, jar: File): File {
+				val hash = MessageDigest.getInstance("SHA-256").digest(jar.readBytes())
+					.joinToString("") { "%02x".format(it) }.take(16)
+				val snapshot = dir.resolve("$prefix-$hash.jar")
+				if (!snapshot.exists()) {
+					val partial = dir.resolve("${snapshot.name}.${ProcessHandle.current().pid()}.tmp")
+					jar.copyTo(partial, overwrite = true)
+					Files.move(partial.toPath(), snapshot.toPath(), StandardCopyOption.REPLACE_EXISTING)
+				}
+				dir.listFiles { file -> file.name.startsWith("$prefix-") && file != snapshot }?.forEach { it.delete() }
+				return snapshot
+			}
+			// Launch from content-named copies of the app jars: a build while the app runs rewrites
+			// build/libs, and classes loaded lazily from rewritten jars fail (Windows refuses the
 			// rewrite instead). Old copies go once nothing holds them; Windows keeps the open one.
 			val jar = jarFile.get().asFile
-			val hash = MessageDigest.getInstance("SHA-256").digest(jar.readBytes())
-				.joinToString("") { "%02x".format(it) }.take(16)
-			val snapshot = dir.resolve("app-$hash.jar")
-			if (!snapshot.exists()) {
-				val partial = dir.resolve("${snapshot.name}.${ProcessHandle.current().pid()}.tmp")
-				jar.copyTo(partial, overwrite = true)
-				Files.move(partial.toPath(), snapshot.toPath(), StandardCopyOption.REPLACE_EXISTING)
+			val coreJar = coreJarFile.get().asFile
+			val appSnapshot = snapshotJar("app", jar)
+			val coreSnapshot = snapshotJar("app-core", coreJar)
+			val classpath = runClasspath.files.map {
+				when (it) {
+					jar -> appSnapshot
+					coreJar -> coreSnapshot
+					else -> it
+				}
 			}
-			dir.listFiles { file -> file.name.startsWith("app-") && file != snapshot }?.forEach { it.delete() }
-			val classpath = runClasspath.files.map { if (it == jar) snapshot else it }
 			val args = runJvmArgs + listOf("-cp", classpath.joinToString(File.pathSeparator), runMainClass.get())
 			dir.resolve("jvm.args").writeText(args.joinToString("\n", postfix = "\n") { quote(it) })
 			dir.resolve("java").writeText(runLauncher.get().executablePath.asFile.absolutePath)
@@ -1488,31 +1425,18 @@ tasks.register<Jar>("buildPluginExample") {
 }
 
 // ---------------------------------------------------------------------------
-// Headless CLI / MCP distribution (no Compose, Skiko, LWJGL, or desktop UI)
+// Headless CLI / MCP distribution (compiled directly from pure-JVM :app-core)
 // ---------------------------------------------------------------------------
-fun Configuration.excludeDesktopUiDeps() {
-	exclude(group = "org.jetbrains.compose")
-	exclude(group = "org.jetbrains.compose.runtime")
-	exclude(group = "org.jetbrains.compose.foundation")
-	exclude(group = "org.jetbrains.compose.ui")
-	exclude(group = "org.jetbrains.compose.material")
-	exclude(group = "org.jetbrains.compose.material3")
-	exclude(group = "org.jetbrains.compose.animation")
-	exclude(group = "org.jetbrains.compose.desktop")
-	exclude(group = "org.jetbrains.skiko")
-	exclude(group = "org.lwjgl")
-	exclude(group = "org.jetbrains.runtime", module = "jbr-api")
-	exclude(group = "org.jetbrains.kotlinx", module = "kotlinx-coroutines-swing")
-	exclude(group = "androidx.compose.runtime")
-	exclude(group = "androidx.compose.ui")
-	exclude(group = "androidx.compose.foundation")
-	exclude(group = "androidx.collection")
-	exclude(group = "androidx.annotation")
-	exclude(group = "androidx.lifecycle")
+val headlessAppCoreDeps = configurations.create("headlessAppCoreDeps") {
+	isCanBeConsumed = false
+	isCanBeResolved = false
+}
+dependencies {
+	add(headlessAppCoreDeps.name, project(":app-core"))
 }
 
 fun Configuration.configureHeadlessRuntime(keepOnlyHostNatives: Boolean) {
-	extendsFrom(configurations.runtimeClasspath.get())
+	extendsFrom(headlessAppCoreDeps)
 	isCanBeConsumed = false
 	isCanBeResolved = true
 	attributes {
@@ -1522,7 +1446,6 @@ fun Configuration.configureHeadlessRuntime(keepOnlyHostNatives: Boolean) {
 		attribute(TargetJvmEnvironment.TARGET_JVM_ENVIRONMENT_ATTRIBUTE, objects.named(TargetJvmEnvironment::class.java, TargetJvmEnvironment.STANDARD_JVM))
 		attribute(hostNativesOnly, keepOnlyHostNatives)
 	}
-	excludeDesktopUiDeps()
 }
 
 val headlessFatRuntime = configurations.create("headlessFatRuntime") {
@@ -1553,16 +1476,6 @@ abstract class BuildHeadlessFatJar : DefaultTask() {
 			mainAttributes[Attributes.Name.MAIN_CLASS] = "io.github.psd2live.HeadlessMainKt"
 			mainAttributes[Attributes.Name("Enable-Native-Access")] = "ALL-UNNAMED"
 		}
-		val excludedPrefixes = listOf(
-			"io/github/psd2live/ui/",
-			"io/github/psd2live/render/",
-			"io/github/psd2live/MainKt",
-			"io/github/psd2live/ExitWatchdog",
-			"io/github/psd2live/FreezeWatchdog",
-			"io/github/psd2live/application/RenderPreviewBridge",
-			"icons/",
-			"manual/",
-		)
 		val zstdNativePattern = Regex("(?:aix|darwin|freebsd|linux|win)/[^/]+/.*")
 		val keptZstdNativePrefixes = listOf(
 			"win/amd64/",
@@ -1575,7 +1488,9 @@ abstract class BuildHeadlessFatJar : DefaultTask() {
 		val services = LinkedHashMap<String, LinkedHashSet<String>>()
 		val written = HashSet<String>()
 		val appJarFile = appJar.get().asFile
-		val depJarFiles = dependencyJars.files.filter { it.isFile && it.name.endsWith(".jar") }.sortedBy { it.name }
+		val depJarFiles = dependencyJars.files
+			.filter { it.isFile && it.name.endsWith(".jar") && it.canonicalFile != appJarFile.canonicalFile }
+			.sortedBy { it.name }
 		val allJars = listOf(appJarFile) + depJarFiles
 
 		// Map dependency JARs by SHA-256 so every bundled algorithm-plugins/*/plugin.json payload
@@ -1638,7 +1553,6 @@ abstract class BuildHeadlessFatJar : DefaultTask() {
 						if (entry.isDirectory) continue
 						if (name == "META-INF/MANIFEST.MF" || name == "module-info.class" || name.endsWith("/module-info.class")) continue
 						if (name.startsWith("META-INF/") && (name.endsWith(".SF") || name.endsWith(".DSA") || name.endsWith(".RSA"))) continue
-						if (isApp && excludedPrefixes.any { name.startsWith(it) }) continue
 						if (isZstd && zstdNativePattern.matches(name) && keptZstdNativePrefixes.none { name.startsWith(it) }) continue
 						if (name.startsWith("META-INF/services/")) {
 							val lines = zip.getInputStream(entry).bufferedReader(Charsets.UTF_8).readLines()
@@ -1676,18 +1590,20 @@ abstract class BuildHeadlessFatJar : DefaultTask() {
 
 val headlessFatJar = tasks.register<BuildHeadlessFatJar>("headlessFatJar") {
 	group = "distribution"
-	description = "Builds a cross-platform headless CLI/MCP fat JAR without Compose, Skiko, or LWJGL."
-	dependsOn(tasks.named("jar"))
-	appJar.set(tasks.named<Jar>("jar").flatMap { it.archiveFile })
+	description = "Builds a cross-platform headless CLI/MCP fat JAR from pure-JVM :app-core without Compose, Skiko, or LWJGL."
+	val coreJar = project(":app-core").tasks.named<Jar>("jar")
+	dependsOn(coreJar)
+	appJar.set(coreJar.flatMap { it.archiveFile })
 	dependencyJars.from(headlessFatRuntime)
 	outputJar.set(layout.buildDirectory.file("distributions/PSD2Live-${project.version}-headless.jar"))
 }
 
 val headlessHostJar = tasks.register<BuildHeadlessFatJar>("headlessHostJar") {
 	group = "distribution"
-	description = "Builds a host-native headless CLI/MCP JAR for portable bundling."
-	dependsOn(tasks.named("jar"))
-	appJar.set(tasks.named<Jar>("jar").flatMap { it.archiveFile })
+	description = "Builds a host-native headless CLI/MCP JAR from pure-JVM :app-core for portable bundling."
+	val coreJar = project(":app-core").tasks.named<Jar>("jar")
+	dependsOn(coreJar)
+	appJar.set(coreJar.flatMap { it.archiveFile })
 	dependencyJars.from(headlessHostRuntime)
 	outputJar.set(layout.buildDirectory.file("headless/psd2live-headless.jar"))
 }

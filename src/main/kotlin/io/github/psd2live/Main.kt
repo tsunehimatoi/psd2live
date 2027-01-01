@@ -420,10 +420,11 @@ private fun runGui(
 				} catch (_: InterruptedException) {
 					return@Thread
 				}
-				if (companionOptions.parentPid != null) {
-					val alive = ProcessHandle.of(companionOptions.parentPid).map { it.isAlive }.orElse(false)
+				val parentPid = companionOptions.parentPid
+				if (parentPid != null) {
+					val alive = ProcessHandle.of(parentPid).map { it.isAlive }.orElse(false)
 					if (!alive) {
-						System.err.println("Parent process ${companionOptions.parentPid} exited; shutting down companion.")
+						System.err.println("Parent process $parentPid exited; shutting down companion.")
 						companionExitRequested.value = true
 						return@Thread
 					}

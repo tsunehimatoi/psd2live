@@ -52,4 +52,20 @@ class ModuleDependencyTest {
             }
         }
     }
+
+    @Test fun appCoreRemainsPureJvmWithoutComposeSkikoOrLwjgl() {
+        val build = root.resolve("app-core/build.gradle.kts").readText()
+        val forbidden = listOf(
+            "org.jetbrains.compose",
+            "org.jetbrains.kotlin.plugin.compose",
+            "org.jetbrains.skiko",
+            "org.lwjgl",
+            "jbr-api",
+            "kotlinx-coroutines-swing",
+        )
+        for (marker in forbidden) {
+            assertFalse(build.contains(marker), ":app-core must stay pure-JVM headless (found $marker)")
+        }
+        assertContains(dependencies(":"), ":app-core")
+    }
 }

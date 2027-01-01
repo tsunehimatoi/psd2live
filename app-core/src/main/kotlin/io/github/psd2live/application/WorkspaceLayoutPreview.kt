@@ -1,0 +1,89 @@
+package io.github.psd2live.application
+
+import io.github.psd2live.algorithms.binding.BindingFrames
+import io.github.psd2live.core.CharacterAnalyzer
+import io.github.psd2live.core.PSD2LivePipeline
+import io.github.psd2live.core.RigBuilder
+import io.github.psd2live.core.RigPreviewModel
+import io.github.psd2live.core.modifier.RigModifierStack
+import io.github.psd2live.core.modifier.ModifierScaffoldFrames
+import io.github.psd2live.project.WorkspaceDocument
+import io.github.psd2live.rig.model.DeformerId
+import io.github.psd2live.rig.model.RigIrMapper
+import io.github.psd2live.rig.model.withDerivedRenderRoot
+
+/** Layout's pending layers stay in the editable model. Playback can lend them an existing deformer. */
+object WorkspaceLayoutPreview {
+    /**
+     * A render-only projection with the same parameters, motions, textures and mesh IDs as [model].
+     * Compute it once per displayed document/model pair. History, editing and export use the original model.
+     */
+    fun animationModel(document: WorkspaceDocument, model: RigPreviewModel): RigPreviewModel {
+        val puppet = model.rig.puppet
+        if (!document.layout.generation.generated || puppet.deformers.isEmpty() || puppet.parameters.isEmpty()) return model
+        val pending = pendingIds(document) - document.layout.referenceLayerIds
+        if (pending.isEmpty()) return model
+
+        val glued = puppet.glues.flatMapTo(HashSet()) { listOf(it.meshA, it.meshB) }
+        val owners = model.rig.ownLayerIdByDrawableId
+        val candidates = puppet.drawables.filter { mesh ->
+            owners[mesh.id.raw] in pending && mesh.mesh != null && mesh.parentDeformerId == null &&
+                mesh.geometryGrid?.axes.isNullOrEmpty() && mesh.blendShapes.isEmpty() &&
+                mesh.id !in glued
+        }
+        if (candidates.isEmpty()) return model
+
+        val deformers = puppet.deformers.mapTo(HashSet()) { it.id }
+        fun existing(id: String) = DeformerId(id).takeIf { it in deformers }
+        val frames by lazy {
+            model.config.rigEdits.modifierStack?.let { ModifierScaffoldFrames(RigModifierStack.fromJson(it), ::existing) }
+        }
+        fun currentParent(id: DeformerId) = existing(id.raw) ?: frames?.resolve(id)
+        val semanticParents by lazy {
+            val analysis = model.analysis
+            val layersById = analysis.layers.associateBy { it.source.id.raw }
+            val sourceLayers = document.source.layers.associateBy { it.id.raw }
+            val pendingLayers = candidates.map { owners.getValue(it.id.raw) }.distinct().mapNotNull { id ->
+                val layer = layersById[id] ?: sourceLayers[id]?.let { CharacterAnalyzer.classify(it, model.config) }
+                layer?.copy(semantic = WorkspaceLayoutEdits.pending(document, layer.semantic, id))
+            }
+            val generated = analysis.layers.filter { it.source.id.raw !in pending && it.source.id.raw !in document.layout.referenceLayerIds }
+            val anchors = analysis.calibration?.anchors ?:
+                if (generated.any { it.opaquePixels > 0 }) CharacterAnalyzer.anchorsFor(generated) else analysis.anchors
+            RigBuilder.layoutPreviewParents(analysis.copy(layers = generated, anchors = anchors), model.config, pendingLayers)
+        }
+        val carried = candidates.mapNotNull { mesh ->
+            val layer = owners.getValue(mesh.id.raw)
+            val parents = if (layer in document.parentOverrides) {
+                listOfNotNull(document.parentOverrides[layer]?.takeUnless { it.isBlank() || it.equals("root", true) }?.let(::existing))
+            } else semanticParents[layer].orEmpty().mapNotNull(::currentParent).distinct()
+            val before = puppet.copy(drawables = listOf(mesh))
+            parents.firstNotNullOfOrNull { parent ->
+                val after = before.copy(drawables = listOf(mesh.copy(parentDeformerId = parent)))
+                try {
+                    RigIrMapper.meshFromIr(BindingFrames.carriedToParent(RigIrMapper.toIr(before), RigIrMapper.toIr(after), mesh.id.raw).meshes.single())
+                } catch (_: IllegalArgumentException) {
+                    // A hidden or non-invertible parent cannot preserve the layer's neutral canvas position.
+                    null
+                }
+            }?.let { mesh.id to it }
+        }.toMap()
+        if (carried.isEmpty()) return model
+
+        val rig = model.rig.copy(puppet = puppet.copy(drawables = puppet.drawables.map { carried[it.id] ?: it }).withDerivedRenderRoot())
+        val bundle = PSD2LivePipeline().previewBundle(model.analysis, model.atlas, rig, model.config, defer = true)
+        return model.copy(rig = rig, runtimeBundle = bundle)
+    }
+
+    fun pendingIds(document: WorkspaceDocument): Set<String> {
+        val generation = document.layout.generation
+        val ids = document.source.layers.mapTo(LinkedHashSet()) { it.id.raw }
+        if (!generation.generated) return ids
+        return (generation.pendingLayerIds + (document.layout.referenceLayerIds - WorkspaceReferenceMeshes.meshed(document)))
+            .filterTo(LinkedHashSet()) { it in ids }
+    }
+
+    /** IDs used by old, display-only Layout meshes; new workspace models never allocate them. */
+    const val MESH_PREFIX = "LayoutMesh"
+    fun isPendingMesh(id: String): Boolean = id.startsWith(MESH_PREFIX)
+}

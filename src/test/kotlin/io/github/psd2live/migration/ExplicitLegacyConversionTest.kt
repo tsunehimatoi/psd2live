@@ -931,8 +931,9 @@ class ExplicitLegacyConversionTest {
 			.let { model -> model.copy(meshes = model.meshes.map { it.copy(visible = visible) }) }
 		val cmo3 = Cmo3.write(Cmo3Target().convert(ir, ExportOptions("head-cmo3")).model)
 		val layers = Cmo3ModelImport.read(cmo3).puppet.drawables.map { drawable ->
-			val xs = drawable.mesh!!.positions.filterIndexed { i, _ -> i % 2 == 0 }
-			val ys = drawable.mesh.positions.filterIndexed { i, _ -> i % 2 == 1 }
+			val mesh = drawable.mesh!!
+			val xs = mesh.positions.filterIndexed { i, _ -> i % 2 == 0 }
+			val ys = mesh.positions.filterIndexed { i, _ -> i % 2 == 1 }
 			val bounds = LayerBounds(floor(xs.min()).toInt(), floor(ys.min()).toInt(), ceil(xs.max()).toInt() - floor(xs.min()).toInt(), ceil(ys.max()).toInt() - floor(ys.min()).toInt())
 			WorkspaceSourceLayer.of(head.source.layers.first()).copy(id = LayerId(drawable.id.raw), name = drawable.name, bounds = bounds,
 				raster = LayerRaster(bounds.width, bounds.height, ByteArray(bounds.width * bounds.height * 4)))

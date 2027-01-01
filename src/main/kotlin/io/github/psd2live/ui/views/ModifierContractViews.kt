@@ -337,8 +337,9 @@ internal fun ModifierWhiteBoxContractTab(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f),
                         )
-                        if (cap.providerId != null && stack.instances.any { it.id == cap.providerId }) {
-                            val providerName = instanceDisplayLabel(stack, cap.providerId)
+                        val providerId = cap.providerId
+                        if (providerId != null && stack.instances.any { it.id == providerId }) {
+                            val providerName = instanceDisplayLabel(stack, providerId)
                             Text(
                                 text = providerName,
                                 style = typography.caption,
@@ -348,9 +349,9 @@ internal fun ModifierWhiteBoxContractTab(
                                 modifier = Modifier
                                     .handCursor()
                                     .clickable(
-                                        interactionSource = remember(cap.providerId) { MutableInteractionSource() },
+                                        interactionSource = remember(providerId) { MutableInteractionSource() },
                                         indication = null,
-                                    ) { onSelectInstance(cap.providerId) },
+                                    ) { onSelectInstance(providerId) },
                             )
                         }
                         ModifierCapabilityStatusPill(cap.state, cap.optional)

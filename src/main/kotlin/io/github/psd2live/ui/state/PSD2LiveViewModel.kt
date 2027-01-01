@@ -6204,12 +6204,13 @@ class PSD2LiveViewModel : AutoCloseable {
 		val workspace = workspaceBackend ?: return
 		flushEditorFields()
 		val expected = workspace.snapshot()
-		if (!expected.loaded || expected.projectId == null) return
+		val expectedProjectId = expected.projectId
+		if (!expected.loaded || expectedProjectId == null) return
 		val generation = _state.value.projectOpenGeneration
 		activeWorkJob?.cancel()
 		val exportJob = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
 			val owner = kotlinx.coroutines.currentCoroutineContext()[Job]
-			fun currentExport() = activeWorkJob === owner && _state.value.projectId == expected.projectId &&
+			fun currentExport() = activeWorkJob === owner && _state.value.projectId == expectedProjectId &&
 				_state.value.projectOpenGeneration == generation
 			if (!currentExport()) return@launch
 			val completion = io.github.psd2live.application.WorkspaceJobCompletion()
@@ -6219,12 +6220,12 @@ class PSD2LiveViewModel : AutoCloseable {
 				progress = 0f, isIndeterminateProgress = true, errorMessage = null, exportSuccess = null,
 				statusText = tr("status.generating")) }
 			try {
-				val settled = workspace.settleEditorDrafts(expected.projectId, expected.state)
+				val settled = workspace.settleEditorDrafts(expectedProjectId, expected.state)
 				val progress = io.github.psd2live.application.WorkspaceJobContext { fraction, message ->
 					if (currentExport()) updateState { it.copy(progress = fraction, isIndeterminateProgress = false, statusText = message) }
 				}
 				val result = withContext(Dispatchers.Default + completion + progress +
-					io.github.psd2live.application.WorkspaceExecution(expected.projectId, settled, MutationAuthor.USER)) {
+					io.github.psd2live.application.WorkspaceExecution(expectedProjectId, settled, MutationAuthor.USER)) {
 					action(workspace, settled)
 				}
 				if (currentExport()) succeeded(result)

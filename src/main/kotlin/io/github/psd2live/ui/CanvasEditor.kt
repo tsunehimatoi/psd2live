@@ -3200,6 +3200,7 @@ internal class CanvasEditor(
         val deformer = if (deformerId != null) cache.deformersById[deformerId] else null
         val drawable = if (deformer == null && layerId != null) cache.drawableForOwnLayer(layerId) else null
         val kind: String; val id: String; val parent: DeformerId?; val indices: IntArray
+        val drawableMesh = drawable?.mesh
         if (deformer is Deformer.Warp) {
             if (!deformer.isSelectable || !deformer.isVisible || currentState.deformerVisibility[deformer.id.raw] == false) return null
             kind = "warp"; id = deformer.id.raw; parent = deformer.parent
@@ -3207,9 +3208,9 @@ internal class CanvasEditor(
         } else if (deformer is Deformer.Rotation) {
             if (!deformer.isSelectable || !deformer.isVisible || currentState.deformerVisibility[deformer.id.raw] == false) return null
             kind = "rotation"; id = deformer.id.raw; parent = deformer.parent; indices = IntArray(0)
-        } else if (drawable?.mesh != null) {
+        } else if (drawable != null && drawableMesh != null) {
             if (layerId !in currentState.effectiveVisibleLayerIds || !drawable.isSelectable) return null
-            kind = "mesh"; id = drawable.id.raw; parent = drawable.parentDeformerId; indices = drawable.mesh.indices
+            kind = "mesh"; id = drawable.id.raw; parent = drawable.parentDeformerId; indices = drawableMesh.indices
         } else return null
         val worlds = cache.worlds
         if (parent != null && worlds[parent] == null) return null
