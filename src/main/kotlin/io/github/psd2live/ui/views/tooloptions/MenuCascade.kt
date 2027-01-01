@@ -89,7 +89,13 @@ internal fun submenuPosition(
 
 /** The same second-level placement, panel and motion for canvas and hierarchy menus. */
 @Composable
-internal fun MenuSecondLevel(id: String?, primaryWidth: Dp = 236.dp, content: @Composable () -> Unit) {
+internal fun MenuSecondLevel(
+    id: String?,
+    primaryWidth: Dp = 236.dp,
+    focusable: Boolean = false,
+    onDismissRequest: () -> Unit = {},
+    content: @Composable () -> Unit,
+) {
     val density = LocalDensity.current
     val direction = LocalMenuDirection.current
     val cascadeAnchor = LocalMenuCascadeAnchor.current
@@ -118,7 +124,11 @@ internal fun MenuSecondLevel(id: String?, primaryWidth: Dp = 236.dp, content: @C
         }
     }
     Box {
-        Popup(popupPositionProvider = provider, properties = PopupProperties(focusable = false)) {
+        Popup(
+            popupPositionProvider = provider,
+            onDismissRequest = onDismissRequest,
+            properties = PopupProperties(focusable = focusable),
+        ) {
             Box(Modifier.menuAppearance(transition, TransformOrigin(if (direction?.value == true) 1f else 0f, 0f), rise = false)
                 .menuPanel().padding(4.dp).heightIn(max = 540.dp).verticalScroll(rememberScrollState())) {
                 key(id) { content() }

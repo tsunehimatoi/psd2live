@@ -68,6 +68,7 @@ import io.github.psd2live.ui.CreatePlacementKind
 import io.github.psd2live.ui.CreateRelation
 import io.github.psd2live.ui.components.ArtMeshThumbOutcome
 import io.github.psd2live.ui.components.ArtMeshThumbnailCache
+import io.github.psd2live.ui.components.DrawOrderPopover
 import io.github.psd2live.ui.components.IconMoveToRoot
 import io.github.psd2live.ui.state.FileDropIntent
 import io.github.psd2live.ui.state.PSD2LiveState
@@ -1996,6 +1997,7 @@ private sealed class ActiveTreeOverlay {
 		val offset: Offset,
 	) : ActiveTreeOverlay()
 	data class MaskPopover(val drawable: Drawable, val offset: Offset) : ActiveTreeOverlay()
+	data class DrawOrderOverlay(val drawable: Drawable, val targetId: String, val offset: Offset) : ActiveTreeOverlay()
 }
 
 /**
@@ -2030,7 +2032,6 @@ internal fun HierarchyTreeSkiaViewport(
 	treeDrop: FileDropIntent.InsertLayers?,
 	treeDropZone: Modifier,
 	showDrawOrderNumbers: Boolean = true,
-	onRequestSetOrder: ((targetId: String, name: String, currentOrder: Float, defaultOrder: Float, isOverridden: Boolean) -> Unit)?,
 	onRequestOpenDeformPaths: ((String) -> Unit)?,
 	onRequestCreate: ((CreatePlacementKind, CreateRelation, Boolean, String) -> Unit)?,
 	onPendingClipDrop: (PendingClipDrop) -> Unit,
@@ -2093,6 +2094,7 @@ internal fun HierarchyTreeSkiaViewport(
 	var fallbackDrawTrigger by remember { mutableIntStateOf(0) }
 	var viewportCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
 	var activeOverlay by remember { mutableStateOf<ActiveTreeOverlay?>(null) }
+	var hoveringOrderNumber by remember { mutableStateOf(false) }
 
 	val useHole = windowGpu != null && windowGpu.composited.value
 	val requestViewportRedraw: () -> Unit = remember(windowGpu, useHole) {
@@ -2370,6 +2372,10 @@ internal fun HierarchyTreeSkiaViewport(
 				val hoverTopPad = hierarchyEffectiveTopPadPx(topPadPx, rootBannerHeightPx, isDragging = false)
 				val idx = HierarchyFixedRowMath.rowIndexAt(pos.y, displayModelNow.rows.size, hoverTopPad, rowHeightPx, scrollController.offsetPx.toFloat())
 				val row = displayModelNow.rows.getOrNull(idx)
+				val hoverHit = row?.let { painter.hitMetricsOf(it.key) }
+				val onOrderNum = editable && row is HierarchyDisplayRow.DrawableItem &&
+					hoverHit != null && hoverHit.drawOrderLeft >= 0f && pos.x in hoverHit.drawOrderLeft..hoverHit.drawOrderRight
+				if (hoveringOrderNumber != onOrderNum) hoveringOrderNumber = onOrderNum
 				val segId = if (row is HierarchyDisplayRow.DeformerItem) {
 					val fallback = row.row.chain.deformers.firstOrNull { it.id.raw == stateNow.selectedDeformerId }?.id?.raw ?: row.row.chain.tail.id.raw
 					painter.hitMetricsOf(row.key)?.resolveSegment(pos.x, fallback) ?: fallback
@@ -2406,6 +2412,7 @@ internal fun HierarchyTreeSkiaViewport(
 				}
 			}
 			.onPointerEvent(PointerEventType.Exit) {
+				if (hoveringOrderNumber) hoveringOrderNumber = false
 				if (hoverBox.rowIndex != -1 || hoverBox.segmentId != null) {
 					hoverBox.rowIndex = -1
 					hoverBox.segmentId = null
@@ -2495,6 +2502,23 @@ internal fun HierarchyTreeSkiaViewport(
 								eyeScrub.visitedKeys.add(row.key)
 								applyRowsVisibilityBatch(listOf(row), nextVis)
 							}
+							event.changes.forEach { it.consume() }
+							return@onPointerEvent
+						}
+						if (hit.drawOrderLeft >= 0f && pos.x in hit.drawOrderLeft..hit.drawOrderRight &&
+							row is HierarchyDisplayRow.DrawableItem && editable
+						) {
+							treeDragState.clear()
+							val d = row.row.drawable
+							val isCopy = d.id.raw in modelNow.rig.seeThroughCopies
+							val ownLayerId = modelNow.rig.ownLayerIdByDrawableId[d.id.raw]
+							val targetId = (if (isCopy) null else ownLayerId) ?: d.id.raw
+							val rowBottomY = HierarchyFixedRowMath.rowTopY(idx, pressTopPad, rowHeightPx, scrollController.offsetPx.toFloat()) + rowHeightPx
+							activeOverlay = ActiveTreeOverlay.DrawOrderOverlay(
+								drawable = d,
+								targetId = targetId,
+								offset = Offset((hit.drawOrderLeft + hit.drawOrderRight) * 0.5f, rowBottomY),
+							)
 							event.changes.forEach { it.consume() }
 							return@onPointerEvent
 						}
@@ -2623,8 +2647,11 @@ internal fun HierarchyTreeSkiaViewport(
 			}
 			.pointerHoverIcon(
 				PointerIcon(
-					if (treeDragState.isDragging) Cursor.getPredefinedCursor(Cursor.MOVE_CURSOR)
-					else Cursor.getPredefinedCursor(Cursor.DEFAULT_CURSOR),
+					when {
+						treeDragState.isDragging -> Cursor.getPredefinedCursor(Cursor.MOVE_CURSOR)
+						hoveringOrderNumber -> Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
+						else -> Cursor.getPredefinedCursor(Cursor.DEFAULT_CURSOR)
+					},
 				),
 			),
 	) {
@@ -2798,7 +2825,6 @@ internal fun HierarchyTreeSkiaViewport(
 							state = state,
 							viewModel = viewModel,
 							close = { activeOverlay = null },
-							onRequestSetOrder = onRequestSetOrder,
 							onRequestCreate = onRequestCreate,
 							selectionCount = overlay.selectionCount,
 							onOpenMaskPopover = {
@@ -2830,6 +2856,21 @@ internal fun HierarchyTreeSkiaViewport(
 						onDismiss = { activeOverlay = null },
 					)
 				}
+			}
+			is ActiveTreeOverlay.DrawOrderOverlay -> {
+				val currentOrder = state.getEffectiveDrawOrder(overlay.drawable.id.raw, overlay.targetId, overlay.drawable.drawOrder)
+				val isOverridden = overlay.targetId in state.drawOrderOverrides || overlay.drawable.id.raw in state.drawOrderOverrides
+				DrawOrderPopover(
+					targetId = overlay.targetId,
+					targetName = overlay.drawable.name,
+					currentOrder = currentOrder,
+					defaultOrder = overlay.drawable.drawOrder,
+					isOverridden = isOverridden,
+					anchorOffset = overlay.offset,
+					onApply = { next -> viewModel.setLayerDrawOrder(overlay.targetId, next) },
+					onReset = { viewModel.resetLayerDrawOrder(overlay.targetId) },
+					onDismiss = { activeOverlay = null },
+				)
 			}
 			null -> Unit
 		}

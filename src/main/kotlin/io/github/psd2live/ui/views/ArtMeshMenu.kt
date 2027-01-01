@@ -19,6 +19,7 @@ import io.github.psd2live.i18n.tr
 import io.github.psd2live.rig.model.Drawable
 import io.github.psd2live.ui.CreatePlacementKind
 import io.github.psd2live.ui.CreateRelation
+import io.github.psd2live.ui.components.DrawOrderEditorPanel
 import io.github.psd2live.ui.components.GridIcon
 import io.github.psd2live.ui.components.IconAdd
 import io.github.psd2live.ui.components.IconClose
@@ -118,7 +119,6 @@ internal fun ArtMeshMenu(
 	state: PSD2LiveState,
 	viewModel: PSD2LiveViewModel,
 	close: () -> Unit,
-	onRequestSetOrder: ((String, String, Float, Float, Boolean) -> Unit)? = null,
 	onRequestCreate: ((CreatePlacementKind, CreateRelation, Boolean, String) -> Unit)? = null,
 	/** How many layers the hierarchy has selected; the rows below still act on this row's layer only. */
 	selectionCount: Int = 1,
@@ -126,6 +126,8 @@ internal fun ArtMeshMenu(
 ) {
 	val editable = !state.isBusy && !state.workspaceEditBusy && !state.editorDraftBusy
 	var openSubmenu by remember { mutableStateOf<String?>(null) }
+	val order = if (layerId != null) state.getEffectiveDrawOrder(drawable.id.raw, layerId, drawable.drawOrder) else drawable.drawOrder
+	val overridden = layerId != null && (layerId in state.drawOrderOverrides || drawable.id.raw in state.drawOrderOverrides)
 
 	val self = "mesh:${drawable.id.raw}"
 	val selection = viewModel.selectedObjectTargets()
@@ -206,28 +208,15 @@ internal fun ArtMeshMenu(
 			)
 		}
 
-		// Draw order
-		val order = state.getEffectiveDrawOrder(drawable.id.raw, layerId, drawable.drawOrder)
-		val overridden = layerId in state.drawOrderOverrides || drawable.id.raw in state.drawOrderOverrides
-		addMain(highlight = editable) {
-			FloatingMenuRow(
+		// Draw order (cascading inline editor with direct numeric input + mouse wheel)
+		addMain(highlight = editable, submenuId = "drawOrder") {
+			FloatingMenuSubmenuRow(
 				label = tr("canvas.hierarchy.setDrawOrder"),
-				onClick = { close(); onRequestSetOrder?.invoke(layerId, drawable.name, order, drawable.drawOrder, overridden) },
-				selected = overridden,
-				enabled = editable,
+				open = openSubmenu == "drawOrder",
+				onOpen = { if (editable) openSubmenu = "drawOrder" },
 				trailing = order.roundToInt().toString(),
 				icon = { IconDrawOrder(Modifier.size(12.dp), it) },
 			)
-		}
-		if (overridden) {
-			addMain(highlight = editable) {
-				FloatingMenuRow(
-					label = tr("canvas.drawOrder.reset"),
-					onClick = { close(); viewModel.resetLayerDrawOrder(layerId) },
-					enabled = editable,
-					icon = { IconReset(Modifier.size(12.dp), it) },
-				)
-			}
 		}
 
 		addMain(false) { FloatingMenuDivider() }
@@ -532,6 +521,7 @@ internal fun ArtMeshMenu(
 		}
 	}
 
+	val isDrawOrderSubmenu = openSubmenu == "drawOrder" && layerId != null && editable
 	val activeSubmenuRows = when (openSubmenu) {
 		"add" -> addSubmenuRows
 		"mask" -> maskSubmenuRows
@@ -559,14 +549,34 @@ internal fun ArtMeshMenu(
 				mainRows[it].third()
 			}
 		}
-		MenuSecondLevel(openSubmenu.takeIf { activeSubmenuRows.isNotEmpty() }, primaryWidth = ART_MESH_MENU_WIDTH) {
-			GlidingColumn(
-				modifier = Modifier.width(ART_MESH_SUBMENU_WIDTH),
-				count = activeSubmenuRows.size,
-				highlights = { activeSubmenuRows[it].first },
-				dangers = { activeSubmenuRows[it].second },
-			) {
-				activeSubmenuRows[it].third()
+		MenuSecondLevel(
+			id = openSubmenu.takeIf { isDrawOrderSubmenu || activeSubmenuRows.isNotEmpty() },
+			primaryWidth = ART_MESH_MENU_WIDTH,
+			focusable = isDrawOrderSubmenu,
+			onDismissRequest = { if (isDrawOrderSubmenu) openSubmenu = null },
+		) {
+			val orderLayerId = layerId?.takeIf { isDrawOrderSubmenu }
+			if (orderLayerId != null) {
+				DrawOrderEditorPanel(
+					targetId = orderLayerId,
+					targetName = drawable.name,
+					currentOrder = order,
+					defaultOrder = drawable.drawOrder,
+					isOverridden = overridden,
+					onApply = { next -> viewModel.setLayerDrawOrder(orderLayerId, next) },
+					onReset = { viewModel.resetLayerDrawOrder(orderLayerId) },
+					onDismiss = close,
+					autoFocus = true,
+				)
+			} else {
+				GlidingColumn(
+					modifier = Modifier.width(ART_MESH_SUBMENU_WIDTH),
+					count = activeSubmenuRows.size,
+					highlights = { activeSubmenuRows[it].first },
+					dangers = { activeSubmenuRows[it].second },
+				) {
+					activeSubmenuRows[it].third()
+				}
 			}
 		}
 	}

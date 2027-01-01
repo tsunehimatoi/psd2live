@@ -81,7 +81,6 @@ import io.github.psd2live.ui.components.IconBone
 import io.github.psd2live.ui.components.IconRotationDeformer
 import io.github.psd2live.ui.components.IconWarpDeformer
 import io.github.psd2live.ui.components.DrawOrderRuler
-import io.github.psd2live.ui.components.DrawOrderInputDialog
 import io.github.psd2live.ui.components.PanelHoverCallout
 import io.github.psd2live.ui.components.ArtMeshIcon
 import io.github.psd2live.ui.state.AppSettings
@@ -113,7 +112,6 @@ internal fun DockHierarchyView(
 	val hierarchyHoverPreview = remember(model) { mutableStateOf<HierarchyHoverPreview?>(null) }
 	var rowCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
 	var splitterCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
-	var activeDrawOrderTarget by remember { mutableStateOf<DrawOrderDialogTarget?>(null) }
 
 	Box(modifier = Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().onGloballyPositioned { rowCoords = it }) {
@@ -132,9 +130,6 @@ internal fun DockHierarchyView(
 							model = model,
 							state = state,
 							viewModel = viewModel,
-							onRequestSetOrder = { targetId, name, currentOrder, defaultOrder, isOverridden ->
-								activeDrawOrderTarget = DrawOrderDialogTarget(targetId, name, currentOrder, defaultOrder, isOverridden)
-							},
 							onRequestOpenDeformPaths = onRequestOpenDeformPaths,
 							onRequestCreate = onRequestCreate,
 						)
@@ -158,39 +153,8 @@ internal fun DockHierarchyView(
 			}
 		}
 
-		// Modal Dialog for setting Draw Order
-		if (activeDrawOrderTarget != null) {
-			val target = activeDrawOrderTarget!!
-			DrawOrderInputDialog(
-				targetId = target.id,
-				targetName = target.name,
-				initialOrder = target.currentOrder,
-				defaultOrder = target.defaultOrder,
-				isOverridden = target.isOverridden,
-				onConfirm = { newOrder ->
-					viewModel.setLayerDrawOrder(target.id, newOrder)
-					activeDrawOrderTarget = null
-				},
-				onReset = {
-					viewModel.resetLayerDrawOrder(target.id)
-					activeDrawOrderTarget = null
-				},
-				onDismiss = {
-					activeDrawOrderTarget = null
-				},
-			)
-		}
-
 	}
 }
-
-private data class DrawOrderDialogTarget(
-	val id: String,
-	val name: String,
-	val currentOrder: Float,
-	val defaultOrder: Float,
-	val isOverridden: Boolean,
-)
 
 internal const val TREE_ROW_HEIGHT_DP = 20
 internal const val TREE_INDENT_STEP_DP = 14
@@ -989,7 +953,6 @@ private fun HierarchyTreeList(
 	model: RigPreviewModel,
 	state: PSD2LiveState,
 	viewModel: PSD2LiveViewModel,
-	onRequestSetOrder: ((targetId: String, name: String, currentOrder: Float, defaultOrder: Float, isOverridden: Boolean) -> Unit)? = null,
 	onRequestOpenDeformPaths: ((String) -> Unit)? = null,
 	onRequestCreate: ((CreatePlacementKind, CreateRelation, Boolean, String) -> Unit)? = null,
 ) {
@@ -1590,7 +1553,6 @@ private fun HierarchyTreeList(
 							treeDrop = treeDrop,
 							treeDropZone = treeDropZone,
 							showDrawOrderNumbers = showDrawOrderNumbers,
-							onRequestSetOrder = onRequestSetOrder,
 							onRequestOpenDeformPaths = onRequestOpenDeformPaths,
 							onRequestCreate = onRequestCreate,
 							onPendingClipDrop = { pendingClipDrop = it },
@@ -1857,7 +1819,6 @@ private fun HierarchyTreeList(
 					state = state,
 					viewModel = viewModel,
 					width = state.drawOrderRulerWidth.dp,
-					onRequestSetOrder = onRequestSetOrder,
 				)
 			}
 		}

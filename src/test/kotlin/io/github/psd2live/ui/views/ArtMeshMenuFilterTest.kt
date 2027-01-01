@@ -16,6 +16,7 @@ import io.github.psd2live.testing.messageBundle
 import io.github.psd2live.ui.state.AppSettings
 import io.github.psd2live.ui.state.PSD2LiveState
 import io.github.psd2live.ui.state.ReferenceConversion
+import io.github.psd2live.ui.components.stepDrawOrderByWheel
 import io.github.psd2live.ui.views.tooloptions.submenuPosition
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -152,6 +153,19 @@ class ArtMeshMenuFilterTest {
 		assertEquals("L3", stepHierarchyOrderedId(ordered, "L2", +1))
 		assertEquals("L1", stepHierarchyOrderedId(ordered, "L1", -1))
 		assertNull(stepHierarchyOrderedId(emptyList(), null, +1))
+	}
+
+	@Test
+	fun stepDrawOrderByWheelSupportsModifiersAndClampsBounds() {
+		assertEquals(171, stepDrawOrderByWheel(170, scrollDeltaY = -1f))
+		assertEquals(169, stepDrawOrderByWheel(170, scrollDeltaY = 1f))
+		assertEquals(180, stepDrawOrderByWheel(170, scrollDeltaY = -1f, shiftPressed = true))
+		assertEquals(160, stepDrawOrderByWheel(170, scrollDeltaY = 1f, shiftPressed = true))
+		assertEquals(270, stepDrawOrderByWheel(170, scrollDeltaY = -1f, primaryPressed = true))
+		assertEquals(70, stepDrawOrderByWheel(170, scrollDeltaY = 1f, primaryPressed = true))
+		assertEquals(1000, stepDrawOrderByWheel(995, scrollDeltaY = -1f, shiftPressed = true))
+		assertEquals(0, stepDrawOrderByWheel(5, scrollDeltaY = 1f, shiftPressed = true))
+		assertEquals(170, stepDrawOrderByWheel(170, scrollDeltaY = 0f))
 	}
 
 	@Test
