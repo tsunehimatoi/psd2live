@@ -798,7 +798,9 @@ class CanvasUxInteractionTest {
             val (layerB, posB) = pair.second
 
             var fakeNowMs = 1_000L
+            val prevClock = editor.gestureClockMs
             editor.gestureClockMs = { fakeNowMs }
+            try {
 
             editor.objects = setOf(layerA)
             editor.setHierarchyMode(EditHierarchyMode.DEFORM)
@@ -913,6 +915,9 @@ class CanvasUxInteractionTest {
             assertTrue(editor.objects.isEmpty(), "Short click on empty canvas in Object Focus cancels Level-1 selection")
             assertNull(editor.state.selectedLayerId)
             assertNull(editor.state.selectedDeformerId)
+            } finally {
+                editor.gestureClockMs = prevClock
+            }
         }
     }
 
@@ -964,7 +969,9 @@ class CanvasUxInteractionTest {
             editor.objects = setOf(layerA)
             editor.setHierarchyMode(EditHierarchyMode.DEFORM)
             editor.activateTool(CanvasTool.SELECT)
+            val prevSnap = editor.snapDeformationToKeys
             editor.snapDeformationToKeys = false
+            try {
             assertTrue(editor.showTransformControls)
             assertEquals(2, editor.transformCageDivisions, "Unified TransformCage defaults to 2x2")
             assertEquals(9, editor.temporaryWarpScreen(viewport).size)
@@ -1015,17 +1022,42 @@ class CanvasUxInteractionTest {
                     !editor.busy && !vm.state.value.isBusy && !vm.state.value.workspaceEditBusy
             }
 
-            // 3. Reset Box snaps cage back to a fresh upright rectangle without undoing edits.
+            // 3. Object Focus Ctrl + Edge shear must start a cage shear (not get intercepted by ctrlPenetratePick).
+            val head2 = workspace.history().headNodeId
+            val cage2 = assertNotNull(editor.activeTransformCage())
+            val geom2 = cage2.screenGeometry(viewport)
+            val edgeProbe = listOf(geom2.topCurve, geom2.bottomCurve, geom2.leftCurve, geom2.rightCurve)
+                .flatten()
+                .firstOrNull { pt -> cage2.hitTest(pt, viewport, editor.revealedCageAnchors(), includeBody = true) is CageHandle.Edge }
+            assertNotNull(edgeProbe, "Expected a hittable outer CageHandle.Edge point on the active TransformCage")
+            assertTrue(editor.press(edgeProbe, viewport, shift = false, alt = false, ctrl = true))
+            assertTrue(editor.inGesture, "Ctrl+Edge in Object Focus must engage TransformCage shear")
+            editor.move(edgeProbe + Offset(24f, 0f), viewport, shift = false, alt = false, ctrl = true)
+            editor.release()
+            awaitState(
+                description = "unified cage ctrl+edge shear commit",
+                timeoutMs = 15_000L,
+                failureMessage = { editor.error ?: vm.state.value.errorMessage },
+            ) {
+                workspace.history().headNodeId != head2 &&
+                    !editor.busy && !vm.state.value.isBusy && !vm.state.value.workspaceEditBusy
+            }
+            assertEquals(setOf(layerA), editor.objects, "Ctrl+Edge shear must keep active layer selected")
+
+            // 4. Reset Box snaps cage back to a fresh upright rectangle without undoing edits.
             editor.resetTransformCage()
             val resetCage = assertNotNull(editor.activeTransformCage())
             assertFalse(resetCage.warped)
             assertEquals(0f, resetCage.frameAngleDeg)
 
-            // 4. Switching divisions to 1x1 produces 2x2=4 corner anchors, and 3x3 produces 4x4=16.
+            // 5. Switching divisions to 1x1 produces 2x2=4 corner anchors, and 3x3 produces 4x4=16.
             editor.changeTransformCageDivisions(1)
             assertEquals(4, editor.temporaryWarpScreen(viewport).size)
             editor.changeTransformCageDivisions(3)
             assertEquals(16, editor.temporaryWarpScreen(viewport).size)
+            } finally {
+                editor.snapDeformationToKeys = prevSnap
+            }
         }
     }
 }

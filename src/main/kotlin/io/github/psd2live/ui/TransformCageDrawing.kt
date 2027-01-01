@@ -110,7 +110,7 @@ internal fun DrawScope.drawTransformCage(
         }
     }
 
-    // 7. Circular Bezier control anchors (corners + subdivided grid intersections)
+    // 6. Circular Bezier control anchors (corners + subdivided grid intersections)
     for ((key, ap) in geom.anchors) {
         val lit = hovered == CageHandle.BezierAnchor(key.first, key.second) || selectedAnchor == key
         val isCorner = cage.isCorner(key.first, key.second)
@@ -118,14 +118,14 @@ internal fun DrawScope.drawTransformCage(
         drawCageAnchorDot(ap, isCorner, lit, alpha, unit, colors)
     }
 
-    // 8. Pivot anchor (crosshair ring; omitted when an even grid's center Bezier anchor sits on the default centroid)
+    // 7. Pivot anchor (crosshair ring; omitted when an even grid's center Bezier anchor sits on the default centroid)
     val anchorOffPivot = (geom.anchor - geom.pivot).getDistance() >= 0.5f
     val pivotOverlapsBezierAnchor = !anchorOffPivot && geom.anchors.values.any { (it - geom.anchor).getDistance() <= 4f * unit }
     if (!pivotOverlapsBezierAnchor && ((geom.widthPx >= 40f * unit && geom.heightPx >= 40f * unit) || anchorOffPivot)) {
         drawCagePivot(geom.anchor, hovered == CageHandle.Anchor, unit, colors)
     }
 
-    // 9. Axis-lock guide
+    // 8. Axis-lock guide
     if (axis != null) {
         val span = size.width + size.height
         val center = geom.pivot

@@ -760,7 +760,7 @@ internal class CanvasEditor(
         if (swingHandle != null || interiorTool.dragging || featureTool.dragging ||
             simObstacleTool.dragging || simCollisionPaintTool.dragging || simTextureDirectionTool.dragging ||
             anchorDragging ||
-            tool == CanvasTool.ARTMESH_SPLIT || pointStroking || subdividing ||
+            tool == CanvasTool.ARTMESH_SPLIT || subdividing ||
             glueStroking || weightStroking || isPainting || brushSelecting ||
             marquee.isNotEmpty() ||
             placementHandle != PlacementHandle.NONE
@@ -1695,6 +1695,7 @@ internal class CanvasEditor(
         }
         if (tool == CanvasTool.MESH_POINT && (meshAddChainVertex != null || meshAddDragStartVertex != null)) {
             meshAddChainVertex = null
+            meshAddChainDrawableId = null
             meshAddDragStartVertex = null
             meshAddDragCurrent = null
             meshAddPreviewBlocked = false
@@ -2667,6 +2668,7 @@ internal class CanvasEditor(
 
     /** Active chain anchor vertex in [CanvasTool.MESH_POINT]; Esc clears it without leaving the tool. */
     var meshAddChainVertex by mutableStateOf<Int?>(null)
+    private var meshAddChainDrawableId: String? = null
     /** When true, clicking empty canvas / another vertex in [CanvasTool.MESH_POINT] auto-connects from [meshAddChainVertex] as a SOLID edge. */
     var meshAddAutoChain by mutableStateOf(true)
     /** Start vertex while dragging a live SOLID edge from an existing vertex in [CanvasTool.MESH_POINT]. */
@@ -2730,10 +2732,6 @@ internal class CanvasEditor(
         }
         error = null
     }
-
-    /** The point tool's stroke over open canvas, in screen space: where its new vertices are laid. Empty between strokes. */
-    var pointStroke by mutableStateOf<List<Offset>>(emptyList())
-    private var pointStroking = false
 
     /** PS-pen-style ArtMesh Bezier split session (active when using [CanvasTool.ARTMESH_SPLIT]). */
     var splitSession by mutableStateOf<ArtMeshSplitSession?>(null)
@@ -4133,6 +4131,7 @@ internal class CanvasEditor(
         dismissPickMenu()
         skeletonEntrySerial++
         if (busy) return
+        val restoredCageAngle = if (cageDragging || cageAnchorDragging) cageAtPress?.frameAngleDeg else null
         if (cageDragging) {
             transformCage = cageAtPress
             clearCageDragState()
@@ -4142,6 +4141,7 @@ internal class CanvasEditor(
             activeCageHandle = CageHandle.None
             cageAtPress = null
         }
+        autoFittedCage = null
         if (poseDrag != null) {
             poseDrag = null; draggingIkTargetId = null; ikTargetDragOrigin = null; ikTargetDragValues = null; ikTargetPoseDraft = null
             viewModel.cancelParameterScrub()
@@ -4164,8 +4164,7 @@ internal class CanvasEditor(
         simTextureDirectionTool.cancel()
         knifeDraft = emptyList(); knifeDrawableId = null; subdividing = false; subdivideEdges = emptySet()
         knifeHover = null; knifeSnapKind = null
-        pointStroking = false; pointStroke = emptyList()
-        meshAddChainVertex = null; meshAddDragStartVertex = null; meshAddDragCurrent = null
+        meshAddChainVertex = null; meshAddChainDrawableId = null; meshAddDragStartVertex = null; meshAddDragCurrent = null
         meshAddPreviewBlocked = false; meshAddHoveredEdge = null; meshAddDragMoved = false
         meshErasing = false; meshDeleteClickPending = false
         meshDeletePressVertex = null; meshDeletePressEdge = null
@@ -4198,7 +4197,7 @@ internal class CanvasEditor(
         isPainting = false; isSampling = false; paintStrokeStart = null; paintStrokeCurrent = null
         paintSelectDraft = emptyList(); paintQuickStroke = mutableListOf(); paintStabilizerInHand = null
         // The frame belongs to the tool session, so cancelling is the only thing that drops it, anchor and all.
-        frameAngle = 0f
+        frameAngle = restoredCageAngle ?: 0f
         transformAnchor = null
         initialScreenPoints = emptyList()
     }
@@ -6170,7 +6169,7 @@ internal class CanvasEditor(
         if (dragging) {
             if (placementHandle == PlacementHandle.BOX) return CanvasCursors.transform(placementBoxHandle, 0f)
             if (marquee.isNotEmpty()) return cross
-            if (tool in DEFORM_BRUSH_TOOLS || tool == CanvasTool.BRUSH_SELECT || tool == CanvasTool.SUBDIVIDE || knifing || pointStroking) return cross
+            if (tool in DEFORM_BRUSH_TOOLS || tool == CanvasTool.BRUSH_SELECT || tool == CanvasTool.SUBDIVIDE || knifing) return cross
             if (cageDragging || cageAnchorDragging) return CanvasCursors.cage(activeCageHandle, transformCage?.frameAngleDeg ?: frameAngle)
             if (boxDrag || anchorDragging) return CanvasCursors.transform(activeHandle, frameAngle)
             if (activeBezierAnchor != null || activeBezierHandle != null || poseDrag != null) return hand
@@ -6257,9 +6256,13 @@ internal class CanvasEditor(
     }
 
     /** Commits a whole-layer move; an edit the workspace refuses leaves the layers where they were, with its reason. */
-    private fun commitLayerTransform(move: LayerMove) {
-        if (!editable) { preview = null; endTransformBox(); return }
-        val expected = gestureState ?: viewModel.currentWorkspaceState() ?: run { preview = null; endTransformBox(); return }
+    private fun commitLayerTransform(
+        move: LayerMove,
+        onSuccess: (() -> Unit)? = null,
+        onFailure: (() -> Unit)? = null,
+    ): Boolean {
+        if (!editable) { preview = null; endTransformBox(); return false }
+        val expected = gestureState ?: viewModel.currentWorkspaceState() ?: run { preview = null; endTransformBox(); return false }
         val names = move.layerIds.map { id -> state.previewModel?.analysis?.source?.layers?.singleOrNull { it.id.raw == id }?.name ?: id }
         val operations = move.layerIds.map { id ->
             io.github.psd2live.application.WorkspaceDocumentOperation(io.github.psd2live.application.WorkspaceLayerTransform.OP, buildJsonObject {
@@ -6270,8 +6273,14 @@ internal class CanvasEditor(
         viewModel.saveDocumentEdits(expected, tr("editor.layerTransformed", names.joinToString(", ")), operations) { failure ->
             busy = false
             preview = null; pending = null; gestureState = null; endTransformBox()
-            if (failure != null) error = failure
+            if (failure != null) {
+                error = failure
+                onFailure?.invoke()
+            } else {
+                onSuccess?.invoke()
+            }
         }
+        return true
     }
 
     /** Returns false when the edit never reached history, so the caller can drop its preview. */
@@ -6753,34 +6762,30 @@ internal class CanvasEditor(
     private var cageDragging = false
     private var cageAnchorDragging = false
     private var cageCommitInFlight = false
+    private var autoFittedCage: TransformCage? = null
     private var cageAtPress: TransformCage? = null
     private var cageTargetsAtPress: List<CanvasTarget> = emptyList()
     private var cagePressWorlds: Map<String, FloatArray> = emptyMap()
+    private var cagePendingLayerArgs: PendingLayerMoveArgs? = null
     private var cageReadout: String? = null
 
-    /** Whether the current tool, mode, and selection support the unified Transform-Warp Cage. */
+    /** Whether the current tool, mode, and selection support the unified Transform-Warp Cage (read-only, composition-safe). */
     fun supportsTransformCage(source: PuppetModel? = editSource ?: preview): Boolean {
         if (!drawsTransformBox || source == null) return false
-        val targets = transformTargets(source)
+        val targets = peekTransformTargets(source)
         if (targets.isEmpty()) return false
         if (targets.any { it.kind == "rotation" }) return false
         if (inElementFocus && targets.size == 1 && targets[0].kind == "warp" && 2 in editLevels) return false
         return true
     }
 
-    /** Returns the live unified Transform-Warp Cage, refitting automatically on selection/keyform/undo changes. */
+    /** Returns the live unified Transform-Warp Cage without mutating Compose snapshot state during draw/composition. */
     internal fun activeTransformCage(
         source: PuppetModel? = if (cageDragging || cageCommitInFlight) original ?: editSource ?: preview else editSource ?: preview,
     ): TransformCage? {
         if (cageDragging || cageAnchorDragging || cageCommitInFlight) return transformCage
-        if (!supportsTransformCage(source) || source == null) {
-            if (transformCage != null) {
-                transformCage = null
-                selectedCageAnchor = null
-            }
-            return null
-        }
-        val targets = transformTargets(source)
+        if (!supportsTransformCage(source) || source == null) return null
+        val targets = peekTransformTargets(source)
         val targetIds = targets.mapTo(HashSet()) { it.id }
         val carriedByTarget = targets.associate { it.id to gestureIndices(it) }
         val keys = targets.associate { t ->
@@ -6788,17 +6793,15 @@ internal class CanvasEditor(
         }
         val wsState = viewModel.currentWorkspaceState()
         val n = transformCageDivisions.coerceIn(1, 4)
-        val existing = transformCage
-        if (existing != null &&
-            existing.targetIds == targetIds &&
-            existing.carriedByTarget == carriedByTarget &&
-            existing.rows == n &&
-            existing.cols == n &&
-            existing.keys == keys &&
-            existing.workspaceState == wsState
-        ) {
-            return existing
-        }
+        fun matches(c: TransformCage?): Boolean = c != null &&
+            c.targetIds == targetIds &&
+            c.carriedByTarget == carriedByTarget &&
+            c.rows == n &&
+            c.cols == n &&
+            c.keys == keys &&
+            c.workspaceState == wsState
+        if (matches(transformCage)) return transformCage
+        if (matches(autoFittedCage)) return autoFittedCage
         val worldsByTarget = targets.associate { it.id to it.mapping.localToWorld(it.geometry.points) }
         val fitted = TransformCage.fit(
             targetIds = targetIds,
@@ -6810,14 +6813,14 @@ internal class CanvasEditor(
             frameAngleDeg = 0f,
             anchorUv = null,
         )
-        transformCage = fitted
-        selectedCageAnchor = null
+        autoFittedCage = fitted
         return fitted
     }
 
     /** Resets a bent or rotated Transform-Warp Cage back to a fresh upright rectangle without altering geometry. */
     fun resetTransformCage() {
         transformCage = null
+        autoFittedCage = null
         selectedCageAnchor = null
         stickyCageAnchorBacking = null
         hoveredCageHandle = CageHandle.None
@@ -6832,6 +6835,7 @@ internal class CanvasEditor(
         if (transformCageDivisions == clamped) return
         transformCageDivisions = clamped
         transformCage = null
+        autoFittedCage = null
         selectedCageAnchor = null
         stickyCageAnchorBacking = null
         notifyOverlayDraw()
@@ -6872,18 +6876,25 @@ internal class CanvasEditor(
         cage: TransformCage,
         handle: CageHandle,
         pos: Offset,
+        viewport: CanvasViewport,
     ) {
         activeCageHandle = handle
         hoveredCageHandle = handle
         cageAtPress = cage
+        transformCage = cage
         cageTargetsAtPress = targets
         cagePressWorlds = targets.associate { it.id to it.mapping.localToWorld(it.geometry.points) }
+        cagePendingLayerArgs = null
         cageReadout = null
         cageDragging = true
         dragging = true
         original = source
         targetAtPress = targets.firstOrNull()
         objectTargets = targets
+        softWeightsAtPress = if (softSelectionActive()) targets.map { t ->
+            val carried = cage.carriedByTarget[t.id].orEmpty()
+            softSelectionWeights(screen(t.geometry.points, t, viewport), carried, (softRadius * viewport.scale).toFloat(), brushFalloff)
+        } else emptyList()
         if (handle is CageHandle.BezierAnchor) {
             selectedCageAnchor = handle.row to handle.col
             stickyCageAnchorBacking = handle.row to handle.col
@@ -6892,6 +6903,7 @@ internal class CanvasEditor(
             stickyCageAnchorBacking = handle.row to handle.col
         } else {
             selectedCageAnchor = null
+            stickyCageAnchorBacking = null
         }
         frameAngle = cage.frameAngleDeg
         cursor = pos
@@ -6902,30 +6914,61 @@ internal class CanvasEditor(
         val targets = cageTargetsAtPress
         val source = original ?: return
         if (targets.isEmpty()) return
-        if (shift && activeCageHandle == CageHandle.Body) {
-            if (axis == null && (pos - start).getDistance() > 4f) {
-                axis = if (abs(pos.x - start.x) >= abs(pos.y - start.y)) "x" else "y"
+        try {
+            val pointer = if (activeCageHandle == CageHandle.Body) snappedDrag(pos, targets.first(), viewport) else pos
+            if (shift && activeCageHandle == CageHandle.Body) {
+                if (axis == null && (pointer - start).getDistance() > 4f) {
+                    axis = if (abs(pointer.x - start.x) >= abs(pointer.y - start.y)) "x" else "y"
+                }
+            } else {
+                axis = null
             }
-        } else {
-            axis = null
+            val outcome = pressCage.applyDrag(activeCageHandle, start, pointer, viewport, axis, shift, alt, ctrl)
+            transformCage = outcome.cage
+            cageReadout = outcome.readout
+            frameAngle = outcome.cage.frameAngleDeg
+            val editing = editsMeshGeometry()
+            val worlds = ArrayList<FloatArray>(targets.size)
+            val movedSets = ArrayList<MutableSet<Int>>(targets.size)
+            for (idx in targets.indices) {
+                val t = targets[idx]
+                val pressWorld = cagePressWorlds[t.id] ?: t.mapping.localToWorld(t.geometry.points)
+                val carried = pressCage.carriedByTarget[t.id].orEmpty()
+                val nextWorld = pressCage.deformWorldPoints(pressCage, t.id, pressWorld, outcome, viewport)
+                val movedVerts = LinkedHashSet(carried)
+                softWeightsAtPress.getOrNull(idx)?.let { weights ->
+                    for (i in 0 until t.count) {
+                        val w = weights.getOrElse(i) { 0f }
+                        if (i in carried || w <= 0f || i * 2 + 1 >= pressWorld.size) continue
+                        val px = pressWorld[i * 2]; val py = pressWorld[i * 2 + 1]
+                        val (fx, fy) = pressCage.deformSoftWorldPoint(px, py, outcome, viewport)
+                        nextWorld[i * 2] = px + (fx - px) * w
+                        nextWorld[i * 2 + 1] = py + (fy - py) * w
+                        movedVerts += i
+                    }
+                }
+                worlds += nextWorld
+                movedSets += movedVerts
+            }
+            if (editing) keepWeldsTogether(targets, worlds, movedSets)
+            val cmds = ArrayList<JsonObject>(targets.size)
+            var nextPreview = source
+            val effectiveCtrl = ctrl && activeCageHandle !is CageHandle.Edge
+            for (idx in targets.indices) {
+                val t = targets[idx]
+                val localPts = t.mapping.worldToLocal(worlds[idx], t.geometry.points, movedSets[idx])
+                cmds += geometryCommand(t, localPts, effectiveCtrl)
+                nextPreview = applyGeometryCommandDirect(nextPreview, t, localPts, ctrl = effectiveCtrl)
+            }
+            preview = nextPreview
+            pendingObjects = cmds
+            pending = cmds.singleOrNull()
+            cagePendingLayerArgs = if (objectMode && !editing && !outcome.cage.warped) {
+                PendingLayerMoveArgs(targets, worlds, movedSets)
+            } else null
+        } catch (failure: Exception) {
+            error = failure.message
         }
-        val outcome = pressCage.applyDrag(activeCageHandle, start, pos, viewport, axis, shift, alt, ctrl)
-        transformCage = outcome.cage
-        cageReadout = outcome.readout
-        frameAngle = outcome.cage.frameAngleDeg
-        val cmds = ArrayList<JsonObject>(targets.size)
-        var nextPreview = source
-        for (t in targets) {
-            val pressWorld = cagePressWorlds[t.id] ?: continue
-            val carried = pressCage.carriedByTarget[t.id] ?: continue
-            val nextWorld = pressCage.deformWorldPoints(pressCage, t.id, pressWorld, outcome, viewport)
-            val localPts = t.mapping.worldToLocal(nextWorld, t.geometry.points, carried)
-            cmds += geometryCommand(t, localPts, ctrl && activeCageHandle !is CageHandle.Edge)
-            nextPreview = applyGeometryCommandDirect(nextPreview, t, localPts, ctrl = ctrl && activeCageHandle !is CageHandle.Edge)
-        }
-        preview = nextPreview
-        pendingObjects = cmds
-        pending = cmds.singleOrNull()
     }
 
     private fun clearCageDragState() {
@@ -6935,13 +6978,16 @@ internal class CanvasEditor(
         cageAtPress = null
         cageTargetsAtPress = emptyList()
         cagePressWorlds = emptyMap()
+        cagePendingLayerArgs = null
         cageReadout = null
+        softWeightsAtPress = emptyList()
         axis = null
     }
 
     private fun releaseCageDrag() {
         val restore = cageAtPress
         val cmds = pendingObjects.ifEmpty { listOfNotNull(pending) }
+        val deferredLayerArgs = cagePendingLayerArgs
         val didMove = moved
         clearCageDragState()
         dragging = false
@@ -6957,18 +7003,21 @@ internal class CanvasEditor(
             gestureState = null
             return
         }
+        val layers = deferredLayerArgs?.let { wholeLayerTransform(it.targets, it.worlds, it.movedSets) }
         cageCommitInFlight = true
-        val committed = commitBatch(
-            commands = cmds,
-            onSuccess = {
-                cageCommitInFlight = false
-                transformCage = transformCage?.copy(workspaceState = viewModel.currentWorkspaceState())
-            },
-            onFailure = {
-                cageCommitInFlight = false
-                transformCage = restore
-            },
-        )
+        val onCommitSuccess: () -> Unit = {
+            cageCommitInFlight = false
+            transformCage = transformCage?.copy(workspaceState = viewModel.currentWorkspaceState())
+        }
+        val onCommitFailure: () -> Unit = {
+            cageCommitInFlight = false
+            transformCage = restore
+        }
+        val committed = if (layers != null) {
+            commitLayerTransform(layers, onSuccess = onCommitSuccess, onFailure = onCommitFailure)
+        } else {
+            commitBatch(commands = cmds, onSuccess = onCommitSuccess, onFailure = onCommitFailure)
+        }
         if (!committed) {
             cageCommitInFlight = false
             transformCage = restore
@@ -7029,7 +7078,7 @@ internal class CanvasEditor(
      */
     fun softSelectionReach(viewport: CanvasViewport): Map<String, FloatArray> {
         if (!softSelectionActive()) return emptyMap()
-        if (boxDrag && softWeightsAtPress.isNotEmpty()) return objectTargets.zip(softWeightsAtPress).mapNotNull { (t, w) -> w?.let { t.id to it } }.toMap()
+        if ((boxDrag || cageDragging) && softWeightsAtPress.isNotEmpty()) return objectTargets.zip(softWeightsAtPress).mapNotNull { (t, w) -> w?.let { t.id to it } }.toMap()
         val t = target()?.takeIf { it.kind != "rotation" } ?: return emptyMap()
         val picked = vertices
         if (picked.isEmpty()) return emptyMap()
@@ -7178,7 +7227,8 @@ internal class CanvasEditor(
     private fun hoverMeshAdd(pos: Offset, t: CanvasTarget, viewport: CanvasViewport) {
         val spot = pointSpot(pos, t, viewport, hover = true)
         meshAddHoveredEdge = (spot as? PointSpot.Edge)?.edge
-        val origin = meshAddDragStartVertex ?: if (meshAddAutoChain) meshAddChainVertex else null
+        val activeChain = if (meshAddChainDrawableId == t.id) meshAddChainVertex else null
+        val origin = meshAddDragStartVertex ?: if (meshAddAutoChain) activeChain else null
         val mesh = editSource?.drawables?.firstOrNull { it.id.raw == t.id }?.mesh
         val hoverPt = knifeHover ?: pos
         meshAddPreviewBlocked = origin != null && mesh != null && origin in 0 until mesh.vertexCount &&
@@ -7230,15 +7280,17 @@ internal class CanvasEditor(
         val spot = pointSpot(pos, t, viewport)
         val twin = if (pointMirror) pointSpot(mirrored(pos, t, viewport), t, viewport) else null
         val mesh = editSource?.drawables?.firstOrNull { it.id.raw == t.id }?.mesh
-        // Validate stale chain vertex index against current mesh.
-        if (mesh != null && meshAddChainVertex != null && meshAddChainVertex!! !in 0 until mesh.vertexCount) {
+        // Validate stale chain vertex index / drawable switch against current mesh.
+        if (meshAddChainDrawableId != t.id || (mesh != null && meshAddChainVertex != null && meshAddChainVertex!! !in 0 until mesh.vertexCount)) {
             meshAddChainVertex = null
+            meshAddChainDrawableId = null
         }
         when {
             // Alt+Click: quick Cubism-style delete without leaving Add/Connect tool.
             alt && spot is PointSpot.Vertex -> {
                 val removed = setOf(spot.index) + setOfNotNull((twin as? PointSpot.Vertex)?.index)
                 meshAddChainVertex = null
+                meshAddChainDrawableId = null
                 topology("delete", picked = removed)
             }
             alt && spot is PointSpot.Edge -> {
@@ -7279,7 +7331,10 @@ internal class CanvasEditor(
                     }.getOrNull() }
                     val newV = outcome?.newElements?.filterIsInstance<MeshElement.Vertex>()?.firstOrNull()?.index
                     topology("insert_connected", picked = setOf(chainFrom), anchors = listOf(restPt), select = newV?.let(::setOf))
-                    if (newV != null) meshAddChainVertex = if (keepHub) chainFrom else newV
+                    if (newV != null) {
+                        meshAddChainVertex = if (keepHub) chainFrom else newV
+                        meshAddChainDrawableId = t.id
+                    }
                 } else {
                     val twinAnchor = when (twin) {
                         is PointSpot.Edge -> twin.rest
@@ -7294,7 +7349,10 @@ internal class CanvasEditor(
                     }.getOrNull() }
                     val newV = outcome?.newElements?.filterIsInstance<MeshElement.Vertex>()?.firstOrNull()?.index
                     topology("add_points", picked = emptySet(), anchors = anchors, select = newV?.let(::setOf))
-                    if (newV != null) meshAddChainVertex = newV
+                    if (newV != null) {
+                        meshAddChainVertex = newV
+                        meshAddChainDrawableId = t.id
+                    }
                 }
             }
         }
@@ -7318,12 +7376,14 @@ internal class CanvasEditor(
         val mesh = editSource?.drawables?.firstOrNull { it.id.raw == t.id }?.mesh
         if (!movedDrag) {
             // Clicked vertex `startV` without dragging: chain-connect if auto-chain active, else set chain start.
-            val prev = meshAddChainVertex
+            val prev = if (meshAddChainDrawableId == t.id) meshAddChainVertex else null
             if (!ctrl && meshAddAutoChain && prev != null && prev != startV) {
                 topology("constrain_edge", picked = setOf(prev, startV), select = setOf(if (shift) prev else startV))
                 meshAddChainVertex = if (shift) prev else startV
+                meshAddChainDrawableId = t.id
             } else {
                 meshAddChainVertex = startV
+                meshAddChainDrawableId = t.id
                 vertices = setOf(startV)
             }
             return
@@ -7336,6 +7396,7 @@ internal class CanvasEditor(
                 if (endSpot.index == startV) return
                 topology("constrain_edge", picked = setOf(startV, endSpot.index), select = setOf(if (shift) startV else endSpot.index))
                 meshAddChainVertex = if (shift) startV else endSpot.index
+                meshAddChainDrawableId = t.id
             }
             is PointSpot.Edge, is PointSpot.Free -> {
                 val restPt = if (endSpot is PointSpot.Edge) endSpot.rest else (endSpot as PointSpot.Free).rest
@@ -7346,7 +7407,10 @@ internal class CanvasEditor(
                 }.getOrNull() }
                 val newV = outcome?.newElements?.filterIsInstance<MeshElement.Vertex>()?.firstOrNull()?.index
                 topology("insert_connected", picked = setOf(startV), anchors = listOf(restPt), select = newV?.let(::setOf))
-                if (newV != null) meshAddChainVertex = if (shift) startV else newV
+                if (newV != null) {
+                    meshAddChainVertex = if (shift) startV else newV
+                    meshAddChainDrawableId = t.id
+                }
             }
         }
     }
@@ -7407,38 +7471,6 @@ internal class CanvasEditor(
                 }
             }
         }
-    }
-
-    /**
-     * Lays the point tool's vertices: one at a click, or one every [pointSpacing] canvas pixels along a stroke, plus
-     * their mirror images when [pointMirror] is on. Points that land on an existing vertex are dropped; the rest go
-     * in as one `add_points` command, so the whole stroke is one history step.
-     */
-    private fun commitPointStroke(stroke: List<Offset>) {
-        val t = target() ?: return
-        val viewport = viewport ?: return
-        if (stroke.isEmpty() || t.kind != "mesh" || !editable) return
-        val spacing = (pointSpacing * viewport.scale).toFloat().coerceAtLeast(4f)
-        val samples = ArrayList<Offset>().apply { add(stroke.first()) }
-        var carried = 0f
-        for (index in 1 until stroke.size) {
-            val a = stroke[index - 1]; val b = stroke[index]
-            val length = (b - a).getDistance()
-            var at = spacing - carried
-            while (at <= length) { samples += a + (b - a) * (at / length); at += spacing }
-            carried = (carried + length) % spacing
-        }
-        if (stroke.size > 1 && (stroke.last() - samples.last()).getDistance() >= spacing * 0.5f) samples += stroke.last()
-        val placed = samples + if (pointMirror) samples.map { mirrored(it, t, viewport) } else emptyList()
-        val anchors = placed.mapNotNull { at ->
-            when (val spot = pointSpot(at, t, viewport)) {
-                is PointSpot.Edge -> spot.rest
-                is PointSpot.Free -> spot.rest
-                is PointSpot.Vertex -> null
-            }
-        }
-        if (anchors.isEmpty()) return
-        topology("add_points", picked = emptySet(), anchors = anchors)
     }
 
     /** Deletes what the selection holds in Edit mode: the selected edges in edge mode, otherwise the selected vertices. */
@@ -8024,10 +8056,16 @@ internal class CanvasEditor(
         alt: Boolean,
         ctrl: Boolean,
     ): Boolean {
-        val source = editSource ?: return false
+        val source = editSource ?: run {
+            dragging = false; targetAtPress = null; original = null; gestureState = null
+            return false
+        }
         if (pendingBrushUsesEditMeshes) {
             val targets = editMeshTargets(source)
-            if (targets.isEmpty()) return false
+            if (targets.isEmpty()) {
+                dragging = false; targetAtPress = null; original = null; gestureState = null
+                return false
+            }
             if (isRigMode && snapDeformationToKeys &&
                 snapEditTargetsToNearestKeys(targets.map { it.kind to it.id }) {
                     if (dragging && tool in DEFORM_BRUSH_TOOLS && meshStroke == null) {
@@ -8048,7 +8086,10 @@ internal class CanvasEditor(
                 false
             }
         }
-        val editTarget = target(source) ?: return false
+        val editTarget = target(source) ?: run {
+            dragging = false; targetAtPress = null; original = null; gestureState = null
+            return false
+        }
         val brushTargets = deformBrushTargets(source).ifEmpty { listOf(editTarget) }
         if (brushTargets.size == 1 && brushTargets[0].kind == "rotation") {
             dragging = false; activeBrushCenter = null; targetAtPress = null; original = null; gestureState = null
@@ -9495,6 +9536,23 @@ internal class CanvasEditor(
         currentDragBounds = null
     }
 
+    /** Read-only transform target resolution safe to call during composition and overlay drawing. */
+    private fun peekTransformTargets(source: PuppetModel): List<CanvasTarget> {
+        if (objectMode) {
+            if (state.selectedDeformerId != null) return listOfNotNull(target(source))
+            val layers = LinkedHashSet(objects).apply { state.selectedLayerId?.let(::add) }
+            return layers.mapNotNull { target(source, it, null) }.distinctBy { it.id }.ifEmpty { listOfNotNull(target(source)) }
+        }
+        if (editsMeshGeometry()) {
+            val expanded = weldGroups().expand(selection).filterValues { it.isNotEmpty() }
+            return strokeTargets(source).filter { expanded[it.id].orEmpty().isNotEmpty() }
+        }
+        if (editsMeshes()) {
+            return editMeshTargets(source).filter { selection[it.id].orEmpty().isNotEmpty() }
+        }
+        return listOfNotNull(target(source))
+    }
+
     /**
      * What a transform gesture edits: in Edit, every mesh with selected points - glue partners included,
      * so a glued point moves on both sides - and otherwise the one mesh or deformer the point tools are
@@ -9587,7 +9645,8 @@ internal class CanvasEditor(
         if (viewModel.isSnappingParameters) return true
         this.viewport = viewport
         error = null; gestureState = viewModel.currentWorkspaceState(); start = pos; previous = pos; dragStartPos = pos; snapAnchor = null
-        moved = false; additive = shift; subtractive = alt; pressedObject = null; objectMarquee = false; pendingEditObjectPick = null
+        moved = false; additive = shift; subtractive = alt; pressedObject = null; objectMarquee = false
+        pendingEditObjectPick = null; pendingBrushObjectPick = null; pendingBrushUsesEditMeshes = false
         ctrlAtPress = ctrl
 
         // Place-then-confirm sessions own the canvas until Confirm/Esc (Warp / Rotation / Layer).
@@ -9957,14 +10016,21 @@ internal class CanvasEditor(
 
         val selects = tool == CanvasTool.SELECT || tool == CanvasTool.TRANSFORM
 
-        // Explicit Overlap Picking in Object Focus:
+        // Pre-probe active TransformCage handle so only handles that actually consume each modifier
+        // (Ctrl+Edge shear, Alt+Edge symmetric scale, Alt+Tangent cusp break) take priority over Object Focus picking.
+        val activeCageAtPress = if (selects && drawsTransformBox) activeTransformCage() else null
+        val cageHitAtPress = activeCageAtPress?.hitTest(pos, viewport, revealedCageAnchors(), includeBody = true) ?: CageHandle.None
+        val cageOwnsAlt = cageHitAtPress is CageHandle.Edge || cageHitAtPress is CageHandle.BezierTangent
+        val cageOwnsCtrl = cageHitAtPress is CageHandle.Edge
+
+        // Explicit Overlap Picking in Object Focus (yields only to TransformCage handles that consume Alt/Ctrl):
         // - Alt + Primary Click over overlapping ArtMeshes/deformers opens the lightweight floating Pick Menu.
         //   On empty canvas, Alt + Drag falls through to subtractive object marquee!
         // - Ctrl + Primary Click penetrates TransformBox/parents directly to ArtMeshes and steps through overlapping candidates.
-        if (inObjectFocus && selects && alt && !shift && !ctrl) {
+        if (inObjectFocus && selects && !cageOwnsAlt && alt && !shift && !ctrl) {
             if (openPickMenuAt(pos, viewport)) return true
         }
-        if (inObjectFocus && selects && ctrl && !shift && !alt) {
+        if (inObjectFocus && selects && !cageOwnsCtrl && ctrl && !shift && !alt) {
             ctrlPenetratePick(pos, viewport)
             return true
         }
@@ -9973,9 +10039,9 @@ internal class CanvasEditor(
         // (whole-box move/rotate, single-edge translate/scale/shear, and live Bezier anchors/tangents) or rigid
         // TransformBox (for Rotation Deformers) are directly draggable.
         if (selects && drawsTransformBox) {
-            val cage = activeTransformCage()
+            val cage = activeCageAtPress
             if (cage != null) {
-                val hit = cage.hitTest(pos, viewport, revealedCageAnchors(), includeBody = true)
+                val hit = cageHitAtPress
                 if (hit != CageHandle.None) {
                     val elementVertexOverride = !inObjectFocus && (shift || alt) && target()?.let { t ->
                         screen(t.geometry.points, t, viewport).any { (it - pos).getDistance() < 10f }
@@ -9985,13 +10051,19 @@ internal class CanvasEditor(
                         if (hit == CageHandle.Anchor) {
                             activeCageHandle = CageHandle.Anchor
                             cageAtPress = cage
+                            transformCage = cage
                             cageAnchorDragging = true
                             dragging = true
                             return true
                         }
                         val bodyPassThrough = hit == CageHandle.Body && (shift || alt || ctrl)
-                        val objectShiftPickPassThrough = inObjectFocus && shift && !alt && !ctrl &&
-                            objectPick(pos, viewport, ctrl = false)?.layerId != null
+                        val hitUsesShift = hit == CageHandle.Rotate || hit is CageHandle.Edge ||
+                            (hit is CageHandle.BezierAnchor && cage.isCorner(hit.row, hit.col))
+                        val pickedLayerForShift = if (inObjectFocus && shift && !alt && !ctrl) {
+                            objectPick(pos, viewport, ctrl = false)?.layerId
+                        } else null
+                        val objectShiftPickPassThrough = pickedLayerForShift != null &&
+                            (!hitUsesShift || pickedLayerForShift !in objects || objects.size > 1)
                         if (!bodyPassThrough && !objectShiftPickPassThrough) {
                             val source = editSource ?: return true
                             val targets = transformTargets(source)
@@ -10000,7 +10072,7 @@ internal class CanvasEditor(
                                     snapEditTargetsToNearestKeys(targets.map { it.kind to it.id }) {
                                         press(pos, viewport, shift, alt, ctrl)
                                     }) return true
-                                beginCageDrag(source, targets, cage, hit, pos)
+                                beginCageDrag(source, targets, cage, hit, pos, viewport)
                                 return true
                             }
                         }
@@ -10289,6 +10361,11 @@ internal class CanvasEditor(
             }
             pendingBrushUsesEditMeshes = false
         }
+        if (tool in DEFORM_BRUSH_TOOLS && meshStroke == null && !cageDragging && !cageAnchorDragging && !boxDrag &&
+            inflatePinDragHandle == InflatePinHandle.NONE && poseDrag == null
+        ) {
+            return
+        }
         moved = moved || (pos - start).getDistance() > 2f
         if (!moved) return
         if (!flushingDrag && canCoalesceActiveDrag(shift)) {
@@ -10372,11 +10449,6 @@ internal class CanvasEditor(
         }
         if (meshDeleteClickPending) {
             cursor = pos
-            previous = pos
-            return
-        }
-        if (pointStroking) {
-            if ((pos - (pointStroke.lastOrNull() ?: pos)).getDistance() >= 2f) pointStroke = pointStroke + pos
             previous = pos
             return
         }
@@ -10731,15 +10803,6 @@ internal class CanvasEditor(
             viewport?.let { releaseMeshDelete(it) } ?: cancel()
             return
         }
-        if (pointStroking) {
-            pointStroking = false
-            dragging = false
-            val stroke = pointStroke
-            pointStroke = emptyList()
-            targetAtPress = null; original = null
-            commitPointStroke(stroke)
-            return
-        }
 
         if (subdividing) {
             subdividing = false
@@ -10937,7 +11000,8 @@ internal class CanvasEditor(
     fun beginBrushAdjust(pos: Offset, shift: Boolean = false): Boolean {
         if (adjustingBrush || dragging) return false
         val painting = paintBrushActive
-        if (!painting && tool != CanvasTool.BRUSH && tool != CanvasTool.SMOOTH && tool != CanvasTool.INFLATE &&
+        val meshEraser = tool == CanvasTool.MESH_DELETE && meshDeleteSubTool == MeshDeleteSubTool.ERASER
+        if (!painting && !meshEraser && tool != CanvasTool.BRUSH && tool != CanvasTool.SMOOTH && tool != CanvasTool.INFLATE &&
             tool != CanvasTool.SUBDIVIDE && tool != CanvasTool.BRUSH_SELECT && tool != CanvasTool.GLUE &&
             tool != CanvasTool.WEIGHT_PAINT && tool != CanvasTool.SIM_COLLISION_PAINT && tool != CanvasTool.SIM_TEXTURE_DIRECTION
         ) return false
@@ -10947,6 +11011,7 @@ internal class CanvasEditor(
             // which is the same pairing Photoshop uses for its Shift + right-drag.
             painting && shift -> BrushAdjustAxis.OPACITY
             painting -> null
+            meshEraser -> BrushAdjustAxis.RADIUS
             tool == CanvasTool.SUBDIVIDE || tool == CanvasTool.BRUSH_SELECT || tool == CanvasTool.GLUE ||
                 tool == CanvasTool.SIM_COLLISION_PAINT || tool == CanvasTool.SIM_TEXTURE_DIRECTION -> null
             shift && brushShape != BrushShape.CIRCLE -> BrushAdjustAxis.ANGLE

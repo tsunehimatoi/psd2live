@@ -291,6 +291,9 @@ tasks.withType<Test>().configureEach {
 	// App settings use Java Preferences, which the platform shares between processes (and with the
 	// user's real settings); every test JVM gets its own in-memory store instead.
 	systemProperty("java.util.prefs.PreferencesFactory", "io.github.psd2live.testing.MemoryPreferencesFactory")
+	// Match CI's en-US default locale so locale-sensitive UI assertions don't break on non-English dev hosts.
+	systemProperty("user.language", "en")
+	systemProperty("user.country", "US")
 	// Isolate dev-plugin artifact tests from the user's real ~/.psd2live/dev-artifacts directory.
 	systemProperty("psd2live.devArtifacts.dir", layout.buildDirectory.dir("tmp/test-dev-artifacts").get().asFile.absolutePath)
 	// Isolate worker AOT cache lookups from the user's real ~/.psd2live/cache/aot/workers directory.

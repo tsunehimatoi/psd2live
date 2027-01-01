@@ -172,4 +172,49 @@ class TransformCageTest {
         assertTrue(bent[9] > world[9], "Pulling top tangent handle upward must lift center vertex smoothly")
         assertTrue(abs(bent[0] - world[0]) < 1e-3f && abs(bent[1] - world[1]) < 1e-3f, "Corner anchor must stay pinned during tangent bend")
     }
+
+    @Test
+    fun sequentialBodyScaleRotateAndShearDragsKeepLocalBoundsAndPivotSynced() {
+        val (cage0, world0) = fittedCage(divisions = 2)
+        val center0 = TransformCage.worldToScreen(0f, 0f, viewport)
+
+        // 1. Body translate (+60px right, -40px up on screen -> +30x, +20y in world).
+        val moveOut = cage0.applyDrag(CageHandle.Body, center0, center0 + Offset(60f, -40f), viewport, null, shift = false, alt = false, ctrl = false)
+        val world1 = cage0.deformWorldPoints(cage0, "m1", world0, moveOut, viewport)
+        val cage1 = moveOut.cage
+
+        // 2. Sequential TOP edge scale up 100px (+50 world Y) -> bottom edge must stay pinned at -30 (not jump back to -50!).
+        val topMid1 = cage1.screenGeometry(viewport).edgeMidpoint(CageEdge.TOP)
+        val scaleOut = cage1.applyDrag(CageHandle.Edge(CageEdge.TOP), topMid1, topMid1 + Offset(0f, -100f), viewport, null, shift = false, alt = false, ctrl = false)
+        val world2 = cage1.deformWorldPoints(cage1, "m1", world1, scaleOut, viewport)
+        val cage2 = scaleOut.cage
+        assertTrue(abs(world2[1] - 120f) < 1e-2f, "Top Y after move+scale should be 120, got ${world2[1]}")
+        assertTrue(abs(world2[5] - (-30f)) < 1e-2f, "Bottom Y must stay pinned at -30, got ${world2[5]}")
+        // On a 2x2 grid, pivotWorld must move with anchorWorld so center Bezier anchor (1,1) stays hittable!
+        val centerAnchor2 = assertNotNull(cage2.screenGeometry(viewport).anchors[1 to 1])
+        assertEquals(CageHandle.BezierAnchor(1, 1), cage2.hitTest(centerAnchor2, viewport, emptySet(), includeBody = true))
+
+        // 3. Sequential Ctrl+TOP edge shear horizontally after Body+Scale -> top shifts +20 world X, bottom stays pinned!
+        val topMid2 = cage2.screenGeometry(viewport).edgeMidpoint(CageEdge.TOP)
+        val shearOut = cage2.applyDrag(CageHandle.Edge(CageEdge.TOP), topMid2, topMid2 + Offset(40f, 0f), viewport, null, shift = false, alt = false, ctrl = true)
+        val world3 = cage2.deformWorldPoints(cage2, "m1", world2, shearOut, viewport)
+        assertTrue(abs(world3[0] - (world2[0] + 20f)) < 1e-2f, "Top-left X must shear +20 after sequential move+scale")
+        assertTrue(abs(world3[4] - world2[4]) < 1e-2f, "Bottom-left X must stay pinned during sequential shear")
+
+        // 4. Offset-anchor rotation followed by edge scale preserves rotated localBounds cleanly.
+        val cageOff = cage1.copy(anchorWorld = cage1.localBounds.minX to cage1.localBounds.minY)
+        val gripPress = cageOff.screenGeometry(viewport).rotateGrip
+        val anchorScreen = TransformCage.worldToScreen(cageOff.anchorWorld.first, cageOff.anchorWorld.second, viewport)
+        val rel = gripPress - anchorScreen
+        val rot90Target = anchorScreen + Offset(-rel.y, rel.x) // 90 deg CW on screen
+        val rotOut = cageOff.applyDrag(CageHandle.Rotate, gripPress, rot90Target, viewport, null, shift = true, alt = false, ctrl = false)
+        val cageRot = rotOut.cage
+        val worldRot = cageOff.deformWorldPoints(cageOff, "m1", world1, rotOut, viewport)
+        val topMidRot = cageRot.screenGeometry(viewport).edgeMidpoint(CageEdge.TOP)
+        // Dragging rotated TOP edge along its outward normal (+X on screen for 90 deg CW) stretches without jumping!
+        val stretchRotOut = cageRot.applyDrag(CageHandle.Edge(CageEdge.TOP), topMidRot, topMidRot + Offset(40f, 0f), viewport, null, shift = false, alt = false, ctrl = false)
+        val worldRotStretched = cageRot.deformWorldPoints(cageRot, "m1", worldRot, stretchRotOut, viewport)
+        assertTrue(abs(worldRotStretched[5] - worldRot[5]) < 1e-2f && abs(worldRotStretched[4] - worldRot[4]) < 1e-2f,
+            "Opposite edge must stay pinned when scaling after off-pivot rotation")
+    }
 }

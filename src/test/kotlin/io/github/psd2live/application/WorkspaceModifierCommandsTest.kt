@@ -1374,7 +1374,8 @@ class WorkspaceModifierCommandsTest {
                 val original = target.geometry.points.copyOf()
                 val point = if (bezier) {
                     editor.ensureBezierState()
-                    val handle = assertNotNull(editor.bezierState).handles.values.first()
+                    val (handleKey, handle) = assertNotNull(editor.bezierState).handles.entries.first()
+                    editor.selectedBezierAnchor = handleKey.first to handleKey.second
                     floatArrayOf(handle.x, handle.y)
                 } else {
                     val position = DeformPathTools.positions(editor.paths().single(), original).first()

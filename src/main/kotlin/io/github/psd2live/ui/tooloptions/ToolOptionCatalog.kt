@@ -123,9 +123,6 @@ internal val INFLATE_DIRECTION = ChoiceOption("brush.inflate", "editor.tool.infl
 internal val POINT_SNAP = SliderOption("point.snap", "editor.knifeSnapRadius", OptionUnit.PX, { 3f..30f },
     { it.knifeSnapRadius }, { e, v -> e.knifeSnapRadius = v }, step = 1f, integer = true, advanced = true)
 
-internal val POINT_SPACING = SliderOption("point.spacing", "editor.pointSpacing", OptionUnit.PX, { 4f..200f },
-    { it.pointSpacing }, { e, v -> e.pointSpacing = v }, logarithmic = true, role = OptionRole.SIZE, advanced = true)
-
 internal val POINT_MIRROR = ToggleOption("point.mirror", "editor.pointMirror", { it.pointMirror }, { e, on -> e.pointMirror = on }, advanced = true)
 
 internal val MESH_ADD_AUTO_CHAIN = ToggleOption("meshAdd.autoChain", "editor.meshAdd.autoChain",

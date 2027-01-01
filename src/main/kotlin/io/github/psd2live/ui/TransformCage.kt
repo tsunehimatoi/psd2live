@@ -11,7 +11,6 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
-import kotlin.math.min
 import kotlin.math.sin
 
 /** The four outer boundary sides of a [TransformCage]. */
@@ -109,9 +108,6 @@ internal data class TransformCage(
 
     fun isCorner(row: Int, col: Int): Boolean =
         (row == 0 || row == rows) && (col == 0 || col == cols)
-
-    fun isOuterBoundaryAnchor(row: Int, col: Int): Boolean =
-        row == 0 || row == rows || col == 0 || col == cols
 
     /** Evaluates normalized cage coordinates `(u, v)` in `[0, 1]` to canvas world `(x, y)`. */
     fun evaluateWorld(u: Float, v: Float): Pair<Float, Float> {
@@ -411,7 +407,18 @@ internal data class TransformCage(
                 translateBezier(nextBezier, worldDelta.first, worldDelta.second)
                 val nextPivot = (pivotWorld.first + worldDelta.first) to (pivotWorld.second + worldDelta.second)
                 val nextAnchor = (anchorWorld.first + worldDelta.first) to (anchorWorld.second + worldDelta.second)
-                val nextCage = copy(bezier = nextBezier, pivotWorld = nextPivot, anchorWorld = nextAnchor)
+                val nextBounds = BoundingBox(
+                    minX = localBounds.minX + worldDelta.first,
+                    minY = localBounds.minY + worldDelta.second,
+                    maxX = localBounds.maxX + worldDelta.first,
+                    maxY = localBounds.maxY + worldDelta.second,
+                )
+                val nextCage = copy(
+                    bezier = nextBezier,
+                    localBounds = nextBounds,
+                    pivotWorld = nextPivot,
+                    anchorWorld = nextAnchor,
+                )
                 val dxStr = formatSigned(worldDelta.first)
                 val dyStr = formatSigned(worldDelta.second)
                 CageDragOutcome(nextCage, "$dxStr, $dyStr", rigidScreenDelta = rawScreenDelta)
@@ -425,9 +432,18 @@ internal data class TransformCage(
                 val nextBezier = bezier.deepCopy()
                 rotateBezier(nextBezier, anchorWorld, worldDeg)
                 val nextPivot = rotateWorldPoint(pivotWorld, anchorWorld, worldDeg)
+                val shiftX = nextPivot.first - pivotWorld.first
+                val shiftY = nextPivot.second - pivotWorld.second
+                val nextBounds = BoundingBox(
+                    minX = localBounds.minX + shiftX,
+                    minY = localBounds.minY + shiftY,
+                    maxX = localBounds.maxX + shiftX,
+                    maxY = localBounds.maxY + shiftY,
+                )
                 val nextCage = copy(
                     bezier = nextBezier,
                     frameAngleDeg = frameAngleDeg + deltaScreenDeg,
+                    localBounds = nextBounds,
                     pivotWorld = nextPivot,
                 )
                 CageDragOutcome(
@@ -568,11 +584,15 @@ internal data class TransformCage(
         transformBezierInLocalFrame(nextBezier) { lx, ly ->
             (fixX + (lx - fixX) * sx) to (fixY + (ly - fixY) * sy)
         }
+        val nextPivotLocal = (fixX + (pivotWorld.first - fixX) * sx) to (fixY + (pivotWorld.second - fixY) * sy)
+        val nextPivotWorld = localToWorld(nextPivotLocal)
+        val shiftX = nextPivotWorld.first - nextPivotLocal.first
+        val shiftY = nextPivotWorld.second - nextPivotLocal.second
         val nextBounds = BoundingBox(
-            minX = fixX + (b.minX - fixX) * sx,
-            minY = fixY + (b.minY - fixY) * sy,
-            maxX = fixX + (b.maxX - fixX) * sx,
-            maxY = fixY + (b.maxY - fixY) * sy,
+            minX = fixX + (b.minX - fixX) * sx + shiftX,
+            minY = fixY + (b.minY - fixY) * sy + shiftY,
+            maxX = fixX + (b.maxX - fixX) * sx + shiftX,
+            maxY = fixY + (b.maxY - fixY) * sy + shiftY,
         )
         val localAnchor = worldToLocal(anchorWorld)
         val nextAnchorLocal = (fixX + (localAnchor.first - fixX) * sx) to (fixY + (localAnchor.second - fixY) * sy)
@@ -580,12 +600,38 @@ internal data class TransformCage(
         val nextCage = copy(
             bezier = nextBezier,
             localBounds = nextBounds,
+            pivotWorld = nextPivotWorld,
             anchorWorld = nextAnchorWorld,
         )
         val pctX = (sx * 100f).toInt()
         val pctY = (sy * 100f).toInt()
         val readout = if (pctX == pctY) "$pctX%" else "$pctX% × $pctY%"
         return CageDragOutcome(nextCage, readout)
+    }
+
+    /** Computes the full-weight world destination of an unselected soft-selection neighbor at `(wx, wy)`. */
+    fun deformSoftWorldPoint(
+        wx: Float,
+        wy: Float,
+        outcome: CageDragOutcome,
+        viewport: CanvasViewport,
+    ): Pair<Float, Float> {
+        val rigidDelta = outcome.rigidScreenDelta
+        if (rigidDelta != null) {
+            val scale = viewport.scale.toFloat().coerceAtLeast(1e-4f)
+            return (wx + rigidDelta.x / scale) to (wy - rigidDelta.y / scale)
+        }
+        val rotAnchor = outcome.rigidRotateWorldAnchor
+        val rotDeg = outcome.rigidRotateWorldDeg
+        if (rotAnchor != null && rotDeg != null) {
+            return rotateWorldPoint(wx to wy, rotAnchor, rotDeg)
+        }
+        val (lx, ly) = worldToLocal(wx to wy)
+        val u = ((lx - localBounds.minX) / localBounds.width.coerceAtLeast(1e-3f)).coerceIn(0f, 1f)
+        val v = ((localBounds.maxY - ly) / localBounds.height.coerceAtLeast(1e-3f)).coerceIn(0f, 1f)
+        val before = evaluateWorld(u, v)
+        val after = outcome.cage.evaluateWorld(u, v)
+        return (wx + (after.first - before.first)) to (wy + (after.second - before.second))
     }
 
     /** Applies [this] drag outcome relative to [pressCage] onto a target's press-time world array. */

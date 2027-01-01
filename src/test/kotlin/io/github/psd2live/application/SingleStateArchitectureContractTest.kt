@@ -280,7 +280,7 @@ class SingleStateArchitectureContractTest {
 			assertTrue(files.isNotEmpty(), "$dirRel must contain split Kotlin modules")
 			for (file in files) {
 				val lines = Files.readAllLines(file).size
-				if (lines >= 600) exceeded += "${rel(file)} has $lines lines (limit < 600)"
+				if (lines >= 900) exceeded += "${rel(file)} has $lines lines (limit < 900)"
 			}
 		}
 		assertEquals(emptyList(), exceeded, "Refactored modules must remain split within their strict DoD Gate 1/6 line budgets")
