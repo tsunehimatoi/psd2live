@@ -93,8 +93,9 @@ public class OffsetSum {
 }
 
 /**
- * In-grid lattice warp transform: maps `(u, v)` inside `[0, 1)^2` through interleaved control points
- * [cp] (`(cols + 1) * (rows + 1)` x,y pairs). Returns false without writing when `(u, v)` is outside `[0, 1)^2`.
+ * In-grid lattice warp transform reading control points starting at [cpOffset]: maps `(u, v)`
+ * inside `[0, 1)^2` through interleaved control points [cp] (`(cols + 1) * (rows + 1)` x,y pairs).
+ * Returns false without writing when `(u, v)` is outside `[0, 1)^2`.
  */
 public fun warpInGrid(
 	cp: FloatArray,
@@ -105,6 +106,7 @@ public fun warpInGrid(
 	v: Float,
 	out: FloatArray,
 	outIndex: Int,
+	cpOffset: Int = 0,
 ): Boolean {
 	if (u < 0f || v < 0f || u >= 1f || v >= 1f) return false
 	val pointsPerRow = cols + 1
@@ -113,10 +115,10 @@ public fun warpInGrid(
 	val cellU = gridU - gridU.toInt()
 	val cellV = gridV - gridV.toInt()
 	val cellIndex = gridV.toInt() * pointsPerRow + gridU.toInt()
-	val p00 = cellIndex * 2
-	val p10 = (cellIndex + 1) * 2
-	val p01 = (cellIndex + pointsPerRow) * 2
-	val p11 = (cellIndex + pointsPerRow + 1) * 2
+	val p00 = cpOffset + cellIndex * 2
+	val p10 = cpOffset + (cellIndex + 1) * 2
+	val p01 = cpOffset + (cellIndex + pointsPerRow) * 2
+	val p11 = cpOffset + (cellIndex + pointsPerRow + 1) * 2
 	if (!bilinear) {
 		if (cellU + cellV <= 1f) {
 			out[outIndex] = cp[p10] * cellU + cp[p00] * (1f - cellU - cellV) + cp[p01] * cellV
@@ -136,7 +138,7 @@ public fun warpInGrid(
 	return true
 }
 
-/** Out-of-grid lattice warp extrapolation for `(u, v)` outside `[0, 1)^2`. */
+/** Out-of-grid lattice warp extrapolation for `(u, v)` outside `[0, 1)^2`, reading control points from [cpOffset]. */
 public fun warpExtrap(
 	cp: FloatArray,
 	cols: Int,
@@ -145,17 +147,18 @@ public fun warpExtrap(
 	v: Float,
 	out: FloatArray,
 	outIndex: Int,
+	cpOffset: Int = 0,
 ) {
 	val pointsPerRow = cols + 1
 	val lastRowBase = rows * pointsPerRow
-	val topLeftX = cp[0]
-	val topLeftY = cp[1]
-	val topRightX = cp[cols * 2]
-	val topRightY = cp[cols * 2 + 1]
-	val botLeftX = cp[lastRowBase * 2]
-	val botLeftY = cp[lastRowBase * 2 + 1]
-	val botRightX = cp[(cols + lastRowBase) * 2]
-	val botRightY = cp[(cols + lastRowBase) * 2 + 1]
+	val topLeftX = cp[cpOffset]
+	val topLeftY = cp[cpOffset + 1]
+	val topRightX = cp[cpOffset + cols * 2]
+	val topRightY = cp[cpOffset + cols * 2 + 1]
+	val botLeftX = cp[cpOffset + lastRowBase * 2]
+	val botLeftY = cp[cpOffset + lastRowBase * 2 + 1]
+	val botRightX = cp[cpOffset + (cols + lastRowBase) * 2]
+	val botRightY = cp[cpOffset + (cols + lastRowBase) * 2 + 1]
 	val gridU = cols * u
 	val gridV = rows * v
 	val dUx = ((botRightX - topLeftX) + (topRightX - botLeftX)) * 0.5f
@@ -205,10 +208,10 @@ public fun warpExtrap(
 			}
 			blendV = gridV - loIdx
 			val edgeLo = loIdx.toFloat() / rows
-			corner1x = cp[loIdx * pointsPerRow * 2]
-			corner1y = cp[loIdx * pointsPerRow * 2 + 1]
-			corner2x = cp[hiIdx * pointsPerRow * 2]
-			corner2y = cp[hiIdx * pointsPerRow * 2 + 1]
+			corner1x = cp[cpOffset + loIdx * pointsPerRow * 2]
+			corner1y = cp[cpOffset + loIdx * pointsPerRow * 2 + 1]
+			corner2x = cp[cpOffset + hiIdx * pointsPerRow * 2]
+			corner2y = cp[cpOffset + hiIdx * pointsPerRow * 2 + 1]
 			corner0x = edgeLo * dVx + corner3x
 			corner0y = edgeLo * dVy + corner3y
 			corner3x = (edgeHi / rows) * dVx + corner3x
@@ -236,16 +239,16 @@ public fun warpExtrap(
 				edgeY = topRightY
 				edgeHi = cols.toFloat()
 			} else {
-				edgeX = cp[(loIdx + 1) * 2]
-				edgeY = cp[(loIdx + 1) * 2 + 1]
+				edgeX = cp[cpOffset + (loIdx + 1) * 2]
+				edgeY = cp[cpOffset + (loIdx + 1) * 2 + 1]
 				edgeHi = (loIdx + 1).toFloat()
 			}
 			corner2y = edgeY
 			blendV = (v + 2f) * 0.5f
 			blendU = gridU - loIdx
 			val edgeLo = loIdx.toFloat() / cols
-			corner3x = cp[loIdx * 2]
-			corner3y = cp[loIdx * 2 + 1]
+			corner3x = cp[cpOffset + loIdx * 2]
+			corner3y = cp[cpOffset + loIdx * 2 + 1]
 			corner2x = edgeX
 			corner0x = (edgeLo * dUx + originX) - 2f * dVx
 			corner0y = (edgeLo * dUy + originY) - 2f * dVy
@@ -266,10 +269,10 @@ public fun warpExtrap(
 			blendV = (v - 1f) * 0.5f
 			blendU = gridU - loIdx
 			val edgeLo = loIdx.toFloat() / cols
-			corner0x = cp[(loIdx + lastRowBase) * 2]
-			corner0y = cp[(loIdx + lastRowBase) * 2 + 1]
-			corner1x = cp[(lastRowBase + hiIdx) * 2]
-			corner1y = cp[(lastRowBase + hiIdx) * 2 + 1]
+			corner0x = cp[cpOffset + (loIdx + lastRowBase) * 2]
+			corner0y = cp[cpOffset + (loIdx + lastRowBase) * 2 + 1]
+			corner1x = cp[cpOffset + (lastRowBase + hiIdx) * 2]
+			corner1y = cp[cpOffset + (lastRowBase + hiIdx) * 2 + 1]
 			corner2x = (edgeHi / cols) * dUx + originX + 3f * dVx
 			corner3x = edgeLo * dUx + originX + 3f * dVx
 			corner3y = edgeLo * dUy + originY + 3f * dVy
@@ -304,10 +307,10 @@ public fun warpExtrap(
 				edgeHi = (loIdx + 1).toFloat()
 			}
 			blendV = gridV - loIdx
-			corner0x = cp[(loIdx * pointsPerRow + cols) * 2]
-			corner0y = cp[(loIdx * pointsPerRow + cols) * 2 + 1]
-			corner3x = cp[(hiIdx * pointsPerRow + cols) * 2]
-			corner3y = cp[(hiIdx * pointsPerRow + cols) * 2 + 1]
+			corner0x = cp[cpOffset + (loIdx * pointsPerRow + cols) * 2]
+			corner0y = cp[cpOffset + (loIdx * pointsPerRow + cols) * 2 + 1]
+			corner3x = cp[cpOffset + (hiIdx * pointsPerRow + cols) * 2]
+			corner3y = cp[cpOffset + (hiIdx * pointsPerRow + cols) * 2 + 1]
 			val edgeLo = loIdx.toFloat() / rows
 			corner1x = edgeLo * dVx + corner2x
 			corner1y = edgeLo * dVy + corner2y
@@ -334,7 +337,7 @@ public fun warpExtrap(
 	}
 }
 
-/** Transforms `(u, v)` through lattice [cp], using [warpInGrid] inside `[0, 1)^2` and [warpExtrap] outside. */
+/** Transforms `(u, v)` through lattice [cp] starting at [cpOffset], using [warpInGrid] inside `[0, 1)^2` and [warpExtrap] outside. */
 public fun warpApply(
 	cp: FloatArray,
 	cols: Int,
@@ -344,9 +347,10 @@ public fun warpApply(
 	v: Float,
 	out: FloatArray,
 	outIndex: Int,
+	cpOffset: Int = 0,
 ) {
-	if (!warpInGrid(cp, cols, rows, bilinear, u, v, out, outIndex)) {
-		warpExtrap(cp, cols, rows, u, v, out, outIndex)
+	if (!warpInGrid(cp, cols, rows, bilinear, u, v, out, outIndex, cpOffset)) {
+		warpExtrap(cp, cols, rows, u, v, out, outIndex, cpOffset)
 	}
 }
 

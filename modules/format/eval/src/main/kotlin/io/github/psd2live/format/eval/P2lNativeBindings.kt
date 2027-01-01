@@ -1,4 +1,4 @@
-/** Internal JDK FFM binding interface, layout constants, and primary static-final handle holder for `p2l_runtime`. */
+/** Unified JDK FFM bindings, layout constants, and primary static-final holder for `p2l_runtime`. */
 package io.github.psd2live.format.eval
 
 import io.github.psd2live.format.model.RigIR
@@ -27,7 +27,7 @@ internal fun MemorySegment.readP2lCStringOrNull(): String? =
 	if (this == MemorySegment.NULL) null else reinterpret(Long.MAX_VALUE).getString(0, Charsets.UTF_8)
 
 @Volatile
-internal var pendingPrimaryLookup: SymbolLookup? = null
+private var pendingPrimaryLookup: SymbolLookup? = null
 
 internal val P2L_REQUIRED_SYMBOLS: List<String> = listOf(
 	"p2l_rig_load",
@@ -125,7 +125,7 @@ internal fun p2lLoadBindings(library: File?): P2lNativeBindings? {
 				if (!validateP2lLookup(lookup)) return null
 				pendingPrimaryLookup = lookup
 				try {
-					val primary = P2lPrimaryBindings
+					val primary = P2lPrimaryBindings.instance
 					p2lPrimaryPath = canonical
 					primary
 				} catch (e: Throwable) {
@@ -135,12 +135,12 @@ internal fun p2lLoadBindings(library: File?): P2lNativeBindings? {
 					pendingPrimaryLookup = null
 				}
 			} else if (p2lPrimaryPath == canonical) {
-				P2lPrimaryBindings
+				P2lPrimaryBindings.instance
 			} else {
 				p2lExtraLibraries[canonical] ?: run {
 					val lookup = SymbolLookup.libraryLookup(library.toPath(), Arena.global())
 					if (!validateP2lLookup(lookup)) return null
-					P2lInstanceBindings(lookup).also { p2lExtraLibraries[canonical] = it }
+					P2lNativeBindings(lookup).also { p2lExtraLibraries[canonical] = it }
 				}
 			}
 		}
@@ -214,144 +214,16 @@ internal fun p2lLoadModelFile(native: P2lNativeBindings, path: Path): MemorySegm
 	handle
 }
 
-internal interface P2lNativeBindings {
-	fun rigLoad(bytes: MemorySegment, len: Long, error: MemorySegment, errorCapacity: Long): MemorySegment
-	fun rigFree(rig: MemorySegment)
-	fun modelLoad(bytes: MemorySegment, len: Long, flags: Int, error: MemorySegment, errorCapacity: Long): MemorySegment
-	fun modelFree(model: MemorySegment)
-	fun rigCreate(model: MemorySegment, error: MemorySegment, errorCapacity: Long): MemorySegment
-	fun rigFailure(rig: MemorySegment): String?
-	fun version(): String
-	fun abiVersion(): Int
-	fun parameterCount(rig: MemorySegment): Int
-	fun parameterId(rig: MemorySegment, index: Int): String?
-	fun parameterValues(rig: MemorySegment): MemorySegment
-	fun evaluate(rig: MemorySegment)
-	fun update(rig: MemorySegment, dt: Float)
-	fun updateStages(rig: MemorySegment, dt: Float, stages: Int)
-	fun physicsReset(rig: MemorySegment)
-	fun clipCount(rig: MemorySegment): Int
-	fun clipId(rig: MemorySegment, index: Int): String?
-	fun play(rig: MemorySegment, index: Int)
-	fun meshCount(rig: MemorySegment): Int
-	fun meshId(rig: MemorySegment, index: Int): String?
-	fun meshVertexCount(rig: MemorySegment, index: Int): Int
-	fun meshVertices(rig: MemorySegment, index: Int): MemorySegment
-	fun meshOpacity(rig: MemorySegment, index: Int): Float
-	fun meshDrawOrder(rig: MemorySegment, index: Int): Float
-	fun renderOrder(rig: MemorySegment, out: MemorySegment, capacity: Int): Int
-	fun canvas(rig: MemorySegment, width: MemorySegment, height: MemorySegment)
-	fun parameterRange(rig: MemorySegment, index: Int, min: MemorySegment, max: MemorySegment, defaultValue: MemorySegment): Byte
-	fun parameterCurrent(rig: MemorySegment): MemorySegment
-	fun behaviors(rig: MemorySegment, flags: Int)
-	fun meshUvs(rig: MemorySegment, index: Int): MemorySegment
-	fun meshIndices(rig: MemorySegment, index: Int, count: MemorySegment): MemorySegment
-	fun meshTexture(rig: MemorySegment, index: Int): Int
-	fun meshBlend(rig: MemorySegment, index: Int, culling: MemorySegment): Int
-	fun meshMasks(rig: MemorySegment, index: Int, out: MemorySegment, capacity: Int, inverted: MemorySegment): Int
-	fun meshColors(rig: MemorySegment, index: Int, multiply: MemorySegment, screen: MemorySegment)
-	fun meshAlphaBlend(rig: MemorySegment, index: Int): Int
-	fun renderCommands(rig: MemorySegment, out: MemorySegment, capacity: Int): Int
-	fun partCount(rig: MemorySegment): Int
-	fun partId(rig: MemorySegment, index: Int): String?
-	fun partGroup(rig: MemorySegment, index: Int, blend: MemorySegment, alphaBlend: MemorySegment, invertMask: MemorySegment): Int
-	fun partMasks(rig: MemorySegment, index: Int, out: MemorySegment, capacity: Int): Int
-	fun partComposite(rig: MemorySegment, index: Int, opacity: MemorySegment, multiply: MemorySegment, screen: MemorySegment): Byte
-	fun advancedAvailable(rig: MemorySegment): Int
-	fun setAdvanced(rig: MemorySegment, features: Int): Int
-	fun simReset(rig: MemorySegment)
-
-	// Optional ABI 1.2..1.5 extensions (graceful fallbacks when running against an older 1.1+ library)
-	fun cubismHostEnabled(): Boolean
-	fun setCubismCore(libraryPath: MemorySegment, error: MemorySegment, errorCapacity: Long): Boolean
-	fun cubismCoreVersion(): Int
-	fun rigLoadFile(filePath: MemorySegment, flags: Int, error: MemorySegment, errorCapacity: Long): MemorySegment
-	fun modelLoadFile(filePath: MemorySegment, flags: Int, error: MemorySegment, errorCapacity: Long): MemorySegment
-	fun modelKind(rig: MemorySegment): Int
-	fun mocVersion(rig: MemorySegment): Int
-	fun settled(rig: MemorySegment): Boolean
-	fun meshChanges(rig: MemorySegment, index: Int): Int
-	fun partDrawOrder(rig: MemorySegment, index: Int): Float
-	fun setParameterOverride(rig: MemorySegment, index: Int, value: Float, weight: Float): Boolean
-	fun clearParameterOverrides(rig: MemorySegment)
-	fun lookAt(rig: MemorySegment, x: Float, y: Float)
-	fun lipSync(rig: MemorySegment, level: Float)
-	fun expressionCount(rig: MemorySegment): Int
-	fun expressionId(rig: MemorySegment, index: Int): String?
-	fun expression(rig: MemorySegment, index: Int)
-	fun clipGroup(rig: MemorySegment, index: Int): String?
-	fun groupClipCount(rig: MemorySegment, group: MemorySegment): Int
-	fun groupClip(rig: MemorySegment, group: MemorySegment, entry: Int): Int
-	fun playLayer(rig: MemorySegment, layer: Int, index: Int, priority: Int): Boolean
-	fun clipFinished(rig: MemorySegment): Boolean
-	fun physicsStabilize(rig: MemorySegment)
-	fun render(rig: MemorySegment, rgba: MemorySegment, width: Int, height: Int, transform: MemorySegment, flags: Int): Boolean
-	fun renderTexture(rig: MemorySegment, page: Int, rgba: MemorySegment, width: Int, height: Int): Boolean
-	fun textureCount(rig: MemorySegment): Int
-	fun texturePng(rig: MemorySegment, index: Int, len: MemorySegment, width: MemorySegment, height: MemorySegment): MemorySegment
-
-	// Optional ABI 1.6 interactive extensions (depth-ordered touch, soft cloth grab, wind/force, logic graph, surfaces, telemetry)
-	fun physicsWind(rig: MemorySegment, x: Float, y: Float)
-	fun simWind(rig: MemorySegment, x: Float, y: Float)
-	fun injectExternalForce(rig: MemorySegment, ax: Float, ay: Float, ix: Float, iy: Float)
-	fun simGrabBegin(rig: MemorySegment, x: Float, y: Float, radius: Float, compliance: Float, maxForce: Float): Int
-	fun simGrabMove(rig: MemorySegment, grabId: Int, x: Float, y: Float): Boolean
-	fun simGrabEnd(rig: MemorySegment, grabId: Int): Boolean
-	fun simGrabTension(rig: MemorySegment, grabId: Int): Float
-	fun simColliders(rig: MemorySegment, out: MemorySegment, capacity: Int): Int
-	fun hitAreaCount(rig: MemorySegment): Int
-	fun hitAreaId(rig: MemorySegment, index: Int): String?
-	fun hitAreaName(rig: MemorySegment, index: Int): String?
-	fun hitTestEx(rig: MemorySegment, x: Float, y: Float, flags: Int, hitArea: MemorySegment, mesh: MemorySegment, u: MemorySegment, v: MemorySegment, occluded: MemorySegment): Boolean
-	fun meshTouchPolicy(rig: MemorySegment, index: Int): Int
-	fun meshBounds(rig: MemorySegment, index: Int, minX: MemorySegment, minY: MemorySegment, maxX: MemorySegment, maxY: MemorySegment): Boolean
-	fun occupiedRects(rig: MemorySegment, out: MemorySegment, capacity: Int, maxRects: Int): Int
-	fun graphInputCount(rig: MemorySegment): Int
-	fun graphInputName(rig: MemorySegment, index: Int): String?
-	fun graphInputIndex(rig: MemorySegment, name: MemorySegment): Int
-	fun graphSetInput(rig: MemorySegment, index: Int, value: Float): Boolean
-	fun graphInput(rig: MemorySegment, index: Int): Float
-	fun stateMachineCount(rig: MemorySegment): Int
-	fun stateMachineId(rig: MemorySegment, index: Int): String?
-	fun stateMachineState(rig: MemorySegment, index: Int): Int
-	fun stateMachineStateId(rig: MemorySegment, sm: Int, state: Int): String?
-	fun surfaceCount(rig: MemorySegment): Int
-	fun surfaceId(rig: MemorySegment, index: Int): String?
-	fun surfaceMesh(rig: MemorySegment, index: Int): Int
-	fun surfaceScreenToUv(rig: MemorySegment, index: Int, x: Float, y: Float, hitFlags: Int, u: MemorySegment, v: MemorySegment): Boolean
-	fun frameTelemetry(rig: MemorySegment, settled: MemorySegment, nextWakeupMs: MemorySegment, minX: MemorySegment, minY: MemorySegment, maxX: MemorySegment, maxY: MemorySegment): Boolean
-
-	// Optional ABI 1.7+ native multi-platform GPU renderer (Metal, Direct3D 12, OpenGL, and reference software backend)
-	fun gpuSupported(): Boolean
-	fun gpuCreateMetal(mtlDevice: Long, mtlQueue: Long, error: MemorySegment, errorCapacity: Long): MemorySegment
-	fun gpuCreateD3d12(d3d12Device: Long, d3d12Queue: Long, error: MemorySegment, errorCapacity: Long): MemorySegment
-	fun gpuCreateOpenGlCurrent(isGles: Boolean, error: MemorySegment, errorCapacity: Long): MemorySegment
-	fun gpuCreateSoftware(): MemorySegment
-	fun gpuDestroy(gpu: MemorySegment)
-	fun gpuBackend(gpu: MemorySegment): Int
-	fun gpuAdapterName(gpu: MemorySegment): String?
-	fun gpuUploadTexture(gpu: MemorySegment, pixels: MemorySegment, width: Int, height: Int, format: Int, mipmaps: Boolean, filtering: Int): Int
-	fun gpuUpdateTexture(gpu: MemorySegment, textureId: Int, x: Int, y: Int, width: Int, height: Int, pixels: MemorySegment, format: Int): Boolean
-	fun gpuSetTextureFiltering(gpu: MemorySegment, textureId: Int, filtering: Int): Boolean
-	fun gpuFreeTexture(gpu: MemorySegment, textureId: Int)
-	fun gpuSyncMesh(gpu: MemorySegment, meshId: Int, positions: MemorySegment, positionFloats: Int, uvs: MemorySegment, uvFloats: Int, indices: MemorySegment, indexCount: Int): Boolean
-	fun gpuFreeMesh(gpu: MemorySegment, meshId: Int)
-	fun gpuTargetCreate(gpu: MemorySegment): MemorySegment
-	fun gpuTargetEnsure(gpu: MemorySegment, target: MemorySegment, width: Int, height: Int, samples: Int, scale: Int, outNativeTex: MemorySegment, outCapW: MemorySegment, outCapH: MemorySegment, outFormat: MemorySegment): Boolean
-	fun gpuTargetGlFramebuffer(target: MemorySegment): Int
-	fun gpuTargetNotifyState(gpu: MemorySegment, target: MemorySegment, nativeState: Int)
-	fun gpuTargetReadPixels(gpu: MemorySegment, target: MemorySegment, width: Int, height: Int, outRgbaPremul: MemorySegment): Boolean
-	fun gpuTargetDestroy(gpu: MemorySegment, target: MemorySegment)
-	fun gpuDrawRig(gpu: MemorySegment, target: MemorySegment, rig: MemorySegment, pageTextures: MemorySegment, pageCount: Int, width: Int, height: Int, scale: Float, offsetX: Float, offsetY: Float): Boolean
-	fun gpuDrawCanvasScene(gpu: MemorySegment, target: MemorySegment, width: Int, height: Int, pixelTransform: MemorySegment, commands: MemorySegment, commandWords: Long): Boolean
+/**
+ * Static-final holder for the primary loaded `p2l_runtime` library bindings.
+ * HotSpot C2 constant-folds the `static final` instance and CHA-devirtualizes [P2lNativeBindings] into direct native calls.
+ */
+private object P2lPrimaryBindings {
+	val instance: P2lNativeBindings =
+		P2lNativeBindings(checkNotNull(pendingPrimaryLookup) { "Primary P2lRuntime lookup not initialized" })
 }
 
-/**
- * Static-final MethodHandle holder for the primary loaded `p2l_runtime` library.
- * HotSpot C2 constant-folds `static final` MethodHandles into direct native calls, matching or beating JNI/JNA Direct.
- */
-internal object P2lPrimaryBindings : P2lNativeBindings {
-	private val lookup: SymbolLookup = checkNotNull(pendingPrimaryLookup) { "Primary P2lRuntime lookup not initialized" }
+internal class P2lNativeBindings(private val lookup: SymbolLookup) {
 	private val linker = Linker.nativeLinker()
 
 	private fun downcall(name: String, descriptor: FunctionDescriptor, critical: Boolean = false): MethodHandle {
@@ -490,189 +362,189 @@ internal object P2lPrimaryBindings : P2lNativeBindings {
 	private val p2lGpuDrawRig = optional("p2l_gpu_draw_rig", FunctionDescriptor.of(P2L_BYTE, P2L_ADDRESS, P2L_ADDRESS, P2L_ADDRESS, P2L_ADDRESS, P2L_INT, P2L_INT, P2L_INT, P2L_FLOAT, P2L_FLOAT, P2L_FLOAT))
 	private val p2lGpuDrawCanvasScene = optional("p2l_gpu_draw_canvas_scene", FunctionDescriptor.of(P2L_BYTE, P2L_ADDRESS, P2L_ADDRESS, P2L_INT, P2L_INT, P2L_ADDRESS, P2L_ADDRESS, P2L_LONG))
 
-	override fun rigLoad(bytes: MemorySegment, len: Long, error: MemorySegment, errorCapacity: Long): MemorySegment =
+	fun rigLoad(bytes: MemorySegment, len: Long, error: MemorySegment, errorCapacity: Long): MemorySegment =
 		p2lRigLoad.invokeExact(bytes, len, error, errorCapacity) as MemorySegment
-	override fun rigFree(rig: MemorySegment) { p2lRigFree.invokeExact(rig) }
-	override fun modelLoad(bytes: MemorySegment, len: Long, flags: Int, error: MemorySegment, errorCapacity: Long): MemorySegment =
+	fun rigFree(rig: MemorySegment) { p2lRigFree.invokeExact(rig) }
+	fun modelLoad(bytes: MemorySegment, len: Long, flags: Int, error: MemorySegment, errorCapacity: Long): MemorySegment =
 		p2lModelLoad.invokeExact(bytes, len, flags, error, errorCapacity) as MemorySegment
-	override fun modelFree(model: MemorySegment) { p2lModelFree.invokeExact(model) }
-	override fun rigCreate(model: MemorySegment, error: MemorySegment, errorCapacity: Long): MemorySegment =
+	fun modelFree(model: MemorySegment) { p2lModelFree.invokeExact(model) }
+	fun rigCreate(model: MemorySegment, error: MemorySegment, errorCapacity: Long): MemorySegment =
 		p2lRigCreate.invokeExact(model, error, errorCapacity) as MemorySegment
-	override fun rigFailure(rig: MemorySegment): String? = (p2lRigFailure.invokeExact(rig) as MemorySegment).readP2lCStringOrNull()
-	override fun version(): String = (p2lVersion.invokeExact() as MemorySegment).readP2lCStringOrNull().orEmpty()
-	override fun abiVersion(): Int = p2lAbiVersion.invokeExact() as Int
-	override fun parameterCount(rig: MemorySegment): Int = p2lParameterCount.invokeExact(rig) as Int
-	override fun parameterId(rig: MemorySegment, index: Int): String? = (p2lParameterId.invokeExact(rig, index) as MemorySegment).readP2lCStringOrNull()
-	override fun parameterValues(rig: MemorySegment): MemorySegment = p2lParameterValues.invokeExact(rig) as MemorySegment
-	override fun evaluate(rig: MemorySegment) { p2lEvaluate.invokeExact(rig) }
-	override fun update(rig: MemorySegment, dt: Float) { p2lUpdate.invokeExact(rig, dt) }
-	override fun updateStages(rig: MemorySegment, dt: Float, stages: Int) { p2lUpdateStages.invokeExact(rig, dt, stages) }
-	override fun physicsReset(rig: MemorySegment) { p2lPhysicsReset.invokeExact(rig) }
-	override fun clipCount(rig: MemorySegment): Int = p2lClipCount.invokeExact(rig) as Int
-	override fun clipId(rig: MemorySegment, index: Int): String? = (p2lClipId.invokeExact(rig, index) as MemorySegment).readP2lCStringOrNull()
-	override fun play(rig: MemorySegment, index: Int) { p2lPlay.invokeExact(rig, index) }
-	override fun meshCount(rig: MemorySegment): Int = p2lMeshCount.invokeExact(rig) as Int
-	override fun meshId(rig: MemorySegment, index: Int): String? = (p2lMeshId.invokeExact(rig, index) as MemorySegment).readP2lCStringOrNull()
-	override fun meshVertexCount(rig: MemorySegment, index: Int): Int = p2lMeshVertexCount.invokeExact(rig, index) as Int
-	override fun meshVertices(rig: MemorySegment, index: Int): MemorySegment = p2lMeshVertices.invokeExact(rig, index) as MemorySegment
-	override fun meshOpacity(rig: MemorySegment, index: Int): Float = p2lMeshOpacity.invokeExact(rig, index) as Float
-	override fun meshDrawOrder(rig: MemorySegment, index: Int): Float = p2lMeshDrawOrder.invokeExact(rig, index) as Float
-	override fun renderOrder(rig: MemorySegment, out: MemorySegment, capacity: Int): Int = p2lRenderOrder.invokeExact(rig, out, capacity) as Int
-	override fun canvas(rig: MemorySegment, width: MemorySegment, height: MemorySegment) { p2lCanvas.invokeExact(rig, width, height) }
-	override fun parameterRange(rig: MemorySegment, index: Int, min: MemorySegment, max: MemorySegment, defaultValue: MemorySegment): Byte =
+	fun rigFailure(rig: MemorySegment): String? = (p2lRigFailure.invokeExact(rig) as MemorySegment).readP2lCStringOrNull()
+	fun version(): String = (p2lVersion.invokeExact() as MemorySegment).readP2lCStringOrNull().orEmpty()
+	fun abiVersion(): Int = p2lAbiVersion.invokeExact() as Int
+	fun parameterCount(rig: MemorySegment): Int = p2lParameterCount.invokeExact(rig) as Int
+	fun parameterId(rig: MemorySegment, index: Int): String? = (p2lParameterId.invokeExact(rig, index) as MemorySegment).readP2lCStringOrNull()
+	fun parameterValues(rig: MemorySegment): MemorySegment = p2lParameterValues.invokeExact(rig) as MemorySegment
+	fun evaluate(rig: MemorySegment) { p2lEvaluate.invokeExact(rig) }
+	fun update(rig: MemorySegment, dt: Float) { p2lUpdate.invokeExact(rig, dt) }
+	fun updateStages(rig: MemorySegment, dt: Float, stages: Int) { p2lUpdateStages.invokeExact(rig, dt, stages) }
+	fun physicsReset(rig: MemorySegment) { p2lPhysicsReset.invokeExact(rig) }
+	fun clipCount(rig: MemorySegment): Int = p2lClipCount.invokeExact(rig) as Int
+	fun clipId(rig: MemorySegment, index: Int): String? = (p2lClipId.invokeExact(rig, index) as MemorySegment).readP2lCStringOrNull()
+	fun play(rig: MemorySegment, index: Int) { p2lPlay.invokeExact(rig, index) }
+	fun meshCount(rig: MemorySegment): Int = p2lMeshCount.invokeExact(rig) as Int
+	fun meshId(rig: MemorySegment, index: Int): String? = (p2lMeshId.invokeExact(rig, index) as MemorySegment).readP2lCStringOrNull()
+	fun meshVertexCount(rig: MemorySegment, index: Int): Int = p2lMeshVertexCount.invokeExact(rig, index) as Int
+	fun meshVertices(rig: MemorySegment, index: Int): MemorySegment = p2lMeshVertices.invokeExact(rig, index) as MemorySegment
+	fun meshOpacity(rig: MemorySegment, index: Int): Float = p2lMeshOpacity.invokeExact(rig, index) as Float
+	fun meshDrawOrder(rig: MemorySegment, index: Int): Float = p2lMeshDrawOrder.invokeExact(rig, index) as Float
+	fun renderOrder(rig: MemorySegment, out: MemorySegment, capacity: Int): Int = p2lRenderOrder.invokeExact(rig, out, capacity) as Int
+	fun canvas(rig: MemorySegment, width: MemorySegment, height: MemorySegment) { p2lCanvas.invokeExact(rig, width, height) }
+	fun parameterRange(rig: MemorySegment, index: Int, min: MemorySegment, max: MemorySegment, defaultValue: MemorySegment): Byte =
 		p2lParameterRange.invokeExact(rig, index, min, max, defaultValue) as Byte
-	override fun parameterCurrent(rig: MemorySegment): MemorySegment = p2lParameterCurrent.invokeExact(rig) as MemorySegment
-	override fun behaviors(rig: MemorySegment, flags: Int) { p2lBehaviors.invokeExact(rig, flags) }
-	override fun meshUvs(rig: MemorySegment, index: Int): MemorySegment = p2lMeshUvs.invokeExact(rig, index) as MemorySegment
-	override fun meshIndices(rig: MemorySegment, index: Int, count: MemorySegment): MemorySegment =
+	fun parameterCurrent(rig: MemorySegment): MemorySegment = p2lParameterCurrent.invokeExact(rig) as MemorySegment
+	fun behaviors(rig: MemorySegment, flags: Int) { p2lBehaviors.invokeExact(rig, flags) }
+	fun meshUvs(rig: MemorySegment, index: Int): MemorySegment = p2lMeshUvs.invokeExact(rig, index) as MemorySegment
+	fun meshIndices(rig: MemorySegment, index: Int, count: MemorySegment): MemorySegment =
 		p2lMeshIndices.invokeExact(rig, index, count) as MemorySegment
-	override fun meshTexture(rig: MemorySegment, index: Int): Int = p2lMeshTexture.invokeExact(rig, index) as Int
-	override fun meshBlend(rig: MemorySegment, index: Int, culling: MemorySegment): Int = p2lMeshBlend.invokeExact(rig, index, culling) as Int
-	override fun meshMasks(rig: MemorySegment, index: Int, out: MemorySegment, capacity: Int, inverted: MemorySegment): Int =
+	fun meshTexture(rig: MemorySegment, index: Int): Int = p2lMeshTexture.invokeExact(rig, index) as Int
+	fun meshBlend(rig: MemorySegment, index: Int, culling: MemorySegment): Int = p2lMeshBlend.invokeExact(rig, index, culling) as Int
+	fun meshMasks(rig: MemorySegment, index: Int, out: MemorySegment, capacity: Int, inverted: MemorySegment): Int =
 		p2lMeshMasks.invokeExact(rig, index, out, capacity, inverted) as Int
-	override fun meshColors(rig: MemorySegment, index: Int, multiply: MemorySegment, screen: MemorySegment) {
+	fun meshColors(rig: MemorySegment, index: Int, multiply: MemorySegment, screen: MemorySegment) {
 		p2lMeshColors.invokeExact(rig, index, multiply, screen)
 	}
-	override fun meshAlphaBlend(rig: MemorySegment, index: Int): Int = p2lMeshAlphaBlend.invokeExact(rig, index) as Int
-	override fun renderCommands(rig: MemorySegment, out: MemorySegment, capacity: Int): Int = p2lRenderCommands.invokeExact(rig, out, capacity) as Int
-	override fun partCount(rig: MemorySegment): Int = p2lPartCount.invokeExact(rig) as Int
-	override fun partId(rig: MemorySegment, index: Int): String? = (p2lPartId.invokeExact(rig, index) as MemorySegment).readP2lCStringOrNull()
-	override fun partGroup(rig: MemorySegment, index: Int, blend: MemorySegment, alphaBlend: MemorySegment, invertMask: MemorySegment): Int =
+	fun meshAlphaBlend(rig: MemorySegment, index: Int): Int = p2lMeshAlphaBlend.invokeExact(rig, index) as Int
+	fun renderCommands(rig: MemorySegment, out: MemorySegment, capacity: Int): Int = p2lRenderCommands.invokeExact(rig, out, capacity) as Int
+	fun partCount(rig: MemorySegment): Int = p2lPartCount.invokeExact(rig) as Int
+	fun partId(rig: MemorySegment, index: Int): String? = (p2lPartId.invokeExact(rig, index) as MemorySegment).readP2lCStringOrNull()
+	fun partGroup(rig: MemorySegment, index: Int, blend: MemorySegment, alphaBlend: MemorySegment, invertMask: MemorySegment): Int =
 		p2lPartGroup.invokeExact(rig, index, blend, alphaBlend, invertMask) as Int
-	override fun partMasks(rig: MemorySegment, index: Int, out: MemorySegment, capacity: Int): Int =
+	fun partMasks(rig: MemorySegment, index: Int, out: MemorySegment, capacity: Int): Int =
 		p2lPartMasks.invokeExact(rig, index, out, capacity) as Int
-	override fun partComposite(rig: MemorySegment, index: Int, opacity: MemorySegment, multiply: MemorySegment, screen: MemorySegment): Byte =
+	fun partComposite(rig: MemorySegment, index: Int, opacity: MemorySegment, multiply: MemorySegment, screen: MemorySegment): Byte =
 		p2lPartComposite.invokeExact(rig, index, opacity, multiply, screen) as Byte
-	override fun advancedAvailable(rig: MemorySegment): Int = p2lAdvancedAvailable.invokeExact(rig) as Int
-	override fun setAdvanced(rig: MemorySegment, features: Int): Int = p2lSetAdvanced.invokeExact(rig, features) as Int
-	override fun simReset(rig: MemorySegment) { p2lSimReset.invokeExact(rig) }
+	fun advancedAvailable(rig: MemorySegment): Int = p2lAdvancedAvailable.invokeExact(rig) as Int
+	fun setAdvanced(rig: MemorySegment, features: Int): Int = p2lSetAdvanced.invokeExact(rig, features) as Int
+	fun simReset(rig: MemorySegment) { p2lSimReset.invokeExact(rig) }
 
-	override fun cubismHostEnabled(): Boolean = p2lCubismHostEnabled?.let { (it.invokeExact() as Byte).toInt() != 0 } ?: false
-	override fun setCubismCore(libraryPath: MemorySegment, error: MemorySegment, errorCapacity: Long): Boolean =
+	fun cubismHostEnabled(): Boolean = p2lCubismHostEnabled?.let { (it.invokeExact() as Byte).toInt() != 0 } ?: false
+	fun setCubismCore(libraryPath: MemorySegment, error: MemorySegment, errorCapacity: Long): Boolean =
 		p2lSetCubismCore?.let { (it.invokeExact(libraryPath, error, errorCapacity) as Byte).toInt() != 0 } ?: false
-	override fun cubismCoreVersion(): Int = p2lCubismCoreVersion?.let { it.invokeExact() as Int } ?: 0
-	override fun rigLoadFile(filePath: MemorySegment, flags: Int, error: MemorySegment, errorCapacity: Long): MemorySegment =
+	fun cubismCoreVersion(): Int = p2lCubismCoreVersion?.let { it.invokeExact() as Int } ?: 0
+	fun rigLoadFile(filePath: MemorySegment, flags: Int, error: MemorySegment, errorCapacity: Long): MemorySegment =
 		p2lRigLoadFile?.let { it.invokeExact(filePath, flags, error, errorCapacity) as MemorySegment } ?: MemorySegment.NULL
-	override fun modelLoadFile(filePath: MemorySegment, flags: Int, error: MemorySegment, errorCapacity: Long): MemorySegment =
+	fun modelLoadFile(filePath: MemorySegment, flags: Int, error: MemorySegment, errorCapacity: Long): MemorySegment =
 		p2lModelLoadFile?.let { it.invokeExact(filePath, flags, error, errorCapacity) as MemorySegment } ?: MemorySegment.NULL
-	override fun modelKind(rig: MemorySegment): Int = p2lModelKind?.let { it.invokeExact(rig) as Int } ?: P2lRuntime.MODEL_P2LRT
-	override fun mocVersion(rig: MemorySegment): Int = p2lMocVersion?.let { it.invokeExact(rig) as Int } ?: 0
-	override fun settled(rig: MemorySegment): Boolean = p2lSettled?.let { (it.invokeExact(rig) as Byte).toInt() != 0 } ?: false
-	override fun meshChanges(rig: MemorySegment, index: Int): Int = p2lMeshChanges?.let { it.invokeExact(rig, index) as Int } ?: P2L_MESH_ALL_CHANGED
-	override fun partDrawOrder(rig: MemorySegment, index: Int): Float = p2lPartDrawOrder?.let { it.invokeExact(rig, index) as Float } ?: Float.NaN
-	override fun setParameterOverride(rig: MemorySegment, index: Int, value: Float, weight: Float): Boolean =
+	fun modelKind(rig: MemorySegment): Int = p2lModelKind?.let { it.invokeExact(rig) as Int } ?: P2lRuntime.MODEL_P2LRT
+	fun mocVersion(rig: MemorySegment): Int = p2lMocVersion?.let { it.invokeExact(rig) as Int } ?: 0
+	fun settled(rig: MemorySegment): Boolean = p2lSettled?.let { (it.invokeExact(rig) as Byte).toInt() != 0 } ?: false
+	fun meshChanges(rig: MemorySegment, index: Int): Int = p2lMeshChanges?.let { it.invokeExact(rig, index) as Int } ?: P2L_MESH_ALL_CHANGED
+	fun partDrawOrder(rig: MemorySegment, index: Int): Float = p2lPartDrawOrder?.let { it.invokeExact(rig, index) as Float } ?: Float.NaN
+	fun setParameterOverride(rig: MemorySegment, index: Int, value: Float, weight: Float): Boolean =
 		p2lSetParameterOverride?.let { (it.invokeExact(rig, index, value, weight) as Byte).toInt() != 0 } ?: false
-	override fun clearParameterOverrides(rig: MemorySegment) { p2lClearParameterOverrides?.invokeExact(rig) }
-	override fun lookAt(rig: MemorySegment, x: Float, y: Float) { p2lLookAt?.invokeExact(rig, x, y) }
-	override fun lipSync(rig: MemorySegment, level: Float) { p2lLipSync?.invokeExact(rig, level) }
-	override fun expressionCount(rig: MemorySegment): Int = p2lExpressionCount?.let { it.invokeExact(rig) as Int } ?: 0
-	override fun expressionId(rig: MemorySegment, index: Int): String? =
+	fun clearParameterOverrides(rig: MemorySegment) { p2lClearParameterOverrides?.invokeExact(rig) }
+	fun lookAt(rig: MemorySegment, x: Float, y: Float) { p2lLookAt?.invokeExact(rig, x, y) }
+	fun lipSync(rig: MemorySegment, level: Float) { p2lLipSync?.invokeExact(rig, level) }
+	fun expressionCount(rig: MemorySegment): Int = p2lExpressionCount?.let { it.invokeExact(rig) as Int } ?: 0
+	fun expressionId(rig: MemorySegment, index: Int): String? =
 		p2lExpressionId?.let { (it.invokeExact(rig, index) as MemorySegment).readP2lCStringOrNull() }
-	override fun expression(rig: MemorySegment, index: Int) { p2lExpression?.invokeExact(rig, index) }
-	override fun clipGroup(rig: MemorySegment, index: Int): String? =
+	fun expression(rig: MemorySegment, index: Int) { p2lExpression?.invokeExact(rig, index) }
+	fun clipGroup(rig: MemorySegment, index: Int): String? =
 		p2lClipGroup?.let { (it.invokeExact(rig, index) as MemorySegment).readP2lCStringOrNull() }
-	override fun groupClipCount(rig: MemorySegment, group: MemorySegment): Int =
+	fun groupClipCount(rig: MemorySegment, group: MemorySegment): Int =
 		p2lGroupClipCount?.let { it.invokeExact(rig, group) as Int } ?: 0
-	override fun groupClip(rig: MemorySegment, group: MemorySegment, entry: Int): Int =
+	fun groupClip(rig: MemorySegment, group: MemorySegment, entry: Int): Int =
 		p2lGroupClip?.let { it.invokeExact(rig, group, entry) as Int } ?: -1
-	override fun playLayer(rig: MemorySegment, layer: Int, index: Int, priority: Int): Boolean =
+	fun playLayer(rig: MemorySegment, layer: Int, index: Int, priority: Int): Boolean =
 		p2lPlayLayer?.let { (it.invokeExact(rig, layer, index, priority) as Byte).toInt() != 0 } ?: false
-	override fun clipFinished(rig: MemorySegment): Boolean =
+	fun clipFinished(rig: MemorySegment): Boolean =
 		p2lClipFinished?.let { (it.invokeExact(rig) as Byte).toInt() != 0 } ?: true
-	override fun physicsStabilize(rig: MemorySegment) { p2lPhysicsStabilize?.invokeExact(rig) }
-	override fun render(rig: MemorySegment, rgba: MemorySegment, width: Int, height: Int, transform: MemorySegment, flags: Int): Boolean =
+	fun physicsStabilize(rig: MemorySegment) { p2lPhysicsStabilize?.invokeExact(rig) }
+	fun render(rig: MemorySegment, rgba: MemorySegment, width: Int, height: Int, transform: MemorySegment, flags: Int): Boolean =
 		p2lRender?.let { (it.invokeExact(rig, rgba, width, height, transform, flags) as Byte).toInt() != 0 } ?: false
-	override fun renderTexture(rig: MemorySegment, page: Int, rgba: MemorySegment, width: Int, height: Int): Boolean =
+	fun renderTexture(rig: MemorySegment, page: Int, rgba: MemorySegment, width: Int, height: Int): Boolean =
 		p2lRenderTexture?.let { (it.invokeExact(rig, page, rgba, width, height) as Byte).toInt() != 0 } ?: false
-	override fun textureCount(rig: MemorySegment): Int = p2lTextureCount?.let { it.invokeExact(rig) as Int } ?: 0
-	override fun texturePng(rig: MemorySegment, index: Int, len: MemorySegment, width: MemorySegment, height: MemorySegment): MemorySegment =
+	fun textureCount(rig: MemorySegment): Int = p2lTextureCount?.let { it.invokeExact(rig) as Int } ?: 0
+	fun texturePng(rig: MemorySegment, index: Int, len: MemorySegment, width: MemorySegment, height: MemorySegment): MemorySegment =
 		p2lTexturePng?.let { it.invokeExact(rig, index, len, width, height) as MemorySegment } ?: MemorySegment.NULL
-	override fun physicsWind(rig: MemorySegment, x: Float, y: Float) { p2lPhysicsWind?.invokeExact(rig, x, y) }
-	override fun simWind(rig: MemorySegment, x: Float, y: Float) { p2lSimWind?.invokeExact(rig, x, y) }
-	override fun injectExternalForce(rig: MemorySegment, ax: Float, ay: Float, ix: Float, iy: Float) { p2lInjectExternalForce?.invokeExact(rig, ax, ay, ix, iy) }
-	override fun simGrabBegin(rig: MemorySegment, x: Float, y: Float, radius: Float, compliance: Float, maxForce: Float): Int =
+	fun physicsWind(rig: MemorySegment, x: Float, y: Float) { p2lPhysicsWind?.invokeExact(rig, x, y) }
+	fun simWind(rig: MemorySegment, x: Float, y: Float) { p2lSimWind?.invokeExact(rig, x, y) }
+	fun injectExternalForce(rig: MemorySegment, ax: Float, ay: Float, ix: Float, iy: Float) { p2lInjectExternalForce?.invokeExact(rig, ax, ay, ix, iy) }
+	fun simGrabBegin(rig: MemorySegment, x: Float, y: Float, radius: Float, compliance: Float, maxForce: Float): Int =
 		p2lSimGrabBegin?.let { it.invokeExact(rig, x, y, radius, compliance, maxForce) as Int } ?: 0
-	override fun simGrabMove(rig: MemorySegment, grabId: Int, x: Float, y: Float): Boolean =
+	fun simGrabMove(rig: MemorySegment, grabId: Int, x: Float, y: Float): Boolean =
 		p2lSimGrabMove?.let { (it.invokeExact(rig, grabId, x, y) as Byte).toInt() != 0 } ?: false
-	override fun simGrabEnd(rig: MemorySegment, grabId: Int): Boolean =
+	fun simGrabEnd(rig: MemorySegment, grabId: Int): Boolean =
 		p2lSimGrabEnd?.let { (it.invokeExact(rig, grabId) as Byte).toInt() != 0 } ?: false
-	override fun simGrabTension(rig: MemorySegment, grabId: Int): Float =
+	fun simGrabTension(rig: MemorySegment, grabId: Int): Float =
 		p2lSimGrabTension?.let { it.invokeExact(rig, grabId) as Float } ?: 0f
-	override fun simColliders(rig: MemorySegment, out: MemorySegment, capacity: Int): Int =
+	fun simColliders(rig: MemorySegment, out: MemorySegment, capacity: Int): Int =
 		p2lSimColliders?.let { it.invokeExact(rig, out, capacity) as Int } ?: 0
-	override fun hitAreaCount(rig: MemorySegment): Int = p2lHitAreaCount?.let { it.invokeExact(rig) as Int } ?: 0
-	override fun hitAreaId(rig: MemorySegment, index: Int): String? =
+	fun hitAreaCount(rig: MemorySegment): Int = p2lHitAreaCount?.let { it.invokeExact(rig) as Int } ?: 0
+	fun hitAreaId(rig: MemorySegment, index: Int): String? =
 		p2lHitAreaId?.let { (it.invokeExact(rig, index) as MemorySegment).readP2lCStringOrNull() }
-	override fun hitAreaName(rig: MemorySegment, index: Int): String? =
+	fun hitAreaName(rig: MemorySegment, index: Int): String? =
 		p2lHitAreaName?.let { (it.invokeExact(rig, index) as MemorySegment).readP2lCStringOrNull() }
-	override fun hitTestEx(rig: MemorySegment, x: Float, y: Float, flags: Int, hitArea: MemorySegment, mesh: MemorySegment, u: MemorySegment, v: MemorySegment, occluded: MemorySegment): Boolean =
+	fun hitTestEx(rig: MemorySegment, x: Float, y: Float, flags: Int, hitArea: MemorySegment, mesh: MemorySegment, u: MemorySegment, v: MemorySegment, occluded: MemorySegment): Boolean =
 		p2lHitTestEx?.let { (it.invokeExact(rig, x, y, flags, hitArea, mesh, u, v, occluded) as Byte).toInt() != 0 } ?: false
-	override fun meshTouchPolicy(rig: MemorySegment, index: Int): Int =
+	fun meshTouchPolicy(rig: MemorySegment, index: Int): Int =
 		p2lMeshTouchPolicy?.let { it.invokeExact(rig, index) as Int } ?: 0
-	override fun meshBounds(rig: MemorySegment, index: Int, minX: MemorySegment, minY: MemorySegment, maxX: MemorySegment, maxY: MemorySegment): Boolean =
+	fun meshBounds(rig: MemorySegment, index: Int, minX: MemorySegment, minY: MemorySegment, maxX: MemorySegment, maxY: MemorySegment): Boolean =
 		p2lMeshBounds?.let { (it.invokeExact(rig, index, minX, minY, maxX, maxY) as Byte).toInt() != 0 } ?: false
-	override fun occupiedRects(rig: MemorySegment, out: MemorySegment, capacity: Int, maxRects: Int): Int =
+	fun occupiedRects(rig: MemorySegment, out: MemorySegment, capacity: Int, maxRects: Int): Int =
 		p2lOccupiedRects?.let { it.invokeExact(rig, out, capacity, maxRects) as Int } ?: 0
-	override fun graphInputCount(rig: MemorySegment): Int = p2lGraphInputCount?.let { it.invokeExact(rig) as Int } ?: 0
-	override fun graphInputName(rig: MemorySegment, index: Int): String? =
+	fun graphInputCount(rig: MemorySegment): Int = p2lGraphInputCount?.let { it.invokeExact(rig) as Int } ?: 0
+	fun graphInputName(rig: MemorySegment, index: Int): String? =
 		p2lGraphInputName?.let { (it.invokeExact(rig, index) as MemorySegment).readP2lCStringOrNull() }
-	override fun graphInputIndex(rig: MemorySegment, name: MemorySegment): Int =
+	fun graphInputIndex(rig: MemorySegment, name: MemorySegment): Int =
 		p2lGraphInputIndex?.let { it.invokeExact(rig, name) as Int } ?: -1
-	override fun graphSetInput(rig: MemorySegment, index: Int, value: Float): Boolean =
+	fun graphSetInput(rig: MemorySegment, index: Int, value: Float): Boolean =
 		p2lGraphSetInput?.let { (it.invokeExact(rig, index, value) as Byte).toInt() != 0 } ?: false
-	override fun graphInput(rig: MemorySegment, index: Int): Float =
+	fun graphInput(rig: MemorySegment, index: Int): Float =
 		p2lGraphInput?.let { it.invokeExact(rig, index) as Float } ?: 0f
-	override fun stateMachineCount(rig: MemorySegment): Int = p2lStateMachineCount?.let { it.invokeExact(rig) as Int } ?: 0
-	override fun stateMachineId(rig: MemorySegment, index: Int): String? =
+	fun stateMachineCount(rig: MemorySegment): Int = p2lStateMachineCount?.let { it.invokeExact(rig) as Int } ?: 0
+	fun stateMachineId(rig: MemorySegment, index: Int): String? =
 		p2lStateMachineId?.let { (it.invokeExact(rig, index) as MemorySegment).readP2lCStringOrNull() }
-	override fun stateMachineState(rig: MemorySegment, index: Int): Int =
+	fun stateMachineState(rig: MemorySegment, index: Int): Int =
 		p2lStateMachineState?.let { it.invokeExact(rig, index) as Int } ?: -1
-	override fun stateMachineStateId(rig: MemorySegment, sm: Int, state: Int): String? =
+	fun stateMachineStateId(rig: MemorySegment, sm: Int, state: Int): String? =
 		p2lStateMachineStateId?.let { (it.invokeExact(rig, sm, state) as MemorySegment).readP2lCStringOrNull() }
-	override fun surfaceCount(rig: MemorySegment): Int = p2lSurfaceCount?.let { it.invokeExact(rig) as Int } ?: 0
-	override fun surfaceId(rig: MemorySegment, index: Int): String? =
+	fun surfaceCount(rig: MemorySegment): Int = p2lSurfaceCount?.let { it.invokeExact(rig) as Int } ?: 0
+	fun surfaceId(rig: MemorySegment, index: Int): String? =
 		p2lSurfaceId?.let { (it.invokeExact(rig, index) as MemorySegment).readP2lCStringOrNull() }
-	override fun surfaceMesh(rig: MemorySegment, index: Int): Int =
+	fun surfaceMesh(rig: MemorySegment, index: Int): Int =
 		p2lSurfaceMesh?.let { it.invokeExact(rig, index) as Int } ?: -1
-	override fun surfaceScreenToUv(rig: MemorySegment, index: Int, x: Float, y: Float, hitFlags: Int, u: MemorySegment, v: MemorySegment): Boolean =
+	fun surfaceScreenToUv(rig: MemorySegment, index: Int, x: Float, y: Float, hitFlags: Int, u: MemorySegment, v: MemorySegment): Boolean =
 		p2lSurfaceScreenToUv?.let { (it.invokeExact(rig, index, x, y, hitFlags, u, v) as Byte).toInt() != 0 } ?: false
-	override fun frameTelemetry(rig: MemorySegment, settled: MemorySegment, nextWakeupMs: MemorySegment, minX: MemorySegment, minY: MemorySegment, maxX: MemorySegment, maxY: MemorySegment): Boolean =
+	fun frameTelemetry(rig: MemorySegment, settled: MemorySegment, nextWakeupMs: MemorySegment, minX: MemorySegment, minY: MemorySegment, maxX: MemorySegment, maxY: MemorySegment): Boolean =
 		p2lFrameTelemetry?.let { (it.invokeExact(rig, settled, nextWakeupMs, minX, minY, maxX, maxY) as Byte).toInt() != 0 } ?: false
-	override fun gpuSupported(): Boolean = p2lGpuCreateSoftware != null && p2lGpuDrawRig != null && p2lGpuDrawCanvasScene != null
-	override fun gpuCreateMetal(mtlDevice: Long, mtlQueue: Long, error: MemorySegment, errorCapacity: Long): MemorySegment =
+	fun gpuSupported(): Boolean = p2lGpuCreateSoftware != null && p2lGpuDrawRig != null && p2lGpuDrawCanvasScene != null
+	fun gpuCreateMetal(mtlDevice: Long, mtlQueue: Long, error: MemorySegment, errorCapacity: Long): MemorySegment =
 		p2lGpuCreateMetal?.let { it.invokeExact(mtlDevice, mtlQueue, error, errorCapacity) as MemorySegment } ?: MemorySegment.NULL
-	override fun gpuCreateD3d12(d3d12Device: Long, d3d12Queue: Long, error: MemorySegment, errorCapacity: Long): MemorySegment =
+	fun gpuCreateD3d12(d3d12Device: Long, d3d12Queue: Long, error: MemorySegment, errorCapacity: Long): MemorySegment =
 		p2lGpuCreateD3d12?.let { it.invokeExact(d3d12Device, d3d12Queue, error, errorCapacity) as MemorySegment } ?: MemorySegment.NULL
-	override fun gpuCreateOpenGlCurrent(isGles: Boolean, error: MemorySegment, errorCapacity: Long): MemorySegment =
+	fun gpuCreateOpenGlCurrent(isGles: Boolean, error: MemorySegment, errorCapacity: Long): MemorySegment =
 		p2lGpuCreateOpenGlCurrent?.let { it.invokeExact((if (isGles) 1 else 0).toByte(), error, errorCapacity) as MemorySegment } ?: MemorySegment.NULL
-	override fun gpuCreateSoftware(): MemorySegment =
+	fun gpuCreateSoftware(): MemorySegment =
 		p2lGpuCreateSoftware?.let { it.invokeExact() as MemorySegment } ?: MemorySegment.NULL
-	override fun gpuDestroy(gpu: MemorySegment) { p2lGpuDestroy?.invokeExact(gpu) }
-	override fun gpuBackend(gpu: MemorySegment): Int = p2lGpuBackend?.let { it.invokeExact(gpu) as Int } ?: P2lRuntime.GPU_BACKEND_NONE
-	override fun gpuAdapterName(gpu: MemorySegment): String? =
+	fun gpuDestroy(gpu: MemorySegment) { p2lGpuDestroy?.invokeExact(gpu) }
+	fun gpuBackend(gpu: MemorySegment): Int = p2lGpuBackend?.let { it.invokeExact(gpu) as Int } ?: P2lRuntime.GPU_BACKEND_NONE
+	fun gpuAdapterName(gpu: MemorySegment): String? =
 		p2lGpuAdapterName?.let { (it.invokeExact(gpu) as MemorySegment).readP2lCStringOrNull() }
-	override fun gpuUploadTexture(gpu: MemorySegment, pixels: MemorySegment, width: Int, height: Int, format: Int, mipmaps: Boolean, filtering: Int): Int =
+	fun gpuUploadTexture(gpu: MemorySegment, pixels: MemorySegment, width: Int, height: Int, format: Int, mipmaps: Boolean, filtering: Int): Int =
 		p2lGpuUploadTexture?.let { it.invokeExact(gpu, pixels, width, height, format, (if (mipmaps) 1 else 0).toByte(), filtering) as Int } ?: 0
-	override fun gpuUpdateTexture(gpu: MemorySegment, textureId: Int, x: Int, y: Int, width: Int, height: Int, pixels: MemorySegment, format: Int): Boolean =
+	fun gpuUpdateTexture(gpu: MemorySegment, textureId: Int, x: Int, y: Int, width: Int, height: Int, pixels: MemorySegment, format: Int): Boolean =
 		p2lGpuUpdateTexture?.let { (it.invokeExact(gpu, textureId, x, y, width, height, pixels, format) as Byte).toInt() != 0 } ?: false
-	override fun gpuSetTextureFiltering(gpu: MemorySegment, textureId: Int, filtering: Int): Boolean =
+	fun gpuSetTextureFiltering(gpu: MemorySegment, textureId: Int, filtering: Int): Boolean =
 		p2lGpuSetTextureFiltering?.let { (it.invokeExact(gpu, textureId, filtering) as Byte).toInt() != 0 } ?: false
-	override fun gpuFreeTexture(gpu: MemorySegment, textureId: Int) { p2lGpuFreeTexture?.invokeExact(gpu, textureId) }
-	override fun gpuSyncMesh(gpu: MemorySegment, meshId: Int, positions: MemorySegment, positionFloats: Int, uvs: MemorySegment, uvFloats: Int, indices: MemorySegment, indexCount: Int): Boolean =
+	fun gpuFreeTexture(gpu: MemorySegment, textureId: Int) { p2lGpuFreeTexture?.invokeExact(gpu, textureId) }
+	fun gpuSyncMesh(gpu: MemorySegment, meshId: Int, positions: MemorySegment, positionFloats: Int, uvs: MemorySegment, uvFloats: Int, indices: MemorySegment, indexCount: Int): Boolean =
 		p2lGpuSyncMesh?.let { (it.invokeExact(gpu, meshId, positions, positionFloats, uvs, uvFloats, indices, indexCount) as Byte).toInt() != 0 } ?: false
-	override fun gpuFreeMesh(gpu: MemorySegment, meshId: Int) { p2lGpuFreeMesh?.invokeExact(gpu, meshId) }
-	override fun gpuTargetCreate(gpu: MemorySegment): MemorySegment =
+	fun gpuFreeMesh(gpu: MemorySegment, meshId: Int) { p2lGpuFreeMesh?.invokeExact(gpu, meshId) }
+	fun gpuTargetCreate(gpu: MemorySegment): MemorySegment =
 		p2lGpuTargetCreate?.let { it.invokeExact(gpu) as MemorySegment } ?: MemorySegment.NULL
-	override fun gpuTargetEnsure(gpu: MemorySegment, target: MemorySegment, width: Int, height: Int, samples: Int, scale: Int, outNativeTex: MemorySegment, outCapW: MemorySegment, outCapH: MemorySegment, outFormat: MemorySegment): Boolean =
+	fun gpuTargetEnsure(gpu: MemorySegment, target: MemorySegment, width: Int, height: Int, samples: Int, scale: Int, outNativeTex: MemorySegment, outCapW: MemorySegment, outCapH: MemorySegment, outFormat: MemorySegment): Boolean =
 		p2lGpuTargetEnsure?.let { (it.invokeExact(gpu, target, width, height, samples, scale, outNativeTex, outCapW, outCapH, outFormat) as Byte).toInt() != 0 } ?: false
-	override fun gpuTargetGlFramebuffer(target: MemorySegment): Int =
+	fun gpuTargetGlFramebuffer(target: MemorySegment): Int =
 		p2lGpuTargetGlFramebuffer?.let { it.invokeExact(target) as Int } ?: 0
-	override fun gpuTargetNotifyState(gpu: MemorySegment, target: MemorySegment, nativeState: Int) { p2lGpuTargetNotifyState?.invokeExact(gpu, target, nativeState) }
-	override fun gpuTargetReadPixels(gpu: MemorySegment, target: MemorySegment, width: Int, height: Int, outRgbaPremul: MemorySegment): Boolean =
+	fun gpuTargetNotifyState(gpu: MemorySegment, target: MemorySegment, nativeState: Int) { p2lGpuTargetNotifyState?.invokeExact(gpu, target, nativeState) }
+	fun gpuTargetReadPixels(gpu: MemorySegment, target: MemorySegment, width: Int, height: Int, outRgbaPremul: MemorySegment): Boolean =
 		p2lGpuTargetReadPixels?.let { (it.invokeExact(gpu, target, width, height, outRgbaPremul) as Byte).toInt() != 0 } ?: false
-	override fun gpuTargetDestroy(gpu: MemorySegment, target: MemorySegment) { p2lGpuTargetDestroy?.invokeExact(gpu, target) }
-	override fun gpuDrawRig(gpu: MemorySegment, target: MemorySegment, rig: MemorySegment, pageTextures: MemorySegment, pageCount: Int, width: Int, height: Int, scale: Float, offsetX: Float, offsetY: Float): Boolean =
+	fun gpuTargetDestroy(gpu: MemorySegment, target: MemorySegment) { p2lGpuTargetDestroy?.invokeExact(gpu, target) }
+	fun gpuDrawRig(gpu: MemorySegment, target: MemorySegment, rig: MemorySegment, pageTextures: MemorySegment, pageCount: Int, width: Int, height: Int, scale: Float, offsetX: Float, offsetY: Float): Boolean =
 		p2lGpuDrawRig?.let { (it.invokeExact(gpu, target, rig, pageTextures, pageCount, width, height, scale, offsetX, offsetY) as Byte).toInt() != 0 } ?: false
-	override fun gpuDrawCanvasScene(gpu: MemorySegment, target: MemorySegment, width: Int, height: Int, pixelTransform: MemorySegment, commands: MemorySegment, commandWords: Long): Boolean =
+	fun gpuDrawCanvasScene(gpu: MemorySegment, target: MemorySegment, width: Int, height: Int, pixelTransform: MemorySegment, commands: MemorySegment, commandWords: Long): Boolean =
 		p2lGpuDrawCanvasScene?.let { (it.invokeExact(gpu, target, width, height, pixelTransform, commands, commandWords) as Byte).toInt() != 0 } ?: false
 }

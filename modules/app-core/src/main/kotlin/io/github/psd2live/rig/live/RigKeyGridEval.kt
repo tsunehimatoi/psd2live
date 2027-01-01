@@ -4,6 +4,10 @@
  */
 package io.github.psd2live.rig.live
 
+import io.github.psd2live.format.eval.DEFORM_PI_F
+import io.github.psd2live.format.eval.evalBlendBracket
+import io.github.psd2live.format.eval.evalPiecewiseLimit
+import io.github.psd2live.format.eval.warpApply as kernelWarpApply
 import io.github.psd2live.format.model.BlendLimit
 import io.github.psd2live.format.model.ChannelValue
 import io.github.psd2live.format.model.KeyGrid
@@ -13,7 +17,7 @@ import kotlin.math.sin
 
 const val EPS_KEY: Float = 1e-5f
 const val EPS_SPAN: Float = 1.5e-5f
-const val PI_F: Float = 3.1415927f
+const val PI_F: Float = DEFORM_PI_F
 private const val DIRECT_INDEX_LIMIT: Int = 4096
 
 fun screenCompose(a: Float, b: Float): Float = a + b - a * b
@@ -350,22 +354,8 @@ class CompiledBlendLimit(
 	val weights: FloatArray,
 ) {
 	fun evaluate(paramValues: FloatArray): Float {
-		val count = values.size
-		if (count == 0) return 1f
 		val value = if (paramSlot in paramValues.indices) paramValues[paramSlot] else 0f
-		if (value <= values[0]) return weights[0]
-		if (value >= values[count - 1]) return weights[count - 1]
-		var lo = 0
-		while (lo + 1 < count && values[lo + 1] <= value) {
-			lo++
-		}
-		val span = values[lo + 1] - values[lo]
-		return if (span > 0f) {
-			val fraction = (value - values[lo]) / span
-			weights[lo] + fraction * (weights[lo + 1] - weights[lo])
-		} else {
-			weights[lo]
-		}
+		return evalPiecewiseLimit(values.size, { values[it] }, { weights[it] }, value)
 	}
 
 	companion object {
@@ -412,30 +402,11 @@ fun resolveActiveBlendKeys(
 	outKeyIndices: IntArray,
 	outWeights: FloatArray,
 ): Int {
-	if (limitMultiplier <= 0f || keys.size < 2) return 0
 	val value = if (paramSlot in paramValues.indices) paramValues[paramSlot] else 0f
-	var lo = 0
-	while (lo + 1 < keys.size && keys[lo + 1] <= value) {
-		lo++
-	}
-	val span = if (lo + 1 < keys.size) keys[lo + 1] - keys[lo] else 0f
-	val fraction = when {
-		value <= keys[0] -> 0f
-		lo + 1 >= keys.size -> 0f
-		span > 0f -> (value - keys[lo]) / span
-		else -> 0f
-	}
 	var count = 0
-	val lowerWeight = (1f - fraction) * limitMultiplier
-	if (lo != neutralIndex && lowerWeight > 0f) {
-		outKeyIndices[count] = lo
-		outWeights[count] = lowerWeight
-		count++
-	}
-	val upperWeight = fraction * limitMultiplier
-	if (fraction > 0f && lo + 1 != neutralIndex && upperWeight > 0f) {
-		outKeyIndices[count] = lo + 1
-		outWeights[count] = upperWeight
+	evalBlendBracket(keys.size, { keys[it] }, neutralIndex, value, limitMultiplier) { keyIndex, weight ->
+		outKeyIndices[count] = keyIndex
+		outWeights[count] = weight
 		count++
 	}
 	return count
@@ -452,234 +423,7 @@ fun warpApply(
 	out: FloatArray,
 	outIndex: Int,
 ) {
-	if (u >= 0f && v >= 0f && u < 1f && v < 1f) {
-		val pointsPerRow = cols + 1
-		val gridU = cols * u
-		val gridV = rows * v
-		val cellU = gridU - gridU.toInt()
-		val cellV = gridV - gridV.toInt()
-		val cellIndex = gridV.toInt() * pointsPerRow + gridU.toInt()
-		val p00 = cpOffset + cellIndex * 2
-		val p10 = cpOffset + (cellIndex + 1) * 2
-		val p01 = cpOffset + (cellIndex + pointsPerRow) * 2
-		val p11 = cpOffset + (cellIndex + pointsPerRow + 1) * 2
-		if (!bilinear) {
-			if (cellU + cellV <= 1f) {
-				out[outIndex] = cp[p10] * cellU + cp[p00] * (1f - cellU - cellV) + cp[p01] * cellV
-				out[outIndex + 1] = (1f - cellU - cellV) * cp[p00 + 1] + cp[p10 + 1] * cellU + cp[p01 + 1] * cellV
-			} else {
-				val weight = (cellU - 1f) + cellV
-				out[outIndex] = cp[p01] * (1f - cellU) + cp[p11] * weight + cp[p10] * (1f - cellV)
-				out[outIndex + 1] = weight * cp[p11 + 1] + (1f - cellU) * cp[p01 + 1] + (1f - cellV) * cp[p10 + 1]
-			}
-		} else {
-			val invCellV = 1f - cellV
-			out[outIndex] = cp[p10] * cellU * invCellV + cp[p00] * (1f - cellU) * invCellV +
-				cp[p01] * (1f - cellU) * cellV + cp[p11] * cellU * cellV
-			out[outIndex + 1] = invCellV * cp[p10 + 1] * cellU + cp[p00 + 1] * (1f - cellU) * invCellV +
-				(1f - cellU) * cp[p01 + 1] * cellV + cellU * cp[p11 + 1] * cellV
-		}
-		return
-	}
-	warpExtrap(cp, cpOffset, cols, rows, u, v, out, outIndex)
-}
-
-private fun warpExtrap(
-	cp: FloatArray,
-	cpOffset: Int,
-	cols: Int,
-	rows: Int,
-	u: Float,
-	v: Float,
-	out: FloatArray,
-	outIndex: Int,
-) {
-	val pointsPerRow = cols + 1
-	val lastRowBase = rows * pointsPerRow
-	val topLeftX = cp[cpOffset]
-	val topLeftY = cp[cpOffset + 1]
-	val topRightX = cp[cpOffset + cols * 2]
-	val topRightY = cp[cpOffset + cols * 2 + 1]
-	val botLeftX = cp[cpOffset + lastRowBase * 2]
-	val botLeftY = cp[cpOffset + lastRowBase * 2 + 1]
-	val botRightX = cp[cpOffset + (cols + lastRowBase) * 2]
-	val botRightY = cp[cpOffset + (cols + lastRowBase) * 2 + 1]
-	val gridU = cols * u
-	val gridV = rows * v
-	val dUx = ((botRightX - topLeftX) + (topRightX - botLeftX)) * 0.5f
-	val dVx = ((botRightX - topLeftX) - (topRightX - botLeftX)) * 0.5f
-	val dUy = ((botRightY - topLeftY) + (topRightY - botLeftY)) * 0.5f
-	val dVy = ((botRightY - topLeftY) - (topRightY - botLeftY)) * 0.5f
-	val originX = (topLeftX + topRightX + botLeftX + botRightX) * 0.25f - (botRightX - topLeftX) * 0.5f
-	val originY = (topLeftY + topRightY + botLeftY + botRightY) * 0.25f - (botRightY - topLeftY) * 0.5f
-	if (u <= -2f || u >= 3f || v <= -2f || v >= 3f) {
-		out[outIndex] = dUx * u + originX + dVx * v
-		out[outIndex + 1] = dVy * v + dUy * u + originY
-		return
-	}
-	var blendU = 0f
-	var blendV = 0f
-	var corner0x = 0f
-	var corner0y = 0f
-	var corner1x = 0f
-	var corner1y = 0f
-	var corner2x = 0f
-	var corner2y = 0f
-	var corner3x = 0f
-	var corner3y = 0f
-	if (u <= 0f) {
-		blendU = (u + 2f) * 0.5f
-		corner3x = originX - 2f * dUx
-		corner3y = originY - 2f * dUy
-		if (v <= 0f) {
-			corner2x = topLeftX
-			corner2y = topLeftY
-			blendV = (v + 2f) * 0.5f
-			corner1x = originX - 2f * dVx
-			corner0x = corner3x - 2f * dVx
-			corner1y = originY - 2f * dVy
-			corner0y = corner3y - 2f * dVy
-		} else if (v < 1f) {
-			var loIdx = gridV.toInt()
-			val edgeHi: Float
-			val hiIdx: Int
-			if (rows == loIdx) {
-				loIdx = rows - 1
-				hiIdx = rows
-				edgeHi = rows.toFloat()
-			} else {
-				hiIdx = loIdx + 1
-				edgeHi = (loIdx + 1).toFloat()
-			}
-			blendV = gridV - loIdx
-			val edgeLo = loIdx.toFloat() / rows
-			corner1x = cp[cpOffset + loIdx * pointsPerRow * 2]
-			corner1y = cp[cpOffset + loIdx * pointsPerRow * 2 + 1]
-			corner2x = cp[cpOffset + hiIdx * pointsPerRow * 2]
-			corner2y = cp[cpOffset + hiIdx * pointsPerRow * 2 + 1]
-			corner0x = edgeLo * dVx + corner3x
-			corner0y = edgeLo * dVy + corner3y
-			corner3x = (edgeHi / rows) * dVx + corner3x
-			corner3y = (edgeHi / rows) * dVy + corner3y
-		} else {
-			corner1x = botLeftX
-			corner1y = botLeftY
-			blendV = (v - 1f) * 0.5f
-			corner0x = corner3x + dVx
-			corner0y = corner3y + dVy
-			corner3x = 3f * dVx + corner3x
-			corner2x = 3f * dVx + originX
-			corner3y = 3f * dVy + corner3y
-			corner2y = 3f * dVy + originY
-		}
-	} else if (u < 1f) {
-		if (v <= 0f) {
-			var loIdx = gridU.toInt()
-			val edgeX: Float
-			val edgeY: Float
-			val edgeHi: Float
-			if (cols == loIdx) {
-				loIdx = cols - 1
-				edgeX = topRightX
-				edgeY = topRightY
-				edgeHi = cols.toFloat()
-			} else {
-				edgeX = cp[cpOffset + (loIdx + 1) * 2]
-				edgeY = cp[cpOffset + (loIdx + 1) * 2 + 1]
-				edgeHi = (loIdx + 1).toFloat()
-			}
-			corner2y = edgeY
-			blendV = (v + 2f) * 0.5f
-			blendU = gridU - loIdx
-			val edgeLo = loIdx.toFloat() / cols
-			corner3x = cp[cpOffset + loIdx * 2]
-			corner3y = cp[cpOffset + loIdx * 2 + 1]
-			corner2x = edgeX
-			corner0x = (edgeLo * dUx + originX) - 2f * dVx
-			corner0y = (edgeLo * dUy + originY) - 2f * dVy
-			corner1x = ((edgeHi / cols) * dUx + originX) - 2f * dVx
-			corner1y = ((edgeHi / cols) * dUy + originY) - 2f * dVy
-		} else if (v >= 1f) {
-			var loIdx = gridU.toInt()
-			val edgeHi: Float
-			val hiIdx: Int
-			if (cols == loIdx) {
-				loIdx = cols - 1
-				hiIdx = cols
-				edgeHi = cols.toFloat()
-			} else {
-				hiIdx = loIdx + 1
-				edgeHi = (loIdx + 1).toFloat()
-			}
-			blendV = (v - 1f) * 0.5f
-			blendU = gridU - loIdx
-			val edgeLo = loIdx.toFloat() / cols
-			corner0x = cp[cpOffset + (loIdx + lastRowBase) * 2]
-			corner0y = cp[cpOffset + (loIdx + lastRowBase) * 2 + 1]
-			corner1x = cp[cpOffset + (lastRowBase + hiIdx) * 2]
-			corner1y = cp[cpOffset + (lastRowBase + hiIdx) * 2 + 1]
-			corner2x = (edgeHi / cols) * dUx + originX + 3f * dVx
-			corner3x = edgeLo * dUx + originX + 3f * dVx
-			corner3y = edgeLo * dUy + originY + 3f * dVy
-			corner2y = (edgeHi / cols) * dUy + originY + 3f * dVy
-		} else {
-			out[outIndex] = originX + dUx * u + dVx * v
-			out[outIndex + 1] = originY + dVy * v + dUy * u
-			return
-		}
-	} else {
-		blendU = (u - 1f) * 0.5f
-		corner2x = 3f * dUx + originX
-		corner2y = 3f * dUy + originY
-		if (v <= 0f) {
-			corner3x = topRightX
-			corner3y = topRightY
-			blendV = (v + 2f) * 0.5f
-			corner0x = (originX + dUx) - 2f * dVx
-			corner1x = corner2x - 2f * dVx
-			corner1y = corner2y - 2f * dVy
-			corner0y = (originY + dUy) - 2f * dVy
-		} else if (v < 1f) {
-			var loIdx = gridV.toInt()
-			val edgeHi: Float
-			val hiIdx: Int
-			if (rows == loIdx) {
-				loIdx = rows - 1
-				hiIdx = rows
-				edgeHi = rows.toFloat()
-			} else {
-				hiIdx = loIdx + 1
-				edgeHi = (loIdx + 1).toFloat()
-			}
-			blendV = gridV - loIdx
-			corner0x = cp[cpOffset + (loIdx * pointsPerRow + cols) * 2]
-			corner0y = cp[cpOffset + (loIdx * pointsPerRow + cols) * 2 + 1]
-			corner3x = cp[cpOffset + (hiIdx * pointsPerRow + cols) * 2]
-			corner3y = cp[cpOffset + (hiIdx * pointsPerRow + cols) * 2 + 1]
-			val edgeLo = loIdx.toFloat() / rows
-			corner1x = edgeLo * dVx + corner2x
-			corner1y = edgeLo * dVy + corner2y
-			corner2x = (edgeHi / rows) * dVx + corner2x
-			corner2y = (edgeHi / rows) * dVy + corner2y
-		} else {
-			corner0x = botRightX
-			corner0y = botRightY
-			blendV = (v - 1f) * 0.5f
-			corner1x = corner2x + dVx
-			corner1y = corner2y + dVy
-			corner3x = originX + dUx + 3f * dVx
-			corner2x = 3f * dVx + corner2x
-			corner3y = originY + dUy + 3f * dVy
-			corner2y = 3f * dVy + corner2y
-		}
-	}
-	if (blendU + blendV <= 1f) {
-		out[outIndex] = (corner1x - corner0x) * blendU + corner0x + (corner3x - corner0x) * blendV
-		out[outIndex + 1] = (corner1y - corner0y) * blendU + corner0y + (corner3y - corner0y) * blendV
-	} else {
-		out[outIndex] = (corner3x - corner2x) * (1f - blendU) + corner2x + (corner1x - corner2x) * (1f - blendV)
-		out[outIndex + 1] = (1f - blendU) * (corner3y - corner2y) + corner2y + (1f - blendV) * (corner1y - corner2y)
-	}
+	kernelWarpApply(cp, cols, rows, bilinear, u, v, out, outIndex, cpOffset)
 }
 
 fun writeRotationXform(

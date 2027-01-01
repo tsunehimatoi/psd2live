@@ -1,184 +1,74 @@
 /** Binds ribbon and pendant meshes to chain warps with pendulum physics under their attachments. */
 package io.github.psd2live.algorithms.binding
 
-import io.github.psd2live.algorithms.physics.PhysicsGroups
-import io.github.psd2live.algorithms.physics.RigPhysicsEdit
-import io.github.psd2live.core.modifier.*
-import io.github.psd2live.format.model.*
-import kotlinx.serialization.json.*
+import io.github.psd2live.core.modifier.ModifierEvaluationInput
+import io.github.psd2live.core.modifier.ModifierModelChanges
+import io.github.psd2live.core.modifier.ReadingModifierAlgorithmPlugin
+import io.github.psd2live.core.modifier.RigModifierInstance
 
 /** Binds each ribbon or pendant to its source attachment and adds its own pendulum axes. */
 class RibbonsAlgorithm : ReadingModifierAlgorithmPlugin {
     override fun changes(input: ModifierEvaluationInput, instance: RigModifierInstance, checkpoint: () -> Unit): ModifierModelChanges {
-        require(instance.version == VERSION && instance.targets.all { it.kind == "mesh" })
         val source = RibbonsInputs.decode(input.context)
-        val dependencies = instance.config["dependencies"]?.jsonObject.orEmpty()
-        val providers = dependencies + ("rig.scaffold" to instance.config.getValue("scaffold"))
-        require(providers.keys == setOf("rig.scaffold", "body/legacy", "face/legacy"))
-        val upstream = providers.mapValues { (capability, owner) ->
-            input.providers(capability).singleOrNull {
-                it.instanceId == owner.jsonPrimitive.content && it.targets.containsAll(instance.targets)
-            } ?: error("Missing ribbons provider: $capability")
-        }
-        val structure = upstream.getValue("rig.scaffold")
-        val scaffold = RigModifierInstance(requireNotNull(structure.instanceId), structure.type, structure.version,
-            structure.targets, config = structure.config, outputAliases = structure.outputAliases, plugin = structure.plugin)
-        val values = instance.config["values"]?.jsonObject.orEmpty()
-        require(values.keys.all { it == "swing" })
-        val swing = values["swing"]?.jsonPrimitive?.float ?: 100f
-        require(swing in 30f..200f)
-        fun plan(withSkirt: Boolean) = ChainMotion.plan(
-            source.layers.filter { withSkirt || it.kind != ChainKind.SKIRT }.map {
-                ChainMotion.Layer(it.id, it.tag, RibbonsInputs.bounds(it.bounds), it.pixels, it.kind)
-            }, Float.MAX_VALUE, { kind, frame -> frame.top + frame.height * when (kind) {
-                ChainKind.SKIRT -> .12f
-                ChainKind.RIBBON -> .1f
-                else -> 0f
-            } }, swing / 100f, .5f,
-        ).associateBy { it.layerId }
-        val plain = plan(false)
-        val mixed = if (source.skirtTargets.isEmpty()) plain else plan(true)
-        val layers = source.layers.flatMap { layer -> layer.meshes.map { it to layer } }.toMap()
-        val selected = instance.targets.filter { it.id in layers }
-        if (selected.isEmpty()) {
-            require(instance.config["physicsEnabled"]?.jsonPrimitive?.booleanOrNull == false ||
-                instance.config["physics"]?.jsonObject.orEmpty().isEmpty()) { "Unavailable ribbons physics group" }
-            return ModifierModelChanges()
-        }
-        val raw = ScaffoldMeshContext.decodeRawMeshes(input.context.resources.getValue("source_meshes"), checkpoint)
-        val beforeParameters = input.parameters
-        val parameters = linkedMapOf<String, Parameter>()
-        val warps = linkedMapOf<String, Deformer>()
-        val active = linkedMapOf<String, ChainMotion>()
-        val parts = input.parts.associateBy { it.id }
-        val addedParts = linkedMapOf<String, Part>()
-        val updatedParts = linkedMapOf<String, Part>()
-        val meshes = buildList {
-            for (target in selected) {
-                checkpoint()
-                val id = target.id
-                val layer = layers.getValue(id)
-                val chain = (if (id in source.skirtTargets) mixed else plain).getValue(layer.id)
-                val aliases = chain.aliases(instance)
-                val prior = active.putIfAbsent(chain.key, chain)
-                require(prior == null || prior == chain) { "Conflicting ribbons chain order for ${layer.id}" }
-                for ((native, alias) in aliases) parameters.putIfAbsent(alias, Parameter(alias,
-                    layer.parameterName.replace(TOKEN, ChainLabels.parameter(input.context, chain, native)), -1f, 1f, 0f,
-                    blend = true, keys = Floats.values(-1f, 0f, 1f)))
-                val before = requireNotNull(input.mesh(id)) { "Missing ribbons mesh: $id" }
-                val branch = input.parentsOfMesh(id)
-                val model = RigIR(input.canvas, beforeParameters, deformers = branch, meshes = listOf(before))
-                val attachment = requireNotNull(layer.attachment)
-                val frame = RibbonsInputs.bounds(attachment.frame)
-                val anchor = ScaffoldBinding.deformerId(scaffold, id, attachment.deformer)
-                require(BindingWrap.hasAncestor(branch, before.parent, anchor)) { "Ribbon or pendant $id requires source attachment $anchor" }
-                val part = if (attachment.accessoryName == null) {
-                    ScaffoldBinding.partId(scaffold, id, attachment.part)
-                } else {
-                    // Ear art lives in the face part, but its clothing carrier has an accessory part.
-                    val accessory = ScaffoldBinding.partId(instance, id, attachment.part, scaffold.version >= 2)
-                    require(accessory !in parts) { "Ribbon accessory part ID collision: $accessory" }
-                    val head = ScaffoldBinding.partId(scaffold, id, "PartHead")
-                    val parent = updatedParts[head] ?: parts.getValue(head)
-                    val child = ChildRef.PartRef(accessory)
-                    if (child !in parent.children) updatedParts[head] = parent.copy(children = parent.children + child)
-                    addedParts.putIfAbsent(accessory, Part(accessory, attachment.accessoryName, emptyList()))
-                    accessory
-                }
-                val warpId = ScaffoldBinding.deformerId(instance, id, "SourceChain:${chain.key}", scaffold.version >= 2)
-                val native = warp(chain, warpId, layer.warpName, anchor, frame, part, aliases)
-                val carrier = BindingWrap.reparentSafely(model, before, native, anchor,
-                    before.parent, instance.outputId("$id/carrier-frame"), checkpoint)
-                val existing = warps.putIfAbsent(carrier.id, carrier)
-                require(existing == null || existing == carrier) { "Conflicting shared ribbons carrier: $warpId" }
-                val sourceMesh = raw.getValue(layer.id)
-                val moved = move(model, before, carrier, anchor, frame, chain.frame, sourceMesh, checkpoint)
-                add(ModifierObjectUpdate(before, before.copy(parent = moved.parent, geometry = moved.geometry,
-                    offsets = moved.offsets, shapes = moved.shapes)))
-            }
-        }
-        val added = parameters.values.filter { candidate ->
-            val existing = beforeParameters.firstOrNull { it.id == candidate.id } ?: return@filter true
-            require(existing.copy(name = candidate.name) == candidate) { "Incompatible ribbons parameter: ${candidate.id}" }
-            false
-        }
-        val tree = input.parameterTree
-        val parameterView = RigIR(input.canvas, beforeParameters, parameterTree = tree)
-        val nextTree = if (added.isEmpty()) tree else HairChainsParameterTree.append(parameterView,
-            ModifierParameterGroups.resolveId(instance, ModifierParameterGroups.PHYSICS), source.folder, added.map { it.id })
-        val physics = physics(input, instance, active.values, (beforeParameters.map { it.id } + parameters.keys).toSet(), source, checkpoint)
-        return ModifierModelChanges(parameters = ModifierObjectChanges(added = added), meshes = ModifierObjectChanges(updated = meshes),
-            deformers = ModifierObjectChanges(added = warps.values.toList()), physicsGroups = physics,
-            parts = ModifierObjectChanges(added = addedParts.values.toList(), updated = updatedParts.map { (id, part) ->
-                ModifierObjectUpdate(parts.getValue(id), part)
-            }),
-            parameterTree = nextTree.takeIf { it != tree }?.let { ModifierFieldChange(tree, it) })
-    }
-
-    private fun move(model: RigIR, mesh: Mesh, carrier: Deformer.Warp, anchor: String, parentFrame: Bounds,
-                     frame: Bounds, raw: ScaffoldMesh.RawMesh, checkpoint: () -> Unit): Mesh {
-        val geometry = requireNotNull(mesh.geometry)
-        val next = mesh.copy(parent = carrier.id)
-        fun normalized(bounds: Bounds) = Floats.wrap(FloatArray(raw.rigPositions.size) { i ->
-            if (i % 2 == 0) (raw.rigPositions[i] - bounds.left) / bounds.width.coerceAtLeast(1e-4f)
-            else (raw.rigPositions[i] - bounds.top) / bounds.height.coerceAtLeast(1e-4f)
-        })
-        if (BindingWrap.isDirectParent(mesh.parent, anchor) && geometry.positions == normalized(parentFrame) &&
-            mesh.shapes.isEmpty() && mesh.offsets?.cells.orEmpty().all { it.form.deltas.shared().all { delta -> delta == 0f } }) {
-            return next.copy(geometry = MeshGeometry(normalized(frame), geometry.uvs, geometry.indices))
-        }
-        return BindingWrap.carriedToWrapper(model, mesh, carrier, checkpoint)
-    }
-
-    private fun warp(chain: ChainMotion, id: String, name: String, parent: String, parentFrame: Bounds, part: String,
-                     aliases: Map<String, String>): Deformer.Warp {
-        val rows = ChainMotion.ROWS
-        val columns = ChainMotion.COLUMNS
-        val frame = chain.frame
-        val carrier = ScaffoldPairs.identityWarp(id, name, parent, frame, parentFrame, part, rows, columns)
-        val rest = FloatArray((rows + 1) * (columns + 1) * 2)
-        var i = 0
-        for (row in 0..rows) for (column in 0..columns) {
-            rest[i++] = frame.left + frame.width * column / columns
-            rest[i++] = frame.top + frame.height * row / rows
-        }
-        val shapes = chain.shapes(rest, rows, columns) { points -> FloatArray(points.size) { index ->
-            if (index % 2 == 0) (points[index] - parentFrame.left) / parentFrame.width.coerceAtLeast(1e-4f)
-            else (points[index] - parentFrame.top) / parentFrame.height.coerceAtLeast(1e-4f)
-        } }.map { it.copy(parameter = aliases.getValue(it.parameter)) }
-        return carrier.copy(shapes = shapes)
-    }
-
-    private fun physics(input: ModifierEvaluationInput, instance: RigModifierInstance, active: Collection<ChainMotion>,
-                        available: Set<String>, source: RibbonsInputs.Measurements, checkpoint: () -> Unit):
-        ModifierObjectChanges<PhysicsGroup> {
-        if (instance.config["physicsEnabled"]?.jsonPrimitive?.booleanOrNull == false) return ModifierObjectChanges()
-        val rules = linkedMapOf<String, RigPhysicsEdit>()
-        for (chain in active) {
-            checkpoint()
-            val aliases = chain.aliases(instance)
-            for (rule in ChainMotion.physics(available + aliases.keys, .5f) { key, name ->
-                (if (key == "model.physics.clothChain") source.swayLabel else source.bounceLabel).replace(TOKEN, ChainLabels.physics(input.context, name))
-            }.filter { rule -> rule.outputs.all { it.parameter in aliases } }) {
-                val slot = "chain:${chain.key}:${chain.suffix(rule.outputs.first().parameter)}"
-                rules[slot] = rule.copy(outputs = rule.outputs.map { it.copy(parameter = aliases.getValue(it.parameter)) })
-            }
-        }
-        val overrides = instance.config["physics"]?.jsonObject.orEmpty()
-        require(overrides.keys.all { it in rules }) { "Unavailable ribbons physics group" }
-        val before = input.physics
-        val groups = rules.map { (slot, native) ->
-            val edit = overrides[slot]?.jsonObject?.let(RigPhysicsEdit::fromJson) ?: native
-            require(edit.inputs.isNotEmpty() && edit.outputs.isNotEmpty() && edit.parameters.all { it in available } &&
-                edit.inputs.none { source -> edit.outputs.any { it.parameter == source.parameter } }) { "Invalid ribbons physics $slot" }
-            PhysicsGroups.fromSetting(edit.copy(id = instance.outputId("physics:$slot")))
-        }
-        val reused = groups.mapNotNull { group -> before.groups.firstOrNull { it.copy(id = group.id, name = group.name) == group } }
-        val additions = groups.filter { group -> reused.none { it.copy(id = group.id, name = group.name) == group } }
-        val impulses = ExpressionAlgorithm.addPhysicsInputs(RigIR(input.canvas, input.parameters,
-            physics = before.copy(groups = additions)), listOf(instance), source.impulses).physics.groups
-        PhysicsGroups.validateAppend(before, impulses)
-        return ModifierObjectChanges(added = impulses, reused = reused.distinct())
+        return ChainBindingRunner.run(
+            input = input,
+            instance = instance,
+            request = ChainBindingRunner.Request(
+                label = "ribbons",
+                accessoryCollisionLabel = "Ribbon",
+                expectedVersion = VERSION,
+                layers = source.layers.map { layer ->
+                    val attachment = layer.attachment
+                    ChainBindingRunner.LayerSpec(
+                        id = layer.id,
+                        meshes = layer.meshes,
+                        parameterName = layer.parameterName,
+                        warpName = layer.warpName,
+                        attachmentFrame = attachment?.let { RibbonsInputs.bounds(it.frame) },
+                        attachmentPart = attachment?.part,
+                        accessoryName = attachment?.accessoryName,
+                        resolveAnchor = { scaffold, id, branch, parent ->
+                            val anchor = ScaffoldBinding.deformerId(scaffold, id, requireNotNull(attachment).deformer)
+                            require(BindingWrap.hasAncestor(branch, parent, anchor)) {
+                                "Ribbon or pendant $id requires source attachment $anchor"
+                            }
+                            anchor
+                        },
+                    )
+                },
+                physics = ChainBindingRunner.PhysicsConfig(
+                    folder = source.folder,
+                    swayKey = "model.physics.clothChain",
+                    swayLabel = source.swayLabel,
+                    bounceLabel = source.bounceLabel,
+                    impulses = source.impulses,
+                ),
+                planChains = { swingFactor ->
+                    fun plan(withSkirt: Boolean) = ChainMotion.plan(
+                        source.layers.filter { withSkirt || it.kind != ChainKind.SKIRT }.map {
+                            ChainMotion.Layer(it.id, it.tag, RibbonsInputs.bounds(it.bounds), it.pixels, it.kind)
+                        },
+                        Float.MAX_VALUE,
+                        { kind, frame ->
+                            frame.top + frame.height * when (kind) {
+                                ChainKind.SKIRT -> .12f
+                                ChainKind.RIBBON -> .1f
+                                else -> 0f
+                            }
+                        },
+                        swingFactor,
+                        .5f,
+                    ).associateBy { it.layerId }
+                    val plain = plan(false)
+                    val mixed = if (source.skirtTargets.isEmpty()) plain else plan(true)
+                    val lookup: (String, String) -> ChainMotion = { meshId, layerId ->
+                        (if (meshId in source.skirtTargets) mixed else plain).getValue(layerId)
+                    }
+                    lookup
+                },
+            ),
+            checkpoint = checkpoint,
+        )
     }
 
     companion object {

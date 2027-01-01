@@ -146,18 +146,22 @@ private data class LegacyLiftVertexEntry(
  * Lifts any legacy cross-mesh bindings (`ir.glues`) once at load/prepare time into per-mesh
  * independent [DeformInfluence] (`WEIGHTED_SUM`) entries via exact symbolic linear expansion.
  */
-internal fun liftLegacyGlues(
+public fun liftLegacyGlues(
 	ir: RigIR,
 	channelOverrides: Map<Pair<String, Channel>, ChannelValue> = emptyMap(),
+	maxTermsPerVertex: Int = Int.MAX_VALUE,
+	maxTotalTerms: Int = Int.MAX_VALUE,
 ): RigIR {
 	if (ir.glues.isEmpty()) return ir
 	val meshById = ir.meshes.associateBy { it.id }
 	val dynamicChannels = ArrayList<KeyGrid<ChannelValue>>()
 	val state = HashMap<String, HashMap<Int, MutableMap<LegacyLiftTermKey, LegacyLiftTermMeta>>>()
+	var totalTerms = 0
 
 	fun exprOf(meshId: String, vertex: Int): MutableMap<LegacyLiftTermKey, LegacyLiftTermMeta> {
 		val byVertex = state.getOrPut(meshId) { HashMap() }
 		return byVertex.getOrPut(vertex) {
+			totalTerms++
 			LinkedHashMap<LegacyLiftTermKey, LegacyLiftTermMeta>().apply {
 				put(LegacyLiftTermKey(meshId, vertex, emptyList()), LegacyLiftTermMeta(1f, null, -1))
 			}
@@ -170,10 +174,27 @@ internal fun liftLegacyGlues(
 		deltaWeight: Float,
 		groupId: String?,
 		order: Int,
+		targetMesh: String,
+		targetVertex: Int,
+		activeGlueId: String,
+		activeGlueIndex: Int,
+		prevVertexTerms: Int,
 	) {
 		if (abs(deltaWeight) < LEGACY_LIFT_WEIGHT_EPS) return
 		val prev = target[key]
 		if (prev == null) {
+			if (target.size >= maxTermsPerVertex) {
+				throw IllegalStateException(
+					"Legacy glue lifting exceeded maximum $maxTermsPerVertex symbolic terms on mesh '$targetMesh' vertex $targetVertex " +
+						"while lifting glue '$activeGlueId' (index $activeGlueIndex); chained dynamic glues cause exponential expansion",
+				)
+			}
+			if (totalTerms - prevVertexTerms + target.size >= maxTotalTerms) {
+				throw IllegalStateException(
+					"Legacy glue lifting exceeded maximum $maxTotalTerms total symbolic terms while lifting glue '$activeGlueId' " +
+						"(index $activeGlueIndex) on mesh '$targetMesh' vertex $targetVertex",
+				)
+			}
 			target[key] = LegacyLiftTermMeta(deltaWeight, groupId, order)
 		} else {
 			val nextWeight = prev.weight + deltaWeight
@@ -226,36 +247,39 @@ internal fun liftLegacyGlues(
 				weight: Float,
 			) {
 				if (abs(weight) < LEGACY_LIFT_WEIGHT_EPS) return
+				val byVertex = state.getOrPut(targetMesh) { HashMap() }
+				val prevVertexTerms = byVertex[targetVertex]?.size ?: 0
 				val next = LinkedHashMap<LegacyLiftTermKey, LegacyLiftTermMeta>()
 				if (dynamicChannelId < 0) {
 					val f = weight * staticIntensity
 					val invF = 1f - f
 					for ((k, meta) in selfSnap) {
-						mergeInto(next, k, meta.weight * invF, meta.groupId, meta.order)
+						mergeInto(next, k, meta.weight * invF, meta.groupId, meta.order, targetMesh, targetVertex, groupId, glueIndex, prevVertexTerms)
 					}
 					for ((k, meta) in otherSnap) {
 						val g = meta.groupId ?: groupId
 						val o = if (meta.order >= 0) meta.order else glueIndex
-						mergeInto(next, k, meta.weight * f, g, o)
+						mergeInto(next, k, meta.weight * f, g, o, targetMesh, targetVertex, groupId, glueIndex, prevVertexTerms)
 					}
 				} else {
 					for ((k, meta) in selfSnap) {
-						mergeInto(next, k, meta.weight, meta.groupId, meta.order)
+						mergeInto(next, k, meta.weight, meta.groupId, meta.order, targetMesh, targetVertex, groupId, glueIndex, prevVertexTerms)
 					}
 					for ((k, meta) in otherSnap) {
 						val nextCh = (k.channelIds + dynamicChannelId).sorted()
 						val g = meta.groupId ?: groupId
 						val o = if (meta.order >= 0) meta.order else glueIndex
-						mergeInto(next, LegacyLiftTermKey(k.originMesh, k.originVertex, nextCh), meta.weight * weight, g, o)
+						mergeInto(next, LegacyLiftTermKey(k.originMesh, k.originVertex, nextCh), meta.weight * weight, g, o, targetMesh, targetVertex, groupId, glueIndex, prevVertexTerms)
 					}
 					for ((k, meta) in selfSnap) {
 						val nextCh = (k.channelIds + dynamicChannelId).sorted()
 						val g = meta.groupId ?: groupId
 						val o = if (meta.order >= 0) meta.order else glueIndex
-						mergeInto(next, LegacyLiftTermKey(k.originMesh, k.originVertex, nextCh), -meta.weight * weight, g, o)
+						mergeInto(next, LegacyLiftTermKey(k.originMesh, k.originVertex, nextCh), -meta.weight * weight, g, o, targetMesh, targetVertex, groupId, glueIndex, prevVertexTerms)
 					}
 				}
-				state.getOrPut(targetMesh) { HashMap() }[targetVertex] = next
+				byVertex[targetVertex] = next
+				totalTerms = totalTerms - prevVertexTerms + next.size
 			}
 
 			applyUpdate(glue.meshA, pair.a, snapA, snapB, pair.weightA)
