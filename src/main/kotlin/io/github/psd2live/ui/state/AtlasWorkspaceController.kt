@@ -234,9 +234,13 @@ internal class AtlasWorkspaceController(private val vm: PSD2LiveViewModel) {
 		val overlay = vm._state.value.textureWorkspace.shown
 		val pages = placed.values.mapTo(HashSet()) { it.page }
 		val shown = pages.flatMap { page -> snapshot.shownTiles(page, overlay) }.map { placed[it.layerId] ?: it }
+		val adaptive = snapshot.atlas.config.shrinkTailPage
+		val maxDim = snapshot.atlas.config.pageSize
 		return placed.values.any { tile ->
 			val page = snapshot.atlas.pages.getOrNull(tile.page)
-			page == null || tile.x < 0 || tile.y < 0 || tile.x + tile.width > page.width || tile.y + tile.height > page.height ||
+			val limitW = if (page == null) 0 else if (adaptive) maxOf(page.width, maxDim) else page.width
+			val limitH = if (page == null) 0 else if (adaptive) maxOf(page.height, maxDim) else page.height
+			page == null || tile.x < 0 || tile.y < 0 || tile.x + tile.width > limitW || tile.y + tile.height > limitH ||
 				snapshot.collides(tile, tile.x, tile.y, shown)
 		}
 	}
@@ -456,8 +460,11 @@ internal class AtlasWorkspaceController(private val vm: PSD2LiveViewModel) {
 			if (turned == tile.rotation) return@mapNotNull null
 			val (newW, newH) = tile.rotatedAabbSize(turned)
 			val pageInfo = snapshot.atlas.pages.getOrNull(tile.page)
-			val maxX = ((pageInfo?.width ?: snapshot.atlas.config.pageSize) - newW).coerceAtLeast(0)
-			val maxY = ((pageInfo?.height ?: snapshot.atlas.config.pageSize) - newH).coerceAtLeast(0)
+			val adaptive = snapshot.atlas.config.shrinkTailPage
+			val limitW = if (adaptive) maxOf(pageInfo?.width ?: 0, snapshot.atlas.config.pageSize) else (pageInfo?.width ?: snapshot.atlas.config.pageSize)
+			val limitH = if (adaptive) maxOf(pageInfo?.height ?: 0, snapshot.atlas.config.pageSize) else (pageInfo?.height ?: snapshot.atlas.config.pageSize)
+			val maxX = (limitW - newW).coerceAtLeast(0)
+			val maxY = (limitH - newH).coerceAtLeast(0)
 			val nextX = Math.round(tile.x + tile.width / 2f - newW / 2f).coerceIn(0, maxX)
 			val nextY = Math.round(tile.y + tile.height / 2f - newH / 2f).coerceIn(0, maxY)
 			id to tile.copy(x = nextX, y = nextY, width = newW, height = newH, rotation = turned, rotatedOffsetX = 0f, rotatedOffsetY = 0f)
@@ -471,6 +478,8 @@ internal class AtlasWorkspaceController(private val vm: PSD2LiveViewModel) {
 		val moving = layerIds.mapNotNull { snapshot.tilesByLayer[it]?.shownAs(overlay) }.filter { it.page != page }
 		if (moving.isEmpty()) return false
 		val size = snapshot.atlas.pages[page]
+		val limitW = if (snapshot.atlas.config.shrinkTailPage) maxOf(size.width, snapshot.atlas.config.pageSize) else size.width
+		val limitH = if (snapshot.atlas.config.shrinkTailPage) maxOf(size.height, snapshot.atlas.config.pageSize) else size.height
 		val padding = snapshot.atlas.config.safetyMarginPx
 		val standing = snapshot.shownTiles(page, overlay).filter { tile -> moving.none { it.layerId == tile.layerId } }.toMutableList()
 		val placed = LinkedHashMap<String, WorkspaceAtlasTile>()
@@ -478,7 +487,7 @@ internal class AtlasWorkspaceController(private val vm: PSD2LiveViewModel) {
 			val xs = (listOf(0) + standing.map { it.x + it.width + padding }).distinct().sorted()
 			val ys = (listOf(0) + standing.map { it.y + it.height + padding }).distinct().sorted()
 			val spot = ys.asSequence().flatMap { y -> xs.asSequence().map { x -> x to y } }
-				.filter { (x, y) -> x + tile.width <= size.width && y + tile.height <= size.height }
+				.filter { (x, y) -> x + tile.width <= limitW && y + tile.height <= limitH }
 				.firstOrNull { (x, y) -> !snapshot.collides(tile.copy(page = page, x = x, y = y), x, y, standing) }
 			if (spot == null) {
 				updateTextureWorkspace { it.copy(error = tr("texture.page.full", page + 1)) }

@@ -461,6 +461,9 @@ class WorkspaceTextureView internal constructor(private val capture: WorkspaceCa
         if (other == null) return false
         if (other === model.atlas) return true
         if (other.pages.size != model.atlas.pages.size) return false
+        for (i in model.atlas.pages.indices) {
+            if (other.pages[i].width != model.atlas.pages[i].width || other.pages[i].height != model.atlas.pages[i].height) return false
+        }
         if (other.placementByLayerId.size != model.atlas.placementByLayerId.size) return false
         return model.atlas.placementByLayerId.all { (k, v) -> other.placementByLayerId[k] == v }
     }
@@ -498,7 +501,15 @@ class WorkspaceTextureView internal constructor(private val capture: WorkspaceCa
             padding = snap.config.safetyMarginPx,
             pageSize = snap.config.pageSize,
             maxPages = snap.config.maxPages,
-            pageDimensions = { page -> dimsByPage[page] ?: defaultDims },
+            pageDimensions = { page ->
+                if (snap.config.shrinkTailPage) {
+                    val cur = dimsByPage[page]
+                    if (cur != null) maxOf(cur.first, snap.config.pageSize) to maxOf(cur.second, snap.config.pageSize)
+                    else defaultDims
+                } else {
+                    dimsByPage[page] ?: defaultDims
+                }
+            },
         )
     }
 }
@@ -1198,12 +1209,12 @@ internal object WorkspaceTextureEdits {
             if (p.page !in next.indices) continue
             val spec = next[p.page]
             if (p.x < 0 || p.y < 0) continue
-            val reqW = p.x + p.width
-            val reqH = p.y + p.height
+            val reqW = p.x.toLong() + p.width.toLong()
+            val reqH = p.y.toLong() + p.height.toLong()
             if (reqW <= spec.width && reqH <= spec.height) continue
             val needed = maxOf(reqW, reqH)
             if (needed > config.pageSize) continue
-            var dim = maxOf(spec.width, spec.height, AtlasPackConfig.MIN_PAGE_SIZE)
+            var dim = AtlasPackConfig.MIN_PAGE_SIZE
             while (dim < needed && dim < config.pageSize) dim = dim shl 1
             dim = dim.coerceAtMost(config.pageSize)
             if (dim != spec.width || dim != spec.height) {

@@ -166,8 +166,10 @@ class TextureSnapshot(private val view: WorkspaceTextureView) {
 		val rules = io.github.psd2live.application.atlas.WorkspaceAtlasPlacements
 		val moved = view.placed(tile.copy(x = x, y = y))
 		val pageSpec = atlas.pages.getOrNull(tile.page) ?: atlas.pages.firstOrNull()
-		val pageWidth = pageSpec?.width ?: atlas.config.pageSize
-		val pageHeight = pageSpec?.height ?: atlas.config.pageSize
+		val rawW = pageSpec?.width ?: atlas.config.pageSize
+		val rawH = pageSpec?.height ?: atlas.config.pageSize
+		val pageWidth = if (atlas.config.shrinkTailPage) maxOf(rawW, atlas.config.pageSize) else rawW
+		val pageHeight = if (atlas.config.shrinkTailPage) maxOf(rawH, atlas.config.pageSize) else rawH
 		if (rules.outside(moved, pageWidth, pageHeight, atlas.config.maxPages)) return true
 		val committedSelf = tilesByLayer[tile.layerId]
 		val selfUnchanged = committedSelf != null &&

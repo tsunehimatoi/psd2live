@@ -1137,4 +1137,61 @@ class AtlasEnginePackingTest {
 			assertTrue(plan.pages.all { it.width <= 4096 && it.height <= 4096 }, "Should prefer 2x4096 over 1x8192, got ${plan.pages}")
 		}
 	}
+
+	@Test
+	fun manualModeEnforcesLoweredPageSizeFixedPagesAndAdaptiveExpansion() {
+		fun makeScene(specs: List<Pair<Int, Int>>): Pair<AssetPool, List<ArtMeshNode>> {
+			val assets = ArrayList<ImageAsset>(specs.size)
+			val meshes = ArrayList<ArtMeshNode>(specs.size)
+			specs.forEachIndexed { idx, (w, h) ->
+				val aid = AssetId("man_$idx")
+				assets += ImageAsset(aid, "M$idx", null, AssetKind.BITMAP, AssetOrigin.PSD_LAYER, DirectRasterPixelData(patternedRaster(w, h, idx + 1)))
+				meshes += quadMesh("mesh_$idx", aid, w.toFloat(), h.toFloat())
+			}
+			return AssetPool(assets = assets) to meshes
+		}
+
+		// Start with 2 small islands adaptively shrunk to 256x256 under a 1024x1024 budget.
+		val (pool2, meshes2) = makeScene(listOf(80 to 80, 80 to 80))
+		val adaptiveCfg = AtlasPackConfig(pageSize = 1024, maxPages = 1, safetyMarginPx = 2, compressUniformRegions = false, shrinkTailPage = true)
+		val (basePlan, _) = AtlasEngine.solve(pool2, meshes2, adaptiveCfg, AtlasMode.AUTO)
+		assertEquals(256 to 256, basePlan.pages.single().width to basePlan.pages.single().height)
+
+		// 1. Disabling shrinkTailPage in MANUAL must restore fixed pageSize x pageSize (not trap at 256x256).
+		val (fixedManual, _) = AtlasEngine.solve(
+			assets = pool2,
+			meshes = meshes2,
+			config = adaptiveCfg.copy(shrinkTailPage = false),
+			mode = AtlasMode.MANUAL,
+			existingPlan = basePlan,
+		)
+		assertEquals(1024 to 1024, fixedManual.pages.single().width to fixedManual.pages.single().height)
+		assertTrue(fixedManual.lockedConflicts.isEmpty())
+
+		// 2. Adding a 300x300 island in MANUAL with shrinkTailPage=true must expand Page 0 to 512x512 (stay 1 page, zero shuffle of existing tiles).
+		val (pool3, meshes3) = makeScene(listOf(80 to 80, 80 to 80, 300 to 300))
+		val (expandedManual, _) = AtlasEngine.solve(
+			assets = pool3,
+			meshes = meshes3,
+			config = adaptiveCfg,
+			mode = AtlasMode.MANUAL,
+			existingPlan = basePlan,
+		)
+		assertEquals(1, expandedManual.pages.size, "Must expand shrunk page 0 instead of overflowing to page 1")
+		assertEquals(512 to 512, expandedManual.pages.single().width to expandedManual.pages.single().height)
+		assertEquals(basePlan.placementForMesh("mesh_0"), expandedManual.placementForMesh("mesh_0"))
+		assertEquals(basePlan.placementForMesh("mesh_1"), expandedManual.placementForMesh("mesh_1"))
+		assertTrue(expandedManual.lockedConflicts.isEmpty())
+
+		// 3. Lowering config.pageSize in MANUAL below existing page size must enforce the new ceiling and flag out-of-bounds conflicts.
+		val (cappedManual, _) = AtlasEngine.solve(
+			assets = pool3,
+			meshes = meshes3,
+			config = adaptiveCfg.copy(pageSize = 256),
+			mode = AtlasMode.MANUAL,
+			existingPlan = expandedManual,
+		)
+		assertEquals(256 to 256, cappedManual.pages.single().width to cappedManual.pages.single().height)
+		assertTrue(cappedManual.lockedConflicts.isNotEmpty(), "Lowering pageSize below existing 300x300 island must report out-of-bounds conflict")
+	}
 }

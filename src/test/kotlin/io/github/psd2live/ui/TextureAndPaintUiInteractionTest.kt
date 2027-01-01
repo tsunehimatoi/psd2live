@@ -223,6 +223,11 @@ class TextureAndPaintUiInteractionTest {
 		val tileA = snapshot.tilesByLayer.getValue("layer_a")
 		val conflicts = view.conflicts(mapOf("layer_a" to tileA.copy(x = tileA.x + 1)))
 		assertTrue(conflicts.single().overlaps.none { it == "mesh_a" }, "Must not self-collide with mesh alias")
+		// On an adaptively shrunk 256x256 page under a 512px budget, moving/upscaling within 512px must not report outsidePage.
+		val expandedMove = view.conflicts(mapOf("layer_a" to tileA.copy(x = 300, y = 300))).single()
+		assertFalse(expandedMove.outsidePage, "Adaptive page check must allow valid placement within config.pageSize=512")
+		assertTrue(expandedMove.overlaps.isEmpty(), "Adaptive placement at (300,300) must not overlap tiles at origin")
+		assertFalse(snapshot.collides(tileA.copy(x = 300, y = 300), 300, 300, snapshot.tiles(0).filter { it.layerId != "layer_a" }))
 
 		val cache = AtlasOverlaySceneCache()
 		val viewport = CanvasViewport(1.0, 0.0, 0.0, 512f, 512f)
