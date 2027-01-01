@@ -67,6 +67,7 @@ import io.github.psd2live.project.WorkspaceDocument
 import io.github.psd2live.project.WorkspaceRevisions
 import io.github.psd2live.project.WorkspaceStore
 import io.github.psd2live.project.config
+import io.github.psd2live.rig.model.PuppetModel
 import io.github.psd2live.scenario.Characters
 import io.github.psd2live.targets.cubism.Cmo3Target
 import io.github.psd2live.targets.cubism.cmo3.Cmo3GraphIndex
@@ -498,6 +499,30 @@ class ExplicitLegacyConversionTest {
 			val farthest = wanted.indices.maxOf { abs(wanted[it] - points[it]) }
 			assertTrue(farthest <= 1e-3f, "${mesh.id} is $farthest away from its edited key")
 		}
+	}
+
+	/** An old project over the art of a drawn head: the meshes it kept for its layers, the author's [journal] and the modifiers over it. */
+	private fun handEdited(name: String, journal: JsonArray, stack: RigModifierStack = RigModifierStack(), core: JsonObject = JsonObject(emptyMap()),
+	                       entries: Map<String, ByteArray> = emptyMap()): Path = temp.resolve("$name.psd2live").also { archive ->
+		writeLegacyV3Archive(archive, name, Characters.head(physics = false), journalChunks = listOf(journal), extraZipEntries = entries,
+			extraRigEntries = mapOf("core" to core, "modifierStack" to stack.toJson()))
+	}
+
+	private suspend fun converted(archive: Path, path: ProjectMigrationPath = ProjectMigrationPath.LOSSLESS_SOLIDIFY): PuppetModel {
+		val repo = ProjectRepository(writeHeadCache = false)
+		assertTrue(ProjectMigrationGateway.convertLegacyArchive(archive, keepBackup = false, path = path, repository = repo).converted)
+		return repo.open(archive, LegacyMigrationPolicy.REQUIRE_EXPLICIT_CONVERSION).use { SceneStateMapper.toPuppetModel(it.history.head().snapshot.scene) }
+	}
+
+	private fun journal(vararg entries: String) = JsonArray(entries.map(Json::parseToJsonElement))
+
+	@Test
+	fun anEditNothingConvertsStopsTheConversionAndLeavesTheProject() = runBlocking<Unit> {
+		val archive = handEdited("unconverted", journal("""{"op":"canvas_depth_split"}"""))
+		val before = Files.readAllBytes(archive)
+		val failure = assertFailsWith<IllegalStateException> { converted(archive) }
+		assertTrue("canvas_depth_split" in failure.message!!, failure.message)
+		assertTrue(before.contentEquals(Files.readAllBytes(archive)))
 	}
 
 	@Test

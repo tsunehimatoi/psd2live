@@ -514,11 +514,12 @@ internal object MeshSpatialResampler {
 
     /**
      * Resolves points for a `canvas_geometry` command on an ArtMesh, resampling deltas when topology changed
-     * and normalized `rest_positions` anchors are present.
+     * and normalized `rest_positions` anchors are present. Commands recorded up to 4.1.4 hold moves ([movedPoints])
+     * in place of points.
      */
     fun resolveCanvasGeometryPoints(command: JsonObject, basePoints: FloatArray, mesh: DrawableMesh?): FloatArray {
         val rawPoints = command["points"]?.jsonArray?.map { it.jsonPrimitive.float }?.toFloatArray()
-            ?: return basePoints
+            ?: return if ("d" in command) movedPoints(command, basePoints, mesh) else basePoints
         if (rawPoints.size == basePoints.size || mesh == null) return rawPoints
         val kind = command["kind"]?.jsonPrimitive?.contentOrNull
         if (kind in setOf("warp", "rotation")) return rawPoints
@@ -537,6 +538,30 @@ internal object MeshSpatialResampler {
         }
         val resampledDeltas = resampleVec2Field(oldDeltas, srcNorm, dstNorm)
         return FloatArray(basePoints.size) { basePoints[it] + resampledDeltas[it] }
+    }
+
+    /**
+     * [basePoints] with the moves a command records as `d`: whole steps of 2^`q` for the vertices `i` lists, or for
+     * every vertex without `i`. `n` counts the values of the geometry they were recorded on; on a mesh with other
+     * vertices the `rest_positions` anchors place them.
+     */
+    private fun movedPoints(command: JsonObject, basePoints: FloatArray, mesh: DrawableMesh?): FloatArray {
+        require(command["v"]?.jsonPrimitive?.int == 2) { "Unknown record of geometry moves" }
+        val count = command.getValue("n").jsonPrimitive.int
+        val step = Math.scalb(1f, command.getValue("q").jsonPrimitive.int)
+        val steps = command.getValue("d").jsonArray.map { it.jsonPrimitive.long }
+        val vertices = command["i"]?.jsonArray?.map { it.jsonPrimitive.int } ?: List(count / 2) { it }
+        require(steps.size == vertices.size * 2 && vertices.all { it in 0 until count / 2 }) { "Invalid geometry moves" }
+        val moves = FloatArray(count)
+        vertices.forEachIndexed { k, vertex -> for (axis in 0..1) moves[vertex * 2 + axis] = steps[k * 2 + axis] * step }
+        if (count == basePoints.size) return FloatArray(count) { basePoints[it] + moves[it] }
+        val anchors = (command[REST_POSITIONS_KEY] as? JsonArray)?.let { rest -> FloatArray(rest.size) { rest[it].jsonPrimitive.float } }
+        val target = mesh?.let { RigSimulationWeights.normalizedRestPositions(it.positions) }
+        require(anchors != null && anchors.size == count && target != null && target.size == basePoints.size) {
+            "Geometry edit no longer matches its target (${count / 2} points, target has ${basePoints.size / 2})"
+        }
+        val resampled = resampleVec2Field(moves, anchors, target)
+        return FloatArray(basePoints.size) { basePoints[it] + resampled[it] }
     }
 
     /**

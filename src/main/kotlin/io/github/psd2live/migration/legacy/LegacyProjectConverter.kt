@@ -5,6 +5,8 @@ import io.github.psd2live.algorithms.physics.RigPhysicsEdit
 import io.github.psd2live.algorithms.simulation.RigSimEdit
 import io.github.psd2live.algorithms.swing.RigSwingEdit
 import io.github.psd2live.codec.image.PngCodec
+import io.github.psd2live.core.AuthoredRig
+import io.github.psd2live.core.BuiltRig
 import io.github.psd2live.core.GeneratedOverrides
 import io.github.psd2live.core.MaterializedRigCodec
 import io.github.psd2live.core.PSD2LivePipeline
@@ -27,7 +29,6 @@ import io.github.psd2live.core.import.Cmo3ModelImport
 import io.github.psd2live.core.modifier.BuiltinModifierPlugins
 import io.github.psd2live.core.modifier.RigModifierRasterAssets
 import io.github.psd2live.core.modifier.RigModifierStack
-import io.github.psd2live.core.scene.SceneCommandApplier
 import io.github.psd2live.core.scene.SceneStateMapper
 import io.github.psd2live.document.LayerCanvasRect
 import io.github.psd2live.document.LayerClassificationOverride
@@ -57,6 +58,9 @@ import io.github.psd2live.document.Side
 import io.github.psd2live.document.SkeletonSpec
 import io.github.psd2live.document.WorkspaceSourceArt
 import io.github.psd2live.document.WorkspaceSourceLayer
+import io.github.psd2live.rig.edit.withParameterCreated
+import io.github.psd2live.rig.edit.withParameterDeleted
+import io.github.psd2live.rig.edit.withParameterRange
 import io.github.psd2live.rig.model.Parameter
 import io.github.psd2live.rig.model.ParameterId
 import io.github.psd2live.rig.model.PuppetModel
@@ -115,7 +119,6 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.floatOrNull
-import kotlinx.serialization.json.int
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -674,10 +677,8 @@ internal object LegacyProjectConverter {
 					?: throw IllegalStateException("Legacy rig_checkpoint at journal #$cpIdx is missing 'authored' index")
 				val decoded = decodeLegacyCheckpoint(authoredIdx, reader)
 					?: throw IllegalStateException("Failed to decode legacy rig_checkpoint at journal #$cpIdx")
-				var puppet = decoded.authored.rig.puppet
-				puppet = replayJournalCommands(puppet, rawJournal, startIndex = cpIdx + 1, checkCancelled = checkCancelled)
 				decoded.authored.rig.modifierRasterAssets.forEach { modifierTileArt.putIfAbsent(it.tile, it) }
-				decoded.authored.copy(rig = decoded.authored.rig.copy(puppet = puppet))
+				LegacyJournalReplay.replay(decoded.authored, rawJournal, cpIdx + 1, checkCancelled)
 			} else {
 				reader.readHeadMaterializedRigIndex()?.let { matIndex ->
 					decodeLegacyCheckpoint(matIndex, reader)?.let { decoded ->
@@ -763,26 +764,19 @@ internal object LegacyProjectConverter {
 				},
 			)
 			try {
-				val hasReplayableJournal = rawJournal.any { entry ->
-					val op = entry["op"]?.jsonPrimitive?.contentOrNull
-					op != null && op != "rig_checkpoint" && SceneCommandApplier.isSupportedOp(op)
-				}
+				fun edited(rig: BuiltRig): AuthoredRig = LegacyJournalReplay.replay(
+					AuthoredRig(rig.copy(puppet = applyLegacyRigEdits(rig.puppet, rawRig))), rawJournal, checkCancelled = checkCancelled)
+				val hasReplayableJournal = rawJournal.any(LegacyJournalReplay::changesRig)
 				val builtRig = if (path != ProjectMigrationPath.RECOMPUTE_MODERN && (hasLegacyPuppetEdits(rawRig) || hasReplayableJournal)) {
 					if (evalRigEdits.modifierStack == null && (hasLegacyGenerators || hasStandaloneGeneratorOverrides)) {
-						var basePuppet = preview.baseRig.puppet
-						basePuppet = applyLegacyRigEdits(basePuppet, rawRig)
-						basePuppet = replayJournalCommands(basePuppet, rawJournal, startIndex = 0, checkCancelled = checkCancelled)
-						io.github.psd2live.core.AuthoredRig(preview.baseRig.copy(puppet = basePuppet), emptyList()).finished(
+						edited(preview.baseRig).finished(
 							overlay = evalRigEdits,
 							layerVisibility = evalConfig.layerVisibility,
 							drawOrderOverrides = evalConfig.drawOrderOverrides,
 							seeThrough = SeeThroughLayers.Settings.of(evalConfig),
 						)
 					} else {
-						var puppet = preview.rig.puppet
-						puppet = applyLegacyRigEdits(puppet, rawRig)
-						puppet = replayJournalCommands(puppet, rawJournal, startIndex = 0, checkCancelled = checkCancelled)
-						preview.rig.copy(puppet = puppet)
+						edited(preview.rig).rig
 					}
 				} else {
 					preview.rig
@@ -1031,7 +1025,8 @@ internal object LegacyProjectConverter {
 					if (decoded.authored.rig.pageByDrawableId.isNotEmpty()) {
 						pageIndexByDrawable = decoded.authored.rig.pageByDrawableId
 					}
-					replayJournalCommands(decoded.authored.rig.puppet, rawJournal, startIndex = cpIdx + 1, checkCancelled = checkCancelled)
+					pageIndexByDrawable = LegacyJournalReplay.carry(pageIndexByDrawable, rawJournal, cpIdx + 1)
+					LegacyJournalReplay.replay(decoded.authored.rig.puppet, rawJournal, cpIdx + 1, checkCancelled)
 				}
 				decodedMaterializedRig != null -> {
 					decodedMaterializedRig.authored.rig.modifierRasterAssets.forEach { modifierTileArt.putIfAbsent(it.tile, it) }
@@ -1045,7 +1040,8 @@ internal object LegacyProjectConverter {
 						if (rawJournal.isNotEmpty() || hasLegacyRigEdits) {
 							var basePuppet = SceneStateMapper.toPuppetModel(lazyImport.scene, extPlan, baseConfig.runtimeTarget)
 							basePuppet = applyLegacyRigEdits(basePuppet, rawRig)
-							basePuppet = replayJournalCommands(basePuppet, rawJournal, startIndex = 0, checkCancelled = checkCancelled)
+							basePuppet = LegacyJournalReplay.replay(basePuppet, rawJournal, checkCancelled = checkCancelled)
+							pageIndexByDrawable = LegacyJournalReplay.carry(pageIndexByDrawable, rawJournal)
 							SceneStateMapper.fromExternalPuppet(
 								puppet = basePuppet,
 								pageAssetIds = pageAssetIds,
@@ -1110,7 +1106,8 @@ internal object LegacyProjectConverter {
 				else -> {
 					var basePuppet = SceneStateMapper.toPuppetModel(lazyImport.scene, extPlan, baseConfig.runtimeTarget)
 					basePuppet = applyLegacyRigEdits(basePuppet, rawRig)
-					replayJournalCommands(basePuppet, rawJournal, startIndex = 0, checkCancelled = checkCancelled)
+					pageIndexByDrawable = LegacyJournalReplay.carry(pageIndexByDrawable, rawJournal)
+					LegacyJournalReplay.replay(basePuppet, rawJournal, checkCancelled = checkCancelled)
 				}
 			}
 			val tileNameById = puppet.atlas.tiles.associate { it.id.raw to it.name }
@@ -1217,28 +1214,6 @@ internal object LegacyProjectConverter {
 		)
 	}
 
-	private fun replayJournalCommands(
-		initial: PuppetModel,
-		journal: List<JsonObject>,
-		startIndex: Int,
-		checkCancelled: () -> Unit,
-	): PuppetModel {
-		var puppet = initial
-		for (i in startIndex until journal.size) {
-			checkCancelled()
-			val entry = journal[i]
-			val op = entry["op"]?.jsonPrimitive?.contentOrNull
-			if (op == null || op == "rig_checkpoint" || !SceneCommandApplier.isSupportedOp(op)) continue
-			try {
-				val (next, _) = SceneCommandApplier.compile(puppet, JsonArray(listOf(entry)))
-				puppet = next
-			} catch (e: Exception) {
-				throw IllegalStateException("Failed to replay legacy journal entry #$i (op=$op): ${e.message}", e)
-			}
-		}
-		return puppet
-	}
-
 	private fun hasLegacyPuppetEdits(rawRig: JsonObject): Boolean =
 		listOf("parameters", "deletedParameterIds", "structure", "warps", "keyformSets", "keyformCopies", "keyformDeletes")
 			.any { key -> (rawRig[key] as? JsonArray)?.isNotEmpty() == true }
@@ -1248,43 +1223,32 @@ internal object LegacyProjectConverter {
 		val deletedParams = (rawRig["deletedParameterIds"] as? JsonArray).orEmpty()
 			.mapNotNull { it.jsonPrimitive.contentOrNull }
 			.toSet()
-		if (deletedParams.isNotEmpty()) {
-			puppet = puppet.copy(parameters = puppet.parameters.filterNot { it.id.raw in deletedParams })
-		}
-		val paramEdits = (rawRig["parameters"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
-		if (paramEdits.isNotEmpty()) {
-			val byId = puppet.parameters.associateBy { it.id.raw }.toMutableMap()
-			val order = puppet.parameters.map { it.id.raw }.toMutableList()
-			for (pe in paramEdits) {
-				val id = pe["id"]?.jsonPrimitive?.contentOrNull ?: continue
-				val min = pe["min"]?.jsonPrimitive?.floatOrNull ?: -1f
-				val max = pe["max"]?.jsonPrimitive?.floatOrNull ?: 1f
-				val def = (pe["default"]?.jsonPrimitive?.floatOrNull ?: 0f).coerceIn(min, max)
-				val kind = pe["kind"]?.jsonPrimitive?.contentOrNull
+		for (id in deletedParams.sorted()) puppet = puppet.withParameterDeleted(ParameterId(id))
+		for (pe in (rawRig["parameters"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }) {
+			val id = ParameterId(pe["id"]?.jsonPrimitive?.contentOrNull ?: continue)
+			val min = pe["min"]?.jsonPrimitive?.floatOrNull ?: -1f
+			val max = pe["max"]?.jsonPrimitive?.floatOrNull ?: 1f
+			val edited = Parameter(
+				id = id,
+				name = pe["name"]?.jsonPrimitive?.contentOrNull ?: id.raw,
+				min = min,
+				max = max,
+				default = (pe["default"]?.jsonPrimitive?.floatOrNull ?: 0f).coerceIn(min, max),
+				kind = pe["kind"]?.jsonPrimitive?.contentOrNull
 					?.let { k -> ParameterKind.entries.firstOrNull { it.name.equals(k, ignoreCase = true) } }
-					?: ParameterKind.NORMAL
-				val updated = Parameter(
-					id = ParameterId(id),
-					name = pe["name"]?.jsonPrimitive?.contentOrNull ?: id,
-					min = min,
-					max = max,
-					default = def,
-					kind = kind,
-					repeat = pe["repeat"]?.jsonPrimitive?.booleanOrNull ?: false,
-				)
-				if (id !in byId) order += id
-				byId[id] = updated
-			}
-			puppet = puppet.copy(parameters = order.mapNotNull(byId::get))
+					?: ParameterKind.NORMAL,
+				repeat = pe["repeat"]?.jsonPrimitive?.booleanOrNull ?: false,
+			)
+			puppet = puppet.withParameterCreated(id, edited.name, edited.kind).withParameterRange(id, edited.min, edited.default, edited.max)
+			puppet = puppet.copy(parameters = puppet.parameters.map { if (it.id == id) edited else it })
 		}
 		val structureEdits = (rawRig["structure"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
-		if (structureEdits.isNotEmpty()) {
-			puppet = RigStructureEdits.apply(puppet, structureEdits)
+		val createdWarps = structureEdits.filter { it["action"]?.jsonPrimitive?.contentOrNull == "create_warp" }
+			.mapTo(HashSet()) { it["id"]?.jsonPrimitive?.contentOrNull }
+		for (we in (rawRig["warps"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }.map(RigWarpEdit::fromJson)) {
+			if (we.id !in createdWarps) puppet = we.applyTo(puppet)
 		}
-		val warpEdits = (rawRig["warps"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
-		for (we in warpEdits) {
-			puppet = RigWarpEdit.fromJson(we).applyTo(puppet)
-		}
+		puppet = RigStructureEdits.replay(puppet, structureEdits)
 		val kfSets = (rawRig["keyformSets"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
 		for (obj in kfSets) {
 			val target = decodeLegacyTargetRef(obj["target"] as? JsonObject ?: continue)
