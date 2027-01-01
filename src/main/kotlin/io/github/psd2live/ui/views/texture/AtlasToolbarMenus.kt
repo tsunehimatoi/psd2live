@@ -40,6 +40,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -55,6 +56,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -624,18 +626,39 @@ internal fun FloatingMenuSwatches(label: String, swatches: List<Pair<String, Col
 	}
 }
 
-/** A row of a [FloatingMenu] that opens a second level. */
+/** A row of a [FloatingMenu] that opens a second level, aligned vertically to this row. */
 @Composable
-internal fun FloatingMenuSubmenuRow(label: String, open: Boolean, onOpen: () -> Unit, trailing: String? = null,
-                                    icon: (@Composable (Color) -> Unit)? = null) {
+internal fun FloatingMenuSubmenuRow(
+	label: String,
+	open: Boolean,
+	onOpen: () -> Unit,
+	trailing: String? = null,
+	danger: Boolean = false,
+	icon: (@Composable (Color) -> Unit)? = null,
+) {
 	val colors = LocalToolColors.current
+	val cascadeAnchor = io.github.psd2live.ui.views.tooloptions.LocalMenuCascadeAnchor.current
+	var rowTopInRoot by remember { mutableFloatStateOf(Float.NaN) }
 	val interactionSource = remember { MutableInteractionSource() }
 	val hovered by interactionSource.collectIsHoveredAsState()
-	LaunchedEffect(hovered) { if (hovered) onOpen() }
-	val tint = if (open || hovered) colors.textPrimary else colors.textMuted
+	val triggerOpen: () -> Unit = {
+		if (!rowTopInRoot.isNaN()) cascadeAnchor?.activeRowTopInRoot = rowTopInRoot
+		onOpen()
+	}
+	LaunchedEffect(hovered) { if (hovered) triggerOpen() }
+	LaunchedEffect(open, rowTopInRoot) {
+		if (open && !rowTopInRoot.isNaN()) cascadeAnchor?.activeRowTopInRoot = rowTopInRoot
+	}
+	val tint = when {
+		danger -> colors.error
+		open || hovered -> colors.textPrimary
+		else -> colors.textMuted
+	}
 	val glide = LocalMenuGlide.current
 	val background by animateColorAsState(when {
+		open && danger -> colors.error.copy(alpha = 0.14f)
 		open -> colors.controlHover.copy(alpha = 0.75f)
+		hovered && !glide && danger -> colors.error.copy(alpha = 0.14f)
 		hovered && !glide -> colors.controlHover.copy(alpha = 0.75f)
 		else -> Color.Transparent
 	}, tween(Motion.Instant))
@@ -643,10 +666,14 @@ internal fun FloatingMenuSubmenuRow(label: String, open: Boolean, onOpen: () -> 
 		Modifier
 			.fillMaxWidth()
 			.height(26.dp)
+			.onGloballyPositioned { coords ->
+				rowTopInRoot = coords.positionInRoot().y
+				if (open) cascadeAnchor?.activeRowTopInRoot = rowTopInRoot
+			}
 			.clip(RoundedCornerShape(5.dp))
 			.background(background)
 			.hoverable(interactionSource)
-			.clickable(interactionSource = interactionSource, indication = null, onClick = onOpen)
+			.clickable(interactionSource = interactionSource, indication = null, onClick = triggerOpen)
 			.semantics { contentDescription = label }
 			.padding(horizontal = 6.dp),
 		verticalAlignment = Alignment.CenterVertically,
@@ -657,7 +684,7 @@ internal fun FloatingMenuSubmenuRow(label: String, open: Boolean, onOpen: () -> 
 			Spacer(Modifier.width(7.dp))
 		}
 		Text(label, color = tint, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-		if (trailing != null) Text(trailing, color = colors.textMuted.copy(alpha = 0.8f), fontSize = 10.sp, maxLines = 1,
+		if (trailing != null) Text(trailing, color = if (danger) colors.error.copy(alpha = 0.85f) else colors.textMuted.copy(alpha = 0.8f), fontSize = 10.sp, maxLines = 1,
 			modifier = Modifier.padding(horizontal = 4.dp))
 		GridIcon(Modifier.size(10.dp).rotate(if (io.github.psd2live.ui.views.tooloptions.LocalMenuOpensLeft.current) 90f else -90f), tint) { outline(path { m(3.6f, 6.8f); l(9f, 11.8f); l(14.4f, 6.8f) }, 1.6f) }
 	}

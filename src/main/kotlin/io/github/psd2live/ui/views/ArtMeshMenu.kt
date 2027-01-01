@@ -438,22 +438,13 @@ internal fun ArtMeshMenu(
 				)
 			}
 		}
-		if (vectorMaterial == null || restore) {
+		if (restore) {
 			textureSubmenuRows += Triple(editable, false) {
 				FloatingMenuRow(
-					label = tr(if (restore) "layers.hd.restore" else "layers.hd.upgrade"),
-					onClick = { close(); viewModel.vectorizeHd(layerId, restore) },
+					label = tr("layers.hd.restore"),
+					onClick = { close(); viewModel.vectorizeHd(layerId, true) },
 					enabled = editable,
-				)
-			}
-		}
-		val selectedRasters = projectAdaptiveHdScope(state).rasterIds.filter { it in state.selectedLayerIds }
-		if (selectedRasters.size > 1) {
-			textureSubmenuRows += Triple(editable, false) {
-				FloatingMenuRow(
-					label = tr("layers.hd.measureSelection", selectedRasters.size),
-					onClick = { close(); viewModel.measureHdLayers(selectedRasters) },
-					enabled = editable,
+					icon = { IconReset(Modifier.size(12.dp), it) },
 				)
 			}
 		}
@@ -523,7 +514,10 @@ internal fun ArtMeshMenu(
 				)
 			}
 		}
-		if (textureSubmenuRows.isNotEmpty()) {
+		if (textureSubmenuRows.size == 1) {
+			val single = textureSubmenuRows.single()
+			addMain(highlight = single.first, danger = single.second) { single.third() }
+		} else if (textureSubmenuRows.size > 1) {
 			addMain(submenuId = "texture") {
 				FloatingMenuSubmenuRow(
 					label = tr("canvas.hierarchy.menuTextureHd"),
@@ -542,7 +536,7 @@ internal fun ArtMeshMenu(
 		"add" -> addSubmenuRows
 		"mask" -> maskSubmenuRows
 		"hitArea" -> hitAreaSubmenuRows
-		"texture" -> textureSubmenuRows
+		"texture" -> if (textureSubmenuRows.size > 1) textureSubmenuRows else emptyList()
 		else -> emptyList()
 	}
 

@@ -62,7 +62,7 @@ internal fun DeformerMenu(
     onRequestCreate: ((CreatePlacementKind, CreateRelation, Boolean, String) -> Unit)?,
 ) {
     val editable = !state.isBusy && !state.workspaceEditBusy && !state.editorDraftBusy
-    var addOpen by remember { mutableStateOf(false) }
+    var openSubmenu by remember { mutableStateOf<String?>(null) }
     val self = "${if (deformer is Deformer.Warp) "warp" else "rotation"}:${deformer.id.raw}"
     val canPaste = editable && viewModel.hasObjectClipboard()
     val hasChildren = viewModel.deformerHasChildren(deformer.id.raw) || chainIds.any { viewModel.deformerHasChildren(it) }
@@ -163,15 +163,30 @@ internal fun DeformerMenu(
         )
     }
 
+    val deleteSubRows: List<Triple<Boolean, Boolean, @Composable () -> Unit>> = if (singleSimpleDelete) emptyList() else deleteRows.map { row ->
+        Triple(editable, true, @Composable {
+            FloatingMenuRow(
+                label = if (row.count > 0) tr(row.labelKey, row.count) else tr(row.labelKey),
+                onClick = { close(); viewModel.deleteDeformers(row.idsInnermostFirst, deleteSubtree = row.deleteSubtree) },
+                enabled = editable,
+                danger = true,
+                icon = { IconTrash(Modifier.size(12.dp), it) },
+            )
+        })
+    }
+
     val rows = mutableListOf<Triple<Boolean, Boolean, @Composable () -> Unit>>()
-    fun add(highlight: Boolean = true, danger: Boolean = false, content: @Composable () -> Unit) { rows += Triple(highlight, danger, content) }
+    val submenuAtRow = HashMap<Int, String>()
+    fun add(highlight: Boolean = true, danger: Boolean = false, submenuId: String? = null, content: @Composable () -> Unit) {
+        if (submenuId != null) submenuAtRow[rows.size] = submenuId
+        rows += Triple(highlight, danger, content)
+    }
     add(false) { FloatingMenuSection(deformer.name) }
-    val addRowIndex = rows.size
-    add {
+    add(submenuId = "add") {
         FloatingMenuSubmenuRow(
             label = tr("canvas.hierarchy.menuAdd"),
-            open = addOpen,
-            onOpen = { addOpen = true },
+            open = openSubmenu == "add",
+            onOpen = { openSubmenu = "add" },
             icon = { IconAdd(Modifier.size(12.dp), it) },
         )
     }
@@ -180,40 +195,47 @@ internal fun DeformerMenu(
     add { FloatingMenuRow(tr("canvas.hierarchy.collapseBranch"), { close(); collapseBranch() },
         icon = { IconCollapseBranch(Modifier.size(12.dp), it) }) }
 
-    if (!singleSimpleDelete) {
+    if (deleteSubRows.isNotEmpty()) {
         add(false) { FloatingMenuDivider() }
-        for (row in deleteRows) {
-            add(highlight = editable, danger = true) {
-                FloatingMenuRow(
-                    label = if (row.count > 0) tr(row.labelKey, row.count) else tr(row.labelKey),
-                    onClick = { close(); viewModel.deleteDeformers(row.idsInnermostFirst, deleteSubtree = row.deleteSubtree) },
-                    enabled = editable,
-                    danger = true,
-                    icon = { IconTrash(Modifier.size(12.dp), it) },
-                )
-            }
+        add(highlight = editable, danger = true, submenuId = "delete") {
+            FloatingMenuSubmenuRow(
+                label = tr("canvas.hierarchy.action.delete"),
+                open = openSubmenu == "delete",
+                onOpen = { if (editable) openSubmenu = "delete" },
+                danger = true,
+                icon = { IconTrash(Modifier.size(12.dp), it) },
+            )
         }
+    }
+
+    val activeSubRows = when (openSubmenu) {
+        "add" -> addSubRows
+        "delete" -> deleteSubRows
+        else -> emptyList()
     }
 
     MenuCascade {
         Column(Modifier.width(DEFORMER_MENU_WIDTH)) {
-            FloatingMenuActionStrip(topActions, onHover = { addOpen = false })
+            FloatingMenuActionStrip(topActions, onHover = { openSubmenu = null })
             FloatingMenuDivider()
             GlidingColumn(
                 modifier = Modifier.width(DEFORMER_MENU_WIDTH),
                 count = rows.size,
                 highlights = { rows[it].first },
-                onHover = { if (it != addRowIndex) addOpen = false },
+                onHover = { idx ->
+                    val next = submenuAtRow[idx]
+                    if (next != openSubmenu) openSubmenu = next
+                },
                 dangers = { rows[it].second },
             ) { rows[it].third() }
         }
-        MenuSecondLevel("add".takeIf { addOpen }, primaryWidth = DEFORMER_MENU_WIDTH) {
+        MenuSecondLevel(openSubmenu.takeIf { activeSubRows.isNotEmpty() }, primaryWidth = DEFORMER_MENU_WIDTH) {
             GlidingColumn(
                 modifier = Modifier.width(DEFORMER_SUBMENU_WIDTH),
-                count = addSubRows.size,
-                highlights = { addSubRows[it].first },
-                dangers = { addSubRows[it].second },
-            ) { addSubRows[it].third() }
+                count = activeSubRows.size,
+                highlights = { activeSubRows[it].first },
+                dangers = { activeSubRows[it].second },
+            ) { activeSubRows[it].third() }
         }
     }
 }

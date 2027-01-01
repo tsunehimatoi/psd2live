@@ -32,6 +32,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import io.github.psd2live.application.ImageLayerInsertion
 import io.github.psd2live.ui.state.FileDropIntent
+import io.github.psd2live.ui.state.ReferenceTarget
 import io.github.psd2live.ui.state.ShortcutAction
 import io.github.psd2live.ui.state.ShortcutScope
 import io.github.psd2live.ui.state.TreeDropMark
@@ -53,13 +54,17 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerIcon
 import io.github.psd2live.render.FrameInputBatcher
 import androidx.compose.ui.input.pointer.pointerHoverIcon
@@ -360,12 +365,14 @@ private fun buildHierarchySearchFilter(
 	)
 }
 
-private fun resolveCompactedChain(
+internal fun resolveCompactedChain(
 	start: Deformer,
 	deformerChildrenMap: Map<String?, List<Deformer>>,
 	drawableChildrenMap: Map<String?, List<io.github.psd2live.rig.model.Drawable>>,
 	boneChildrenMap: Map<String?, List<io.github.psd2live.rig.model.Bone>> = emptyMap(),
+	compact: Boolean = true,
 ): CompactedDeformerChain {
+	if (!compact) return CompactedDeformerChain(listOf(start))
 	val list = mutableListOf(start)
 	var current = start
 	while (true) {
@@ -381,6 +388,27 @@ private fun resolveCompactedChain(
 		}
 	}
 	return CompactedDeformerChain(list)
+}
+
+/** Computes inverted mesh-layer selection within [orderedLayerIds]. */
+internal fun invertHierarchyLayerSelection(
+	orderedLayerIds: List<String>,
+	currentSelectedIds: Set<String>,
+): List<String> = orderedLayerIds.filter { it !in currentSelectedIds }
+
+/** Steps to the previous (-1) or next (+1) item in [orderedIds] relative to [currentId]. */
+internal fun stepHierarchyOrderedId(
+	orderedIds: List<String>,
+	currentId: String?,
+	delta: Int,
+): String? {
+	if (orderedIds.isEmpty() || delta == 0) return null
+	val idx = if (currentId == null) -1 else orderedIds.indexOf(currentId)
+	val targetIdx = when {
+		idx < 0 -> if (delta > 0) 0 else orderedIds.lastIndex
+		else -> (idx + delta).coerceIn(0, orderedIds.lastIndex)
+	}
+	return orderedIds[targetIdx]
 }
 
 private fun isDescendantOf(deformerId: String, potentialAncestorId: String, deformers: List<Deformer>, parentOverrides: Map<String, String?>): Boolean {
@@ -1013,6 +1041,7 @@ private fun HierarchyTreeList(
 	var showDrawOrderNumbers by remember { mutableStateOf(AppSettings.showDrawOrderNumbers) }
 	var showRelations by remember { mutableStateOf(AppSettings.showHierarchyRelations) }
 	var showDrawOrderRuler by remember { mutableStateOf(AppSettings.showDrawOrderRuler) }
+	var compactSingleChildDeformers by remember { mutableStateOf(AppSettings.compactSingleChildDeformers) }
 	var pendingClipDrop by remember { mutableStateOf<PendingClipDrop?>(null) }
 	var pendingDeformerDeleteId by remember { mutableStateOf<String?>(null) }
 	var gutterPopoverTarget by remember { mutableStateOf<Pair<String, Offset>?>(null) }
@@ -1101,8 +1130,10 @@ private fun HierarchyTreeList(
 	val rootDrawables = drawableChildrenMap[null].orEmpty()
 
 	// Resolve compacted chains for root deformers
-	val rootChains = remember(rootDeformers, deformerChildrenMap, drawableChildrenMap, boneChildrenMap) {
-		rootDeformers.map { resolveCompactedChain(it, deformerChildrenMap, drawableChildrenMap, boneChildrenMap) }
+	val rootChains = remember(rootDeformers, deformerChildrenMap, drawableChildrenMap, boneChildrenMap, compactSingleChildDeformers) {
+		rootDeformers.map {
+			resolveCompactedChain(it, deformerChildrenMap, drawableChildrenMap, boneChildrenMap, compact = compactSingleChildDeformers)
+		}
 	}
 
 	val searchFilter = remember(searchQuery, deformers, drawables, bones, deformerChildrenMap, drawableChildrenMap, boneChildrenMap, parentOverrides) {
@@ -1133,11 +1164,16 @@ private fun HierarchyTreeList(
 	val managedBoneDeformers = remember(model.rig.skeletonBinding) {
 		model.rig.skeletonBinding?.bones.orEmpty().mapTo(HashSet<Any>()) { it.deformer as Any }
 	}
-	val childChainsByTailId = remember(deformerChildrenMap, drawableChildrenMap, boneChildrenMap) {
+	val childChainsByTailId = remember(deformerChildrenMap, drawableChildrenMap, boneChildrenMap, compactSingleChildDeformers) {
 		buildMap<String, List<CompactedDeformerChain>> {
 			for ((parentId, children) in deformerChildrenMap) {
 				if (parentId != null && children.isNotEmpty()) {
-					put(parentId, children.map { resolveCompactedChain(it, deformerChildrenMap, drawableChildrenMap, boneChildrenMap) })
+					put(
+						parentId,
+						children.map {
+							resolveCompactedChain(it, deformerChildrenMap, drawableChildrenMap, boneChildrenMap, compact = compactSingleChildDeformers)
+						},
+					)
 				}
 			}
 		}
@@ -1304,6 +1340,7 @@ private fun HierarchyTreeList(
 				showDrawOrderNumbers = showDrawOrderNumbers,
 				showRelations = showRelations,
 				showDrawOrderRuler = showDrawOrderRuler,
+				compactSingleChildDeformers = compactSingleChildDeformers,
 				onToggleDrawOrderNumbers = { next ->
 					showDrawOrderNumbers = next
 					AppSettings.showDrawOrderNumbers = next
@@ -1315,6 +1352,26 @@ private fun HierarchyTreeList(
 				onToggleDrawOrderRuler = { next ->
 					showDrawOrderRuler = next
 					AppSettings.showDrawOrderRuler = next
+				},
+				onToggleCompactDeformers = { next ->
+					compactSingleChildDeformers = next
+					AppSettings.compactSingleChildDeformers = next
+				},
+				onShowAll = {
+					viewModel.setAllLayersVisibility(true)
+					val hiddenDeformers = deformers.filter { !state.isDeformerVisible(it.id.raw) }
+					if (hiddenDeformers.isNotEmpty()) {
+						viewModel.setDeformersVisibility(hiddenDeformers.associate { it.id.raw to true })
+					}
+					for (ref in overReferenceRows + underReferenceRows) {
+						if (!ref.visible) viewModel.setReferenceVisible(ref.target, true)
+					}
+				},
+				onHideAll = {
+					viewModel.setAllLayersVisibility(false)
+					for (ref in overReferenceRows + underReferenceRows) {
+						if (ref.visible) viewModel.setReferenceVisible(ref.target, false)
+					}
 				},
 			)
 			HierarchySortMenu(sort) { next ->
@@ -1345,23 +1402,151 @@ private fun HierarchyTreeList(
 					if (event.type != KeyEventType.KeyDown || state.keyCapture != null) return@onPreviewKeyEvent false
 					val action = state.keymap.match(event, ShortcutScope.CANVAS) ?: state.keymap.match(event, ShortcutScope.APP)
 					when (action) {
-						ShortcutAction.COPY -> viewModel.copyObjects()
-						ShortcutAction.CUT -> treeEditable && viewModel.cutObjects()
-						ShortcutAction.PASTE -> treeEditable && viewModel.pasteObjects()
+						ShortcutAction.SELECT_ALL -> {
+							val allLayers = flatHierarchy.orderedMeshSelectIds
+							if (allLayers.isNotEmpty()) viewModel.selectLayers(allLayers)
+							true
+						}
+						ShortcutAction.INVERT_SELECTION -> {
+							val currentSel = state.selectedLayerIds.ifEmpty { setOfNotNull(state.selectedLayerId) }
+							val inverted = invertHierarchyLayerSelection(flatHierarchy.orderedMeshSelectIds, currentSel)
+							if (inverted.isNotEmpty()) viewModel.selectLayers(inverted) else viewModel.selectLayer(null)
+							true
+						}
+						ShortcutAction.PAINT_DESELECT -> {
+							viewModel.selectReference(null)
+							viewModel.selectDeformer(null)
+							viewModel.selectLayer(null)
+							true
+						}
+						ShortcutAction.COPY -> {
+							viewModel.copyObjects()
+							true
+						}
+						ShortcutAction.CUT -> {
+							if (treeEditable) viewModel.cutObjects()
+							true
+						}
+						ShortcutAction.PASTE -> {
+							if (treeEditable) {
+								val defId = state.selectedDeformerId
+								val def = defId?.let(deformerById::get)
+								if (def != null) {
+									val parentRef = "${if (def is Deformer.Warp) "warp" else "rotation"}:${def.id.raw}"
+									viewModel.pasteObjects(parent = parentRef)
+								} else {
+									viewModel.pasteObjects()
+								}
+							}
+							true
+						}
 						ShortcutAction.DELETE_SELECTION -> {
-							if (!treeEditable) return@onPreviewKeyEvent false
+							if (!treeEditable) return@onPreviewKeyEvent true
 							val defId = state.selectedDeformerId
 							if (defId != null && viewModel.deformerHasChildren(defId)) {
 								pendingDeformerDeleteId = defId
-								true
 							} else {
 								viewModel.deleteSelectedObjects()
 							}
+							true
 						}
-						else -> false
+						else -> when (event.key) {
+							Key.Escape -> {
+								viewModel.selectReference(null)
+								viewModel.selectDeformer(null)
+								viewModel.selectLayer(null)
+								true
+							}
+							Key.DirectionUp, Key.DirectionDown -> {
+								val delta = if (event.key == Key.DirectionDown) 1 else -1
+								if (event.isShiftPressed) {
+									val ordered = flatHierarchy.orderedMeshSelectIds
+									val nextLayer = stepHierarchyOrderedId(ordered, state.selectedLayerId, delta)
+									if (nextLayer != null) {
+										viewModel.selectLayerRange(ordered, nextLayer)
+										val dId = drawableIdsByLayer[nextLayer]?.firstOrNull() ?: nextLayer
+										displayModel.drawableIndexById[dId]?.let { idx ->
+											scrollController.ensureRowVisible(idx, topPadPxForReveal, rowHeightPxForReveal)
+										}
+									}
+									true
+								} else {
+									val selectableRows = displayModel.rows.mapIndexedNotNull { rowIndex, disp ->
+										when (disp) {
+											is HierarchyDisplayRow.ReferenceItem,
+											is HierarchyDisplayRow.DeformerItem,
+											is HierarchyDisplayRow.BoneItem,
+											is HierarchyDisplayRow.DrawableItem,
+											-> rowIndex to disp
+											is HierarchyDisplayRow.SurfaceSliceItem -> null
+										}
+									}
+									if (selectableRows.isEmpty()) return@onPreviewKeyEvent true
+									val curPos = selectableRows.indexOfFirst { (_, disp) ->
+										when (disp) {
+											is HierarchyDisplayRow.ReferenceItem -> when (val t = disp.reference.target) {
+												is ReferenceTarget.Image -> state.selectedReferenceId == t.id
+												is ReferenceTarget.Layer -> state.selectedLayerId == t.layerId
+											}
+											is HierarchyDisplayRow.DeformerItem -> disp.row.chain.deformers.any { it.id.raw == state.selectedDeformerId }
+											is HierarchyDisplayRow.BoneItem -> state.selectedDeformerId == disp.row.bone.id.raw
+											is HierarchyDisplayRow.DrawableItem -> {
+												val d = disp.row.drawable
+												val isCopy = d.id.raw in model.rig.seeThroughCopies
+												val id = (if (isCopy) null else model.rig.ownLayerIdByDrawableId[d.id.raw]) ?: d.id.raw
+												state.selectedLayerId == id
+											}
+											is HierarchyDisplayRow.SurfaceSliceItem -> false
+										}
+									}
+									val nextPos = when {
+										curPos < 0 -> if (delta > 0) 0 else selectableRows.lastIndex
+										else -> (curPos + delta).coerceIn(0, selectableRows.lastIndex)
+									}
+									val (rowIndex, target) = selectableRows[nextPos]
+									when (target) {
+										is HierarchyDisplayRow.ReferenceItem -> when (val t = target.reference.target) {
+											is ReferenceTarget.Image -> viewModel.selectReference(t.id)
+											is ReferenceTarget.Layer -> viewModel.selectLayer(t.layerId)
+										}
+										is HierarchyDisplayRow.DeformerItem -> viewModel.selectDeformer(target.row.chain.tail.id.raw)
+										is HierarchyDisplayRow.BoneItem -> viewModel.selectDeformer(target.row.bone.id.raw)
+										is HierarchyDisplayRow.DrawableItem -> {
+											val d = target.row.drawable
+											val isCopy = d.id.raw in model.rig.seeThroughCopies
+											val id = (if (isCopy) null else model.rig.ownLayerIdByDrawableId[d.id.raw]) ?: d.id.raw
+											viewModel.selectLayer(id)
+										}
+										is HierarchyDisplayRow.SurfaceSliceItem -> Unit
+									}
+									scrollController.ensureRowVisible(rowIndex, topPadPxForReveal, rowHeightPxForReveal)
+									true
+								}
+							}
+							Key.DirectionRight, Key.DirectionLeft -> {
+								val expand = event.key == Key.DirectionRight
+								val defId = state.selectedDeformerId ?: return@onPreviewKeyEvent false
+								val row = displayModel.rows.firstOrNull {
+									(it is HierarchyDisplayRow.DeformerItem && it.row.chain.deformers.any { d -> d.id.raw == defId }) ||
+										(it is HierarchyDisplayRow.BoneItem && it.row.bone.id.raw == defId)
+								} ?: return@onPreviewKeyEvent false
+								when (row) {
+									is HierarchyDisplayRow.DeformerItem -> if (row.row.hasChildren) {
+										row.row.chain.deformers.forEach { expandedMap[it.id.raw] = expand }
+										true
+									} else false
+									is HierarchyDisplayRow.BoneItem -> if (row.row.hasChildren) {
+										expandedMap[row.row.bone.id.raw] = expand
+										true
+									} else false
+									else -> false
+								}
+							}
+							else -> false
+						}
 					}
 				}
-				.onPointerEvent(PointerEventType.Press) {
+				.onPointerEvent(PointerEventType.Press, PointerEventPass.Initial) {
 					runCatching { treeFocusRequester.requestFocus() }
 				}
 				.onGloballyPositioned { treeRowCoords = it },

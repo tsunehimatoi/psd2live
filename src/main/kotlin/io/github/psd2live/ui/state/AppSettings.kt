@@ -700,6 +700,7 @@ object AppSettings {
 	private const val KEY_SHOW_HIERARCHY_RELATIONS = "hierarchy_show_relations"
 	private const val KEY_SHOW_DRAW_ORDER_RULER = "hierarchy_show_draw_order_ruler"
 	private const val KEY_SHOW_DRAW_ORDER_NUMBERS = "hierarchy_show_draw_order_numbers"
+	private const val KEY_COMPACT_SINGLE_CHILD_DEFORMERS = "hierarchy_compact_single_child_deformers"
 
 	/** The hierarchy tree's sibling order, as the tree encodes it; null for the model's order. */
 	var hierarchySort: String?
@@ -737,6 +738,16 @@ object AppSettings {
 		set(value) {
 			runCatching {
 				preferences.putBoolean(KEY_SHOW_DRAW_ORDER_NUMBERS, value)
+				preferences.flush()
+			}
+		}
+
+	/** Whether single-child deformer chains are compacted onto one row separated by `\`. */
+	var compactSingleChildDeformers: Boolean
+		get() = runCatching { preferences.getBoolean(KEY_COMPACT_SINGLE_CHILD_DEFORMERS, true) }.getOrDefault(true)
+		set(value) {
+			runCatching {
+				preferences.putBoolean(KEY_COMPACT_SINGLE_CHILD_DEFORMERS, value)
 				preferences.flush()
 			}
 		}

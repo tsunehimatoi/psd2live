@@ -114,7 +114,7 @@ internal class SceneHierarchyController(private val vm: PSD2LiveViewModel) {
 			val selected = LinkedHashSet<String>()
 			if (additive) selected += current.selectedLayerIds.ifEmpty { setOfNotNull(current.selectedLayerId) }
 			selected += layerIds
-			current.copy(selectedLayerId = layerIds.last(), selectedLayerIds = selected, selectedDeformerId = null)
+			current.copy(selectedReferenceId = null, selectedLayerId = layerIds.last(), selectedLayerIds = selected, selectedDeformerId = null)
 		}
 		selectionAnchorId = layerIds.last()
 	}
@@ -334,12 +334,22 @@ internal class SceneHierarchyController(private val vm: PSD2LiveViewModel) {
 	fun setDeformerVisibility(deformerId: String, visible: Boolean) =
 		editCanvasVisibility(CanvasVisibilityIntent.Deformers(mapOf(deformerId to visible)))
 
+	fun setDeformersVisibility(visibility: Map<String, Boolean>) {
+		if (visibility.isEmpty()) return
+		editCanvasVisibility(CanvasVisibilityIntent.Deformers(visibility))
+	}
+
 	fun toggleLayerVisibility(layerId: String) {
 		setLayerVisibility(layerId, !vm._state.value.isLayerVisible(layerId))
 	}
 
 	fun setLayerVisibility(layerId: String, visible: Boolean) =
 		editCanvasVisibility(CanvasVisibilityIntent.Layers(mapOf(layerId to visible)))
+
+	fun setLayersVisibility(visibility: Map<String, Boolean>) {
+		if (visibility.isEmpty()) return
+		editCanvasVisibility(CanvasVisibilityIntent.Layers(visibility))
+	}
 
 	fun setAllLayersVisibility(visible: Boolean) {
 		if (vm._state.value.analysis == null) return

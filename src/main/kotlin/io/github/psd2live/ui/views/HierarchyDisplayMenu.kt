@@ -19,28 +19,35 @@ import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.components.AppMenuHeader
 import io.github.psd2live.ui.components.AppMenuItem
 import io.github.psd2live.ui.components.AppMenuPanel
+import io.github.psd2live.ui.components.AppMenuSeparator
 import io.github.psd2live.ui.components.GridIcon
+import io.github.psd2live.ui.components.ICON_FINE
 import io.github.psd2live.ui.components.IconDrawOrder
 import io.github.psd2live.ui.components.IconEye
 import io.github.psd2live.ui.theme.LocalToolColors
 
-/** The hierarchy toolbar's display options dropdown combining draw order numbers, relation links, and ruler toggles. */
+/** The hierarchy toolbar's display options dropdown combining display switches and batch visibility actions. */
 @Composable
 internal fun HierarchyDisplayMenu(
 	showDrawOrderNumbers: Boolean,
 	showRelations: Boolean,
 	showDrawOrderRuler: Boolean,
+	compactSingleChildDeformers: Boolean,
 	onToggleDrawOrderNumbers: (Boolean) -> Unit,
 	onToggleRelations: (Boolean) -> Unit,
 	onToggleDrawOrderRuler: (Boolean) -> Unit,
+	onToggleCompactDeformers: (Boolean) -> Unit,
+	onShowAll: () -> Unit,
+	onHideAll: () -> Unit,
 ) {
 	val colors = LocalToolColors.current
 	var open by remember { mutableStateOf(false) }
-	val anyEnabled = showDrawOrderNumbers || showRelations || showDrawOrderRuler
+	val anyEnabled = showDrawOrderNumbers || showRelations || showDrawOrderRuler || compactSingleChildDeformers
 	val activeItems = buildList {
 		if (showDrawOrderNumbers) add(tr("canvas.hierarchy.toggleDrawOrderNumbers"))
 		if (showRelations) add(tr("canvas.hierarchy.toggleRelations"))
 		if (showDrawOrderRuler) add(tr("canvas.hierarchy.toggleDrawOrderRuler"))
+		if (compactSingleChildDeformers) add(tr("canvas.hierarchy.toggleCompactDeformers"))
 	}
 	val tooltip = if (activeItems.isEmpty()) {
 		tr("canvas.hierarchy.display")
@@ -73,7 +80,7 @@ internal fun HierarchyDisplayMenu(
 				onDismissRequest = { open = false },
 				properties = PopupProperties(focusable = true),
 			) {
-				AppMenuPanel(Modifier.widthIn(min = 190.dp, max = 260.dp)) {
+				AppMenuPanel(Modifier.widthIn(min = 210.dp, max = 280.dp)) {
 					AppMenuHeader(tr("canvas.hierarchy.display"))
 					AppMenuItem(
 						text = tr("canvas.hierarchy.toggleDrawOrderNumbers"),
@@ -93,6 +100,29 @@ internal fun HierarchyDisplayMenu(
 						isChecked = showDrawOrderRuler,
 						onClick = { onToggleDrawOrderRuler(!showDrawOrderRuler) },
 					)
+					AppMenuItem(
+						text = tr("canvas.hierarchy.toggleCompactDeformers"),
+						icon = { tint -> IconCompactChain(tint) },
+						isChecked = compactSingleChildDeformers,
+						onClick = { onToggleCompactDeformers(!compactSingleChildDeformers) },
+					)
+					AppMenuSeparator()
+					AppMenuItem(
+						text = tr("canvas.hierarchy.showAll"),
+						icon = { tint -> IconEye(visible = true, modifier = Modifier.size(13.dp), tint = tint) },
+						onClick = {
+							onShowAll()
+							open = false
+						},
+					)
+					AppMenuItem(
+						text = tr("canvas.hierarchy.hideAll"),
+						icon = { tint -> IconEye(visible = false, modifier = Modifier.size(13.dp), tint = tint) },
+						onClick = {
+							onHideAll()
+							open = false
+						},
+					)
 				}
 			}
 		}
@@ -107,5 +137,15 @@ private fun IconDrawOrderNumber(tint: Color) {
 		line(12.8f, 3f, 11.2f, 15f)
 		line(3.2f, 6.8f, 14.8f, 6.8f)
 		line(2.8f, 11.2f, 14.4f, 11.2f)
+	}
+}
+
+/** Compact single-child deformer chain glyph: two small frames linked by a backslash `\`. */
+@Composable
+private fun IconCompactChain(tint: Color) {
+	GridIcon(Modifier.size(13.dp), tint) {
+		panel(2f, 5.5f, 4.8f, 7f, r = 0.8f, width = ICON_FINE)
+		line(8f, 4f, 10.2f, 14f)
+		panel(11.2f, 5.5f, 4.8f, 7f, r = 0.8f, width = ICON_FINE)
 	}
 }

@@ -1,5 +1,7 @@
 package io.github.psd2live.ui.views
 
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
 import io.github.psd2live.document.art.LayerRaster
 import io.github.psd2live.document.asset.AssetId
 import io.github.psd2live.document.asset.AssetKind
@@ -7,14 +9,19 @@ import io.github.psd2live.document.asset.AssetOrigin
 import io.github.psd2live.document.asset.AssetPool
 import io.github.psd2live.document.asset.DirectRasterPixelData
 import io.github.psd2live.document.asset.ImageAsset
+import io.github.psd2live.rig.model.Deformer
+import io.github.psd2live.rig.model.DeformerId
 import io.github.psd2live.testing.MESSAGE_BUNDLES
 import io.github.psd2live.testing.messageBundle
+import io.github.psd2live.ui.state.AppSettings
 import io.github.psd2live.ui.state.PSD2LiveState
 import io.github.psd2live.ui.state.ReferenceConversion
+import io.github.psd2live.ui.views.tooloptions.submenuPosition
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class ArtMeshMenuFilterTest {
@@ -69,6 +76,85 @@ class ArtMeshMenuFilterTest {
 	}
 
 	@Test
+	fun submenuPositionAlignsTopToHoveredRowAndClampsInsideWindow() {
+		val anchor = IntRect(left = 300, top = 100, right = 300, bottom = 360)
+		val window = IntSize(1280, 720)
+		val popupSize = IntSize(236, 140)
+
+		val (aligned, opensLeft) = submenuPosition(
+			anchor = anchor,
+			window = window,
+			size = popupSize,
+			primaryWidth = 256,
+			gap = 4,
+			margin = 8,
+			anchorOffsetY = 142,
+		)
+		assertFalse(opensLeft)
+		assertEquals(304, aligned.x)
+		assertEquals(242, aligned.y)
+
+		// Near the bottom of the window, clamp so the popup never overflows past margin.
+		val (clamped, _) = submenuPosition(
+			anchor = anchor,
+			window = window,
+			size = popupSize,
+			primaryWidth = 256,
+			gap = 4,
+			margin = 8,
+			anchorOffsetY = 600,
+		)
+		assertEquals(720 - 140 - 8, clamped.y)
+	}
+
+	@Test
+	fun resolveCompactedChainRespectsCompactToggleAndAppSettingsRoundTrip() {
+		val parent = Deformer.Rotation(DeformerId("d_root"), "Root", parent = null, partId = null, baseAngle = 0f, geometryGrid = null)
+		val child = Deformer.Rotation(DeformerId("d_child"), "Child", parent = DeformerId("d_root"), partId = null, baseAngle = 0f, geometryGrid = null)
+		val deformerChildren = mapOf<String?, List<Deformer>>(
+			null to listOf(parent),
+			"d_root" to listOf(child),
+		)
+		val compacted = resolveCompactedChain(parent, deformerChildren, emptyMap(), emptyMap(), compact = true)
+		assertEquals(listOf("d_root", "d_child"), compacted.deformers.map { it.id.raw })
+
+		val expanded = resolveCompactedChain(parent, deformerChildren, emptyMap(), emptyMap(), compact = false)
+		assertEquals(listOf("d_root"), expanded.deformers.map { it.id.raw })
+
+		val prev = AppSettings.compactSingleChildDeformers
+		try {
+			AppSettings.compactSingleChildDeformers = false
+			assertFalse(AppSettings.compactSingleChildDeformers)
+			AppSettings.compactSingleChildDeformers = true
+			assertTrue(AppSettings.compactSingleChildDeformers)
+		} finally {
+			AppSettings.compactSingleChildDeformers = prev
+		}
+	}
+
+	@Test
+	fun eyeScrubRowRangeInterpolatesFastVerticalSwipesWithoutSkippingRows() {
+		assertEquals(3..3, resolveEyeScrubRowRange(lastRowIndex = -1, currentRowIndex = 3, rowCount = 10))
+		assertEquals(2..6, resolveEyeScrubRowRange(lastRowIndex = 2, currentRowIndex = 6, rowCount = 10))
+		assertEquals(1..5, resolveEyeScrubRowRange(lastRowIndex = 5, currentRowIndex = 1, rowCount = 10))
+		assertTrue(resolveEyeScrubRowRange(lastRowIndex = 2, currentRowIndex = -1, rowCount = 10).isEmpty())
+		assertTrue(resolveEyeScrubRowRange(lastRowIndex = 2, currentRowIndex = 12, rowCount = 10).isEmpty())
+	}
+
+	@Test
+	fun hierarchyKeyboardSelectionHelpersInvertAndStepCleanly() {
+		val ordered = listOf("L1", "L2", "L3", "L4")
+		assertEquals(listOf("L1", "L3", "L4"), invertHierarchyLayerSelection(ordered, setOf("L2")))
+		assertEquals(emptyList(), invertHierarchyLayerSelection(ordered, ordered.toSet()))
+
+		assertEquals("L1", stepHierarchyOrderedId(ordered, null, +1))
+		assertEquals("L4", stepHierarchyOrderedId(ordered, null, -1))
+		assertEquals("L3", stepHierarchyOrderedId(ordered, "L2", +1))
+		assertEquals("L1", stepHierarchyOrderedId(ordered, "L1", -1))
+		assertNull(stepHierarchyOrderedId(emptyList(), null, +1))
+	}
+
+	@Test
 	fun fourLanguageMenuKeysExistAndAreNonBlank() {
 		val keys = listOf(
 			"canvas.hierarchy.action.hide",
@@ -76,6 +162,9 @@ class ArtMeshMenuFilterTest {
 			"canvas.hierarchy.action.delete",
 			"canvas.hierarchy.menuTextureHd",
 			"menu.tools.adaptiveHd",
+			"canvas.hierarchy.toggleCompactDeformers",
+			"canvas.hierarchy.showAll",
+			"canvas.hierarchy.hideAll",
 		)
 		for (bundle in MESSAGE_BUNDLES) {
 			val props = messageBundle(bundle)

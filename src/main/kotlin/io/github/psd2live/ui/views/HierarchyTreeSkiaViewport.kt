@@ -39,6 +39,7 @@ import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.isAltPressed
+import androidx.compose.ui.input.pointer.isPrimaryPressed as isPrimaryButtonPressed
 import androidx.compose.ui.input.pointer.isShiftPressed
 import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.input.pointer.pointerHoverIcon
@@ -134,6 +135,13 @@ internal fun resolveBoneToggleSelection(selectedDeformerId: String?, boneId: Str
 /** Formats a drawable's effective draw order integer shown to the left of its eye icon. */
 internal fun drawableOrderText(drawable: Drawable, ownLayerId: String?, state: PSD2LiveState): String =
 	state.getEffectiveDrawOrder(drawable.id.raw, ownLayerId ?: drawable.id.raw, drawable.drawOrder).roundToInt().toString()
+
+/** Interpolates row indices swept during a fast vertical drag across eye icons so no row is skipped. */
+internal fun resolveEyeScrubRowRange(lastRowIndex: Int, currentRowIndex: Int, rowCount: Int): IntRange {
+	if (rowCount <= 0 || currentRowIndex !in 0 until rowCount) return IntRange.EMPTY
+	val anchor = if (lastRowIndex in 0 until rowCount) lastRowIndex else currentRowIndex
+	return min(anchor, currentRowIndex)..max(anchor, currentRowIndex)
+}
 
 /** Unified fixed-height (`TREE_ROW_HEIGHT_DP = 20.dp`) display row for O(1) virtualized tree rendering & hit-testing. */
 internal sealed class HierarchyDisplayRow {
@@ -2068,6 +2076,20 @@ internal fun HierarchyTreeSkiaViewport(
 			var version: Int = 0
 		}
 	}
+	val eyeScrub = remember {
+		object {
+			var active: Boolean = false
+			var targetVisible: Boolean = true
+			var lastRowIndex: Int = -1
+			val visitedKeys = HashSet<String>()
+
+			fun end() {
+				active = false
+				lastRowIndex = -1
+				visitedKeys.clear()
+			}
+		}
+	}
 	var fallbackDrawTrigger by remember { mutableIntStateOf(0) }
 	var viewportCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
 	var activeOverlay by remember { mutableStateOf<ActiveTreeOverlay?>(null) }
@@ -2105,6 +2127,51 @@ internal fun HierarchyTreeSkiaViewport(
 	val treeDropNow by rememberUpdatedState(treeDrop)
 	val showDrawOrderNumbersNow by rememberUpdatedState(showDrawOrderNumbers)
 	val colorsNow by rememberUpdatedState(colors)
+
+	fun currentRowVisibility(row: HierarchyDisplayRow): Boolean? = when (row) {
+		is HierarchyDisplayRow.ReferenceItem -> row.reference.visible
+		is HierarchyDisplayRow.DeformerItem -> row.row.chain.deformers.all { stateNow.isDeformerVisible(it.id.raw) }
+		is HierarchyDisplayRow.DrawableItem -> {
+			val isCopy = row.row.drawable.id.raw in modelNow.rig.seeThroughCopies
+			val layerId = if (isCopy) null else modelNow.rig.ownLayerIdByDrawableId[row.row.drawable.id.raw]
+			layerId?.let { stateNow.isLayerVisible(it) }
+		}
+		is HierarchyDisplayRow.BoneItem,
+		is HierarchyDisplayRow.SurfaceSliceItem,
+		-> null
+	}
+
+	fun applyRowsVisibilityBatch(rowsToApply: List<HierarchyDisplayRow>, visible: Boolean) {
+		if (rowsToApply.isEmpty()) return
+		val layerUpdates = LinkedHashMap<String, Boolean>()
+		val deformerUpdates = LinkedHashMap<String, Boolean>()
+		for (r in rowsToApply) {
+			when (r) {
+				is HierarchyDisplayRow.ReferenceItem -> {
+					if (r.reference.visible != visible) viewModel.setReferenceVisible(r.reference.target, visible)
+				}
+				is HierarchyDisplayRow.DeformerItem -> {
+					for (def in r.row.chain.deformers) {
+						if (stateNow.isDeformerVisible(def.id.raw) != visible) {
+							deformerUpdates[def.id.raw] = visible
+						}
+					}
+				}
+				is HierarchyDisplayRow.DrawableItem -> {
+					val isCopy = r.row.drawable.id.raw in modelNow.rig.seeThroughCopies
+					val layerId = if (isCopy) null else modelNow.rig.ownLayerIdByDrawableId[r.row.drawable.id.raw]
+					if (layerId != null && stateNow.isLayerVisible(layerId) != visible) {
+						layerUpdates[layerId] = visible
+					}
+				}
+				is HierarchyDisplayRow.BoneItem,
+				is HierarchyDisplayRow.SurfaceSliceItem,
+				-> Unit
+			}
+		}
+		if (layerUpdates.isNotEmpty()) viewModel.setLayersVisibility(layerUpdates)
+		if (deformerUpdates.isNotEmpty()) viewModel.setDeformersVisibility(deformerUpdates)
+	}
 
 	fun itemLayoutForRow(
 		rowIdx: Int,
@@ -2258,6 +2325,29 @@ internal fun HierarchyTreeSkiaViewport(
 			}
 			.onPointerEvent(PointerEventType.Move) { event ->
 				val pos = event.changes.firstOrNull()?.position ?: return@onPointerEvent
+				if (eyeScrub.active) {
+					if (!event.buttons.isPrimaryButtonPressed) {
+						eyeScrub.end()
+						return@onPointerEvent
+					}
+					val scrubTopPad = hierarchyEffectiveTopPadPx(topPadPx, rootBannerHeightPx, isDragging = false)
+					val rows = displayModelNow.rows
+					val idx = HierarchyFixedRowMath.rowIndexAt(pos.y, rows.size, scrubTopPad, rowHeightPx, scrollController.offsetPx.toFloat())
+					val range = resolveEyeScrubRowRange(eyeScrub.lastRowIndex, idx, rows.size)
+					if (!range.isEmpty()) {
+						val newlyVisited = ArrayList<HierarchyDisplayRow>()
+						for (i in range) {
+							val candidate = rows[i]
+							if (eyeScrub.visitedKeys.add(candidate.key)) {
+								newlyVisited += candidate
+							}
+						}
+						eyeScrub.lastRowIndex = idx
+						applyRowsVisibilityBatch(newlyVisited, eyeScrub.targetVisible)
+					}
+					event.changes.forEach { it.consume() }
+					return@onPointerEvent
+				}
 				if (treeDragState.isPressed) {
 					val willDrag = treeDragState.isDragging || (pos - treeDragState.pressPos).getDistance() > 4f
 					treeDragState.onMove(
@@ -2395,18 +2485,15 @@ internal fun HierarchyTreeSkiaViewport(
 						}
 						if (hit.eyeLeft >= 0f && pos.x in hit.eyeLeft..hit.eyeRight) {
 							treeDragState.clear()
-							when (row) {
-								is HierarchyDisplayRow.ReferenceItem -> viewModel.setReferenceVisible(row.reference.target, !row.reference.visible)
-								is HierarchyDisplayRow.DeformerItem -> {
-									val nextVis = !row.row.chain.deformers.all { stateNow.isDeformerVisible(it.id.raw) }
-									row.row.chain.deformers.forEach { viewModel.setDeformerVisibility(it.id.raw, nextVis) }
-								}
-								is HierarchyDisplayRow.DrawableItem -> {
-									val isCopy = row.row.drawable.id.raw in modelNow.rig.seeThroughCopies
-									val layerId = if (isCopy) null else modelNow.rig.ownLayerIdByDrawableId[row.row.drawable.id.raw]
-									if (layerId != null) viewModel.toggleLayerVisibility(layerId)
-								}
-								else -> Unit
+							val curVis = currentRowVisibility(row)
+							if (curVis != null) {
+								val nextVis = !curVis
+								eyeScrub.active = true
+								eyeScrub.targetVisible = nextVis
+								eyeScrub.lastRowIndex = idx
+								eyeScrub.visitedKeys.clear()
+								eyeScrub.visitedKeys.add(row.key)
+								applyRowsVisibilityBatch(listOf(row), nextVis)
 							}
 							event.changes.forEach { it.consume() }
 							return@onPointerEvent
@@ -2448,6 +2535,11 @@ internal fun HierarchyTreeSkiaViewport(
 				}
 			}
 			.onPointerEvent(PointerEventType.Release) { event ->
+				if (event.button == PointerButton.Primary && eyeScrub.active) {
+					eyeScrub.end()
+					event.changes.forEach { it.consume() }
+					return@onPointerEvent
+				}
 				if (event.button == PointerButton.Primary && treeDragState.isPressed) {
 					val additive = event.keyboardModifiers.isShiftPressed
 					val subtractive = event.keyboardModifiers.isAltPressed
