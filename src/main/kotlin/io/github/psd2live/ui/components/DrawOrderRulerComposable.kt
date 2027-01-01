@@ -1,22 +1,30 @@
 package io.github.psd2live.ui.components
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
@@ -36,11 +44,14 @@ import androidx.compose.ui.input.pointer.pointerHoverIcon
 import io.github.psd2live.ui.state.isPrimaryPressed
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
@@ -57,9 +68,12 @@ import io.github.psd2live.i18n.tr
 import io.github.psd2live.document.ComponentPalette
 import io.github.psd2live.ui.state.PSD2LiveState
 import io.github.psd2live.ui.state.PSD2LiveViewModel
+import io.github.psd2live.ui.theme.Corners
 import io.github.psd2live.ui.theme.LocalToolColors
 import io.github.psd2live.ui.theme.LocalToolTypography
+import io.github.psd2live.ui.theme.Motion
 import io.github.psd2live.ui.theme.ToolColors
+import io.github.psd2live.ui.theme.handCursor
 import io.github.psd2live.ui.tutorial.TutorialTargetId
 import io.github.psd2live.ui.tutorial.tutorialTarget
 import io.github.psd2live.ui.views.LiveCompositedHole
@@ -1069,21 +1083,25 @@ internal fun stepDrawOrderByWheel(
 }
 
 /**
- * Compact inline editor panel for Draw Order (0..1000), usable inside both a standalone [DrawOrderPopover]
- * and a cascading right-click submenu. Direct numeric input, mouse-wheel adjustment (±1 / Shift ±10 / Ctrl ±100),
- * and Up/Down arrow stepping edit the local draft only; changes are applied strictly on confirmation (Enter or ✓).
+ * Seamless single-line inline numeric input for Draw Order (0..1000) that blends natively into
+ * [io.github.psd2live.ui.views.texture.FloatingMenuRow] and hierarchy tree rows.
+ *
+ * - Direct typing (auto-focused and fully selected on mount).
+ * - Mouse wheel (±1 / Shift ±10 / Ctrl ±100) and Up/Down arrows edit the local draft ONLY.
+ * - Changes are committed strictly on Enter or clicking the confirm check icon (`onApply` + `onDone`).
+ * - Escape cancels without applying (`onCancel`).
  */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-fun DrawOrderEditorPanel(
+fun InlineDrawOrderInput(
 	targetId: String,
-	targetName: String,
 	currentOrder: Float,
 	defaultOrder: Float,
 	isOverridden: Boolean,
 	onApply: (Float) -> Unit,
 	onReset: () -> Unit,
-	onDismiss: () -> Unit,
+	onDone: () -> Unit,
+	onCancel: () -> Unit,
 	autoFocus: Boolean = true,
 	modifier: Modifier = Modifier,
 ) {
@@ -1092,127 +1110,173 @@ fun DrawOrderEditorPanel(
 	val inputFocus = remember { FocusRequester() }
 
 	val initialInt = currentOrder.roundToInt().coerceIn(0, 1000)
-	var textValue by remember(targetId, initialInt) { mutableStateOf(initialInt.toString()) }
+	var field by remember(targetId, initialInt) {
+		val text = initialInt.toString()
+		mutableStateOf(TextFieldValue(text = text, selection = TextRange(0, text.length)))
+	}
 	LaunchedEffect(targetId, autoFocus) {
 		if (autoFocus) runCatching { inputFocus.requestFocus() }
 	}
 
-	val parsedInt = textValue.toIntOrNull()
+	val parsedInt = field.text.toIntOrNull()
 	val isValid = parsedInt != null && parsedInt in 0..1000
 
-	fun adjustDraft(delta: Int) {
-		val base = textValue.toIntOrNull() ?: initialInt
-		textValue = (base + delta).coerceIn(0, 1000).toString()
+	fun setDraft(nextInt: Int) {
+		val clamped = nextInt.coerceIn(0, 1000).toString()
+		field = TextFieldValue(text = clamped, selection = TextRange(clamped.length))
 	}
 
-	fun commitAndDismiss() {
-		val value = textValue.toIntOrNull()?.coerceIn(0, 1000) ?: return
+	fun commit() {
+		val value = field.text.toIntOrNull()?.coerceIn(0, 1000) ?: return
 		if (value != initialInt) onApply(value.toFloat())
-		onDismiss()
+		onDone()
 	}
 
-	Column(
+	Row(
 		modifier = modifier
-			.width(204.dp)
-			.padding(6.dp)
 			.onPointerEvent(PointerEventType.Scroll) { event ->
 				val deltaY = event.changes.firstOrNull()?.scrollDelta?.y ?: 0f
 				if (deltaY != 0f) {
-					val base = textValue.toIntOrNull() ?: initialInt
-					textValue = stepDrawOrderByWheel(
-						current = base,
-						scrollDeltaY = deltaY,
-						shiftPressed = event.keyboardModifiers.isShiftPressed,
-						primaryPressed = event.keyboardModifiers.isPrimaryPressed,
-					).toString()
+					val base = field.text.toIntOrNull() ?: initialInt
+					setDraft(
+						stepDrawOrderByWheel(
+							current = base,
+							scrollDeltaY = deltaY,
+							shiftPressed = event.keyboardModifiers.isShiftPressed,
+							primaryPressed = event.keyboardModifiers.isPrimaryPressed,
+						),
+					)
 					event.changes.forEach { it.consume() }
 				}
 			}
 			.onPreviewKeyEvent { event ->
 				if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
 				when (event.key) {
+					Key.Enter, Key.NumPadEnter -> {
+						commit()
+						true
+					}
 					Key.Escape -> {
-						onDismiss()
+						onCancel()
 						true
 					}
 					Key.DirectionUp -> {
-						adjustDraft(if (event.isKeyShiftPressed) 10 else 1)
+						val base = field.text.toIntOrNull() ?: initialInt
+						setDraft(base + if (event.isKeyShiftPressed) 10 else 1)
 						true
 					}
 					Key.DirectionDown -> {
-						adjustDraft(if (event.isKeyShiftPressed) -10 else -1)
+						val base = field.text.toIntOrNull() ?: initialInt
+						setDraft(base - if (event.isKeyShiftPressed) 10 else 1)
 						true
 					}
 					else -> false
 				}
 			},
-		verticalArrangement = Arrangement.spacedBy(5.dp),
+		verticalAlignment = Alignment.CenterVertically,
+		horizontalArrangement = Arrangement.spacedBy(3.dp),
 	) {
-		// Compact header: layer name + default value caption
-		Row(
-			modifier = Modifier.fillMaxWidth(),
-			verticalAlignment = Alignment.CenterVertically,
-			horizontalArrangement = Arrangement.spacedBy(6.dp),
+		// Recessed compact numeric capsule matching menu / tree surface tokens
+		val borderColor = if (isValid) colors.accent else colors.error
+		Box(
+			modifier = Modifier
+				.width(46.dp)
+				.height(20.dp)
+				.clip(RoundedCornerShape(Corners.Control))
+				.background(colors.controlBackground.copy(alpha = 0.85f))
+				.border(1.dp, borderColor, RoundedCornerShape(Corners.Control))
+				.padding(horizontal = 5.dp),
+			contentAlignment = Alignment.CenterEnd,
 		) {
-			Text(
-				text = targetName,
-				style = typography.caption.copy(fontSize = 10.5.sp, fontWeight = FontWeight.Medium),
-				color = colors.textPrimary,
-				maxLines = 1,
-				overflow = TextOverflow.Ellipsis,
-				modifier = Modifier.weight(1f),
-			)
-			Text(
-				text = tr("canvas.drawOrder.default", defaultOrder.roundToInt()),
-				style = typography.caption.copy(fontSize = 9.5.sp),
-				color = colors.textMuted,
-				maxLines = 1,
+			BasicTextField(
+				value = field,
+				onValueChange = { next ->
+					val filtered = next.text.filter { it.isDigit() }.take(4)
+					field = if (filtered == next.text) next
+					else TextFieldValue(filtered, TextRange(filtered.length))
+				},
+				singleLine = true,
+				textStyle = typography.monoSmall.copy(
+					fontSize = 10.5.sp,
+					color = colors.textPrimary,
+					textAlign = TextAlign.End,
+				),
+				cursorBrush = SolidColor(colors.accent),
+				modifier = Modifier.fillMaxWidth().focusRequester(inputFocus),
 			)
 		}
 
-		// Direct numeric input + optional reset + confirm button
-		Row(
-			modifier = Modifier.fillMaxWidth(),
-			verticalAlignment = Alignment.CenterVertically,
-			horizontalArrangement = Arrangement.spacedBy(4.dp),
-		) {
-			CompactTextField(
-				value = textValue,
-				onValueChange = { input ->
-					textValue = input.filter { it.isDigit() }.take(4)
+		if (isOverridden) {
+			InlineActionGlyphButton(
+				tooltip = "${tr("canvas.drawOrder.reset")} (${defaultOrder.roundToInt()})",
+				enabled = true,
+				accent = false,
+				onClick = {
+					onReset()
+					onDone()
 				},
-				placeholder = "0..1000",
-				isMono = true,
-				selectAllOnFocus = true,
-				onCommit = { commitAndDismiss() },
-				modifier = Modifier.weight(1f).focusRequester(inputFocus),
-				height = 24.dp,
-			)
-			if (isOverridden) {
-				CompactIconButton(
-					onClick = {
-						onReset()
-						onDismiss()
-					},
-					tooltip = tr("canvas.drawOrder.reset"),
-					size = 24.dp,
-				) {
-					IconReset(Modifier.size(12.dp), tint = colors.textPrimary)
-				}
+			) { tint ->
+				IconReset(Modifier.size(11.dp), tint = tint)
 			}
-			CompactButton(
-				text = "✓",
-				onClick = { commitAndDismiss() },
-				enabled = isValid,
-				isPrimary = isValid,
-				height = 24.dp,
-			)
+		}
+
+		InlineActionGlyphButton(
+			tooltip = tr("canvas.drawOrder.title"),
+			enabled = isValid,
+			accent = true,
+			onClick = { commit() },
+		) { tint ->
+			IconCheck(Modifier.size(11.dp), tint = tint)
+		}
+	}
+}
+
+@Composable
+private fun InlineActionGlyphButton(
+	tooltip: String,
+	enabled: Boolean,
+	accent: Boolean,
+	onClick: () -> Unit,
+	icon: @Composable (Color) -> Unit,
+) {
+	val colors = LocalToolColors.current
+	val interaction = remember { MutableInteractionSource() }
+	val hovered by interaction.collectIsHoveredAsState()
+	val bg by animateColorAsState(
+		when {
+			!enabled -> Color.Transparent
+			accent && hovered -> colors.accent.copy(alpha = 0.24f)
+			accent -> colors.accent.copy(alpha = 0.14f)
+			hovered -> colors.controlHover.copy(alpha = 0.75f)
+			else -> Color.Transparent
+		},
+		tween(Motion.Instant),
+	)
+	val tint = when {
+		!enabled -> colors.textDisabled
+		accent -> colors.accent
+		hovered -> colors.textPrimary
+		else -> colors.textMuted
+	}
+	io.github.psd2live.ui.views.texture.BarTooltip(tooltip) {
+		Box(
+			modifier = Modifier
+				.size(20.dp)
+				.clip(RoundedCornerShape(Corners.Control))
+				.background(bg)
+				.hoverable(interaction)
+				.handCursor(enabled)
+				.clickable(interactionSource = interaction, indication = null, enabled = enabled, onClick = onClick),
+			contentAlignment = Alignment.Center,
+		) {
+			icon(tint)
 		}
 	}
 }
 
 /**
- * Lightweight anchored dropdown popover for editing Draw Order (replaces the old modal dialog).
+ * Lightweight in-place single-row pill anchored directly over the clicked draw order number in the hierarchy tree
+ * (or beside a tick on [DrawOrderRuler]), with zero modal chrome.
  */
 @Composable
 fun DrawOrderPopover(
@@ -1237,16 +1301,14 @@ fun DrawOrderPopover(
 				layoutDirection: LayoutDirection,
 				popupContentSize: IntSize,
 			): IntOffset {
-				val margin = with(density) { 8.dp.roundToPx() }
-				val gap = with(density) { 4.dp.roundToPx() }
-				val rawX = anchorBounds.left + anchorOffset.x.roundToInt() - popupContentSize.width / 2
+				val margin = with(density) { 6.dp.roundToPx() }
+				// Align the pill's right edge with the clicked draw-order number and center it on that exact row.
+				val rawX = anchorBounds.left + anchorOffset.x.roundToInt() - popupContentSize.width
 				val maxX = (windowSize.width - popupContentSize.width - margin).coerceAtLeast(margin)
 				val x = rawX.coerceIn(margin, maxX)
-				val belowY = anchorBounds.top + anchorOffset.y.roundToInt() + gap
-				val aboveY = anchorBounds.top + anchorOffset.y.roundToInt() - popupContentSize.height - gap
+				val rawY = anchorBounds.top + anchorOffset.y.roundToInt() - popupContentSize.height / 2
 				val maxY = (windowSize.height - popupContentSize.height - margin).coerceAtLeast(margin)
-				val y = if (belowY + popupContentSize.height <= windowSize.height - margin) belowY.coerceAtLeast(margin)
-				else aboveY.coerceIn(margin, maxY)
+				val y = rawY.coerceIn(margin, maxY)
 				return IntOffset(x, y)
 			}
 		}
@@ -1258,18 +1320,19 @@ fun DrawOrderPopover(
 	) {
 		Box(
 			Modifier
-				.menuAppearance(visibility, TransformOrigin(0.5f, 0f), rise = false)
-				.menuPanel(),
+				.menuAppearance(visibility, TransformOrigin(1f, 0.5f), rise = false)
+				.menuPanel()
+				.padding(horizontal = 4.dp, vertical = 2.dp),
 		) {
-			DrawOrderEditorPanel(
+			InlineDrawOrderInput(
 				targetId = targetId,
-				targetName = targetName,
 				currentOrder = currentOrder,
 				defaultOrder = defaultOrder,
 				isOverridden = isOverridden,
 				onApply = onApply,
 				onReset = onReset,
-				onDismiss = onDismiss,
+				onDone = onDismiss,
+				onCancel = onDismiss,
 				autoFocus = true,
 			)
 		}

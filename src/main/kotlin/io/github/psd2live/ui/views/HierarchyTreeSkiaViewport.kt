@@ -2513,11 +2513,11 @@ internal fun HierarchyTreeSkiaViewport(
 							val isCopy = d.id.raw in modelNow.rig.seeThroughCopies
 							val ownLayerId = modelNow.rig.ownLayerIdByDrawableId[d.id.raw]
 							val targetId = (if (isCopy) null else ownLayerId) ?: d.id.raw
-							val rowBottomY = HierarchyFixedRowMath.rowTopY(idx, pressTopPad, rowHeightPx, scrollController.offsetPx.toFloat()) + rowHeightPx
+							val rowMidY = HierarchyFixedRowMath.rowMidY(idx, pressTopPad, rowHeightPx, scrollController.offsetPx.toFloat())
 							activeOverlay = ActiveTreeOverlay.DrawOrderOverlay(
 								drawable = d,
 								targetId = targetId,
-								offset = Offset((hit.drawOrderLeft + hit.drawOrderRight) * 0.5f, rowBottomY),
+								offset = Offset(hit.drawOrderRight, rowMidY),
 							)
 							event.changes.forEach { it.consume() }
 							return@onPointerEvent

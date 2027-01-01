@@ -17,6 +17,8 @@ import io.github.psd2live.ui.state.AppSettings
 import io.github.psd2live.ui.state.PSD2LiveState
 import io.github.psd2live.ui.state.ReferenceConversion
 import io.github.psd2live.ui.components.stepDrawOrderByWheel
+import io.github.psd2live.ui.views.tooloptions.ContextMenuItem
+import io.github.psd2live.ui.views.tooloptions.contextMenuItems
 import io.github.psd2live.ui.views.tooloptions.submenuPosition
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -166,6 +168,28 @@ class ArtMeshMenuFilterTest {
 		assertEquals(1000, stepDrawOrderByWheel(995, scrollDeltaY = -1f, shiftPressed = true))
 		assertEquals(0, stepDrawOrderByWheel(5, scrollDeltaY = 1f, shiftPressed = true))
 		assertEquals(170, stepDrawOrderByWheel(170, scrollDeltaY = 0f))
+	}
+
+	@Test
+	fun contextMenuBuilderSkipsEmptySubmenusAndPreservesOrder() {
+		val built = contextMenuItems {
+			section("Layer")
+			row {}
+			submenu(id = "empty", label = "Empty") {}
+			submenu(id = "nonEmpty", label = "Add") {
+				row {}
+			}
+			divider()
+			row(danger = true) {}
+		}
+		assertEquals(5, built.size)
+		assertTrue(built[0] is ContextMenuItem.Section)
+		assertTrue(built[1] is ContextMenuItem.Row)
+		val sub = built[2] as ContextMenuItem.Submenu
+		assertEquals("nonEmpty", sub.id)
+		assertEquals(1, sub.items.size)
+		assertTrue(built[3] is ContextMenuItem.Divider)
+		assertTrue((built[4] as ContextMenuItem.Row).danger)
 	}
 
 	@Test

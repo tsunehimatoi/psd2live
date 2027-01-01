@@ -371,7 +371,7 @@ internal data class FloatingMenuAction(
 
 /**
  * Windows-11-style horizontal quick-action bar across the top of a context menu (e.g. Cut / Copy / Paste / Hide / Delete),
- * keeping frequent actions one click away while shortening the vertical menu below.
+ * participating natively in the surrounding [MenuGlide] highlight and arrival animation when present.
  */
 @Composable
 internal fun FloatingMenuActionStrip(
@@ -381,8 +381,9 @@ internal fun FloatingMenuActionStrip(
 ) {
 	if (actions.isEmpty()) return
 	val colors = LocalToolColors.current
+	val glide = LocalMenuGlide.current
 	Row(
-		modifier = modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 2.dp),
+		modifier = modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 2.dp).menuArrival(0),
 		verticalAlignment = Alignment.CenterVertically,
 	) {
 		actions.forEachIndexed { index, action ->
@@ -395,10 +396,10 @@ internal fun FloatingMenuActionStrip(
 			val bg by animateColorAsState(
 				when {
 					!action.enabled -> Color.Transparent
-					action.danger && hovered -> colors.error.copy(alpha = 0.14f)
-					action.active && hovered -> colors.accent.copy(alpha = 0.20f)
-					action.active -> colors.accent.copy(alpha = 0.12f)
-					hovered -> colors.controlHover.copy(alpha = 0.75f)
+					!glide && action.danger && hovered -> colors.error.copy(alpha = 0.14f)
+					!glide && action.active && hovered -> colors.accent.copy(alpha = 0.20f)
+					action.active && !hovered -> colors.accent.copy(alpha = 0.12f)
+					!glide && hovered -> colors.controlHover.copy(alpha = 0.75f)
 					else -> Color.Transparent
 				},
 				tween(Motion.Instant),
@@ -422,6 +423,12 @@ internal fun FloatingMenuActionStrip(
 						modifier = Modifier
 							.fillMaxWidth()
 							.height(42.dp)
+							.glideItem(
+								enabled = action.enabled,
+								onEnter = { onHover?.invoke() },
+								spanWidth = false,
+								danger = action.danger,
+							)
 							.clip(RoundedCornerShape(Corners.Control))
 							.background(bg)
 							.hoverable(interactionSource)

@@ -54,12 +54,9 @@ import io.github.psd2live.ui.views.tooloptions.invokeMenuAction
 import io.github.psd2live.ui.theme.LocalToolColors
 import io.github.psd2live.ui.theme.handCursor
 import io.github.psd2live.ui.views.texture.FloatingMenuRow
-import io.github.psd2live.ui.views.texture.FloatingMenuSection
 import io.github.psd2live.ui.views.texture.FloatingMenuSlider
-import io.github.psd2live.ui.views.texture.FloatingMenuSubmenuRow
-import io.github.psd2live.ui.views.tooloptions.GlidingColumn
-import io.github.psd2live.ui.views.tooloptions.MenuCascade
-import io.github.psd2live.ui.views.tooloptions.MenuSecondLevel
+import io.github.psd2live.ui.views.tooloptions.CascadingContextMenu
+import io.github.psd2live.ui.views.tooloptions.contextMenuItems
 import kotlin.math.roundToInt
 import kotlinx.serialization.json.put
 import io.github.psd2live.rig.model.Parameter
@@ -312,53 +309,67 @@ internal fun ReferenceMenu(row: ReferenceRow, state: PSD2LiveState, viewModel: P
 	val image = row.target as? ReferenceTarget.Image
 	val layer = row.target as? ReferenceTarget.Layer
 	val puppet = state.previewModel?.rig?.puppet
-	var pinsOpen by remember { mutableStateOf(false) }
 	var opacity by remember(row.target, row.opacity) { mutableStateOf(row.opacity ?: 1f) }
 	val editable = !state.isBusy && !state.workspaceEditBusy && !state.editorDraftBusy
-    fun act(command: () -> Unit) = invokeMenuAction(close, onAction, action = command)
-	val rows = mutableListOf<Triple<Boolean, Boolean, @Composable () -> Unit>>()
-	fun add(highlight: Boolean = true, danger: Boolean = false, content: @Composable () -> Unit) { rows += Triple(highlight, danger, content) }
-	add(false) { FloatingMenuSection(row.name) }
-	if (layer != null) add(highlight = state.referenceConversion(layer.layerId).enabled) { ReferenceConversionMenuRow(layer.layerId, state, viewModel, close, onAction) }
-	for (mode in ReferenceMode.entries) add(highlight = editable) {
-		FloatingMenuRow(tr(mode.labelKey), { act { if (mode != row.mode) viewModel.setReferenceMode(row.target, mode) } },
-			selected = mode == row.mode, enabled = editable, trailing = tr(if (mode.inModel) "references.inModel" else "references.notInModel"))
-	}
-	add(highlight = editable) { FloatingMenuRow(tr(if (row.visible) "references.hide" else "references.show"), { act { viewModel.setReferenceVisible(row.target, !row.visible) } },
-		enabled = editable, icon = { IconEye(row.visible, Modifier.size(12.dp), it) }) }
-	if (row.opacity != null) {
-		add(false) {
-			FloatingMenuSlider(tr("references.opacity"), opacity, { opacity = it; viewModel.previewReferenceOpacity(row.target, it) },
-				0f..1f, "${(opacity * 100).roundToInt()}%", enabled = editable,
-				onValueChangeFinished = { viewModel.commitReferenceOpacity(row.target, opacity) })
+	fun act(command: () -> Unit) = invokeMenuAction(close, onAction, action = command)
+
+	val items = contextMenuItems {
+		section(row.name)
+		if (layer != null) {
+			val conversion = state.referenceConversion(layer.layerId)
+			if (conversion.enabled) {
+				row { ReferenceConversionMenuRow(layer.layerId, state, viewModel, close, onAction) }
+			}
 		}
-	}
-	if (image != null) {
-		add(highlight = editable) { FloatingMenuRow(tr(if (row.locked) "references.unlock" else "references.lock"), { act { viewModel.editReference(image.id) { put("locked", !row.locked) } } },
-			enabled = editable, icon = { IconLock(row.locked, Modifier.size(12.dp), it) }) }
-	}
-	if (puppet != null && puppet.parameters.isNotEmpty()) add {
-		FloatingMenuSubmenuRow(tr("layers.pin.menu"), pinsOpen, { pinsOpen = true },
-			icon = { IconPin(row.pinned, Modifier.size(12.dp), it) })
-	}
-	add(highlight = editable, danger = true) { FloatingMenuRow(tr("references.remove"), { act { viewModel.removeReference(row.target) } }, enabled = editable,
-		danger = true, icon = { IconTrash(Modifier.size(12.dp), it) }) }
-	val pinIndex = if (puppet != null && puppet.parameters.isNotEmpty()) rows.lastIndex - 1 else -1
-	MenuCascade {
-		GlidingColumn(Modifier.width(236.dp), rows.size, { rows[it].first }, onHover = { if (it != pinIndex) pinsOpen = false }, dangers = { rows[it].second }) { rows[it].third() }
-		MenuSecondLevel("pins".takeIf { pinsOpen }) {
-			if (puppet != null) {
-				val points = row.target.pin(state)
-				GlidingColumn(Modifier.width(236.dp), if (points.isEmpty()) 2 else 3, { it == 2 && editable }) { i ->
-					when (i) {
-						0 -> FloatingMenuSection(tr("layers.pin.menu"))
-						1 -> ReferencePinPanel(puppet, state.parameterValues, points, enabled = editable && state.analysis != null) { viewModel.toggleReferencePoint(row.target, it) }
-						2 -> FloatingMenuRow(tr("layers.pin.clear"), { viewModel.setReferencePin(row.target, emptyList()) }, enabled = editable)
+		for (mode in ReferenceMode.entries) {
+			row(highlight = editable) {
+				FloatingMenuRow(tr(mode.labelKey), { act { if (mode != row.mode) viewModel.setReferenceMode(row.target, mode) } },
+					selected = mode == row.mode, enabled = editable, trailing = tr(if (mode.inModel) "references.inModel" else "references.notInModel"))
+			}
+		}
+		row(highlight = editable) {
+			FloatingMenuRow(tr(if (row.visible) "references.hide" else "references.show"), { act { viewModel.setReferenceVisible(row.target, !row.visible) } },
+				enabled = editable, icon = { IconEye(row.visible, Modifier.size(12.dp), it) })
+		}
+		if (row.opacity != null) {
+			row(highlight = false) {
+				FloatingMenuSlider(tr("references.opacity"), opacity, { opacity = it; viewModel.previewReferenceOpacity(row.target, it) },
+					0f..1f, "${(opacity * 100).roundToInt()}%", enabled = editable,
+					onValueChangeFinished = { viewModel.commitReferenceOpacity(row.target, opacity) })
+			}
+		}
+		if (image != null) {
+			row(highlight = editable) {
+				FloatingMenuRow(tr(if (row.locked) "references.unlock" else "references.lock"), { act { viewModel.editReference(image.id) { put("locked", !row.locked) } } },
+					enabled = editable, icon = { IconLock(row.locked, Modifier.size(12.dp), it) })
+			}
+		}
+		if (puppet != null && puppet.parameters.isNotEmpty()) {
+			val points = row.target.pin(state)
+			submenu(
+				id = "pins",
+				label = tr("layers.pin.menu"),
+				icon = { IconPin(row.pinned, Modifier.size(12.dp), it) },
+			) {
+				section(tr("layers.pin.menu"))
+				row(highlight = false) {
+					ReferencePinPanel(puppet, state.parameterValues, points, enabled = editable && state.analysis != null) { viewModel.toggleReferencePoint(row.target, it) }
+				}
+				if (points.isNotEmpty()) {
+					row(highlight = editable) {
+						FloatingMenuRow(tr("layers.pin.clear"), { viewModel.setReferencePin(row.target, emptyList()) }, enabled = editable)
 					}
 				}
 			}
 		}
+		divider()
+		row(highlight = editable, danger = true) {
+			FloatingMenuRow(tr("references.remove"), { act { viewModel.removeReference(row.target) } }, enabled = editable,
+				danger = true, icon = { IconTrash(Modifier.size(12.dp), it) })
+		}
 	}
+
+	CascadingContextMenu(items = items, width = 236.dp)
 }
 
 /** The first action under a layer's name, with the destination's icon, in both directions. */

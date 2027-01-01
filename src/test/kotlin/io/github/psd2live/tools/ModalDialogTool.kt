@@ -7,7 +7,7 @@ import io.github.psd2live.project.WorkspaceProjectSnapshot
 import io.github.psd2live.document.WorkspaceSourceArt
 import io.github.psd2live.document.WorkspaceSourceLayer
 import io.github.psd2live.ui.components.DepthSplitDialog
-import io.github.psd2live.ui.components.DrawOrderEditorPanel
+import io.github.psd2live.ui.components.InlineDrawOrderInput
 import io.github.psd2live.ui.state.PSD2LiveViewModel
 import io.github.psd2live.ui.theme.ToolColors
 import io.github.psd2live.document.art.*
@@ -25,8 +25,8 @@ class ModalDialogTool {
 		requireTools()
 		val directory = output("modal-dialog")
 		keepingLanguage(AppLanguage.CHINESE) {
-			renderPng(File(directory, "draw-order.png"), 320, 180) {
-				DrawOrderEditorPanel("layer", "前发", 500f, 480f, isOverridden = true, onApply = {}, onReset = {}, onDismiss = {}, autoFocus = false)
+			renderPng(File(directory, "draw-order.png"), 200, 60) {
+				InlineDrawOrderInput("layer", 500f, 480f, isOverridden = true, onApply = {}, onReset = {}, onDone = {}, onCancel = {}, autoFocus = false)
 			}
 		}
 	}
