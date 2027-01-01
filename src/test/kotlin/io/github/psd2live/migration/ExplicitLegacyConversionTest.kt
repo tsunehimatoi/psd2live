@@ -43,6 +43,7 @@ import io.github.psd2live.document.WorkspaceSourceArt
 import io.github.psd2live.document.WorkspaceSourceLayer
 import io.github.psd2live.document.art.ChannelMask
 import io.github.psd2live.document.art.LayerBounds
+import io.github.psd2live.document.art.LayerId
 import io.github.psd2live.document.art.LayerRaster
 import io.github.psd2live.document.art.RasterImage
 import io.github.psd2live.document.art.SourceArt
@@ -81,16 +82,26 @@ import io.github.psd2live.project.WorkspaceDocument
 import io.github.psd2live.project.WorkspaceRevisions
 import io.github.psd2live.project.WorkspaceStore
 import io.github.psd2live.project.config
+import io.github.psd2live.rig.model.ArtSource
+import io.github.psd2live.rig.model.ArtSourceId
+import io.github.psd2live.rig.model.ArtSourceLayer
+import io.github.psd2live.rig.model.AtlasPage
+import io.github.psd2live.rig.model.AtlasPlacement
+import io.github.psd2live.rig.model.AtlasTile
+import io.github.psd2live.rig.model.AtlasTileId
 import io.github.psd2live.rig.model.Deformer
 import io.github.psd2live.rig.model.DrawableMesh
 import io.github.psd2live.rig.model.ParameterNode
 import io.github.psd2live.rig.model.PuppetModel
+import io.github.psd2live.rig.model.SourceLayerRef
 import io.github.psd2live.scenario.Characters
 import io.github.psd2live.targets.cubism.Cmo3Target
 import io.github.psd2live.targets.cubism.cmo3.Cmo3GraphIndex
 import io.github.psd2live.targets.cubism.cmo3.format.Cmo3
 import io.github.psd2live.targets.cubism.cmo3.format.model.custom.CModelSource
 import io.github.psd2live.ui.state.DefaultLegacyProjectMigrationBridge
+import kotlin.math.ceil
+import kotlin.math.floor
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -658,6 +669,21 @@ class ExplicitLegacyConversionTest {
 		assertTrue(before.contentEquals(Files.readAllBytes(archive)))
 	}
 
+	@Test
+	fun aMeshHiddenByHandStaysHiddenInAnImportedModel() = runBlocking<Unit> {
+		val base = Characters.head(physics = false)
+		val ir = RigIrCompiler.compile(PSD2LivePipeline().buildPreview(base.source, base.config()), tileArt = true)
+		val mesh = ir.meshes.first().id
+		val archive = temp.resolve("legacy-cmo3-hidden.psd2live")
+		writeLegacyV3Archive(
+			archive, "legacy-cmo3-hidden", base,
+			importedCmo3Base64 = Base64.getEncoder().encodeToString(Cmo3.write(Cmo3Target().convert(ir, ExportOptions("head-cmo3")).model)),
+			extraRigEntries = mapOf("core" to buildJsonObject { putJsonObject("importedLayerIds") { put(mesh, base.source.layers.first().id.raw) } }),
+			journalChunks = listOf(journal("""{"op":"structure","edits":[{"action":"visibility","kind":"mesh","id":"$mesh","visible":false}]}""")),
+		)
+		assertFalse(converted(archive).drawables.single { it.id.raw == mesh }.isVisible)
+	}
+
 	/**
 	 * An old project, as releases up to 4.1.4 saved it: the art its rig was generated from ([base]), the art it shows now
 	 * once a picture changed ([today]), its author's [journal], and no modifier stack unless it has a [stack].
@@ -868,6 +894,110 @@ class ExplicitLegacyConversionTest {
 		assertEquals("Mine", rig.mesh(hair).name)
 		assertEquals(hair, rig.meshOf("face"))
 		assertTrue(rig.meshOf("hair") !in setOf(hair, face))
+	}
+
+	/** A model with the head's meshes, as another program would hand it over, and what the project keeps of each mesh's picture. */
+	private fun importedHead(visible: Boolean = true): Pair<ByteArray, WorkspaceDocument> {
+		val head = Characters.head(physics = false)
+		val ir = RigIrCompiler.compile(PSD2LivePipeline().buildPreview(head.source, head.config().copy(generateDeformers = false)), tileArt = true)
+			.let { model -> model.copy(meshes = model.meshes.map { it.copy(visible = visible) }) }
+		val cmo3 = Cmo3.write(Cmo3Target().convert(ir, ExportOptions("head-cmo3")).model)
+		val layers = Cmo3ModelImport.read(cmo3).puppet.drawables.map { drawable ->
+			val xs = drawable.mesh!!.positions.filterIndexed { i, _ -> i % 2 == 0 }
+			val ys = drawable.mesh.positions.filterIndexed { i, _ -> i % 2 == 1 }
+			val bounds = LayerBounds(floor(xs.min()).toInt(), floor(ys.min()).toInt(), ceil(xs.max()).toInt() - floor(xs.min()).toInt(), ceil(ys.max()).toInt() - floor(ys.min()).toInt())
+			WorkspaceSourceLayer.of(head.source.layers.first()).copy(id = LayerId(drawable.id.raw), name = drawable.name, bounds = bounds,
+				raster = LayerRaster(bounds.width, bounds.height, ByteArray(bounds.width * bounds.height * 4)))
+		}
+		return cmo3 to head.copy(source = WorkspaceSourceArt(head.source.widthPx, head.source.heightPx, layers, emptyList()))
+	}
+
+	@Test
+	fun aPictureChangedInAnImportedModelHasAPageOfItsOwn() = runBlocking<Unit> {
+		val (cmo3, project) = importedHead()
+		val (painted, other) = project.source.layers.map { it.id.raw }
+		val bounds = project.source.layers.first().bounds
+		// Half the picture was erased, and the mesh was renamed and copied before that.
+		val half = LayerBounds(bounds.left, bounds.top, bounds.width, bounds.height / 2)
+		val edits = journal(renamed("mesh", painted, "Mine"), pasted("Mine", "Copy"))
+		val document = opened(oldProject("imported-painted", project, edits, stack = null, today = repainted(project.source, painted, half, 0x20C040FF), cmo3 = cmo3))
+		val rig = shown(document)
+		val page = document.scene.mesh("Mine")!!.assetId
+		assertEquals(page, document.scene.mesh("Copy")!!.assetId)
+		assertTrue(document.scene.mesh(other)!!.assetId != page)
+		assertEquals(3, rig.puppet.drawables.size)
+		val mesh = document.scene.mesh("Mine")!!
+		val picture = document.assets.require(page).raster
+		for (i in mesh.assetUvs.indices step 2) {
+			val (x, y) = mesh.assetUvs[i] to mesh.assetUvs[i + 1]
+			assertTrue(x in 0f..picture.width.toFloat() && y in 0f..picture.height.toFloat(), "$x, $y outside ${picture.width}x${picture.height}")
+		}
+		val colours = (picture.rgba.indices step 4).map { picture.rgba[it + 1] to picture.rgba[it + 3] }.toSet()
+		assertEquals(setOf(0xC0.toByte() to 0xFF.toByte(), 0.toByte() to 0.toByte()), colours)
+		// The top of the mesh shows the colour and its bottom, which was erased, nothing.
+		fun alphaAt(vertex: Int) = picture.rgba[(mesh.assetUvs[vertex * 2 + 1].toInt().coerceIn(0, picture.height - 1) * picture.width + mesh.assetUvs[vertex * 2].toInt().coerceIn(0, picture.width - 1)) * 4 + 3].toInt()
+		val lowest = (0 until mesh.assetUvs.size / 2).maxBy { mesh.assetUvs[it * 2 + 1] }
+		assertEquals(0, alphaAt(lowest))
+	}
+
+	/** Once rebuilt, a mesh showed the picture the project kept of it, packed apart from the pages of the import. */
+	@Test
+	fun aRebuiltMeshOfAnImportedModelShowsThePictureOfTheProject() = runBlocking<Unit> {
+		val (cmo3, project) = importedHead()
+		val imported = Cmo3ModelImport.read(cmo3)
+		val drawable = imported.puppet.drawables.first()
+		val (positions, indices) = drawable.mesh!!.let { it.positions to it.indices }
+		val bounds = project.source.layers.first().bounds
+		val page = imported.puppet.atlas.pages.size
+		val source = ArtSourceId("cmo3-painted-art")
+		val tile = AtlasTile(AtlasTileId("rebuilt"), "rebuilt", bounds.width, bounds.height, AtlasPlacement(page, 0f, 0f, 1f, 1f, 0f), SourceLayerRef(source, drawable.id.raw, true))
+		val uvs = FloatArray(positions.size) { if (it % 2 == 0) (positions[it] - bounds.left) / bounds.width else (positions[it] - bounds.top) / bounds.height }
+		val puppet = imported.puppet.copy(
+			drawables = imported.puppet.drawables.map { if (it.id == drawable.id) it.copy(mesh = DrawableMesh(positions, uvs, indices), atlasTileId = tile.id, texturePage = page) else it },
+			atlas = imported.puppet.atlas.copy(pages = imported.puppet.atlas.pages + AtlasPage(bounds.width, bounds.height), tiles = imported.puppet.atlas.tiles + tile),
+			sources = imported.puppet.sources + ArtSource(source, "art", null, "", listOf(ArtSourceLayer(drawable.id.raw, "art", "", bounds.left, bounds.top, bounds.width, bounds.height, visible = true))),
+		)
+		val rig = BuiltRig(puppet, imported.pages + (drawable.id.raw to page), emptyMap(), puppet.drawables.associate { it.id.raw to it.id.raw }, 0f, 0f, 1f, 1f, emptyList())
+		val objects = LinkedHashMap<String, ByteArray>()
+		val green = project.copy(source = repainted(project.source, drawable.id.raw, bounds, 0x20C040FF))
+		val document = opened(oldProject("imported-rebuilt", green, JsonArray(listOf(checkpoint(rig, objects))), stack = null, objects = objects, cmo3 = cmo3))
+		val mesh = document.scene.mesh(drawable.id.raw)!!
+		assertEquals(0xC0.toByte(), document.assets.require(mesh.assetId).raster.let { it.rgba[(it.height / 2 * it.width + it.width / 2) * 4 + 1] })
+		for (axis in 0..1) {
+			val offsets = (axis until positions.size step 2).map { mesh.assetUvs[it] - positions[it] }
+			assertEquals(offsets.min(), offsets.max(), 1e-2f)
+		}
+	}
+
+	@Test
+	fun theLayersOfAnImportedModelKeepTheirVisibilityAndOrder() = runBlocking<Unit> {
+		val (cmo3, project) = importedHead()
+		val (hidden, ordered) = project.source.layers.map { it.id.raw }
+		val edits = journal(pasted(hidden, "Copy"), renamed("mesh", hidden, "Mine"), renamed("mesh", ordered, "Other"))
+		val settings = buildJsonObject { putJsonObject("drawOrderOverrides") { put(ordered, 777) } }
+		val rig = shown(opened(oldProject("imported-layers", project, edits, stack = null, layers = on(hidden to false, ordered to true), settings = settings, cmo3 = cmo3)))
+		assertEquals(mapOf("Mine" to false, "Copy" to false, "Other" to true), rig.puppet.drawables.associate { it.id.raw to it.isVisible })
+		assertEquals(777f, rig.mesh("Other").drawOrder)
+		val shownAgain = shown(opened(oldProject("imported-by-hand", project, journal(visibility(ordered, false)), stack = null, layers = on(ordered to true), cmo3 = cmo3)))
+		assertFalse(shownAgain.mesh(ordered).isVisible)
+		val off = project.copy(source = WorkspaceSourceArt(project.source.widthPx, project.source.heightPx,
+			project.source.layers.map { WorkspaceSourceLayer.of(it).copy(visible = it.id.raw != hidden) }, emptyList()))
+		val asImported = shown(opened(oldProject("imported-off", off, journal(renamed("mesh", hidden, "Mine")), stack = null, cmo3 = cmo3)))
+		assertEquals(mapOf("Mine" to false, ordered to true), asImported.puppet.drawables.associate { it.id.raw to it.isVisible })
+		// A model whose meshes came hidden, with one of their layers turned on since.
+		val turnedOn = shown(opened(oldProject("imported-on", project, journal(renamed("mesh", hidden, "Mine")), stack = null, layers = on(hidden to true),
+			cmo3 = importedHead(visible = false).first)))
+		assertTrue(turnedOn.mesh("Mine").isVisible)
+	}
+
+	@Test
+	fun aSwingOfAnImportedModelIsKept() = runBlocking<Unit> {
+		val (cmo3, project) = importedHead()
+		val mesh = project.source.layers.first().id.raw
+		val swing = RigSwingEdit("sway", "Sway", listOf("Mine"), listOf(SwingMotion(SwingKind.LATERAL, listOf("ParamSway"))))
+		val puppet = shown(opened(oldProject("imported-swing", project, journal(warpOver("Mine", mesh)), stack = null, rig = mapOf("swings" to JsonArray(listOf(swing.toJson()))), cmo3 = cmo3))).puppet
+		assertTrue(puppet.parameters.any { it.id.raw == "ParamSway" })
+		assertEquals(listOf("ParamSway"), (puppet.deformers.single { it.id.raw == "Mine" } as Deformer.Warp).geometryGrid!!.axes.map { it.parameterId.raw })
 	}
 
 	@Test

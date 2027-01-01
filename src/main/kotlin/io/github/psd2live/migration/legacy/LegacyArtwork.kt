@@ -9,9 +9,13 @@ import io.github.psd2live.document.WorkspaceSourceLayer
 import io.github.psd2live.document.art.LayerBounds
 import io.github.psd2live.document.art.LayerRaster
 import io.github.psd2live.document.art.SourceArt
+import io.github.psd2live.document.art.SourceLayer
 import io.github.psd2live.document.asset.AssetBackedSourceArt
 import io.github.psd2live.document.asset.AssetPool
 import io.github.psd2live.document.scene.SceneState
+import io.github.psd2live.rig.model.Drawable
+import io.github.psd2live.rig.model.DrawableMesh
+import io.github.psd2live.rig.model.PuppetModel
 import kotlin.math.ceil
 
 /** The two sets of pictures of an old project: those its rig was generated from, and those it shows today. */
@@ -102,6 +106,62 @@ internal object LegacyArtwork {
 		for (y in 0 until raster.height) System.arraycopy(raster.rgba, y * raster.width * 4, rgba, ((y + top) * width + left) * 4, raster.width * 4)
 		return LayerRaster(width, top + raster.height + bottom, rgba)
 	}
+
+	/** A picture of an imported model that its author changed: a [layer] of the project with its [raster]. */
+	class ChangedPicture(val layer: SourceLayer, val raster: LayerRaster)
+
+	/** [rig] with its changed [pictures] on texture pages of their own, which follow the pages of the model it came from. */
+	class OwnPages(val rig: BuiltRig, val pictures: List<ChangedPicture>)
+
+	/**
+	 * [rig], a model imported as [imported], with the meshes of the [changed] layers on the pictures the project has of
+	 * them, which [picturesOf] reads. A mesh that was rebuilt already shows a picture of the project, changed or not.
+	 */
+	fun withChangedPictures(rig: BuiltRig, imported: PuppetModel, pages: Int, changed: Set<String>, picturesOf: (Set<String>) -> SourceArt): OwnPages {
+		val rebuilt = rig.puppet.drawables.filter { tileSource(rig.puppet, it) == PROJECT_PICTURES }.mapNotNull { rig.layerIdByDrawableId[it.id.raw] }
+		val meshes = rig.puppet.drawables.filter { it.mesh != null }.groupBy { rig.layerIdByDrawableId[it.id.raw] }.filterKeys { it in changed || it in rebuilt }
+		if (meshes.isEmpty()) return OwnPages(rig, emptyList())
+		val today = picturesOf(meshes.keys.filterNotNullTo(HashSet()))
+		val before = imported.drawables.associateBy { it.id.raw }
+		val uvs = HashMap<String, FloatArray>()
+		val pageOf = HashMap<String, Int>()
+		val pictures = today.layers.filter { it.id.raw in meshes }.mapIndexed { index, layer ->
+			val space = LayerSpace.of(layer)
+			val shown = meshes.getValue(layer.id.raw).associate { drawable ->
+				val at = onCanvas(rig.puppet, drawable, before[layer.id.raw] ?: before[drawable.id.raw])
+				drawable.id.raw to FloatArray(at.size) { if (it % 2 == 0) space.canvasToRasterX(at[it]) else space.canvasToRasterY(at[it]) }
+			}
+			// At least one pixel, because a page repeats its edge.
+			val (left, top, right, bottom) = past(shown.values.toList(), space, today).map { ceil(it).toInt().coerceAtLeast(0) + 1 }
+			val raster = withBorder(layer.raster, left, top, right, bottom)
+			for ((mesh, at) in shown) {
+				uvs[mesh] = FloatArray(at.size) { if (it % 2 == 0) (at[it] + left) / raster.width else (at[it] + top) / raster.height }
+				pageOf[mesh] = pages + index
+			}
+			ChangedPicture(layer, raster)
+		}
+		return OwnPages(rig.copy(
+			puppet = rig.puppet.copy(drawables = rig.puppet.drawables.map { drawable ->
+				val at = uvs[drawable.id.raw] ?: return@map drawable
+				val mesh = requireNotNull(drawable.mesh)
+				drawable.copy(mesh = DrawableMesh(mesh.positions, at, mesh.indices), texturePage = pageOf.getValue(drawable.id.raw), atlasTileId = null)
+			}),
+			pageByDrawableId = rig.pageByDrawableId + pageOf,
+		), pictures)
+	}
+
+	/** Where on the canvas [drawable] shows each vertex's point of its picture. [imported] is the mesh as it came, resting on that picture. */
+	private fun onCanvas(model: PuppetModel, drawable: Drawable, imported: Drawable?): FloatArray {
+		val uvs = requireNotNull(drawable.mesh).uvs
+		val original = imported?.mesh
+		if (tileSource(model, drawable) == PROJECT_PICTURES || original == null) return LayerTexture.of(model, drawable).texture.toCanvas(uvs)
+		return if (uvs.contentEquals(original.uvs)) original.positions.copyOf() else LegacyJournalReplay.onArtwork(original, original.uvs, uvs)
+	}
+
+	private fun tileSource(model: PuppetModel, drawable: Drawable): String? = drawable.atlasTileId?.let(model.atlas.tileById::get)?.source?.sourceId?.raw
+
+	/** The source old releases gave the pictures of an imported model that they packed anew. */
+	private const val PROJECT_PICTURES = "cmo3-painted-art"
 
 	private const val ROUNDING = 0.01f
 }

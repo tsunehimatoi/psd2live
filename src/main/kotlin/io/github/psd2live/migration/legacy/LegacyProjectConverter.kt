@@ -64,6 +64,11 @@ import io.github.psd2live.document.Side
 import io.github.psd2live.document.SkeletonSpec
 import io.github.psd2live.document.WorkspaceSourceArt
 import io.github.psd2live.document.WorkspaceSourceLayer
+import io.github.psd2live.document.asset.AssetKind
+import io.github.psd2live.document.asset.DirectRasterPixelData
+import io.github.psd2live.document.asset.ImageAsset
+import io.github.psd2live.document.atlas.AtlasIslandPlacement
+import io.github.psd2live.document.atlas.AtlasPageSpec
 import io.github.psd2live.rig.edit.withParameterCreated
 import io.github.psd2live.rig.edit.withParameterDeleted
 import io.github.psd2live.rig.edit.withParameterRange
@@ -1004,11 +1009,7 @@ internal object LegacyProjectConverter {
 			if (mergedPool.asset(asset.id) == null) mergedPool = mergedPool.putAsset(asset)
 		}
 
-		val extPlan = requireNotNull(lazyImport.atlas.plan) { "Lazy CMO3 import missing external atlas plan" }
-		val pageAssetIds = extPlan.placements.values
-			.sortedBy { it.page }
-			.map { it.assetId }
-		val pageDimensions = extPlan.pages.map { it.width to it.height }
+		var extPlan = requireNotNull(lazyImport.atlas.plan) { "Lazy CMO3 import missing external atlas plan" }
 		var mergedPhysics = if (cleanRigBase.physicsEdits.isNotEmpty()) cleanRigBase.physicsEdits else lazyImport.physics
 		val hasLegacyRigEdits = hasLegacyPuppetEdits(rawRig)
 		val upgradedModifierStack = upgradeBuiltinPluginReferences(cleanRigBase.modifierStack)
@@ -1026,24 +1027,15 @@ internal object LegacyProjectConverter {
 			obj["visible"]?.jsonPrimitive?.booleanOrNull?.let { id to it }
 		}.toMap()
 
-		fun resolveCmo3Visibility(meshId: String): Boolean? {
-			rawLayerVisibility[meshId]?.let { return it }
-			val legacyLayerId = importedLayerIds[meshId] ?: return null
-			return rawLayerVisibility[legacyLayerId] ?: rawSourceVisible[legacyLayerId]
+		fun layerVisible(layer: String): Boolean? = rawLayerVisibility[layer] ?: rawSourceVisible[layer]
+		val deletedIds = (raw["deletedLayerIds"] as? JsonArray).orEmpty().mapNotNull { it.jsonPrimitive.contentOrNull }.toSet()
+		// The project keeps the pictures of the import beside today's once one of them changed.
+		fun pictures(source: JsonObject) = (source["layers"] as? JsonArray).orEmpty().map { it.jsonObject }.associate { layer ->
+			layer.getValue("id").jsonPrimitive.content to
+				listOf("left", "top", "width", "height", "rect", "rasterWidth", "rasterHeight", "rgbaBlob", "assetId").map(layer::get)
 		}
-
-		fun applyVisibilityToScene(scene: io.github.psd2live.document.scene.SceneState): io.github.psd2live.document.scene.SceneState {
-			if (rawLayerVisibility.isEmpty() && rawSourceVisible.isEmpty()) return scene
-			var changed = false
-			val nextMeshes = scene.meshes.map { mesh ->
-				val vis = resolveCmo3Visibility(mesh.id) ?: return@map mesh
-				if (vis == mesh.visible) mesh else {
-					changed = true
-					mesh.copy(visible = vis)
-				}
-			}
-			return if (changed) scene.copy(meshes = nextMeshes) else scene
-		}
+		val changedPictures = (raw["generationSource"] as? JsonObject)?.let(::pictures)
+			?.let { original -> pictures(raw).filter { (layer, picture) -> original[layer] != picture }.keys }.orEmpty()
 
 		val decodedMaterializedRig = if (path != ProjectMigrationPath.RECOMPUTE_MODERN && cpIdx < 0) {
 			reader.readHeadMaterializedRigIndex()?.let { matIndex -> decodeLegacyCheckpoint(matIndex, reader) }
@@ -1053,52 +1045,90 @@ internal object LegacyProjectConverter {
 			decodedMaterializedRig == null &&
 			hasActiveUpgradedModifiers
 
+		var cmo3LayerByMesh: Map<String, String> = importedLayerIds
 		val finalScene = if (path != ProjectMigrationPath.RECOMPUTE_MODERN &&
-			(cpIdx >= 0 || decodedMaterializedRig != null || shouldEvaluateCmo3ModifierStack || rawJournal.isNotEmpty() || hasLegacyRigEdits)
+			(cpIdx >= 0 || decodedMaterializedRig != null || shouldEvaluateCmo3ModifierStack || rawJournal.isNotEmpty() || hasLegacyRigEdits ||
+				baseConfig.drawOrderOverrides.isNotEmpty() || deletedIds.isNotEmpty() || changedPictures.isNotEmpty() ||
+				cleanRigBase.swingEdits.isNotEmpty() || cleanRigBase.simEdits.isNotEmpty())
 		) {
 			val modifierTileArt = LinkedHashMap<String, TileArt>()
-			var pageIndexByDrawable = lazyImport.scene.meshes.associate { mesh ->
-				mesh.id to (extPlan.placementForMesh(mesh.id)?.page ?: 0)
+			fun imported(): BuiltRig {
+				val puppet = SceneStateMapper.toPuppetModel(lazyImport.scene, extPlan, baseConfig.runtimeTarget)
+				// A mesh is its own layer unless the project says otherwise.
+				val layers = puppet.drawables.associate { it.id.raw to (importedLayerIds[it.id.raw] ?: it.id.raw) }
+				return BuiltRig(
+					puppet = puppet.copy(drawables = puppet.drawables.map { it.copy(isVisible = layerVisible(layers.getValue(it.id.raw)) ?: it.isVisible) }),
+					pageByDrawableId = puppet.drawables.associate { it.id.raw to (extPlan.placementForMesh(it.id.raw)?.page ?: 0) },
+					sourceBoundsByDrawableId = emptyMap(),
+					layerIdByDrawableId = layers,
+					faceCenterX = 0f,
+					faceCenterY = 0f,
+					faceRadiusX = 0f,
+					faceRadiusY = 0f,
+					warnings = emptyList(),
+				)
 			}
+			fun stored(decoded: MaterializedRigCodec.Decoded): AuthoredRig {
+				decoded.authored.rig.modifierRasterAssets.forEach { modifierTileArt.putIfAbsent(it.tile, it) }
+				val base = imported()
+				val rig = decoded.authored.rig
+				return decoded.authored.copy(rig = rig.copy(
+					pageByDrawableId = rig.pageByDrawableId.ifEmpty { base.pageByDrawableId },
+					layerIdByDrawableId = rig.layerIdByDrawableId.ifEmpty { base.layerIdByDrawableId }
+						.mapValues { (mesh, layer) -> if (layer == mesh) importedLayerIds[mesh] ?: layer else layer },
+				))
+			}
+			val panel = LegacyPanelEdits(cleanRigBase, rawRig, rawJournal)
 			/** The model as its author edited it: from the last checkpoint, else from the import. */
-			fun editedPuppet(): PuppetModel {
+			fun edited(): AuthoredRig {
 				val start = if (cpIdx >= 0) {
 					val authoredIdx = rawJournal[cpIdx]["authored"]?.jsonObject
 						?: throw IllegalStateException("Legacy CMO3 rig_checkpoint at journal #$cpIdx is missing 'authored' index")
-					val decoded = decodeLegacyCheckpoint(authoredIdx, reader)
-						?: throw IllegalStateException("Failed to decode legacy CMO3 rig_checkpoint at journal #$cpIdx")
-					decoded.authored.rig.modifierRasterAssets.forEach { modifierTileArt.putIfAbsent(it.tile, it) }
-					if (decoded.authored.rig.pageByDrawableId.isNotEmpty()) {
-						pageIndexByDrawable = decoded.authored.rig.pageByDrawableId
-					}
-					decoded.authored.rig.puppet
+					stored(decodeLegacyCheckpoint(authoredIdx, reader)
+						?: throw IllegalStateException("Failed to decode legacy CMO3 rig_checkpoint at journal #$cpIdx"))
 				} else {
-					applyLegacyRigEdits(SceneStateMapper.toPuppetModel(lazyImport.scene, extPlan, baseConfig.runtimeTarget), rawRig)
+					val base = imported()
+					AuthoredRig(base.copy(puppet = applyLegacyRigEdits(base.puppet, rawRig, panel)))
 				}
-				pageIndexByDrawable = LegacyJournalReplay.carry(pageIndexByDrawable, rawJournal, cpIdx + 1)
-				return LegacyJournalReplay.replay(start, rawJournal, cpIdx + 1, checkCancelled = checkCancelled)
+				return LegacyJournalReplay.replay(start, rawJournal, cpIdx + 1, panel, checkCancelled)
 			}
+			val finishedRig = finished(
+				authored = decodedMaterializedRig?.let(::stored) ?: edited(),
+				overlay = if (cleanRigBase.modifierStack == null) cleanRigBase else RigEditOverlay.Empty,
+				panel = panel,
+				config = baseConfig.copy(layerVisibility = rawLayerVisibility),
+				deleted = deletedIds,
+			)
+			val onPages = LegacyArtwork.withChangedPictures(
+				rig = finishedRig,
+				imported = SceneStateMapper.toPuppetModel(lazyImport.scene, extPlan, baseConfig.runtimeTarget),
+				pages = extPlan.pages.size,
+				changed = changedPictures,
+			) { wanted -> decodeLegacySource(raw, pictures(raw).keys - wanted, extraAssets, reader, rasterCache).first }
+			for (picture in onPages.pictures) {
+				val asset = ImageAsset(
+					id = AssetId("cmo3_picture_${picture.layer.id.raw}"),
+					name = picture.layer.name,
+					folderId = lazyImport.assets.folders.firstOrNull()?.id,
+					kind = AssetKind.BITMAP,
+					origin = AssetOrigin.PAINTED,
+					pixels = DirectRasterPixelData(picture.raster),
+				)
+				mergedPool = mergedPool.putAsset(asset)
+				extPlan = withPage(extPlan, asset)
+			}
+			val pageAssetIds = extPlan.placements.values.sortedBy { it.page }.map { it.assetId }
+			val pageDimensions = extPlan.pages.map { it.width to it.height }
+			var pageIndexByDrawable = onPages.rig.pageByDrawableId
 			val puppet: PuppetModel = when {
-				decodedMaterializedRig != null -> {
-					decodedMaterializedRig.authored.rig.modifierRasterAssets.forEach { modifierTileArt.putIfAbsent(it.tile, it) }
-					if (decodedMaterializedRig.authored.rig.pageByDrawableId.isNotEmpty()) {
-						pageIndexByDrawable = decodedMaterializedRig.authored.rig.pageByDrawableId
-					}
-					decodedMaterializedRig.authored.rig.puppet
-				}
 				shouldEvaluateCmo3ModifierStack -> {
-					val rawBaseCmo3Scene = applyVisibilityToScene(
-						if (rawJournal.isNotEmpty() || hasLegacyRigEdits) {
-							val edited = editedPuppet()
-							SceneStateMapper.fromExternalPuppet(
-								puppet = edited,
-								pageAssetIds = pageAssetIds,
-								pageIndexByDrawableId = pageIndexByDrawable,
-								pageDimensions = pageDimensions,
-								physics = mergedPhysics,
-								layers = lazyImport.source.records,
-							)
-						} else lazyImport.scene,
+					val rawBaseCmo3Scene = SceneStateMapper.fromExternalPuppet(
+						puppet = onPages.rig.puppet,
+						pageAssetIds = pageAssetIds,
+						pageIndexByDrawableId = pageIndexByDrawable,
+						pageDimensions = pageDimensions,
+						physics = mergedPhysics,
+						layers = lazyImport.source.records,
 					)
 					val cmo3PartIds = rawBaseCmo3Scene.parts.mapTo(HashSet()) { it.id }
 					val baseCmo3Scene = rawBaseCmo3Scene.copy(
@@ -1112,11 +1142,7 @@ internal object LegacyProjectConverter {
 							}
 						},
 					)
-					val evalLayerVisibility = buildMap {
-						for (mesh in baseCmo3Scene.meshes) {
-							resolveCmo3Visibility(mesh.id)?.let { put(mesh.id, it) }
-						}
-					}
+					val evalAtlas = lazyImport.atlas.copy(plan = placed(extPlan, rawBaseCmo3Scene))
 					val evalConfig = baseConfig.copy(
 						rigEdits = cleanRigBase.copy(
 							modifierStack = upgradedModifierStack,
@@ -1124,8 +1150,8 @@ internal object LegacyProjectConverter {
 							simEdits = emptyList(),
 							interiorEffects = emptyList(),
 						),
-						layerVisibility = evalLayerVisibility,
-						atlas = lazyImport.atlas,
+						layerVisibility = emptyMap(),
+						atlas = evalAtlas,
 					)
 					val evalPipeline = PSD2LivePipeline().apply { deferRuntimeBundles = true }
 					val evaluated = evalPipeline.buildPreview(
@@ -1137,7 +1163,7 @@ internal object LegacyProjectConverter {
 						},
 						scene = baseCmo3Scene,
 						assets = mergedPool,
-						atlasState = lazyImport.atlas,
+						atlasState = evalAtlas,
 					)
 					try {
 						evaluated.rig.modifierRasterAssets.forEach { modifierTileArt.putIfAbsent(it.tile, it) }
@@ -1151,7 +1177,7 @@ internal object LegacyProjectConverter {
 						runCatching { evaluated.modifierBuildOwner?.close() }
 					}
 				}
-				else -> editedPuppet()
+				else -> onPages.rig.puppet
 			}
 			val tileNameById = puppet.atlas.tiles.associate { it.id.raw to it.name }
 			val (poolWithModifiers, tileToAssetId) = RigModifierRasterAssets.ingestIntoAssetPool(
@@ -1175,37 +1201,25 @@ internal object LegacyProjectConverter {
 				val modAssetId = tileIdByDrawable[mesh.id]?.let(tileToAssetId::get)
 				if (modAssetId != null) mesh.copy(assetId = modAssetId) else mesh
 			}
-			applyVisibilityToScene(
-				mapped.copy(
-					meshes = remappedMeshes,
-					references = preservedReferences,
-					physics = mergedPhysics,
-					motions = cleanRigBase.motionClips,
-					hitAreas = cleanRigBase.hitAreas,
-				),
+			cmo3LayerByMesh = onPages.rig.layerIdByDrawableId
+			mapped.copy(
+				// A stored rig shows its meshes whatever became of their layers since; the canvas did not show those that are off.
+				meshes = remappedMeshes.map { mesh -> if (cmo3LayerByMesh[mesh.id]?.let(::layerVisible) == false) mesh.copy(visible = false) else mesh },
+				references = preservedReferences,
+				physics = mergedPhysics,
+				motions = cleanRigBase.motionClips,
+				hitAreas = cleanRigBase.hitAreas,
 			)
 		} else {
-			applyVisibilityToScene(
-				lazyImport.scene.copy(
-					references = preservedReferences,
-					physics = mergedPhysics,
-					motions = cleanRigBase.motionClips,
-					hitAreas = cleanRigBase.hitAreas,
-				),
+			lazyImport.scene.copy(
+				meshes = lazyImport.scene.meshes.map { it.copy(visible = layerVisible(importedLayerIds[it.id] ?: it.id) ?: it.visible) },
+				references = preservedReferences,
+				physics = mergedPhysics,
+				motions = cleanRigBase.motionClips,
+				hitAreas = cleanRigBase.hitAreas,
 			)
 		}
 
-		// Sync external plan meshIds so any newly added/replayed drawables belong to their page placement.
-		val meshesByPage = LinkedHashMap<Int, ArrayList<String>>()
-		val pageIdxByAssetId = pageAssetIds.withIndex().associate { (idx, id) -> id to idx }
-		for (mesh in finalScene.meshes) {
-			val pageIdx = pageIdxByAssetId[mesh.assetId]
-				?: if (mergedPool.asset(mesh.assetId)?.origin == AssetOrigin.MODIFIER_DERIVED) continue else 0
-			meshesByPage.getOrPut(pageIdx) { ArrayList() }.add(mesh.id)
-		}
-		val updatedPlacements = extPlan.placements.mapValues { (_, p) ->
-			p.copy(meshIds = meshesByPage[p.page].orEmpty())
-		}
 		val overrides = convertLegacyOverrides(raw["textureOverrides"] as? JsonObject, finalScene)
 		val finalAtlas = if (hadArrangement && path != ProjectMigrationPath.RECOMPUTE_MODERN) {
 			val packConfig = decodeLegacyPackConfig(rawSettings)
@@ -1216,22 +1230,23 @@ internal object LegacyProjectConverter {
 		} else {
 			lazyImport.atlas.copy(
 				overrides = overrides,
-				plan = extPlan.copy(placements = updatedPlacements),
+				plan = placed(extPlan, finalScene),
 			)
 		}
 		val finalSource = lazyImport.source.withAssets(mergedPool)
 		val validVisibilityIds = finalSource.records.mapTo(HashSet()) { it.id.raw } +
 			finalScene.meshes.map { it.id } +
 			finalScene.meshes.mapNotNull { it.layerId }
+		// A document shows a mesh whose layer is on, so a layer that is on does not speak for a mesh hidden by itself.
+		val hiddenMeshes = finalScene.meshes.filterNot { it.visible }.mapTo(HashSet()) { it.id }
 		val preservedLayerVisibility = buildMap {
 			for ((k, v) in rawLayerVisibility) {
 				if (k in validVisibilityIds) put(k, v)
 			}
 			for (mesh in finalScene.meshes) {
-				val legacyLayerId = importedLayerIds[mesh.id] ?: continue
-				rawLayerVisibility[legacyLayerId]?.let { putIfAbsent(mesh.id, it) }
+				cmo3LayerByMesh[mesh.id]?.let(rawLayerVisibility::get)?.let { put(mesh.id, it) }
 			}
-		}
+		}.filterNot { (id, shown) -> shown && id in hiddenMeshes }
 		val preserveNullCmo3Stack = path == ProjectMigrationPath.IMPORT_PURE_IR ||
 			(path != ProjectMigrationPath.RECOMPUTE_MODERN && cleanRigBase.modifierStack == null)
 		val cleanOverlay = cleanRigOverlay(
@@ -1295,6 +1310,27 @@ internal object LegacyProjectConverter {
 	private fun finished(authored: AuthoredRig, overlay: RigEditOverlay, panel: LegacyPanelEdits, config: PipelineConfig, deleted: Set<String>): BuiltRig {
 		val generated = authored.finished(overlay, config.layerVisibility)
 		return withoutLayers(generated.copy(puppet = panel.applyTo(generated.puppet)), deleted).withDrawOrderOverrides(config.drawOrderOverrides)
+	}
+
+	/** [plan] with a page after its others that [asset] fills. */
+	private fun withPage(plan: AtlasLayoutPlan, asset: ImageAsset): AtlasLayoutPlan {
+		val page = plan.pages.size
+		val id = "cmo3_external_page_$page"
+		return plan.copy(
+			pages = plan.pages + AtlasPageSpec(page, asset.width, asset.height),
+			placements = plan.placements + (id to AtlasIslandPlacement(
+				islandId = id, assetId = asset.id, meshIds = emptyList(), page = page,
+				x = 0, y = 0, width = asset.width, height = asset.height,
+				sourceX = 0, sourceY = 0, sourceWidth = asset.width, sourceHeight = asset.height,
+				scaleX = 1f, scaleY = 1f, safetyMarginPx = 0,
+			)),
+		)
+	}
+
+	/** [plan], whose every asset fills a page, with the meshes of [scene] on the pages of their assets. */
+	private fun placed(plan: AtlasLayoutPlan, scene: io.github.psd2live.document.scene.SceneState): AtlasLayoutPlan {
+		val meshes = scene.meshes.groupBy({ it.assetId }, { it.id })
+		return plan.copy(placements = plan.placements.mapValues { (_, page) -> page.copy(meshIds = meshes[page.assetId].orEmpty()) })
 	}
 
 	/** [rig] without the meshes of [layers]. */

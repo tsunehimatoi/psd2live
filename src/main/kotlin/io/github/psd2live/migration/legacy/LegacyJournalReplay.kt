@@ -253,7 +253,7 @@ internal object LegacyJournalReplay {
 	}
 
 	/** Where [mesh], whose vertices show the artwork at [shown], has the points of the artwork at [points]. */
-	private fun onArtwork(mesh: DrawableMesh, shown: FloatArray, points: FloatArray): FloatArray {
+	fun onArtwork(mesh: DrawableMesh, shown: FloatArray, points: FloatArray): FloatArray {
 		val placed = FloatArray(points.size)
 		for (vertex in 0 until points.size / 2) {
 			val at = DeformPathTools.bind(shown, mesh.indices, points[vertex * 2], points[vertex * 2 + 1])
