@@ -89,7 +89,7 @@
 
 ## 시맨틱 태그
 
-이름으로 인식된 부위와 좌우 정보는 편집기에서 태그 묶음으로 표시되며 언제든 추가·삭제할 수 있습니다. 생성기가 인식하는 조합은 아래와 같으며, 그 외 문자열은 사용자 정의 태그로 생성에 영향을 주지 않습니다. `left` / `right`는 좌우를 나타냅니다. 어휘 목록과 매칭 규칙은 [LayerTags.kt](../../../modules/app-core/src/main/kotlin/io/github/psd2live/core/LayerTags.kt)를 참조하세요.
+이름으로 인식된 부위와 좌우 정보는 편집기에서 태그 묶음으로 표시되며 언제든 추가·삭제할 수 있습니다. 생성기가 인식하는 조합은 아래와 같으며, 그 외 문자열은 사용자 정의 태그로 생성에 영향을 주지 않습니다. `left` / `right`는 좌우를 나타냅니다. 어휘 목록과 매칭 규칙은 [LayerTags.kt](../../../modules/app-core/src/main/kotlin/io/github/psd2live/core/analysis/LayerTags.kt)를 참조하세요.
 
 | Tag | 태그 | Tag | 태그 |
 | --- | --- | --- | --- |
@@ -124,4 +124,4 @@
 
 인식되지 않은 레이어는 이름만 알 수 없다는 이유로 버려지지 않으며, 메시를 생성하고 폴백 귀속을 적용합니다. 레이어 패널에서 수동으로 수정하세요. 중립, 눈·입 개폐, 고개 돌리기, 머리카락 움직임을 확인하며 레이어 순서, 좌우, 마스크, 빈틈 노출 여부를 점검하세요. 이름 인식에 성공했다고 해서 자동 조형이 검수를 통과한 것은 아닙니다.
 
-[LayerClassifier.kt](../../../modules/app-core/src/main/kotlin/io/github/psd2live/core/LayerClassifier.kt) · [디포머와 파라미터](DEFORMER_AND_PARAMETER_SPEC.md)
+[LayerClassifier.kt](../../../modules/app-core/src/main/kotlin/io/github/psd2live/core/analysis/LayerClassifier.kt) · [디포머와 파라미터](DEFORMER_AND_PARAMETER_SPEC.md)

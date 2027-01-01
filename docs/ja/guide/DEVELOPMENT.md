@@ -198,8 +198,8 @@ flowchart LR
     IR --> Export["ExportTarget<br/>(Cubism / p2lrt / Web / Unity / 動画)"]
 ```
 
-- **編集操作を追加**：`document/scene/` / `core/` に決定的な状態更新を実装 → `application/WorkspaceAuthoringOperations.kt` に操作と厳格なスキーマを登録 → UI は `beginEditorGesture` / `beginEditorField` 経由で同一コマンドを実行 → アンドゥ・保存再オープンをテスト。
-- **UI とショートカット追加**：`LocalToolColors` / `LocalToolTypography` / `PanelChrome` / `Compact*` を再利用し、ショートカットは `ui/state/ShortcutRegistry.kt` に一元登録、4 言語の `Messages*.properties` を更新。
+- **編集操作を追加**：`document/scene/` / `core/` に決定的な状態更新を実装 → `application/operations/WorkspaceAuthoringOperations.kt` に操作と厳格なスキーマを登録 → UI は `beginEditorGesture` / `beginEditorField` 経由で同一コマンドを実行 → アンドゥ・保存再オープンをテスト。
+- **UI とショートカット追加**：`LocalToolColors` / `LocalToolTypography` / `PanelChrome` / `Compact*` を再利用し、ショートカットは `ui/state/prefs/ShortcutRegistry.kt` に一元登録、4 言語の `Messages*.properties` を更新。
 - **ジェネレーター / 書き出しターゲット追加**：ジェネレーターは `core/DocumentGenerators.kt` と `GeneratedOverrides` に登録；書き出しターゲットは `:format-compile` の `ExportTarget` を実装（タイムスタンプやランダム ID 禁止）。
 - **主な契約テスト**：`LayerDependencyTest`、`SingleStateArchitectureContractTest`、`CatalogContractsTest`、`ManualTest`、`ProjectFormatV3Test`、`P2lRuntimeValidationTest`、`pluginBuildTest`。
 

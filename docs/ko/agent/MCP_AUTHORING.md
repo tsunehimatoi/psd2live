@@ -129,7 +129,7 @@ MCP 엔드포인트는 「**도구 노출 형태(Shape)**」와 「**기능 범�
 
 ## 4. 의도 도구
 
-의도 도구는 [WorkspaceIntentOperations.kt](../../../modules/app-core/src/main/kotlin/io/github/psd2live/application/WorkspaceIntentOperations.kt)에 정의되어 있으며 두 도구 세트 모두에서 직접 호출할 수 있습니다. 쓰기 작업은 캡처한 `state` 위에서 표준 배치 멤버로 컴파일되어 `workspace_apply_edits`와 동일한 격리 재구축·기하 검사·CAS를 거치며, 한 번의 커밋당 하나의 히스토리 노드만 생성합니다.
+의도 도구는 [WorkspaceIntentOperations.kt](../../../modules/app-core/src/main/kotlin/io/github/psd2live/application/operations/WorkspaceIntentOperations.kt)에 정의되어 있으며 두 도구 세트 모두에서 직접 호출할 수 있습니다. 쓰기 작업은 캡처한 `state` 위에서 표준 배치 멤버로 컴파일되어 `workspace_apply_edits`와 동일한 격리 재구축·기하 검사·CAS를 거치며, 한 번의 커밋당 하나의 히스토리 노드만 생성합니다.
 
 | 도구 | 유형 | 설명 |
 | --- | --- | --- |
@@ -357,12 +357,12 @@ View 계열 작업은 캡처된 커밋 모델에서 직접 PNG를 렌더링하�
 
 ## 8. 관련 구현
 
-- [애플리케이션 계층 작업 총 레지스트리](../../../modules/app-core/src/main/kotlin/io/github/psd2live/application/WorkspaceOperations.kt)
-- [저작 작업 및 스키마](../../../modules/app-core/src/main/kotlin/io/github/psd2live/application/WorkspaceAuthoringOperations.kt)
-- [원자적 배치 및 시험 실행](../../../modules/app-core/src/main/kotlin/io/github/psd2live/application/WorkspaceDocumentBatch.kt)
-- [의도 작업](../../../modules/app-core/src/main/kotlin/io/github/psd2live/application/WorkspaceIntentOperations.kt)
-- [보조 상태 작업](../../../modules/app-core/src/main/kotlin/io/github/psd2live/application/WorkspaceAuxiliaryOperations.kt)
+- [애플리케이션 계층 작업 총 레지스트리](../../../modules/app-core/src/main/kotlin/io/github/psd2live/application/operations/WorkspaceOperations.kt)
+- [저작 작업 및 스키마](../../../modules/app-core/src/main/kotlin/io/github/psd2live/application/operations/WorkspaceAuthoringOperations.kt)
+- [원자적 배치 및 시험 실행](../../../modules/app-core/src/main/kotlin/io/github/psd2live/application/operations/WorkspaceDocumentBatch.kt)
+- [의도 작업](../../../modules/app-core/src/main/kotlin/io/github/psd2live/application/operations/WorkspaceIntentOperations.kt)
+- [보조 상태 작업](../../../modules/app-core/src/main/kotlin/io/github/psd2live/application/operations/WorkspaceAuxiliaryOperations.kt)
 - [MCP 도구 카탈로그 및 패밀리 정의](../../../modules/app-core/src/main/kotlin/io/github/psd2live/agent/AgentToolCatalog.kt)
-- [컴패니언 스테이지 창 작업](../../../modules/app-core/src/main/kotlin/io/github/psd2live/application/WorkspaceStageOperations.kt)
-- [Git 히스토리 및 저장소 유지 관리 작업](../../../modules/app-core/src/main/kotlin/io/github/psd2live/application/WorkspaceHistoryGitOperations.kt)
+- [컴패니언 스테이지 창 작업](../../../modules/app-core/src/main/kotlin/io/github/psd2live/application/operations/WorkspaceStageOperations.kt)
+- [Git 히스토리 및 저장소 유지 관리 작업](../../../modules/app-core/src/main/kotlin/io/github/psd2live/application/operations/WorkspaceHistoryGitOperations.kt)
 - [프로젝트 저장소](../../../modules/app-core/src/main/kotlin/io/github/psd2live/project/WorkspaceStore.kt)

@@ -198,8 +198,8 @@ flowchart LR
     IR --> Export["ExportTarget<br/>(Cubism / p2lrt / Web / Unity / Video)"]
 ```
 
-- **Add an authoring edit**: Implement the deterministic state update in `document/scene/` / `core/` → register the operation + strict `requestSchema`/`resultSchema` in `application/WorkspaceAuthoringOperations.kt` → dispatch from UI via `beginEditorGesture` / `beginEditorField` → test undo/redo and save/reopen round-trips.
-- **Add UI & shortcuts**: Reuse `LocalToolColors` / `LocalToolTypography` / `PanelChrome` / `Compact*`, register shortcuts only in `ui/state/ShortcutRegistry.kt`, and sync all 4 `Messages*.properties`.
+- **Add an authoring edit**: Implement the deterministic state update in `document/scene/` / `core/` → register the operation + strict `requestSchema`/`resultSchema` in `application/operations/WorkspaceAuthoringOperations.kt` → dispatch from UI via `beginEditorGesture` / `beginEditorField` → test undo/redo and save/reopen round-trips.
+- **Add UI & shortcuts**: Reuse `LocalToolColors` / `LocalToolTypography` / `PanelChrome` / `Compact*`, register shortcuts only in `ui/state/prefs/ShortcutRegistry.kt`, and sync all 4 `Messages*.properties`.
 - **Add a generator or export target**: Register generators in `core/DocumentGenerators.kt` with `GeneratedOverrides`; implement `:format-compile` `ExportTarget` with deterministic outputs (no timestamps or random IDs).
 - **Key contract tests**: `LayerDependencyTest` (module/package boundaries), `SingleStateArchitectureContractTest` (single-source state & zero legacy leakage), `CatalogContractsTest` (4-language keys & operation contracts), `ManualTest` (in-app manual parity & `mcp.txt`), `ProjectFormatV3Test` (lossless archive round-trip), `P2lRuntimeValidationTest` (Rust runtime & C ABI), and `pluginBuildTest` (end-to-end plugin build).
 

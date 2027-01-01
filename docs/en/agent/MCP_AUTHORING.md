@@ -129,7 +129,7 @@ All error fields are flattened at the top level of `error` (e.g. `error.code`, `
 
 ## 4. Intent Tools
 
-Intent tools are defined in [WorkspaceIntentOperations.kt](../../../modules/app-core/src/main/kotlin/io/github/psd2live/application/WorkspaceIntentOperations.kt) and are directly callable in both toolset modes. Write intents compile against the captured `state` into standard batch members and go through the same isolated rebuild, geometry checks, and CAS as `workspace_apply_edits`, creating a single history node.
+Intent tools are defined in [WorkspaceIntentOperations.kt](../../../modules/app-core/src/main/kotlin/io/github/psd2live/application/operations/WorkspaceIntentOperations.kt) and are directly callable in both toolset modes. Write intents compile against the captured `state` into standard batch members and go through the same isolated rebuild, geometry checks, and CAS as `workspace_apply_edits`, creating a single history node.
 
 | Tool | Kind | Description |
 | --- | --- | --- |
@@ -357,12 +357,12 @@ Desktop installs queue inference through `~/.psd2live/locks/unlimited-svg.lock` 
 
 ## 8. Related Source Files
 
-- [Workspace Operations Registry](../../../modules/app-core/src/main/kotlin/io/github/psd2live/application/WorkspaceOperations.kt)
-- [Authoring Operations & Schemas](../../../modules/app-core/src/main/kotlin/io/github/psd2live/application/WorkspaceAuthoringOperations.kt)
-- [Atomic Batch & Dry Run](../../../modules/app-core/src/main/kotlin/io/github/psd2live/application/WorkspaceDocumentBatch.kt)
-- [Intent Operations](../../../modules/app-core/src/main/kotlin/io/github/psd2live/application/WorkspaceIntentOperations.kt)
-- [Auxiliary State Operations](../../../modules/app-core/src/main/kotlin/io/github/psd2live/application/WorkspaceAuxiliaryOperations.kt)
+- [Workspace Operations Registry](../../../modules/app-core/src/main/kotlin/io/github/psd2live/application/operations/WorkspaceOperations.kt)
+- [Authoring Operations & Schemas](../../../modules/app-core/src/main/kotlin/io/github/psd2live/application/operations/WorkspaceAuthoringOperations.kt)
+- [Atomic Batch & Dry Run](../../../modules/app-core/src/main/kotlin/io/github/psd2live/application/operations/WorkspaceDocumentBatch.kt)
+- [Intent Operations](../../../modules/app-core/src/main/kotlin/io/github/psd2live/application/operations/WorkspaceIntentOperations.kt)
+- [Auxiliary State Operations](../../../modules/app-core/src/main/kotlin/io/github/psd2live/application/operations/WorkspaceAuxiliaryOperations.kt)
 - [MCP Tool Catalog & Families](../../../modules/app-core/src/main/kotlin/io/github/psd2live/agent/AgentToolCatalog.kt)
-- [Companion Stage Window Operations](../../../modules/app-core/src/main/kotlin/io/github/psd2live/application/WorkspaceStageOperations.kt)
-- [Git History & Storage Maintenance Operations](../../../modules/app-core/src/main/kotlin/io/github/psd2live/application/WorkspaceHistoryGitOperations.kt)
+- [Companion Stage Window Operations](../../../modules/app-core/src/main/kotlin/io/github/psd2live/application/operations/WorkspaceStageOperations.kt)
+- [Git History & Storage Maintenance Operations](../../../modules/app-core/src/main/kotlin/io/github/psd2live/application/operations/WorkspaceHistoryGitOperations.kt)
 - [Workspace Store](../../../modules/app-core/src/main/kotlin/io/github/psd2live/project/WorkspaceStore.kt)

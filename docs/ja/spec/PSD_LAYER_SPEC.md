@@ -89,7 +89,7 @@ RGB・8 bit・透過背景のレイヤー分け PSD が自動リギングに適�
 
 ## セマンティックタグ
 
-名称から認識されたパーツと左右はエディタ上でタグ群として表示され、いつでも追加・削除できます。ジェネレータが解釈する組み合わせは以下の通りで、それ以外の語は生成に影響しないユーザータグです。`left` / `right` が左右を表します。語彙と照合規則は [LayerTags.kt](../../../modules/app-core/src/main/kotlin/io/github/psd2live/core/LayerTags.kt) を参照してください。
+名称から認識されたパーツと左右はエディタ上でタグ群として表示され、いつでも追加・削除できます。ジェネレータが解釈する組み合わせは以下の通りで、それ以外の語は生成に影響しないユーザータグです。`left` / `right` が左右を表します。語彙と照合規則は [LayerTags.kt](../../../modules/app-core/src/main/kotlin/io/github/psd2live/core/analysis/LayerTags.kt) を参照してください。
 
 | Tag | タグ | Tag | タグ |
 | --- | --- | --- | --- |
@@ -124,4 +124,4 @@ RGB・8 bit・透過背景のレイヤー分け PSD が自動リギングに適�
 
 未認識レイヤーは名称不明というだけで破棄されず、メッシュを生成してフォールバック帰属します。レイヤーパネルで手動修正してください。中立姿勢、目・口の開閉、振り向き、髪の揺れを確認し、重なり順・左右・マスク・隙間をチェックします。命名が成功しても自動造形の合格を保証するものではありません。
 
-[LayerClassifier.kt](../../../modules/app-core/src/main/kotlin/io/github/psd2live/core/LayerClassifier.kt) · [Parameters](DEFORMER_AND_PARAMETER_SPEC.md)
+[LayerClassifier.kt](../../../modules/app-core/src/main/kotlin/io/github/psd2live/core/analysis/LayerClassifier.kt) · [Parameters](DEFORMER_AND_PARAMETER_SPEC.md)

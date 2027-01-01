@@ -89,7 +89,7 @@ RGB、8 位、透明背景的分层 PSD 是便于自动绑定的建议，不要�
 
 ## 语义标签
 
-名称识别出的部件与侧别在编辑器里显示为一组标签，可以随时增删。生成器认识的组合如下，其余文字是用户自己的标签，不影响生成；`left` / `right` 表示侧别。词表与匹配规则见 [LayerTags.kt](../../../modules/app-core/src/main/kotlin/io/github/psd2live/core/LayerTags.kt)。
+名称识别出的部件与侧别在编辑器里显示为一组标签，可以随时增删。生成器认识的组合如下，其余文字是用户自己的标签，不影响生成；`left` / `right` 表示侧别。词表与匹配规则见 [LayerTags.kt](../../../modules/app-core/src/main/kotlin/io/github/psd2live/core/analysis/LayerTags.kt)。
 
 | Tag | 标签 | Tag | 标签 |
 | --- | --- | --- | --- |
@@ -124,4 +124,4 @@ RGB、8 位、透明背景的分层 PSD 是便于自动绑定的建议，不要�
 
 未识别图层不会仅因名字未知而丢弃，可生成网格并使用回退归属；请在图层面板手动修正。检查中立、眼口开合、转头和头发运动，核对绘制顺序、左右、遮罩及露底。命名成功不代表自动造型已通过验收。
 
-[LayerClassifier.kt](../../../modules/app-core/src/main/kotlin/io/github/psd2live/core/LayerClassifier.kt) · [Parameters](DEFORMER_AND_PARAMETER_SPEC.md)
+[LayerClassifier.kt](../../../modules/app-core/src/main/kotlin/io/github/psd2live/core/analysis/LayerClassifier.kt) · [Parameters](DEFORMER_AND_PARAMETER_SPEC.md)

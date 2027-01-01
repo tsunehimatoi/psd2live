@@ -89,7 +89,7 @@ Known classifier tags and representative aliases (excluding `UNKNOWN`; see sourc
 
 ## Semantic Tags
 
-Recognized parts and sides appear in the editor as editable tag sets. Generator-recognized combinations are listed below; any other text is a user tag and does not affect generation. `left` / `right` indicate side. See [LayerTags.kt](../../../modules/app-core/src/main/kotlin/io/github/psd2live/core/LayerTags.kt) for the full vocabulary and matching rules.
+Recognized parts and sides appear in the editor as editable tag sets. Generator-recognized combinations are listed below; any other text is a user tag and does not affect generation. `left` / `right` indicate side. See [LayerTags.kt](../../../modules/app-core/src/main/kotlin/io/github/psd2live/core/analysis/LayerTags.kt) for the full vocabulary and matching rules.
 
 | Tag | Semantic Tags | Tag | Semantic Tags |
 | --- | --- | --- | --- |
@@ -124,4 +124,4 @@ Numbers like `front hair 1` distinguish layers; the classifier also strips commo
 
 Unrecognized layers are never dropped solely for unknown names; they generate meshes with fallback ownership and can be reclassified in the Layers panel. Always verify neutral pose, eye/mouth articulation, head turns, and hair motion for draw order, left/right side, clipping masks, and gaps.
 
-[LayerClassifier.kt](../../../modules/app-core/src/main/kotlin/io/github/psd2live/core/LayerClassifier.kt) · [Parameters](DEFORMER_AND_PARAMETER_SPEC.md)
+[LayerClassifier.kt](../../../modules/app-core/src/main/kotlin/io/github/psd2live/core/analysis/LayerClassifier.kt) · [Parameters](DEFORMER_AND_PARAMETER_SPEC.md)

@@ -263,8 +263,8 @@ class SingleStateArchitectureContractTest {
 		val textureTargets = SourceScanCache.productKotlinFiles.filter { file ->
 			val r = rel(file)
 			r.startsWith("ui/views/texture/") ||
-				r == "ui/state/TextureWorkspaceState.kt" ||
-				r == "ui/state/AtlasWorkspaceController.kt"
+				r == "ui/state/workspace/TextureWorkspaceState.kt" ||
+				r == "ui/state/controllers/AtlasWorkspaceController.kt"
 		}
 		for (file in textureTargets) {
 			val text = strippedByFile.getValue(file)
@@ -290,16 +290,16 @@ class SingleStateArchitectureContractTest {
 			if (lines >= limitExclusive) exceeded += "$relativePath has $lines lines (limit < $limitExclusive)"
 		}
 
-		checkLimit("ui/state/PSD2LiveViewModel.kt", 1800)
-		checkLimit("application/WorkspaceHost.kt", 1500)
+		checkLimit("ui/state/viewmodel/PSD2LiveViewModel.kt", 1800)
+		checkLimit("application/host/WorkspaceHost.kt", 1500)
 		checkLimit("ui/CanvasEditor.kt", 1800)
-		checkLimit("ui/views/CanvasViewportComposable.kt", 1800)
+		checkLimit("ui/views/canvas/CanvasViewportComposable.kt", 1800)
 
 		val splitViewModelFiles = SourceScanCache.productKotlinFiles.filter { file ->
 			val r = rel(file)
-			r.startsWith("ui/state/ViewModel") || r == "ui/state/PreviewPoseMath.kt"
+			r.startsWith("ui/state/viewmodel/ViewModel") || r == "ui/state/viewmodel/PreviewPoseMath.kt"
 		}
-		assertTrue(splitViewModelFiles.size >= 13, "ui/state/ViewModel*.kt must stay split into cohesive domain modules")
+		assertTrue(splitViewModelFiles.size >= 13, "ui/state/viewmodel/ViewModel*.kt must stay split into cohesive domain modules")
 		for (file in splitViewModelFiles) {
 			val lines = Files.readAllLines(file).size
 			if (lines >= 900) exceeded += "${rel(file)} has $lines lines (limit < 900)"
@@ -308,12 +308,12 @@ class SingleStateArchitectureContractTest {
 		val splitCanvasAndParameterFiles = SourceScanCache.productKotlinFiles.filter { file ->
 			val r = rel(file)
 			(r.startsWith("ui/Canvas") && r != "ui/CanvasEditor.kt" && !r.substringAfter("ui/").contains('/')) ||
-				r == "ui/views/CanvasEditorOverlay.kt" ||
-				r.startsWith("ui/views/CanvasOverlay") ||
-				r == "ui/views/CanvasHierarchyModeBar.kt" ||
-				r == "ui/views/PlacementSettingsPanel.kt" ||
-				(r.startsWith("ui/views/CanvasViewport") && r != "ui/views/CanvasViewportComposable.kt") ||
-				r.startsWith("ui/views/Parameter")
+				r == "ui/views/canvas/CanvasEditorOverlay.kt" ||
+				r.startsWith("ui/views/canvas/CanvasOverlay") ||
+				r == "ui/views/canvas/CanvasHierarchyModeBar.kt" ||
+				r == "ui/views/canvas/PlacementSettingsPanel.kt" ||
+				(r.startsWith("ui/views/canvas/CanvasViewport") && r != "ui/views/canvas/CanvasViewportComposable.kt") ||
+				r.startsWith("ui/views/parameters/Parameter")
 		}
 		assertTrue(splitCanvasAndParameterFiles.size >= 38, "Refactored canvas and parameter views must stay split into cohesive modules")
 		for (file in splitCanvasAndParameterFiles) {
@@ -322,14 +322,14 @@ class SingleStateArchitectureContractTest {
 		}
 
 		val splitRigBuilderFiles = listOf(
-			"core/RigBuilder.kt",
-			"core/RigBuiltModels.kt",
-			"core/RigContext.kt",
-			"core/RigDeformerBuilder.kt",
-			"core/RigMeshAndKeyformBuilder.kt",
-			"core/RigMouthAndMaskBuilder.kt",
-			"core/RigBlendShapeBuilder.kt",
-			"core/RigChannelAndGridUtils.kt",
+			"core/rig/RigBuilder.kt",
+			"core/rig/RigBuiltModels.kt",
+			"core/rig/RigContext.kt",
+			"core/rig/RigDeformerBuilder.kt",
+			"core/rig/RigMeshAndKeyformBuilder.kt",
+			"core/rig/RigMouthAndMaskBuilder.kt",
+			"core/rig/RigBlendShapeBuilder.kt",
+			"core/rig/RigChannelAndGridUtils.kt",
 		)
 		for (relPath in splitRigBuilderFiles) checkLimit(relPath, 900)
 

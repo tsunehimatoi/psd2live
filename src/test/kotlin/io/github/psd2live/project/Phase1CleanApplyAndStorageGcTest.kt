@@ -318,7 +318,7 @@ class Phase1CleanApplyAndStorageGcTest {
 
 	@Test
 	fun projectStoragePanelObeysDccThemeRulesAndSynchronizesFourLanguageCatalogs() {
-		val panelFile = requireNotNull(io.github.psd2live.testing.SourceScanCache.resolveProductPath("ui/views/ProjectStoragePanelView.kt"))
+		val panelFile = requireNotNull(io.github.psd2live.testing.SourceScanCache.resolveProductPath("ui/views/inspector/ProjectStoragePanelView.kt"))
 		assertTrue(Files.isRegularFile(panelFile))
 		val source = panelFile.readText()
 		val hardcodedColor = Regex("""Color\(\s*0x[0-9A-Fa-f]+""")
