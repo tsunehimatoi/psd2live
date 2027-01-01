@@ -329,6 +329,31 @@ class SingleStateArchitectureContractTest {
 		)
 		for (relPath in splitRigBuilderFiles) checkLimit(relPath, 900)
 
+		val splitDesktopUiFiles = SourceScanCache.productKotlinFiles.filter { file ->
+			val r = rel(file)
+			r.startsWith("ui/views/hierarchy/HierarchyTreeSkia") ||
+				r.startsWith("ui/components/Compact") ||
+				r.startsWith("ui/components/TextureEnhance") ||
+				r.startsWith("ui/components/AppTitleBar") ||
+				r == "ui/views/animation/AnimationEditorView.kt" ||
+				r == "ui/views/animation/AnimationTrackListPane.kt" ||
+				r.startsWith("ui/views/animation/AnimationTimeline") ||
+				r == "ui/views/workspace/WorkspaceView.kt" ||
+				r.startsWith("ui/views/workspace/WorkspaceHierarchy") ||
+				r.startsWith("ui/views/workspace/Start") ||
+				r.startsWith("ui/views/workspace/PSD2LiveApp") ||
+				r.startsWith("ui/views/parameters/SkiaParameter") ||
+				r == "ui/views/modifier/ModifierStackPanel.kt" ||
+				r == "ui/views/modifier/ModifierDetailInspector.kt" ||
+				r == "ui/views/modifier/ModifierApplyDialogs.kt" ||
+				r.startsWith("ui/views/inspector/Inspector")
+		}
+		assertTrue(splitDesktopUiFiles.size >= 53, "Decomposed Desktop UI views and widgets must stay split into cohesive modules")
+		for (file in splitDesktopUiFiles) {
+			val lines = Files.readAllLines(file).size
+			if (lines >= 900) exceeded += "${rel(file)} has $lines lines (limit < 900)"
+		}
+
 		for (dirRel in listOf("ui/views/texture", "core/atlas")) {
 			val prefix = "$dirRel/"
 			val files = SourceScanCache.productKotlinFiles.filter { rel(it).startsWith(prefix) }
