@@ -1797,9 +1797,9 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 		override fun close() {
 			val ptr = handle ?: return
 			handle = null
-			runCatching { native.gpuDestroy(ptr) }
-			runCatching { uploadArena.close() }
-			runCatching { scratchArena.close() }
+			try { native.gpuDestroy(ptr) } catch (_: Exception) {}
+			try { uploadArena.close() } catch (_: Exception) {}
+			try { scratchArena.close() } catch (_: Exception) {}
 		}
 	}
 
@@ -1967,7 +1967,7 @@ public class P2lRuntime private constructor(private val native: Bindings) {
 
 		override fun close() {
 			wordCount = 0
-			runCatching { arena.close() }
+			try { arena.close() } catch (_: Exception) {}
 		}
 	}
 
