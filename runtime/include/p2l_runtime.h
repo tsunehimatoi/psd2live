@@ -183,7 +183,8 @@ int32_t p2l_gui_node_label(const P2lRig *rig, uint32_t index, const char **prese
 void p2l_evaluate(P2lRig *rig);
 /* Advances clips, behaviors and physics by [dt] seconds over the current values, then evaluates. */
 void p2l_update(P2lRig *rig, float dt);
-/* p2l_update running only the layers in [stages], in this order; the others neither advance nor apply. */
+/* p2l_update running only the layers in [stages], in this order but for the graph, which runs between clips and
+ * expressions; the others neither advance nor apply. */
 #define P2L_STAGE_CLIPS 1u
 #define P2L_STAGE_EXPRESSIONS 2u
 #define P2L_STAGE_BEHAVIORS 4u

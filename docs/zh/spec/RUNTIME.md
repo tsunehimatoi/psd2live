@@ -51,7 +51,7 @@
   - 实时模拟与碰撞（`P2L_SIM` / `P2L_COLLISION`）：以与编辑器一致的 XPBD 求解器实时运行已烘焙模拟；支持圆、渐变胶囊与 ArtMesh CCD 碰撞体，提供三种碰撞模式（`Exclude` 扫掠 2D 排斥、`SideEnvelope` 2.5D 侧边包络、`OneWayFloor` 单向托举面），绑定网格的碰撞体端点支持随网格旋转的局部偏移以延申至不完整网格外侧；并支持交互式软抓取（`p2l_sim_grab_*`）与自动衰减的外力惯性（`p2l_inject_external_force`）。
 - **物理**：兼容 Cubism `physics3.json` 语义（中点归一化、固定步长插值、仅角度输出带缩放、超 5 秒清零），支持纵向（Y）输入输出（`PHYS` v2）、自定义重力/风力（`PHYS` v3）、运行时风力覆盖（`p2l_physics_wind`）与稳定化（`p2l_physics_stabilize`）。
 - **动作片段**：支持线性、受限 Bezier、阶梯与反阶梯曲线；单层播放支持余弦缓动交叉过渡，多层播放最多支持 `P2L_MAX_LAYERS`（16）层与优先级管理。
-- **程序化行为与逻辑图**：支持眨眼（`EyeBlink`、`p2l_blink_settings`，表情闭眼时自动抑制眨眼）、呼吸（`Breath`）、视线跟随（`look_at`，大角度转头时自动衰减防穿帮）与口型同步（`lip_sync` / `p2l_lip_sync_samples`）；可选逻辑图虚拟机（`GRPH`）以零堆分配执行 AOT 字节码与防跳变状态机。更新顺序为：动作片段 → 表情 → 逻辑图 → 程序化行为 → 物理 → 变形与实时模拟。
+- **程序化行为与逻辑图**：支持眨眼（`EyeBlink`、`p2l_blink_settings`，表情闭眼时自动抑制眨眼）、呼吸（`Breath`）、视线跟随（`look_at`，大角度转头时自动衰减防穿帮）与口型同步（`lip_sync` / `p2l_lip_sync_samples`）；可选逻辑图虚拟机（`GRPH`）以零堆分配执行 AOT 字节码与防跳变状态机。更新顺序为：动作片段 → 逻辑图 → 表情 → 程序化行为 → 物理 → 变形与实时模拟。
 
 ## C ABI（当前版本 1.8）
 
