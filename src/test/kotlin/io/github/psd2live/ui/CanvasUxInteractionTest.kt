@@ -94,7 +94,7 @@ class CanvasUxInteractionTest {
             val editor = vm.canvasEditorFor(canvasId)
             editor.selectDeformationParameters(emptyList())
             editor.showTransformControls = true
-            editor.transformCageDivisions = 1
+            editor.transformCageDivisions = 2
             editor.resetTransformCage()
             editor.setHierarchyMode(EditHierarchyMode.DEFORM)
             editor.exitElementFocus()
@@ -966,7 +966,8 @@ class CanvasUxInteractionTest {
             editor.activateTool(CanvasTool.SELECT)
             editor.snapDeformationToKeys = false
             assertTrue(editor.showTransformControls)
-            assertEquals(1, editor.transformCageDivisions, "Unified TransformCage defaults to clean 1x1")
+            assertEquals(2, editor.transformCageDivisions, "Unified TransformCage defaults to 2x2")
+            assertEquals(9, editor.temporaryWarpScreen(viewport).size)
 
             // Zero modal "Finish" button in top options; grid selector is exposed right beside Transform Box.
             val topIds = io.github.psd2live.ui.tooloptions.topOptions(editor).map { it.id }
@@ -1001,7 +1002,7 @@ class CanvasUxInteractionTest {
             // 2. Immediately follow with whole-box Body move (still no Finish button!).
             val head1 = workspace.history().headNodeId
             val geom = warpedCage.screenGeometry(viewport)
-            val bodyPos = geom.anchor + Offset(18f, 18f)
+            val bodyPos = (assertNotNull(geom.anchors[0 to 0]) + assertNotNull(geom.anchors[1 to 1])) * 0.5f
             assertTrue(editor.press(bodyPos, viewport, shift = false, alt = false, ctrl = false))
             editor.move(bodyPos + Offset(24f, 12f), viewport, shift = false, alt = false, ctrl = false)
             editor.release()
@@ -1020,9 +1021,11 @@ class CanvasUxInteractionTest {
             assertFalse(resetCage.warped)
             assertEquals(0f, resetCage.frameAngleDeg)
 
-            // 4. Switching divisions to 2x2 immediately produces 3x3=9 Bezier anchors.
-            editor.changeTransformCageDivisions(2)
-            assertEquals(9, editor.temporaryWarpScreen(viewport).size)
+            // 4. Switching divisions to 1x1 produces 2x2=4 corner anchors, and 3x3 produces 4x4=16.
+            editor.changeTransformCageDivisions(1)
+            assertEquals(4, editor.temporaryWarpScreen(viewport).size)
+            editor.changeTransformCageDivisions(3)
+            assertEquals(16, editor.temporaryWarpScreen(viewport).size)
         }
     }
 }

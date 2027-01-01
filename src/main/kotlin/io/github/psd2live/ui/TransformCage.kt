@@ -243,7 +243,7 @@ internal data class TransformCage(
      * 2. Top Rotate Grip
      * 3. Revealed Bezier Tangent Diamonds
      * 4. Bezier Control Anchors (corners + subdivided grid points)
-     * 5. Outer Boundary Edges (whole side curve + 1x1 mid-edge capsule)
+     * 5. Outer Boundary Edges (anywhere along the outer curve outside anchors)
      * 6. Outer Corner Turn Zones (outside boundary, within 24px of a corner)
      * 7. Interior Body (inside curved boundary polygon)
      */
@@ -299,7 +299,7 @@ internal data class TransformCage(
             if (bestAnchor != null) return bestAnchor
         }
 
-        // 5. Outer boundary edges (1x1 edge midpoint capsule OR anywhere along the outer curve outside anchors)
+        // 5. Outer boundary edges (anywhere along the outer curve outside anchors)
         run {
             var bestEdge: CageEdge? = null
             var bestDist = 7.5f * unit
@@ -679,7 +679,7 @@ internal data class TransformCage(
             carriedByTarget: Map<String, Set<Int>>,
             keys: Map<String, Map<String, Float>>,
             workspaceState: String?,
-            divisions: Int = 1,
+            divisions: Int = 2,
             frameAngleDeg: Float = 0f,
             anchorUv: Offset? = null,
         ): TransformCage? {

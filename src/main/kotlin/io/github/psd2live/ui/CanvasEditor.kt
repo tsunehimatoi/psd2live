@@ -6743,8 +6743,8 @@ internal class CanvasEditor(
      */
     // ─── Unified Modeless Transform-Warp Cage ──────────────────────────────────
 
-    /** Subdivision count (N×N bicubic Bezier patches) of the unified Transform-Warp Cage. Default 1×1. */
-    var transformCageDivisions by mutableStateOf(1)
+    /** Subdivision count (N×N bicubic Bezier patches) of the unified Transform-Warp Cage. Default 2×2. */
+    var transformCageDivisions by mutableStateOf(2)
 
     /** Ephemeral UI projection of the active Transform-Warp Cage (never persisted in scene/v3). */
     var transformCage by mutableStateOf<TransformCage?>(null)

@@ -1,6 +1,5 @@
 package io.github.psd2live.ui
 
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -9,7 +8,6 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
 import io.github.psd2live.document.CanvasViewport
 import io.github.psd2live.ui.theme.ToolColors
 import kotlin.math.PI
@@ -19,11 +17,11 @@ import kotlin.math.sin
 
 /**
  * Renders the unified Transform-Warp Cage with unambiguous shape grammar:
- * - Outer 4 Bezier curves + slim mid-edge capsules (1x1) / full-edge highlight -> single-edge translate
+ * - Outer 4 Bezier curves with full-edge highlight -> single-edge translate (no redundant mid-edge pills)
  * - Circular anchors -> live bicubic Bezier control points
  * - Hover/selection-revealed diamond stems -> Bezier tangent handles
  * - Top rotate grip + outer corner turn arcs -> whole-cage rotation
- * - Central crosshair ring -> pivot anchor
+ * - Central crosshair ring -> pivot anchor (auto-yielded when an even grid's center anchor occupies the centroid)
  */
 internal fun DrawScope.drawTransformCage(
     cage: TransformCage,
@@ -77,35 +75,7 @@ internal fun DrawScope.drawTransformCage(
         drawCageRotateGrip(geom.rotateGrip, lit, alpha, unit, colors)
     }
 
-    // 4. Edge translate capsules (always shown on 1x1 mid-edges; on 2x2+ shown when hovering/dragging that edge)
-    val showCapsulesByDefault = cage.rows == 1 && cage.cols == 1
-    for (edge in CageEdge.entries) {
-        val edgeLit = hovered == CageHandle.Edge(edge)
-        val spanPx = if (edge == CageEdge.TOP || edge == CageEdge.BOTTOM) geom.widthPx else geom.heightPx
-        if (spanPx < 24f * unit) continue
-        if (!showCapsulesByDefault && !edgeLit) continue
-        val curve = geom.edgeCurve(edge)
-        // On 1x1 place at curve midpoint; on 2x2+ when hovered, place on the curve nearest pointer (or 1/4 segment) so it never covers the midpoint anchor.
-        val sampleIdx = if (showCapsulesByDefault) {
-            curve.size / 2
-        } else {
-            val p = pointer
-            if (p != null) curve.indices.minByOrNull { (curve[it] - p).getDistance() }?.coerceIn(2, curve.lastIndex - 2) ?: (curve.size / 4)
-            else curve.size / 4
-        }
-        val at = curve[sampleIdx]
-        val prev = curve[(sampleIdx - 1).coerceAtLeast(0)]
-        val next = curve[(sampleIdx + 1).coerceAtMost(curve.lastIndex)]
-        val tangentDeg = atan2((next.y - prev.y).toDouble(), (next.x - prev.x).toDouble()).toFloat() * 180f / PI.toFloat()
-        val grow = if (edgeLit) 1.2f else 1f
-        val extent = Size(11f * unit * grow, 3.8f * unit * grow)
-        val alpha = alphaOf(edgeLit)
-        rotate(tangentDeg, at) {
-            drawCageCapsule(at, extent, edgeLit, alpha, unit, colors)
-        }
-    }
-
-    // 5. Outer corner turn hint + live rotate spoke
+    // 4. Outer corner turn hint + live rotate spoke
     turnCorner?.let { corner ->
         drawCageTurnHint(corner, geom.pivot, unit, colors)
     }
@@ -114,7 +84,7 @@ internal fun DrawScope.drawTransformCage(
         drawLine(colors.accent.copy(alpha = 0.82f), geom.anchor, pointer, 1.1f * unit, cap = StrokeCap.Round)
     }
 
-    // 6. Revealed Bezier tangent stems & diamond handles (WYSIWYG with stem hover corridor)
+    // 5. Revealed Bezier tangent stems & diamond handles (WYSIWYG with stem hover corridor)
     if (revealedAnchors.isNotEmpty()) {
         for ((key, hp) in geom.handles) {
             val owner = key.first to key.second
@@ -174,20 +144,6 @@ private fun DrawScope.drawPolyline(pts: List<Offset>, color: Color, stroke: Stro
         for (i in 1 until pts.size) lineTo(pts[i].x, pts[i].y)
     }
     drawPath(path, color, style = stroke)
-}
-
-private fun DrawScope.drawCageCapsule(at: Offset, extent: Size, lit: Boolean, alpha: Float, u: Float, colors: ToolColors) {
-    val radius = minOf(extent.width, extent.height) / 2f
-    val topLeft = at - Offset(extent.width / 2f, extent.height / 2f)
-    val shadow = 1.0f * u
-    drawRoundRect(
-        Color.Black.copy(alpha = 0.26f * alpha),
-        topLeft - Offset(shadow, shadow - 0.5f * u),
-        Size(extent.width + shadow * 2f, extent.height + shadow * 2f),
-        CornerRadius(radius + shadow),
-    )
-    drawRoundRect((if (lit) colors.accent else Color.White).copy(alpha = alpha), topLeft, extent, CornerRadius(radius))
-    drawRoundRect((if (lit) Color.White else colors.accent).copy(alpha = alpha), topLeft, extent, CornerRadius(radius), style = Stroke(1.2f * u))
 }
 
 private fun DrawScope.drawCageAnchorDot(at: Offset, corner: Boolean, lit: Boolean, alpha: Float, u: Float, colors: ToolColors) {
