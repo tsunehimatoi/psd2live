@@ -747,7 +747,7 @@ internal object LegacyProjectConverter {
 				if (cpIdx >= 0 && finishOverlay.modifierStack != null && hasActiveUpgradedModifiers && path != ProjectMigrationPath.IMPORT_PURE_IR) {
 					// The checkpoint is the rig as its author edited it, before the modifiers.
 					val config = baseCfg.copy(rigEdits = effectiveRigBase.copy(modifierStack = upgradedModifierStack))
-					useModel(underModifiers(PSD2LivePipeline(), finishedRig, PackedAtlas(emptyList(), emptyMap()), backedSource, reboundPool, config, evaluation))
+					useModel(underModifiers(PSD2LivePipeline(), finishedRig, backedSource, reboundPool, config, evaluation))
 				} else {
 					evaluatedRig = finishedRig
 					val availableParams = finishedRig.puppet.parameters.mapTo(linkedSetOf()) { it.id.raw }
@@ -805,7 +805,7 @@ internal object LegacyProjectConverter {
 				else -> useModel(pipeline.buildPreview(genSource, evalConfig.copy(rigEdits = evalRigEdits.copy(modifierStack = plainStack)), evaluation)) { plain ->
 					val authored = edited(generatedMeshes.applyTo(plain.rig, plain.analysis)).rig
 					val instances = evalRigEdits.modifierStack["instances"] as? JsonArray
-					if (instances.isNullOrEmpty()) plain.copy(rig = authored) else underModifiers(pipeline, authored, plain.atlas, backedSource, reboundPool, evalConfig, evaluation)
+					if (instances.isNullOrEmpty()) plain.copy(rig = authored) else underModifiers(pipeline, authored, backedSource, reboundPool, evalConfig, evaluation)
 				}
 			}
 		}
@@ -821,7 +821,7 @@ internal object LegacyProjectConverter {
 			)
 		}
 		finalPool = poolWithModifiers
-		val finalSource = backedSource.withAssets(finalPool)
+		var finalSource = backedSource.withAssets(finalPool)
 
 		// On Path B (RECOMPUTE_MODERN) with an active modifier stack, keep SceneState.Empty (except preserved
 		// reference overlays) so RigModifierPipeline builds cleanly from (AssetPool, source) + modifierStack
@@ -830,12 +830,19 @@ internal object LegacyProjectConverter {
 			if (mergedReferences.isEmpty()) io.github.psd2live.document.scene.SceneState.Empty
 			else io.github.psd2live.document.scene.SceneState(references = mergedReferences)
 		} else if (evaluatedRig != null) {
-			val baseScene = SceneStateMapper.fromRig(
+			val scene = SceneStateMapper.fromRig(
 				rig = evaluatedRig,
 				source = finalSource,
 				assets = finalPool,
 				atlas = evaluatedAtlas ?: PackedAtlas(emptyList(), emptyMap()),
 			)
+			val artwork = LegacyArtwork.withRoom(
+				LegacyArtwork.Artwork(finalPool, finalSource, LegacyArtwork.onPictures(scene, evaluatedRig, finalSource)),
+				packConfig.safetyMarginPx,
+			)
+			finalPool = artwork.assets
+			finalSource = artwork.source
+			val baseScene = artwork.scene
 			val tileIdByDrawable = evaluatedRig.puppet.drawables
 				.mapNotNull { d -> d.atlasTileId?.raw?.let { tid -> d.id.raw to tid } }
 				.toMap()
@@ -1235,20 +1242,21 @@ internal object LegacyProjectConverter {
 	private fun underModifiers(
 		pipeline: PSD2LivePipeline,
 		authored: BuiltRig,
-		atlas: PackedAtlas,
 		source: AssetBackedSourceArt,
 		assets: AssetPool,
 		config: PipelineConfig,
 		progress: ProgressListener,
 	): RigPreviewModel {
 		pipeline.deferRuntimeBundles = true
+		val scene = SceneStateMapper.fromRig(authored, source, assets, PackedAtlas(emptyList(), emptyMap()))
 		return pipeline.buildPreview(
 			source = source,
 			config = config,
 			progress = progress,
-			scene = SceneStateMapper.fromRig(authored, source, assets, atlas),
+			scene = LegacyArtwork.onPictures(scene, authored, source),
 			assets = assets,
-			atlasState = AtlasState(mode = AtlasMode.AUTO, config = config.atlas.config),
+			// A picture of one colour would be packed as a swatch, which forgets where on it each vertex is.
+			atlasState = AtlasState(mode = AtlasMode.AUTO, config = config.atlas.config.copy(compressUniformRegions = false)),
 		)
 	}
 

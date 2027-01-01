@@ -18,6 +18,7 @@ import io.github.psd2live.codec.psd.PsdWriter
 import io.github.psd2live.core.AuthoredRig
 import io.github.psd2live.core.BuiltRig
 import io.github.psd2live.core.IrFrameRenderer
+import io.github.psd2live.core.LayerTexture
 import io.github.psd2live.core.MaterializedRigCodec
 import io.github.psd2live.core.PSD2LivePipeline
 import io.github.psd2live.core.RigGeometryTools
@@ -34,7 +35,11 @@ import io.github.psd2live.core.modifier.RigModifierStack
 import io.github.psd2live.core.scene.SceneStateMapper
 import io.github.psd2live.document.LayerCanvasRect
 import io.github.psd2live.document.PipelineConfig
+import io.github.psd2live.document.WorkspaceSourceArt
+import io.github.psd2live.document.WorkspaceSourceLayer
 import io.github.psd2live.document.art.ChannelMask
+import io.github.psd2live.document.art.LayerBounds
+import io.github.psd2live.document.art.LayerRaster
 import io.github.psd2live.document.art.RasterImage
 import io.github.psd2live.document.art.SourceArt
 import io.github.psd2live.document.asset.AssetBackedSourceArt
@@ -72,6 +77,7 @@ import io.github.psd2live.project.WorkspaceRevisions
 import io.github.psd2live.project.WorkspaceStore
 import io.github.psd2live.project.config
 import io.github.psd2live.rig.model.Deformer
+import io.github.psd2live.rig.model.DrawableMesh
 import io.github.psd2live.rig.model.PuppetModel
 import io.github.psd2live.scenario.Characters
 import io.github.psd2live.targets.cubism.Cmo3Target
@@ -571,6 +577,23 @@ class ExplicitLegacyConversionTest {
 		assertEquals(plain[0] + 7f, modified[0], 1e-3f)
 	}
 
+	/** A mesh is drawn a little wider than its picture, and its vertices out there stay out there. */
+	@Test
+	fun verticesOfAStoredRigKeepTheirPlaceOnThePicture() = runBlocking<Unit> {
+		val generated = generatedHead()
+		val drawable = generated.rig.puppet.drawables.first()
+		val texture = LayerTexture.of(generated.rig.puppet, drawable).texture
+		val (u, v) = texture.uvOfRaster(-2f, 5f).toList()
+		val wide = drawable.copy(mesh = drawable.mesh!!.let { DrawableMesh(it.positions, floatArrayOf(u, v) + it.uvs.drop(2), it.indices) })
+		val rig = generated.rig.copy(puppet = generated.rig.puppet.copy(drawables = generated.rig.puppet.drawables.map { if (it.id == drawable.id) wide else it }))
+		val objects = LinkedHashMap<String, ByteArray>()
+		val archive = handEdited("wide", JsonArray(listOf(checkpoint(rig, objects))), entries = objects)
+		converted(archive)
+		val uvs = ProjectRepository(writeHeadCache = false).open(archive).use { it.history.head().snapshot.scene.mesh(drawable.id.raw)!!.assetUvs }
+		assertEquals(-2f, uvs[0], 1e-3f)
+		assertEquals(5f, uvs[1], 1e-3f)
+	}
+
 	@Test
 	fun modifiersOverACheckpointOfAnImportedModelAreEvaluated() = runBlocking<Unit> {
 		val base = Characters.head(physics = false)
@@ -671,6 +694,52 @@ class ExplicitLegacyConversionTest {
 	private suspend fun shown(document: WorkspaceDocument): BuiltRig = WorkspacePreviewBuilder().build(document).rig
 	private fun BuiltRig.mesh(id: String) = puppet.drawables.single { it.id.raw == id }
 	private fun BuiltRig.meshOf(layer: String) = ownLayerIdByDrawableId.entries.single { it.value == layer }.key
+
+	/** [source] whose [layer] shows a picture of one [colour] at [bounds]. */
+	private fun repainted(source: SourceArt, layer: String, bounds: LayerBounds, colour: Int): SourceArt {
+		val rgba = ByteArray(bounds.width * bounds.height * 4) { (colour ushr (24 - 8 * (it % 4))).toByte() }
+		return WorkspaceSourceArt(source.widthPx, source.heightPx, source.layers.map {
+			if (it.id.raw != layer) it else WorkspaceSourceLayer.of(it).copy(bounds = bounds, raster = LayerRaster(bounds.width, bounds.height, rgba), rect = null)
+		}, source.groups)
+	}
+
+	private fun plainFigure() = Characters.figure().let { figure ->
+		PSD2LivePipeline().buildPreview(figure.source, figure.config().let { it.copy(rigEdits = it.rigEdits.copy(modifierStack = RigModifierStack().toJson())) })
+	}
+
+	/** Painting changes a layer's picture and its bounds, and neither its mesh nor where on the canvas the picture is. */
+	@Test
+	fun aPaintedLayerShowsTodaysPictureOnTheMeshItHad() = runBlocking<Unit> {
+		val figure = Characters.figure()
+		val mesh = plainFigure().rig.meshOf("leg_l")
+		// The leg was erased but for a small part of it; the edit puts the project on the path with edits.
+		val today = repainted(figure.source, "leg_l", LayerBounds(220, 300, 20, 30), 0x20C040FF)
+		val before = opened(oldProject("unpainted", figure, journal(warpOver("Mine", mesh)))).scene.mesh(mesh)!!
+		val document = opened(oldProject("painted", figure, journal(warpOver("Mine", mesh)), today = today))
+		val after = document.scene.mesh(mesh)!!
+		assertEquals(before.restPositions.toList(), after.restPositions.toList())
+		val picture = document.assets.require(after.assetId).raster
+		val layer = document.source.layers.single { it.id.raw == "leg_l" }
+		val original = figure.source.layers.single { it.id.raw == "leg_l" }.bounds
+		for (i in after.assetUvs.indices) {
+			val (origin, now) = if (i % 2 == 0) original.left to layer.bounds.left else original.top to layer.bounds.top
+			assertEquals(before.assetUvs[i] + origin, after.assetUvs[i] + now, 1e-2f)
+		}
+		// Past its picture the mesh shows nothing, so the picture has to reach as far as the mesh does.
+		assertTrue(after.assetUvs.indices.all { after.assetUvs[it] in -3f..(if (it % 2 == 0) picture.width else picture.height) + 3f })
+		fun opaque(x: Int, y: Int) = picture.rgba[((y - layer.bounds.top) * picture.width + x - layer.bounds.left) * 4 + 3].toInt() != 0
+		assertTrue(opaque(230, 310))
+		assertFalse(opaque(230, 380))
+	}
+
+	@Test
+	fun aVertexFarFromTheCanvasDoesNotStretchItsPicture() = runBlocking<Unit> {
+		val head = Characters.head(physics = false)
+		val mesh = generatedHead().rig.puppet.drawables.first()
+		val far = """{"op":"canvas_geometry","kind":"mesh","id":"${mesh.id.raw}","key":{},"preserve_image":true,"v":2,"n":${mesh.mesh!!.positions.size},"q":0,"i":[0],"d":[9000,0]}"""
+		val document = opened(oldProject("far", head, journal(far)))
+		assertTrue(document.assets.assets.all { it.width <= 80 && it.height <= 80 }, document.assets.assets.map { "${it.width}x${it.height}" }.toString())
+	}
 
 	/** A project names the meshes of some layers; the mesh of another layer must not keep a name that one of those has. */
 	@Test
