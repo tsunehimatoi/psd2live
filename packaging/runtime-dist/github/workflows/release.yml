@@ -576,7 +576,7 @@ jobs:
           RELEASE_DIR: ${{ runner.temp }}/p2l-release-assets
         run: |
           set -euo pipefail
-          NOTES="PSD2Live runtime \`${TAG}\` (MIT License, C ABI 1.8 — native Direct3D 12 / Direct3D 11 / Metal / OpenGL 3.3 & ES 3.0 / Vulkan 1.1+ / Software renderers).
+          NOTES="PSD2Live runtime \`${TAG}\` (MIT License, C ABI 1.9 — native Direct3D 12 / Direct3D 11 / Metal / OpenGL 3.3 & ES 3.0 / Vulkan 1.1+ / Software renderers).
 
           Includes **full (\`gpu-all\`)** and slim **\`-lite\`** (evaluation + CPU \`p2l_render\`, no embedded GPU backends) C/C++ SDKs in both **standard pure \`.p2lrt\`** and optional **\`-cubism-host\`** (dynamic-loading hooks only; no Cubism SDK binaries bundled) variants:
           - C/C++ SDKs (Windows x64/arm64, macOS universal2, Linux glibc x86_64/aarch64, Linux musl static x86_64/aarch64 — full & \`-lite\`)

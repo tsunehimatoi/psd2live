@@ -146,13 +146,13 @@ The runtime stack separates container format, core evaluation/rendering library,
 | Layer | Role & Scope | License & Boundary |
 | --- | --- | --- |
 | **`.p2lrt` Model Container** | Compiled binary delivery format: alongside core deformation, native bone skinning, live cloth collision, logic graphs, and dynamic surfaces coexist as optional extension chunks in one file | Open format spec without authoring project state (authoring saves `.psd2live`) |
-| **`p2l-runtime` Core Library** | Pure-Rust library in [`runtime/`](runtime/) with unified C ABI 1.8 ([`p2l_runtime.h`](runtime/include/p2l_runtime.h)) focused on pure 2D layered mesh scenes (zero Skiko or editor overlay hooks): evaluation, physics, live cloth, hit testing, and logic graphs, plus granular Cargo-prunable (`gpu-d3d12`, `gpu-d3d11`, `gpu-metal`, `gpu-opengl`, `gpu-vulkan`, `gpu-software`, default `["host-allocator", "gpu-all"]`, `strip = "symbols"`) Direct3D 12/11, Metal (macOS/iOS), OpenGL 3.3 / ES 3.0 (`p2l_gpu_target_gl_framebuffer`), Vulkan 1.1+, and CPU software rasterizer; hosts can also read evaluated geometry into their own renderer | MIT, zero proprietary SDK dependencies in default builds; full (`gpu-all`) and slim `-lite` Desktop C/C++ SDKs, Android, iOS, Web, slim Godot (`default-features = false`), and Unity prebuilt packages at [`tsunehimatoi/p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime/releases/latest) |
+| **`p2l-runtime` Core Library** | Pure-Rust library in [`runtime/`](runtime/) with unified C ABI 1.9 ([`p2l_runtime.h`](runtime/include/p2l_runtime.h)) focused on pure 2D layered mesh scenes (zero Skiko or editor overlay hooks): evaluation, physics, live cloth, hit testing, and logic graphs, plus granular Cargo-prunable (`gpu-d3d12`, `gpu-d3d11`, `gpu-metal`, `gpu-opengl`, `gpu-vulkan`, `gpu-software`, default `["host-allocator", "gpu-all"]`, `strip = "symbols"`) Direct3D 12/11, Metal (macOS/iOS), OpenGL 3.3 / ES 3.0 (`p2l_gpu_target_gl_framebuffer`), Vulkan 1.1+, and CPU software rasterizer; hosts can also read evaluated geometry into their own renderer | MIT, zero proprietary SDK dependencies in default builds; full (`gpu-all`) and slim `-lite` Desktop C/C++ SDKs, Android, iOS, Web, slim Godot (`default-features = false`), and Unity prebuilt packages at [`tsunehimatoi/p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime/releases/latest) |
 | **Optional `.moc3` Host Layer** | Opt-in build feature (off by default): paired with a user-obtained official `Live2DCubismCore`, loads both `.p2lrt` and `.moc3` across desktop, mobile, and Web through one unified API | MIT clean-room adapter; distributes no official SDK; loading `.moc3` is subject to the [Third-Party Notice](#third-party-formats-and-components-notice) |
 | **`p2l-player` Standalone Viewer** | Standalone repository [`tsunehimatoi/p2l-player`](https://github.com/tsunehimatoi/p2l-player): pure-Rust lightweight cross-platform viewer built on `p2l-runtime` (no JVM), supporting `.p2lrt` and Cubism models, transparent desktop, always-on-top, parameter sliders, and motion playback with visual styling matching `p2l-desktop` | MIT, focused on everyday preview / parameter tuning / playback |
 | **Bindings & Engine Integration** | C / C++, Web (WebAssembly + WebGL), Godot `P2LCharacter` node ([`runtime/godot/`](runtime/godot/)), C# / .NET, and native mobile bindings | MIT; see [Language Bindings](runtime/bindings/README.md) |
 
 <details>
-<summary><b>Platform & GPU Backend Compatibility Matrix (C ABI 1.8)</b> (<code>●</code> HW+CI · <code>◐</code> HW · <code>◇</code> CI · <code>~</code> Theoretical · <code>—</code> Unsupported)</summary>
+<summary><b>Platform & GPU Backend Compatibility Matrix (C ABI 1.9)</b> (<code>●</code> HW+CI · <code>◐</code> HW · <code>◇</code> CI · <code>~</code> Theoretical · <code>—</code> Unsupported)</summary>
 
 <br>
 
@@ -175,7 +175,7 @@ The runtime stack separates container format, core evaluation/rendering library,
 > <sup>6</sup> **Web**: Browser playback uses WebGL via `p2l.js` + `p2l_runtime.wasm` (verified in real browsers; WASM32 checked in CI). Native `p2l_gpu_*` backends do not apply to WASM32; CPU `p2l_render` compiles and exports on WASM32.  
 > <sup>7</sup> **MoltenVK**: Vulkan on macOS/iOS routes through MoltenVK (`libMoltenVK.dylib` / `libvulkan.1.dylib` or host-supplied `vkGetInstanceProcAddr`).
 
-Full specification: [Runtime Spec](docs/en/spec/RUNTIME.md#platform--gpu-backend-compatibility-matrix-abi-18).
+Full specification: [Runtime Spec](docs/en/spec/RUNTIME.md#platform--gpu-backend-compatibility-matrix-abi-19).
 
 </details>
 

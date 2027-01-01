@@ -88,7 +88,7 @@
   - **Web**: 내보내기 대상 `web`이 `index.html`, `p2l.js`(ES 모듈 `P2LPlayer`), `p2l_runtime.wasm`(런타임 수정 후 `./gradlew :targets:web:updateWasm`으로 갱신)을 출력하며, WebGL에서 모든 혼합 모드, 마스크, 격리 그룹, 고급 모드 전환을 완전히 구현합니다.
   - **Godot 4**: `runtime/godot/`이 `P2LCharacter` 노드를 제공하며, 헤더 규칙에 따라 셰이더와 오프스크린 뷰포트로 모든 혼합 모드, 정·역 마스크, 중첩 격리 그룹을 구현합니다.
 
-### 플랫폼 및 GPU 백엔드 호환성 매트릭스(ABI 1.8)
+### 플랫폼 및 GPU 백엔드 호환성 매트릭스(ABI 1.9)
 
 | 백엔드 | Windows | Linux | macOS | Android | iOS | HarmonyOS NEXT | Web |
 | --- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |

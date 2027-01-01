@@ -3,17 +3,17 @@
 
 # <img src="assets/psd2live.svg" alt="" width="34" align="absmiddle">&nbsp; p2l-runtime
 
-**독립형 MIT 라이선스 순수 Rust `.p2lrt` 런타임** — [PSD2Live](https://github.com/@MAIN_REPO@)가 컴파일한 2D 리그를 재생합니다. 메시·디포머 평가, 진자 물리, XPBD 천/머리카락 시뮬레이션, 절차적 동작, 로직 그래프 VM, 깊이 정렬 픽셀 단위 히트 테스트, 동적 외부 서피스 및 멀티 백엔드 네이티브 GPU / 소프트웨어 렌더링을 하위 호환 단일 **C ABI 1.8**로 제공합니다.
+**독립형 MIT 라이선스 순수 Rust `.p2lrt` 런타임** — [PSD2Live](https://github.com/@MAIN_REPO@)가 컴파일한 2D 리그를 재생합니다. 메시·디포머 평가, 진자 물리, XPBD 천/머리카락 시뮬레이션, 절차적 동작, 로직 그래프 VM, 깊이 정렬 픽셀 단위 히트 테스트, 동적 외부 서피스 및 멀티 백엔드 네이티브 GPU / 소프트웨어 렌더링을 하위 호환 단일 **C ABI 1.9**로 제공합니다.
 
 [![Release](https://img.shields.io/github/v/release/@DIST_REPO@?style=flat-square&label=%EB%A6%B4%EB%A6%AC%EC%8A%A4&labelColor=1f2937&color=2563eb)](https://github.com/@DIST_REPO@/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/@DIST_REPO@/total?style=flat-square&label=%EB%8B%A4%EC%9A%B4%EB%A1%9C%EB%93%9C&labelColor=1f2937&color=059669)](https://github.com/@DIST_REPO@/releases)
 [![Stars](https://img.shields.io/github/stars/@DIST_REPO@?style=flat-square&label=Stars&labelColor=1f2937&color=d97706)](https://github.com/@DIST_REPO@/stargazers)
-[![C ABI](https://img.shields.io/badge/C%20ABI-1.8-0891b2?style=flat-square&labelColor=1f2937)](include/p2l_runtime.h)
+[![C ABI](https://img.shields.io/badge/C%20ABI-1.9-0891b2?style=flat-square&labelColor=1f2937)](include/p2l_runtime.h)
 [![License](https://img.shields.io/badge/MIT-475569?style=flat-square&label=%EB%9D%BC%EC%9D%B4%EC%84%A0%EC%8A%A4&labelColor=1f2937)](LICENSE)<br>
 [![PSD2Live](https://img.shields.io/github/v/release/@MAIN_REPO@?style=flat-square&logo=github&logoColor=white&label=PSD2Live%20%C2%B7%20%ED%8E%B8%EC%A7%91%EA%B8%B0&labelColor=1f2937&color=2563eb)](https://github.com/@MAIN_REPO@)
 [![p2l-player](https://img.shields.io/github/v/release/tsunehimatoi/p2l-player?style=flat-square&logo=github&logoColor=white&label=p2l-player%20%C2%B7%20%EB%B7%B0%EC%96%B4%20%28MIT%29&labelColor=1f2937&color=7c3aed)](https://github.com/tsunehimatoi/p2l-player)
 
-[**릴리스**](https://github.com/@DIST_REPO@/releases/latest) &nbsp;·&nbsp; [생태계](#psd2live-생태계) &nbsp;·&nbsp; [GPU 백엔드](#플랫폼-및-gpu-백엔드-매트릭스abi-18) &nbsp;·&nbsp; [사전 빌드 릴리스](#빌드-변형-및-사전-빌드-릴리스) &nbsp;·&nbsp; [빠른 시작](#빠른-시작) &nbsp;·&nbsp; [바인딩](bindings/README.ko.md) &nbsp;·&nbsp; [Godot](godot/README.ko.md) &nbsp;·&nbsp; [빌드](#소스에서-빌드-및-cargo-피처-구성)
+[**릴리스**](https://github.com/@DIST_REPO@/releases/latest) &nbsp;·&nbsp; [생태계](#psd2live-생태계) &nbsp;·&nbsp; [GPU 백엔드](#플랫폼-및-gpu-백엔드-매트릭스abi-19) &nbsp;·&nbsp; [사전 빌드 릴리스](#빌드-변형-및-사전-빌드-릴리스) &nbsp;·&nbsp; [빠른 시작](#빠른-시작) &nbsp;·&nbsp; [바인딩](bindings/README.ko.md) &nbsp;·&nbsp; [Godot](godot/README.ko.md) &nbsp;·&nbsp; [빌드](#소스에서-빌드-및-cargo-피처-구성)
 
 > [!NOTE]
 > 이 저장소는 [`psd2live/runtime`](https://github.com/@MAIN_REPO@/tree/master/runtime)에서 자동 동기화되는 **MIT 배포 미러**입니다.
@@ -29,10 +29,10 @@
 | --- | --- | --- |
 | **`p2l-desktop`** | 전체 기능 데스크톱 2D 리깅 및 애니메이션 편집기(`p2l companion` 트레이 모드 포함) | [`@MAIN_REPO@`](https://github.com/@MAIN_REPO@) |
 | **`p2l-cli` / `p2l-mcp`** | 헤드리스 CLI 엔진(`server`, `call`, `export`, `help`) 및 AI Agent용 로컬 MCP 브리지 | [`@MAIN_REPO@`](https://github.com/@MAIN_REPO@) |
-| **`p2l-runtime`** *(이 저장소)* | MIT 순수 Rust 코어 런타임, C ABI 1.8, 멀티 백엔드 GPU 렌더러 및 언어 바인딩 | [`@DIST_REPO@`](https://github.com/@DIST_REPO@) |
+| **`p2l-runtime`** *(이 저장소)* | MIT 순수 Rust 코어 런타임, C ABI 1.9, 멀티 백엔드 GPU 렌더러 및 언어 바인딩 | [`@DIST_REPO@`](https://github.com/@DIST_REPO@) |
 | **`p2l-player`** | `p2l-runtime`으로 구동되는 MIT 독립 경량 크로스 플랫폼 Live2D 뷰어 | [`tsunehimatoi/p2l-player`](https://github.com/tsunehimatoi/p2l-player) |
 
-## 플랫폼 및 GPU 백엔드 매트릭스(ABI 1.8)
+## 플랫폼 및 GPU 백엔드 매트릭스(ABI 1.9)
 
 외부 런타임 의존성이 없는 내장 렌더러(`p2l_gpu_*` + `p2l_render`)와 함께 호스트 측 메시 데이터 직접 추출도 지원합니다:
 
