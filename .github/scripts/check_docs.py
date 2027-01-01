@@ -14,7 +14,8 @@ import urllib.parse
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 DOCS = ROOT / "docs"
 LANGS = ("zh", "en", "ja", "ko")
-LINK_RE = re.compile(r"!?\[[^\]]*\]\(([^)]+)\)")
+IMAGE_RE = re.compile(r"!\[[^\]]*\]\(([^)]+)\)")
+LINK_RE = re.compile(r"\[[^\]]*\]\(([^)]+)\)")
 INLINE_CODE_RE = re.compile(r"`[^`]*`")
 FENCE_RE = re.compile(r"^\s*```")
 HEADING_RE = re.compile(r"^ {0,3}#{1,6}[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$")
@@ -92,7 +93,8 @@ def check_links() -> list[str]:
             if in_fence:
                 continue
             cleaned = INLINE_CODE_RE.sub("", line)
-            for match in LINK_RE.finditer(cleaned):
+            # Images first and then the links without them: a badge is an image inside a link.
+            for match in [*IMAGE_RE.finditer(cleaned), *LINK_RE.finditer(IMAGE_RE.sub("", cleaned))]:
                 raw = match.group(1).strip()
                 if not raw or raw.startswith(("http://", "https://", "mailto:")):
                     continue
