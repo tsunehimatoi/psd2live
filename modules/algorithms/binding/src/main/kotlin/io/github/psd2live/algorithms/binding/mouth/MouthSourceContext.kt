@@ -1,3 +1,4 @@
+/** Binary codec capturing source measurements and options needed to reproduce a MouthRig. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.ModifierAlgorithmContext

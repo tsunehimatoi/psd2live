@@ -1,3 +1,4 @@
+/** Serializable data models for Cubism `*.physics3.json` physics rig sidecars. */
 package io.github.psd2live.targets.cubism.moc3.format.json
 
 import kotlinx.serialization.SerialName

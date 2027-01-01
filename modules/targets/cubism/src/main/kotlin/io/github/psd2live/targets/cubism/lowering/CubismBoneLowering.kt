@@ -1,3 +1,7 @@
+/**
+ * Late-lowers native bones and bone deform influences into Cubism nested rotation deformers
+ * and corrective BlendShape/keyform grids.
+ */
 package io.github.psd2live.targets.cubism.lowering
 
 import io.github.psd2live.format.model.BlendBinding
@@ -15,7 +19,6 @@ import io.github.psd2live.format.model.Mesh
 import io.github.psd2live.format.model.MeshGeometry
 import io.github.psd2live.format.model.MeshOffsets
 import io.github.psd2live.format.model.MeshShape
-import io.github.psd2live.format.model.Parameter
 import io.github.psd2live.format.model.Pivot
 import io.github.psd2live.format.model.Rgb
 import io.github.psd2live.format.model.RigIR

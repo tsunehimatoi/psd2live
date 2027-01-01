@@ -1,3 +1,4 @@
+/** Applies binding algorithm transitions onto the preceding RigIR while preserving authored residuals. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.*

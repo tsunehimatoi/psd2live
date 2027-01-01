@@ -1,3 +1,4 @@
+/** Bounds-checked array access helpers for MOC3 decoding that report section truncation. */
 package io.github.psd2live.targets.cubism.moc3.format.decode
 
 /**

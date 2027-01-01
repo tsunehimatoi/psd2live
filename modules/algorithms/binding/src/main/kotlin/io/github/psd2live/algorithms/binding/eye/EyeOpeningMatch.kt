@@ -1,3 +1,4 @@
+/** Observation-based matcher linking eye layers to compatible eye openings. */
 package io.github.psd2live.algorithms.binding
 
 /** Source observations needed to find the matching opening without using generated masks. */

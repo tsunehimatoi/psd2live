@@ -1,3 +1,4 @@
+/** Places hair vertices during head turns using smooth hair sheets and per-column lock depth. */
 package io.github.psd2live.core.fit
 
 /**

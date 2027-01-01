@@ -1,3 +1,4 @@
+/** Generates arm hang warp lattices in the captured parents' default coordinate frames. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.format.model.Deformer

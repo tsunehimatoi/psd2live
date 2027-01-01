@@ -1,3 +1,4 @@
+/** Applies blink, widening, and smile response shapes to fitted brow meshes. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.*

@@ -1,3 +1,4 @@
+/** Holds shared derived state and blend-shape layout computed once for MOC3 lowering. */
 package io.github.psd2live.targets.cubism.moc3.format.encode
 
 import io.github.psd2live.targets.cubism.moc3.format.MocDocument

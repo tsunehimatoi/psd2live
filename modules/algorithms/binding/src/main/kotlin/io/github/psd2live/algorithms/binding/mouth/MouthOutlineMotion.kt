@@ -1,3 +1,4 @@
+/** Computes legacy mouth point motion and outline ribbon key grids in aligned canvas pixels. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.ModifierSourceBounds

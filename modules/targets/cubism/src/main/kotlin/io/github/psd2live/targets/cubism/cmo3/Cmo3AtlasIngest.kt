@@ -1,3 +1,4 @@
+/** Ingests a CMO3 texture manager and layered-art web into RigIR Textures. */
 package io.github.psd2live.targets.cubism.cmo3
 
 import io.github.psd2live.format.model.SourceFile

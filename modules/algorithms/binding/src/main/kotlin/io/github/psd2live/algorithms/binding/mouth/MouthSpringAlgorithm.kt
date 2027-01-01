@@ -1,3 +1,4 @@
+/** Binds mouth jaw overshoot with a local spring physics pendulum and shared mouth projection helpers. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.algorithms.physics.PhysicsGroups

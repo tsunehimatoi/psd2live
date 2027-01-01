@@ -1,3 +1,4 @@
+/** Modifier plugin applying body motion grids and head pitch compensation onto a scaffold. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.*

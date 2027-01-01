@@ -1,3 +1,4 @@
+/** Serializable data models for Cubism `*.userdata3.json` user data sidecars. */
 package io.github.psd2live.targets.cubism.moc3.format.json
 
 import kotlinx.serialization.SerialName

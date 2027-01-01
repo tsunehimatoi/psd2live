@@ -1,3 +1,4 @@
+/** Lowers glue, render-order group, and offscreen sections for MOC3 encoding. */
 package io.github.psd2live.targets.cubism.moc3.format.encode
 
 import io.github.psd2live.targets.cubism.moc3.format.moc.Section

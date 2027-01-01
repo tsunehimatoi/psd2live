@@ -1,3 +1,4 @@
+/** Indexes CMO3 texture atlas entries and model images by tile UUID. */
 package io.github.psd2live.targets.cubism.cmo3
 
 import io.github.psd2live.targets.cubism.cmo3.format.model.custom.CModelImage

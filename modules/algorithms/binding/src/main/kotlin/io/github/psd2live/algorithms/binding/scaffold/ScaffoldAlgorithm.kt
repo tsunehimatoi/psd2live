@@ -1,3 +1,4 @@
+/** Executes the source-frame binding scaffold algorithm from captured binary and JSON inputs. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.*

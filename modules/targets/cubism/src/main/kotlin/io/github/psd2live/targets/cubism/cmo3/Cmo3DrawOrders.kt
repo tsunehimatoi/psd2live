@@ -1,3 +1,4 @@
+/** Renumbers fractional draw orders onto whole numbers in 0..1000 for CMO3 export. */
 package io.github.psd2live.targets.cubism.cmo3
 
 import io.github.psd2live.format.model.BlendBinding

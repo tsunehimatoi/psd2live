@@ -1,3 +1,4 @@
+/** Imports MOC3 art meshes into RigIR meshes with base geometry, keyform deltas, and blend shapes. */
 package io.github.psd2live.targets.cubism.moc3.import
 
 import io.github.psd2live.format.model.ColorBlend

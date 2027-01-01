@@ -1,3 +1,4 @@
+/** Lowers structural metadata and topology sections for parameters, parts, meshes, deformers, and glues. */
 package io.github.psd2live.targets.cubism.moc3.format.encode
 
 import io.github.psd2live.targets.cubism.moc3.format.moc.ParameterType

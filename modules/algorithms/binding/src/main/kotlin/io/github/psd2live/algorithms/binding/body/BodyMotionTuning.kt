@@ -1,3 +1,4 @@
+/** Tuning parameters and torso frame geometry for body motion synthesis. */
 package io.github.psd2live.algorithms.binding
 
 data class BodyMotionTuning(

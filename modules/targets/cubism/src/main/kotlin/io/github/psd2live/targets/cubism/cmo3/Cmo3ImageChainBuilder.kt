@@ -1,3 +1,4 @@
+/** Builds CMO3 texture atlases, filter graphs, cropped patch layers, and drawable texture bindings. */
 package io.github.psd2live.targets.cubism.cmo3
 
 import io.github.psd2live.format.model.TilePlacement

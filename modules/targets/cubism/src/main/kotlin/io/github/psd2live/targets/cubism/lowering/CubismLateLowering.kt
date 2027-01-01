@@ -1,3 +1,7 @@
+/**
+ * Orchestrates the Cubism export late-lowering pipeline across bones, surface slices,
+ * and deform influences in deterministic order.
+ */
 package io.github.psd2live.targets.cubism.lowering
 
 import io.github.psd2live.format.model.RigIR

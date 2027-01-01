@@ -1,3 +1,4 @@
+/** Resolves source-space eye side ownership across fitted eye rigs, including shared bilateral layers. */
 package io.github.psd2live.algorithms.binding
 
 class FittedEyeMotion(val rigs: Map<Side, EyeRig>, val options: EyeOptions = EyeOptions()) {

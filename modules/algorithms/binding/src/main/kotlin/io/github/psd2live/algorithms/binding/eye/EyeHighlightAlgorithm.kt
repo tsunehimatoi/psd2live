@@ -1,3 +1,4 @@
+/** Eye highlight opacity fade and head-angle parallax drift modifier algorithm. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.*

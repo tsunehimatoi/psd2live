@@ -1,3 +1,4 @@
+/** MOC3 art mesh (drawable) model types and per-keyform geometry data. */
 package io.github.psd2live.targets.cubism.moc3.format.model
 
 /** One keyform of an [ArtMesh]: the deformed vertex positions plus opacity/draw-order/color. */

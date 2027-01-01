@@ -1,3 +1,4 @@
+/** Plans source scaffold migration and applies fitted eye motion as a single change set. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.ChangingModifierAlgorithmPlugin

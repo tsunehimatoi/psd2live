@@ -1,3 +1,4 @@
+/** Applies face clipping masks to overlapping skin overlay meshes without rebuilding geometry. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.*

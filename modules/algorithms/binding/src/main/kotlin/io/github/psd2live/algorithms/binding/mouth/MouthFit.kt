@@ -1,3 +1,4 @@
+/** Data models for fitted open-mouth contours and layered lip frames in head coordinates. */
 package io.github.psd2live.algorithms.binding
 
 /**

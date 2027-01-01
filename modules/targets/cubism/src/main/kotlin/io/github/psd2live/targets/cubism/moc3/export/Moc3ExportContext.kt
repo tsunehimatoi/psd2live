@@ -1,3 +1,7 @@
+/**
+ * Derived read-only export context shared by MOC3 lowering producers (canvas mapping,
+ * version feature flags, parent coordinate spaces, and index plan).
+ */
 package io.github.psd2live.targets.cubism.moc3.export
 
 import io.github.psd2live.format.model.Deformer

@@ -1,3 +1,4 @@
+/** MaxRects best-short-side-fit rectangle bin packer for multi-page atlas layout with optional quarter-turns and seeds. */
 package io.github.psd2live.targets.cubism.internal
 
 /*

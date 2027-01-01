@@ -1,3 +1,4 @@
+/** Registration helper for reflective CMO3 mesh and geometry model classes. */
 package io.github.psd2live.targets.cubism.cmo3.format.serialize
 
 import io.github.psd2live.targets.cubism.cmo3.format.model.drawable.CoordType

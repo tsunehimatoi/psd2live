@@ -1,3 +1,4 @@
+/** Modifier plugin adding physics-driven arm swing shapes to hanging-arm lattices. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.algorithms.physics.PhysicsGroups

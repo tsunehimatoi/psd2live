@@ -1,3 +1,4 @@
+/** Pure feature-copy and inverted-mask see-through evaluation from captured bang coverage candidates. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.format.eval.visibleMeshIds

@@ -1,3 +1,4 @@
+/** Helpers for converting CAffine instances to and from 6-element FloatArrays. */
 package io.github.psd2live.targets.cubism.cmo3
 
 import io.github.psd2live.targets.cubism.cmo3.format.model.type.CAffine

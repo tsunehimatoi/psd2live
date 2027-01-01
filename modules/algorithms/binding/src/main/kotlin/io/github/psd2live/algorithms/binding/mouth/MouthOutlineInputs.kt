@@ -1,3 +1,4 @@
+/** Codable source traces, alignment transforms, and topology resources for mouth outlines. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.*

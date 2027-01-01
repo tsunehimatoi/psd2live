@@ -1,3 +1,4 @@
+/** Encodes and decodes face-legacy/1 modifier inputs extending scaffold/5 measurements. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.ModifierAlgorithmContext

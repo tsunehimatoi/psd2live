@@ -1,3 +1,4 @@
+/** Reads and writes native CMO3 deform path controller extensions for ArtMesh sources. */
 package io.github.psd2live.targets.cubism.cmo3
 
 import io.github.psd2live.format.model.DeformPath

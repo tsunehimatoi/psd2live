@@ -1,3 +1,4 @@
+/** Serializable source art and neutral mesh measurements for the eye widening modifier. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.*

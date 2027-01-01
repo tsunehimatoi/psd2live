@@ -1,3 +1,4 @@
+/** Solves a smooth 2D displacement field over a regular lattice via discrete biharmonic minimization. */
 package io.github.psd2live.algorithms.binding
 
 import kotlin.math.floor

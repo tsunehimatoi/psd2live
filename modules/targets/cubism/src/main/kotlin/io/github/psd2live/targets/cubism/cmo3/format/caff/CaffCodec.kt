@@ -1,3 +1,4 @@
+/** Stateless reader and writer for the CAFF container format used by .cmo3 files. */
 package io.github.psd2live.targets.cubism.cmo3.format.caff
 
 import io.github.psd2live.targets.cubism.cmo3.format.io.BinaryReader

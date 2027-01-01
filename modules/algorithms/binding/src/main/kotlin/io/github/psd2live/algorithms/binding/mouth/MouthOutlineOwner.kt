@@ -1,3 +1,4 @@
+/** Builds source-space mouth owner fill geometry and contour-bound upper/lower deform paths. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.ModifierSourceBounds

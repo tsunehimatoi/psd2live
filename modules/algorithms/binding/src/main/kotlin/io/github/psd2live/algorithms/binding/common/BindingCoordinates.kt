@@ -1,3 +1,4 @@
+/** Converts mesh points between local and canvas space and supports lossless mesh reparenting. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.*

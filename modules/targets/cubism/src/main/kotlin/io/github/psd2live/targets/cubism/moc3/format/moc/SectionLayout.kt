@@ -1,3 +1,4 @@
+/** Complete MOC3 section registry defining element types, sizing rules, and per-version table indices. */
 package io.github.psd2live.targets.cubism.moc3.format.moc
 
 /** Element width of a section's array. */

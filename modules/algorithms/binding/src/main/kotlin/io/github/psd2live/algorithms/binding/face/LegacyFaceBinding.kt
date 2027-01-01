@@ -1,3 +1,4 @@
+/** Binds legacy face motion lattices, head rotation, hair follow, and ear opacity onto scaffold deformers. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.ModifierParameterGroups

@@ -1,3 +1,4 @@
+/** Lowers keyform geometry, opacity, draw-order, and rotation-affine value tables for MOC3 encoding. */
 package io.github.psd2live.targets.cubism.moc3.format.encode
 
 import io.github.psd2live.targets.cubism.moc3.format.io.LittleEndianWriter

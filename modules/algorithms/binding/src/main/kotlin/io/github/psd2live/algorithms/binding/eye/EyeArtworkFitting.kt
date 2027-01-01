@@ -1,3 +1,4 @@
+/** Extracts alpha components, lid strokes, and branches from eye artwork layers on a bounded raster. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.ModifierSourceInputs

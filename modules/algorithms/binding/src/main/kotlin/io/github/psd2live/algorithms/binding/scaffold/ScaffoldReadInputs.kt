@@ -1,3 +1,4 @@
+/** Reads mesh identity and order separately from the targeted mesh data used by scaffold binding. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.ModifierEvaluationInput
@@ -5,7 +6,6 @@ import io.github.psd2live.core.modifier.RigModifierInstance
 import io.github.psd2live.format.model.Mesh
 import io.github.psd2live.format.model.RigIR
 
-/** Reads mesh identity and order separately from the targeted mesh data used by scaffold binding. */
 internal object ScaffoldReadInputs {
     fun capture(input: ModifierEvaluationInput, instance: RigModifierInstance, checkpoint: () -> Unit): RigIR {
         val targets = instance.targets.mapTo(HashSet()) { it.id }

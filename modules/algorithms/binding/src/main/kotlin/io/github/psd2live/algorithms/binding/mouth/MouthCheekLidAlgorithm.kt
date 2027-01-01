@@ -1,3 +1,4 @@
+/** Rebuilds cheek-driven eyelid shapes from fitted eye artwork against the live mouth form axis. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.*

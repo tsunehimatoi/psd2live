@@ -1,3 +1,4 @@
+/** Export target for VTube Studio model folders including `.vtube.json` and icon. */
 package io.github.psd2live.targets.cubism
 
 import io.github.psd2live.format.compile.*

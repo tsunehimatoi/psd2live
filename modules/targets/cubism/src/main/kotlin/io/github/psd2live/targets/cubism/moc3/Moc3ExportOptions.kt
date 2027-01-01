@@ -1,3 +1,6 @@
+/**
+ * Export-time configuration flags controlling what a MOC3 export includes.
+ */
 package io.github.psd2live.targets.cubism.moc3
 
 /**

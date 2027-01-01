@@ -1,3 +1,4 @@
+/** Generates follow and sway lattice key grids for legacy front and back hair planes. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.format.eval.LatticePointsInterpolator

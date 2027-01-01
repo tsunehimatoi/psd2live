@@ -1,3 +1,4 @@
+/** Little-endian binary reader over a ByteArray for MOC3 decoding. */
 package io.github.psd2live.targets.cubism.moc3.format.io
 
 /**

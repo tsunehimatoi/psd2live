@@ -1,3 +1,4 @@
+/** Core CMO3 XML serializer contract plus primitive, list, and reflective class serializers. */
 package io.github.psd2live.targets.cubism.cmo3.format.serialize
 
 import org.jdom.Element

@@ -1,3 +1,4 @@
+/** Reading modifier plugin that adds closing squash motion to the fitted iris jelly grid. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.*

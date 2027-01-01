@@ -1,3 +1,4 @@
+/** Typed Layer-1 read and re-encode access to every section of a parsed [MocModel]. */
 package io.github.psd2live.targets.cubism.moc3.format.moc
 
 import io.github.psd2live.targets.cubism.moc3.format.io.LittleEndianReader

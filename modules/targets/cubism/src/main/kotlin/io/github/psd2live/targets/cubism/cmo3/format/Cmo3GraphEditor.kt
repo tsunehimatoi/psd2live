@@ -1,3 +1,4 @@
+/** Exposes graph mutation bookkeeping (missing child slots, attributes, shared-pool pruning) for a loaded Cmo3Model. */
 package io.github.psd2live.targets.cubism.cmo3.format
 
 import org.jdom.Element

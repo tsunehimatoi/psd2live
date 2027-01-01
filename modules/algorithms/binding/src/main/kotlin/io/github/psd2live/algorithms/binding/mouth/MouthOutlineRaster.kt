@@ -1,3 +1,4 @@
+/** Rasterizes traced mouth outline contours into RGBA artwork and samples perimeter color. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.ModifierSourceInputs

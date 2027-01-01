@@ -1,3 +1,4 @@
+/** Solves the styled face-turn field back through the head, face, and nested feature lattices. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.fit.FaceLandmarks

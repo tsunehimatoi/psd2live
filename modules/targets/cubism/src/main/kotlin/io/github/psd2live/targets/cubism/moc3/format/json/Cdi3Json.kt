@@ -1,3 +1,4 @@
+/** Serializable data models for Cubism `*.cdi3.json` display info sidecars. */
 package io.github.psd2live.targets.cubism.moc3.format.json
 
 import kotlinx.serialization.SerialName

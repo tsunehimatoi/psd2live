@@ -1,3 +1,7 @@
+/**
+ * Module-private seam vertex pair and record types confined to the Cubism
+ * import/export boundary.
+ */
 package io.github.psd2live.targets.cubism.lowering
 
 import io.github.psd2live.format.model.BlendBinding

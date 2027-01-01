@@ -1,3 +1,4 @@
+/** Builds rest-pose body, lean, and standing leg warp deformers in canvas pixel coordinates. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.format.model.Deformer

@@ -1,3 +1,4 @@
+/** Imports a parsed CMO3 CModelSource graph into RigIR and atlas ingest metadata. */
 package io.github.psd2live.targets.cubism.cmo3
 
 import io.github.psd2live.format.model.Authoring
@@ -17,7 +18,6 @@ import io.github.psd2live.format.model.Ints
 import io.github.psd2live.format.model.KeyAxis
 import io.github.psd2live.format.model.KeyCell
 import io.github.psd2live.format.model.KeyGrid
-import io.github.psd2live.format.model.LatticePoints
 import io.github.psd2live.format.model.LatticeShape
 import io.github.psd2live.format.model.Mesh
 import io.github.psd2live.format.model.MeshGeometry

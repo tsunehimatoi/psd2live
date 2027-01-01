@@ -1,3 +1,4 @@
+/** Wraps binding plugins to merge captured before/after transitions onto the live RigIR. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.algorithms.physics.PhysicsGroups

@@ -1,3 +1,4 @@
+/** Runtime annotations controlling reflective CMO3 XML serialization of model classes and properties. */
 package io.github.psd2live.targets.cubism.cmo3.format.serialize.annotations
 
 /**

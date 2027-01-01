@@ -1,3 +1,4 @@
+/** Kinematic model for torso turn, lean, proportions, arms, and two-bone standing legs. */
 package io.github.psd2live.algorithms.binding
 
 import kotlin.math.abs

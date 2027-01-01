@@ -1,3 +1,4 @@
+/** Builds CMO3 image icon nodes, archive path entries, and UV-cropped raster patches. */
 package io.github.psd2live.targets.cubism.cmo3
 
 import io.github.psd2live.format.model.Mesh

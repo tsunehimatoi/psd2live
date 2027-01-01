@@ -1,3 +1,4 @@
+/** Registration and `<file>` serializer for hand-written custom CMO3 model types. */
 package io.github.psd2live.targets.cubism.cmo3.format.serialize
 
 import org.jdom.Element

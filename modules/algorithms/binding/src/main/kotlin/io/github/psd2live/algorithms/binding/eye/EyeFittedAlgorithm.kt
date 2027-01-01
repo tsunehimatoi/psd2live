@@ -1,3 +1,4 @@
+/** Builds fitted eye blink, iris jelly, and gaze motion on the source scaffold topology. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.*

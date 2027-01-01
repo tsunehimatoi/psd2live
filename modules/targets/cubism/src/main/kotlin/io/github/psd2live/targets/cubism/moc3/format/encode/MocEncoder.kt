@@ -1,3 +1,4 @@
+/** Frames lowered section payloads into a valid aligned MOC3 binary container. */
 package io.github.psd2live.targets.cubism.moc3.format.encode
 
 import io.github.psd2live.targets.cubism.moc3.format.MocDocument

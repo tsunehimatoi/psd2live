@@ -1,3 +1,4 @@
+/** Reading modifier plugin that binds legacy eye motion within a v2 scaffold. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.*

@@ -1,3 +1,4 @@
+/** Binds brow angle sweep, horizontal shift, and arch shapes onto fitted brows. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.*

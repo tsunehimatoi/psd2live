@@ -1,3 +1,4 @@
+/** Reading modifier plugin that adds smile keys to fitted eye lids and closed lines. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.*

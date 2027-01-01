@@ -1,3 +1,4 @@
+/** Drawable constant/dynamic flag bitmasks and parameter type enum for MOC3 models. */
 package io.github.psd2live.targets.cubism.moc3.format.moc
 
 /**

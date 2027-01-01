@@ -1,3 +1,4 @@
+/** Provides keyform axis union and bounded grid coordinate enumeration for binding algorithms. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.format.eval.EPS_KEY

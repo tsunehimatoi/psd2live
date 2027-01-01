@@ -1,3 +1,4 @@
+/** Format version, file kind, and codec interfaces for Cubism formats. */
 package io.github.psd2live.targets.cubism
 
 public interface FormatVersion {

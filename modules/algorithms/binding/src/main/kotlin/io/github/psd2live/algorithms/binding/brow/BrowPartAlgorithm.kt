@@ -1,3 +1,4 @@
+/** Unified brow part plugin composing base brow binding with optional sub-features. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.ModifierPartConfig

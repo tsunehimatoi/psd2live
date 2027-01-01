@@ -1,3 +1,4 @@
+/** Synthesizes the MOC3 CountInfo header section (section 0) from shared lowering state. */
 package io.github.psd2live.targets.cubism.moc3.format.encode
 
 import io.github.psd2live.targets.cubism.moc3.format.io.LittleEndianWriter

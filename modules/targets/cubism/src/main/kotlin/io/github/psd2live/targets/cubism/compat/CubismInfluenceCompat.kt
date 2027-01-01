@@ -1,3 +1,4 @@
+/** Compatibility lowering that translates DeformInfluence bindings into Cubism seam records. */
 package io.github.psd2live.targets.cubism.compat
 
 import io.github.psd2live.format.model.BlendBinding

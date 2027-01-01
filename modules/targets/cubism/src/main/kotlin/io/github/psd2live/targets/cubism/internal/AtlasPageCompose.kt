@@ -1,3 +1,4 @@
+/** Pixel composition for atlas pages: tile blitting, quarter-turns, edge extrusion, and affine resampling. */
 package io.github.psd2live.targets.cubism.internal
 
 import kotlin.math.abs

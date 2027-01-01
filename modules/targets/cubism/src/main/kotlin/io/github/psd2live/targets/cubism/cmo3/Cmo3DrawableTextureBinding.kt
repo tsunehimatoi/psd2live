@@ -1,3 +1,4 @@
+/** Holds texture binding metadata and fits atlas-page-to-canvas affine transforms for drawables. */
 package io.github.psd2live.targets.cubism.cmo3
 
 import io.github.psd2live.targets.cubism.cmo3.format.model.gen.CImageIcon

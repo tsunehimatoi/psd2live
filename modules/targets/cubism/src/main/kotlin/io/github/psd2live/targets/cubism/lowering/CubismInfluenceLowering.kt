@@ -1,3 +1,7 @@
+/**
+ * Lowers per-mesh DeformInfluence bindings via pluggable compatibility translation or
+ * pure keyform-baking fallback for Cubism export.
+ */
 package io.github.psd2live.targets.cubism.lowering
 
 import io.github.psd2live.format.model.BlendBinding
@@ -5,7 +9,6 @@ import io.github.psd2live.format.model.Channel
 import io.github.psd2live.format.model.DeformInfluence
 import io.github.psd2live.format.model.Deformer
 import io.github.psd2live.format.model.Floats
-import io.github.psd2live.format.model.InfluenceBlendMode
 import io.github.psd2live.format.model.InfluenceSource
 import io.github.psd2live.format.model.Ints
 import io.github.psd2live.format.model.KeyAxis

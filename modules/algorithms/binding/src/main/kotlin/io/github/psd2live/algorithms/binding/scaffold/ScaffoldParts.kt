@@ -1,10 +1,10 @@
+/** Builds the source organization tree in the same order used by binding identities. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.format.model.ChildRef
 import io.github.psd2live.format.model.GroupMode
 import io.github.psd2live.format.model.Part
 
-/** Builds the source organization tree in the same order used by binding identities. */
 object ScaffoldParts {
     enum class Slot(val id: String, val label: String) {
         BACK_HAIR("PartHairBack", "model.part.backHair"),

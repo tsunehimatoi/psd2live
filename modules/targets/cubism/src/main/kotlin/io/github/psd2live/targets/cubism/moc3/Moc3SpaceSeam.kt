@@ -1,3 +1,7 @@
+/**
+ * Coordinate space conversion helpers between MOC3 stored representations and IR
+ * canvas/local conventions, plus rotation ancestor queries.
+ */
 package io.github.psd2live.targets.cubism.moc3
 
 import io.github.psd2live.format.model.Deformer

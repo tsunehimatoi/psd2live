@@ -1,10 +1,10 @@
+/** Generates the rest frames of the head, face features and hair planes from source measurements. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.format.model.Deformer
 import io.github.psd2live.format.model.KeyGrid
 import io.github.psd2live.format.model.Pivot
 
-/** Generates the rest frames of the head, face features and hair planes from source measurements. */
 object ScaffoldHead {
     enum class Feature(val idStem: String, val rows: Int, val columns: Int) {
         EYE("EyeShape", 4, 8),

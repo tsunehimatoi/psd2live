@@ -1,3 +1,4 @@
+/** Encodes and builds paired and hanging-arm branch deformers for the binding scaffold. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.format.model.Deformer

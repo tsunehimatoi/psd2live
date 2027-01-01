@@ -1,3 +1,4 @@
+/** Transfers 2D vertex arrays using index or barycentric VertexSource mappings. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.format.eval.VertexSource

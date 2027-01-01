@@ -1,3 +1,4 @@
+/** Resolves parent-first ordering and table indices for MOC3 parts, deformers, drawables, and parameters. */
 package io.github.psd2live.targets.cubism.moc3.export
 
 import io.github.psd2live.format.model.ChildRef

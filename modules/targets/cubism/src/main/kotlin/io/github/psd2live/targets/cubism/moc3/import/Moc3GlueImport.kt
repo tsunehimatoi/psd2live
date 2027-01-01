@@ -1,3 +1,4 @@
+/** Imports MOC3 glue seam-weld records with intensity tracks and blend shapes. */
 package io.github.psd2live.targets.cubism.moc3.import
 
 import io.github.psd2live.format.model.Channel

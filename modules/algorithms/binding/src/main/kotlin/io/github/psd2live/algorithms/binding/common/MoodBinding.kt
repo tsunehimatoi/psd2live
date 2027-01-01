@@ -1,3 +1,4 @@
+/** Evaluates cheek and gloom color/opacity mood tracks onto RigIR meshes. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.format.model.Mesh

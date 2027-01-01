@@ -1,3 +1,4 @@
+/** Imports MOC3 parts, hierarchy ordering, offscreen composites, channels, and blend shapes. */
 package io.github.psd2live.targets.cubism.moc3.import
 
 import io.github.psd2live.format.model.BlendBinding

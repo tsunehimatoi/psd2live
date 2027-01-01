@@ -1,3 +1,4 @@
+/** Target Cubism runtime versions and their supported feature matrix. */
 package io.github.psd2live.targets.cubism
 
 public enum class RuntimeTarget(

@@ -1,3 +1,4 @@
+/** Interpolates and applies rig-space handle moves to fitted eye curves and frames. */
 package io.github.psd2live.algorithms.binding
 
 import kotlin.math.max

@@ -1,3 +1,4 @@
+/** Remaps RigIR references, influences, glues, paths, and vertex groups after mesh island splitting. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.*

@@ -1,3 +1,4 @@
+/** Enumerates Cubism SDK target version literals stored in CModelSource.targetVersionNo and maps them to format versions. */
 package io.github.psd2live.targets.cubism.cmo3.format
 
 /**

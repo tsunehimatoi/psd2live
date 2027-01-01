@@ -1,3 +1,4 @@
+/** Eye-local coordinate frame, sampled lid edge fit, and pseudo-3D rotating-plane eyelid model. */
 package io.github.psd2live.algorithms.binding
 
 import kotlin.math.*

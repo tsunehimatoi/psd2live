@@ -1,3 +1,4 @@
+/** Indexes CMO3 model graph entities by ID string and UUID for export reconciliation. */
 package io.github.psd2live.targets.cubism.cmo3
 
 import io.github.psd2live.targets.cubism.cmo3.format.model.custom.CModelSource

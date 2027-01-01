@@ -1,3 +1,4 @@
+/** Projects a generated RigIR binding onto a selected subset of parameters by collapsing removed axes. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.format.eval.FormInterpolator

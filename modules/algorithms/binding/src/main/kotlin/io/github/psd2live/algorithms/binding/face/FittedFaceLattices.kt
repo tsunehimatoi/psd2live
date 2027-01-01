@@ -1,3 +1,4 @@
+/** Applies the styled lattice stage of fitted-face binding over canonical scaffold deformers. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.ModifierAlgorithmContext

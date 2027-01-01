@@ -1,3 +1,4 @@
+/** Attaches 2D points to mesh triangles using barycentric coordinates. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.format.model.PathPoint

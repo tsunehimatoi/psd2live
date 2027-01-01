@@ -1,3 +1,4 @@
+/** Converts a RigIR without a retained CMO3 graph into a fresh Cmo3Model. */
 package io.github.psd2live.targets.cubism.cmo3
 
 import io.github.psd2live.format.model.RigIR

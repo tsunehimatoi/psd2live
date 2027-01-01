@@ -1,3 +1,4 @@
+/** Registers all built-in binding modifier algorithm plugins for in-process resolution. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.InProcessModifierModule

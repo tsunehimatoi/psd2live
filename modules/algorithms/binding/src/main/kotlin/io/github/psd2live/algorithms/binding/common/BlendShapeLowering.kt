@@ -1,3 +1,4 @@
+/** Lowers ordinary-parameter blend shapes into Cubism-compatible keyform grids or carrier warps. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.format.eval.EPS_KEY
@@ -22,14 +23,11 @@ import io.github.psd2live.format.model.Ints
 import io.github.psd2live.format.model.KeyAxis
 import io.github.psd2live.format.model.KeyCell
 import io.github.psd2live.format.model.KeyGrid
-import io.github.psd2live.format.model.LatticePoints
 import io.github.psd2live.format.model.LatticeShape
 import io.github.psd2live.format.model.Mesh
 import io.github.psd2live.format.model.MeshGeometry
-import io.github.psd2live.format.model.MeshOffsets
 import io.github.psd2live.format.model.MeshShape
 import io.github.psd2live.format.model.Part
-import io.github.psd2live.format.model.PartShape
 import io.github.psd2live.format.model.Pivot
 import io.github.psd2live.format.model.PivotShape
 import io.github.psd2live.format.model.RenderGroup

@@ -1,3 +1,4 @@
+/** Formats host-provided display labels for hair/cloth/part chain parameters and physics groups. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.ModifierAlgorithmContext

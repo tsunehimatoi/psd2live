@@ -1,3 +1,4 @@
+/** Lowers RigIR parts into MOC3 part records while retaining keyform bundles for offscreen lowering. */
 package io.github.psd2live.targets.cubism.moc3.export
 
 import io.github.psd2live.format.model.Channel

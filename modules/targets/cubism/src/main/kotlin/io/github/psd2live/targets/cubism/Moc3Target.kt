@@ -1,3 +1,4 @@
+/** Export target for Cubism runtime `.moc3` bundles and sidecar JSON files. */
 package io.github.psd2live.targets.cubism
 
 import io.github.psd2live.format.compile.*
@@ -9,8 +10,6 @@ import io.github.psd2live.format.model.ExpressionIR
 import io.github.psd2live.format.model.GroupMode
 import io.github.psd2live.format.model.Physics
 import io.github.psd2live.format.model.RigIR
-import io.github.psd2live.format.eval.canvasToParentSpaceFor
-import io.github.psd2live.format.eval.restMeshesToCanvasSpace
 import io.github.psd2live.targets.cubism.moc3.Moc3ExportOptions
 import io.github.psd2live.targets.cubism.moc3.Moc3Sidecars
 import io.github.psd2live.targets.cubism.moc3.export.Moc3Export

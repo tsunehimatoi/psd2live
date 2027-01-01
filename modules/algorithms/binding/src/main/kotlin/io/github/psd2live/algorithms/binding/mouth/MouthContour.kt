@@ -1,3 +1,4 @@
+/** Extracts mouth boundary loops and resamples upper/lower contours into uniform columns and crossed paths. */
 package io.github.psd2live.algorithms.binding
 
 import kotlin.math.*

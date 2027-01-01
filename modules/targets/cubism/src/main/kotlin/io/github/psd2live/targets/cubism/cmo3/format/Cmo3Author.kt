@@ -1,3 +1,4 @@
+/** Authors and reconciles CMO3 main.xml prologue processing instructions (<?import?> and <?version?>) and fileFormatVersion. */
 package io.github.psd2live.targets.cubism.cmo3.format
 
 import org.jdom.Document

@@ -1,3 +1,4 @@
+/** Interns MOC3 keyform bindings and provides helpers for lowering object keyform bundles. */
 package io.github.psd2live.targets.cubism.moc3.export
 
 import io.github.psd2live.format.model.Channel

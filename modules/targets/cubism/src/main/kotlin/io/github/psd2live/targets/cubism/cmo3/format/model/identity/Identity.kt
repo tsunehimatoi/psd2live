@@ -1,3 +1,4 @@
+/** CMO3 opaque entity identity token types ([Guid] and [Id]). */
 package io.github.psd2live.targets.cubism.cmo3.format.model.identity
 
 /**

@@ -1,3 +1,4 @@
+/** Contextual modifier plugin applying see-through eyebrow and eye visibility over bangs. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.*

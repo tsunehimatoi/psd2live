@@ -1,3 +1,4 @@
+/** Exhaustive reason codes explaining changes, omissions, or downgrades during Cubism export. */
 package io.github.psd2live.targets.cubism
 
 import io.github.psd2live.format.model.Channel

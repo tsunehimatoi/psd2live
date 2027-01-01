@@ -1,3 +1,4 @@
+/** PNG scanline unfiltering constants and reconstruction helpers (None, Sub, Up, Average, Paeth). */
 package io.github.psd2live.targets.cubism.internal
 
 /*

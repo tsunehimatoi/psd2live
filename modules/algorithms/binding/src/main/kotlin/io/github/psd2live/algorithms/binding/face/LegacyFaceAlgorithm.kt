@@ -1,3 +1,4 @@
+/** Standalone legacy face binding modifier algorithm using resolved scaffold landmarks. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.ChangingModifierAlgorithmPlugin

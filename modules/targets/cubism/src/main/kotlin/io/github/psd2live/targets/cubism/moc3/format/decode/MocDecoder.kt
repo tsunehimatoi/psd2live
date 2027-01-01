@@ -1,3 +1,4 @@
+/** Decodes a parsed MOC3 container into a semantic [MocDocument]. */
 package io.github.psd2live.targets.cubism.moc3.format.decode
 
 import io.github.psd2live.targets.cubism.moc3.format.MocDocument

@@ -1,3 +1,4 @@
+/** Orchestrates per-concern MOC3 lowering producers and merges their sections strictly. */
 package io.github.psd2live.targets.cubism.moc3.format.encode
 
 import io.github.psd2live.targets.cubism.moc3.format.MocDocument

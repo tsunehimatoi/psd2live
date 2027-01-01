@@ -1,3 +1,7 @@
+/**
+ * Lifts external Cubism seam records into per-mesh DeformInfluence entries via
+ * exact symbolic linear expansion.
+ */
 package io.github.psd2live.targets.cubism.lowering
 
 import io.github.psd2live.format.model.BlendBinding

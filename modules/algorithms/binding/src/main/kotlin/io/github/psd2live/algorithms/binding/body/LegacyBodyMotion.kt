@@ -1,3 +1,4 @@
+/** Builds body, lean, leg, breath, arm, and face-lean deformer grids over scaffold lattices. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.format.eval.IrDeformerWorld

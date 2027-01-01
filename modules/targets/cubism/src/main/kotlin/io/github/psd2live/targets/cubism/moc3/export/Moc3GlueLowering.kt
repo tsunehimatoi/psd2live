@@ -1,3 +1,4 @@
+/** Lowers Cubism seam records into MOC3 glue records and their intensity keyforms. */
 package io.github.psd2live.targets.cubism.moc3.export
 
 import io.github.psd2live.format.model.Channel

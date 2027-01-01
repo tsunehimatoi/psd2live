@@ -1,3 +1,4 @@
+/** Unified body part plugin combining torso motion with optional bust and arm bindings. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.ModifierPartConfig
@@ -68,8 +69,6 @@ class BodyPartAlgorithm : ChangingModifierAlgorithmPlugin {
             if (!enabled) continue
             val subValues = requireNotNull(subContexts[subType]?.jsonObject) { "${instance.id}: missing enabled sub-context $subType" }
             val subInstance = ModifierPartConfig.child(instance.copy(type = TYPE), subType, subVersion, upstream, subConfigs[subType]?.jsonObject)
-            val subTargets = subInstance.targets
-            val subConfig = subInstance.config
             val prefix = "sub:$subType:"
             val subResources = context.resources.entries
                 .filter { (k, _) -> k.startsWith(prefix) }

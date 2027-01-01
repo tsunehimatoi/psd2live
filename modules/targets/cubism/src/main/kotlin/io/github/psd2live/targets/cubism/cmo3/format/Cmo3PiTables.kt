@@ -1,3 +1,4 @@
+/** Static CMO3 main.xml prologue tables mapping element tags to FQCNs, schema versions by era, and structural tags. */
 package io.github.psd2live.targets.cubism.cmo3.format
 
 /*

@@ -1,3 +1,4 @@
+/** Composes neutral scaffold, base face axes, and measured depth turn into fitted-face binding changes. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.*

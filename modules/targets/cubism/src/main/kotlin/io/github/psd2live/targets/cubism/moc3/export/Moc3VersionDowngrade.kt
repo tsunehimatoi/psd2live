@@ -1,3 +1,4 @@
+/** Strips RigIR features unsupported by a target MOC3 version or CMO3 runtime target. */
 package io.github.psd2live.targets.cubism.moc3.export
 
 import io.github.psd2live.format.model.AlphaBlend

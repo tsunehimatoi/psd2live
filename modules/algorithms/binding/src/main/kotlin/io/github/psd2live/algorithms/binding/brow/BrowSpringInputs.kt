@@ -1,3 +1,4 @@
+/** Encodes source brow fits, raw meshes, and parent deformer fingerprints for brow spring. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.ModifierAlgorithmContext

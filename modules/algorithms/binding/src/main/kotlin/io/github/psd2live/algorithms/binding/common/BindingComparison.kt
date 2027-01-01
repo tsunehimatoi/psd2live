@@ -1,3 +1,4 @@
+/** Caches structural RigIR indices to detect mask-only changes during binding comparison. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.format.model.Deformer

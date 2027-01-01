@@ -1,3 +1,4 @@
+/** Provides cycle-safe ancestor queries and lossless wrapper deformer insertion for bindings. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.ModifierEvaluationInput

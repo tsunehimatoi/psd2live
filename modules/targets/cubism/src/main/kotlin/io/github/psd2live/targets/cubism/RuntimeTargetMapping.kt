@@ -1,3 +1,4 @@
+/** Conversions between RuntimeTarget, MocVersion, and Cmo3TargetVersion. */
 package io.github.psd2live.targets.cubism
 
 import io.github.psd2live.targets.cubism.cmo3.format.Cmo3TargetVersion

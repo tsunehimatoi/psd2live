@@ -1,3 +1,7 @@
+/**
+ * Late-lowers native surface slices into matching-topology Cubism ArtMeshes after
+ * bone lowering so shared skinning stays aligned.
+ */
 package io.github.psd2live.targets.cubism.lowering
 
 import io.github.psd2live.format.model.BlendBinding

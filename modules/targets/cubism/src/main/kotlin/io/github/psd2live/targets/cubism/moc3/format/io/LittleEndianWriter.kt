@@ -1,3 +1,4 @@
+/** Growable little-endian binary writer with alignment and back-patching for MOC3 encoding. */
 package io.github.psd2live.targets.cubism.moc3.format.io
 
 /**

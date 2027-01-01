@@ -1,3 +1,4 @@
+/** Entry point for mapping a decoded MOC3 document and optional cdi3 display info into RigIR. */
 package io.github.psd2live.targets.cubism.moc3.import
 
 import io.github.psd2live.format.model.Authoring

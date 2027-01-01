@@ -1,3 +1,4 @@
+/** Rewrites RigIR object and parameter ID references through explicit remap tables. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.format.model.*

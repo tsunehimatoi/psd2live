@@ -1,3 +1,4 @@
+/** Imports MOC3 blend shape records into RigIR blend bindings for meshes, deformers, parts, and glues. */
 package io.github.psd2live.targets.cubism.moc3.import
 
 import io.github.psd2live.format.model.BlendBinding

@@ -1,3 +1,4 @@
+/** Pure-Kotlin PNG reader and writer supporting all color types, bit depths, tRNS, Adam7 interlace, and fast 8-bit streaming decode. */
 package io.github.psd2live.targets.cubism.internal
 
 import okio.Buffer

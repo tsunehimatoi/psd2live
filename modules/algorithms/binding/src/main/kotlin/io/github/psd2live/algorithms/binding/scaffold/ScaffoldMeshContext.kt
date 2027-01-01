@@ -1,3 +1,4 @@
+/** Transfers source topology and pose measurements before any scaffold binding. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.ModifierAlgorithmContext
@@ -11,7 +12,6 @@ import io.github.psd2live.format.model.MeshGeometry
 import io.github.psd2live.format.model.RigIR
 import kotlinx.serialization.json.*
 
-/** Transfers source topology and pose measurements before any scaffold binding. */
 object ScaffoldMeshContext {
     private const val SCHEMA = "scaffold_meshes/1"
     private const val INPUTS = "mesh_inputs"

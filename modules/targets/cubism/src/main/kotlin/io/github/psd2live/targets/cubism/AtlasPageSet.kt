@@ -1,3 +1,4 @@
+/** Container for encoded atlas page bytes and drawable-to-page index mappings. */
 package io.github.psd2live.targets.cubism
 
 public class AtlasPageSet(

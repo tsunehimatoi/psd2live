@@ -1,3 +1,4 @@
+/** Contextual modifier plugin that binds expression layer opacity tracks and physics inputs. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.*

@@ -1,3 +1,4 @@
+/** Source measurements and codec for the depth-turn modifier in aligned head pixel space. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.fit.FaceLandmarks

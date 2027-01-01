@@ -1,3 +1,4 @@
+/** Codec for rig-space torso measurements, source meshes, and physics inputs for chest binding. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.ModifierAlgorithmContext

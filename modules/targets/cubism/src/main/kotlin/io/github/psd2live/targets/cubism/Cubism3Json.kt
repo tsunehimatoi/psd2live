@@ -1,3 +1,4 @@
+/** Single writer for Cubism 3 sidecar JSON files (`motion3`, `physics3`, `exp3`, `pose3`). */
 package io.github.psd2live.targets.cubism
 
 import io.github.psd2live.format.model.Clip

@@ -1,3 +1,7 @@
+/**
+ * Lowers edited RigIR keyform grids, morph targets, and static channel values
+ * back onto existing CMO3 drawable, deformer, part, and glue source graphs.
+ */
 package io.github.psd2live.targets.cubism.cmo3
 
 import io.github.psd2live.format.model.BlendBinding

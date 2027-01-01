@@ -1,3 +1,4 @@
+/** Two-segment cubic Bezier curve defining mouth seam profile presets and evaluation. */
 package io.github.psd2live.algorithms.binding
 
 /** Coordinates use mouth width for X and aperture height for Y; positive Y points down. */

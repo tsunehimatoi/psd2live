@@ -1,3 +1,4 @@
+/** Allocates deterministic, stride-fitted MOC3 identifiers per object namespace with truncation notices. */
 package io.github.psd2live.targets.cubism.moc3.export
 
 import io.github.psd2live.targets.cubism.ExportEntityCategory

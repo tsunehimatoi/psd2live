@@ -1,3 +1,4 @@
+/** Unified face part plugin combining base face binding with optional depth-turn and neck sub-features. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.ModifierPartConfig

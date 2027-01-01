@@ -1,3 +1,4 @@
+/** Reconciles recomposed atlas pages and tile placements back into a CMO3 graph. */
 package io.github.psd2live.targets.cubism.cmo3
 
 import io.github.psd2live.format.model.RigIR

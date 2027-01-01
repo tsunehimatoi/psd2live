@@ -1,3 +1,4 @@
+/** Maps between IR color/alpha blend modes, CMO3 tokens/enums, and packed MOC3 flags. */
 package io.github.psd2live.targets.cubism
 
 import io.github.psd2live.format.model.AlphaBlend

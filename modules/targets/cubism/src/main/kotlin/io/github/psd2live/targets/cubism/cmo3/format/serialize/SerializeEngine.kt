@@ -1,3 +1,4 @@
+/** CMO3 XML serializer registry, read/write contexts, [ModelGraph], and [SerializeEngine]. */
 package io.github.psd2live.targets.cubism.cmo3.format.serialize
 
 import org.jdom.Document

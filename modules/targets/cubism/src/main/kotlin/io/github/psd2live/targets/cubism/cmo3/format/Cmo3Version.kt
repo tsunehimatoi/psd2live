@@ -1,3 +1,4 @@
+/** Sealed FormatVersion hierarchy representing supported CMO3 major schema generations (3.x, 4.x, 5.x). */
 package io.github.psd2live.targets.cubism.cmo3.format
 
 import io.github.psd2live.targets.cubism.FormatVersion

@@ -1,3 +1,4 @@
+/** Factory wiring all typed Cubism CMO3 subsystems into a [SerializeEngine]. */
 package io.github.psd2live.targets.cubism.cmo3.format.serialize
 
 /**

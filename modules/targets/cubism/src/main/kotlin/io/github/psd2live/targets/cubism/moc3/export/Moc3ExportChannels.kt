@@ -1,3 +1,7 @@
+/**
+ * Shared channel filtering, static value mapping, and unit interpolation helpers
+ * for MOC3 export lowering.
+ */
 package io.github.psd2live.targets.cubism.moc3.export
 
 import io.github.psd2live.format.model.Channel

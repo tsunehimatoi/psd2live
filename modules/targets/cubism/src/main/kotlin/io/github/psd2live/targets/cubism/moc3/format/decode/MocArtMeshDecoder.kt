@@ -1,3 +1,4 @@
+/** Decodes MOC3 drawable geometry slices and per-keyform attributes into ArtMesh records. */
 package io.github.psd2live.targets.cubism.moc3.format.decode
 
 import io.github.psd2live.targets.cubism.moc3.format.moc.MocDrawable

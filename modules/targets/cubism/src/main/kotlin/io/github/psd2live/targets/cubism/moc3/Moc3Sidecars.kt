@@ -1,3 +1,7 @@
+/**
+ * Builds the MOC3 export file family including model3.json, cdi3.json, userdata3.json,
+ * atlas pages, and retained sidecars with rewritten model IDs.
+ */
 package io.github.psd2live.targets.cubism.moc3
 
 import io.github.psd2live.format.model.ParameterNode

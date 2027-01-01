@@ -1,3 +1,4 @@
+/** Computes emotion and squint additive lid blend shapes from captured fitted eye artwork. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.*

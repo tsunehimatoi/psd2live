@@ -1,3 +1,4 @@
+/** Reuses mesh morph transport to merge residual blend shapes for warp deformer lattices. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.format.eval.VertexSource

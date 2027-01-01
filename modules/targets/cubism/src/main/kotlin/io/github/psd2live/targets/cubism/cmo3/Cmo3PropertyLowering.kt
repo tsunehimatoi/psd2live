@@ -1,3 +1,7 @@
+/**
+ * Reconciles RigIR entity and document diffs onto an existing CMO3 object graph,
+ * delegating keyform and structural updates to [Cmo3KeyformLowering] and [Cmo3StructureLowering].
+ */
 package io.github.psd2live.targets.cubism.cmo3
 
 import io.github.psd2live.format.model.Channel

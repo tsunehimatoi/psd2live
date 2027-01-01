@@ -1,3 +1,4 @@
+/** Core CMO3 geometry, color, and affine transform value types. */
 package io.github.psd2live.targets.cubism.cmo3.format.model.type
 
 import io.github.psd2live.targets.cubism.cmo3.format.serialize.annotations.DontSerialize

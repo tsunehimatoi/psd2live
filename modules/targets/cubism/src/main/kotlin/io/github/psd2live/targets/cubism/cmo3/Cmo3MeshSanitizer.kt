@@ -1,3 +1,7 @@
+/**
+ * Strips zero-area and degenerate triangles from exported mesh copies
+ * so Cubism's editable mesh format accepts them without changing vertex indices.
+ */
 package io.github.psd2live.targets.cubism.cmo3
 
 import io.github.psd2live.format.model.Ints

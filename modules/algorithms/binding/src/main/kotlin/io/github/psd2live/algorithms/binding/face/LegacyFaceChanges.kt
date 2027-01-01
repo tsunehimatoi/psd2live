@@ -1,3 +1,4 @@
+/** Lowers a local legacy face binding transition into modifier model changes. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.ModifierFieldChange

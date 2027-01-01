@@ -1,3 +1,4 @@
+/** Encodes, validates, and builds default body and head scaffold deformer frames from JSON. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.format.model.Deformer

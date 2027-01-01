@@ -1,3 +1,4 @@
+/** Defines brow curve fitting, local frame transforms, and deformation grid builders. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.format.model.BlendBinding

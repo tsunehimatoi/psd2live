@@ -1,3 +1,4 @@
+/** Encodes and decodes aligned canvas measurements for the fitted brow base modifier. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.*

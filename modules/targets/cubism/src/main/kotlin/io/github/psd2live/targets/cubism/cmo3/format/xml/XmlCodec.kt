@@ -1,3 +1,4 @@
+/** Parses and emits CMO3 main.xml documents with JDOM formatting matching the editor. */
 package io.github.psd2live.targets.cubism.cmo3.format.xml
 
 import org.jdom.Document

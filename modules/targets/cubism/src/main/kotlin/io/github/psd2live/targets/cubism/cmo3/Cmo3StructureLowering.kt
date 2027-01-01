@@ -1,3 +1,4 @@
+/** Lowers RigIR structural additions, deletions, mesh topology, and glue bindings onto a CMO3 CModelSource graph. */
 package io.github.psd2live.targets.cubism.cmo3
 
 import io.github.psd2live.format.model.Deformer

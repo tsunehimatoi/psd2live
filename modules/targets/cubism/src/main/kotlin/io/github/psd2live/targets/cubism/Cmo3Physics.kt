@@ -1,3 +1,4 @@
+/** Writes editable Cubism physics settings into a fresh CMO3 graph. */
 package io.github.psd2live.targets.cubism
 
 import io.github.psd2live.format.model.PhysicsGroup
@@ -19,7 +20,6 @@ import io.github.psd2live.targets.cubism.cmo3.format.model.type.GVector2
 import io.github.psd2live.targets.cubism.cmo3.format.type.CArrayList
 import java.util.UUID
 
-/** Writes editable Cubism physics settings into a fresh CMO3 graph. */
 public object Cmo3Physics {
 	public fun inject(root: CModelSource, rules: List<PhysicsGroup>, fps: Int): Int {
 		val physicsSet = root.physicsSettingsSourceSet as? CPhysicsSettingsSourceSet

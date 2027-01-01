@@ -1,3 +1,4 @@
+/** Codable source measurements, layer classification, and fallback motion for fitted mouth binding. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.ModifierAlgorithmContext

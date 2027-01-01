@@ -1,3 +1,4 @@
+/** Source iris topology and measurements for expressing eye squash motion in the fitted eye frame. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.ModifierAlgorithmContext

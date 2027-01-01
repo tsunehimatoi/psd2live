@@ -1,3 +1,4 @@
+/** Eye widening modifier algorithm (v2) extending the fitted eye opening in the source frame. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.*

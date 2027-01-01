@@ -1,3 +1,4 @@
+/** Modifier plugin computing legacy mouth deformation grids, fades, and mask bindings. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.*

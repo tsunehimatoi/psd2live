@@ -1,3 +1,7 @@
+/**
+ * Rewrites or mints layered-image, model-image, and icon entries inside a retained
+ * CMO3 texture manager to match updated source layers and raster tiles.
+ */
 package io.github.psd2live.targets.cubism.cmo3
 
 import io.github.psd2live.format.model.RigIR

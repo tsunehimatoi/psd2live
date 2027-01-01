@@ -1,3 +1,4 @@
+/** Source crease and opacity measurements encoded for the lid fade modifier. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.ModifierAlgorithmContext

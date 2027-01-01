@@ -1,3 +1,4 @@
+/** Merges independent mesh blend-shape contributions in the authored neutral frame. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.format.eval.VertexSource

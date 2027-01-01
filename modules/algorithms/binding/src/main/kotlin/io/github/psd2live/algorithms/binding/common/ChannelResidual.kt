@@ -1,3 +1,4 @@
+/** Composes generated mesh channel changes with authored channel residuals. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.format.eval.EPS_KEY

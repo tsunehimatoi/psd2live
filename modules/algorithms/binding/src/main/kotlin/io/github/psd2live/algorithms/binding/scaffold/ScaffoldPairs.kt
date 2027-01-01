@@ -1,3 +1,4 @@
+/** Builds static common parents for sided source layers in captured source order. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.format.model.Deformer
@@ -5,7 +6,6 @@ import io.github.psd2live.format.model.KeyGrid
 import java.text.Normalizer
 import java.util.Locale
 
-/** Builds static common parents for sided source layers in captured source order. */
 object ScaffoldPairs {
     data class Layer(
         val id: String,

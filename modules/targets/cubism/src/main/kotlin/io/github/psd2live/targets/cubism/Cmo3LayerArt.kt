@@ -1,3 +1,4 @@
+/** Handles canvas- vs native-resolution lowering and loss reporting for dense/sparse CMO3 layers. */
 package io.github.psd2live.targets.cubism
 
 import io.github.psd2live.format.compile.Feature

@@ -1,3 +1,4 @@
+/** Data model for observed eye strokes, contact intervals, branches, and material components. */
 package io.github.psd2live.algorithms.binding
 
 import kotlin.math.abs

@@ -1,3 +1,4 @@
+/** Duplicates shared atlas slots that map to distinct canvas placements. */
 package io.github.psd2live.targets.cubism.cmo3
 
 import io.github.psd2live.format.model.Floats

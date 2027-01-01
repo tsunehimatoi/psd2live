@@ -1,3 +1,4 @@
+/** Three-layer mouth deformation rig, pose evaluation, and parameter binding builders. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.format.model.BlendBinding
@@ -19,7 +20,6 @@ import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
-import kotlin.math.sqrt
 
 /** Which mouth modules a project builds, with their values as fractions. */
 data class MouthOptions(

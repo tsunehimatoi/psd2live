@@ -1,3 +1,4 @@
+/** Builds and poses mouth outline stroke ribbons sharing consistent path topology. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.ModifierSourceBounds

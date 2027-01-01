@@ -1,3 +1,4 @@
+/** Collects typed MOC3 section payloads keyed by version-specific table index. */
 package io.github.psd2live.targets.cubism.moc3.format.encode
 
 import io.github.psd2live.targets.cubism.moc3.format.io.LittleEndianWriter

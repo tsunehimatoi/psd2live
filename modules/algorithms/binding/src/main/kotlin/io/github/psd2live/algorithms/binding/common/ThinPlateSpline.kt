@@ -1,3 +1,4 @@
+/** Fits and evaluates 2D thin-plate spline warps with Gaussian elimination solver. */
 package io.github.psd2live.algorithms.binding
 
 import kotlin.math.ln

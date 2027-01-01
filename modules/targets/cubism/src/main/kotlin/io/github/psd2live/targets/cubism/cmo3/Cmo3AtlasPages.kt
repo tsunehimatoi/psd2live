@@ -1,3 +1,4 @@
+/** Extracts atlas page PNG bytes and drawable-to-page mappings from a CMO3 model. */
 package io.github.psd2live.targets.cubism.cmo3
 
 import io.github.psd2live.targets.cubism.AtlasPageSet

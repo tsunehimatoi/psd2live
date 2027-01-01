@@ -1,3 +1,4 @@
+/** Decodes warp and rotation deformers from MOC3 sections into typed model objects. */
 package io.github.psd2live.targets.cubism.moc3.format.decode
 
 import io.github.psd2live.targets.cubism.moc3.format.moc.MocSections

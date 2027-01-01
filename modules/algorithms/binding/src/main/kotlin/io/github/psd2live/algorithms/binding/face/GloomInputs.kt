@@ -1,3 +1,4 @@
+/** Encodes and decodes source measurements and neutral channel projections for Gloom binding. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.*

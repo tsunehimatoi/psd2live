@@ -1,3 +1,4 @@
+/** Modifier plugin adding local lower-face jaw drop driven by mouth openness. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.*

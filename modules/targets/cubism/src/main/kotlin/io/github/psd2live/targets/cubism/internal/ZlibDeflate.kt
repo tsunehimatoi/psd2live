@@ -1,3 +1,4 @@
+/** Zlib/raw-DEFLATE inflate and deflate helpers plus a thin CRC-32 wrapper over java.util.zip. */
 package io.github.psd2live.targets.cubism.internal
 
 import java.io.ByteArrayOutputStream

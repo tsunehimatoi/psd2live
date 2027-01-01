@@ -1,3 +1,4 @@
+/** Reads and writes raw `.moc3` binary containers with byte-exact round-tripping. */
 package io.github.psd2live.targets.cubism.moc3.format.moc
 
 import io.github.psd2live.targets.cubism.moc3.format.io.LittleEndianReader

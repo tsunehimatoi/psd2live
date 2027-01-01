@@ -1,3 +1,4 @@
+/** Evaluates the legacy mouth warp correction across the head-turn key grid. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.format.model.Deformer

@@ -1,3 +1,4 @@
+/** Evaluates fitted-mouth centerline poses into outline ribbon offset grids and blend shapes. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.ModifierSourceBounds

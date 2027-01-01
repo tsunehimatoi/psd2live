@@ -1,3 +1,4 @@
+/** Provides neutral shape and form factory helpers for meshes, parts, and warp lattices. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.format.model.Floats

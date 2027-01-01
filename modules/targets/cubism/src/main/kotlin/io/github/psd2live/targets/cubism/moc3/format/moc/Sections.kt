@@ -1,3 +1,4 @@
+/** Container geometry constants and CountInfo field indices for `.moc3` files. */
 package io.github.psd2live.targets.cubism.moc3.format.moc
 
 /**

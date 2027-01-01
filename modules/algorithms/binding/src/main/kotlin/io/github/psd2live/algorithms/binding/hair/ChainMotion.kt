@@ -1,3 +1,4 @@
+/** Defines hanging chain kinds, pendulum lattice deformation, planning, and physics rule generation. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.algorithms.physics.PhysicsInput

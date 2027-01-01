@@ -1,3 +1,4 @@
+/** Piecewise-affine perioral skin cage around the mouth opening with area-preserving smoothing. */
 package io.github.psd2live.algorithms.binding
 
 import java.util.concurrent.ConcurrentHashMap

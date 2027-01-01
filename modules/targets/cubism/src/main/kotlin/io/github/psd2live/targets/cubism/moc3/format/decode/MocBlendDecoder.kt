@@ -1,3 +1,4 @@
+/** Decodes MOC3 blend-shape bindings, weight limits, color deltas, and per-key delta payloads. */
 package io.github.psd2live.targets.cubism.moc3.format.decode
 
 import io.github.psd2live.targets.cubism.moc3.format.moc.MocSections

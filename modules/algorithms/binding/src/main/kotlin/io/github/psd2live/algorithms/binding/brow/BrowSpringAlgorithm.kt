@@ -1,3 +1,4 @@
+/** Adds overshoot spring shapes and physics pendulums to fitted brow meshes. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.*

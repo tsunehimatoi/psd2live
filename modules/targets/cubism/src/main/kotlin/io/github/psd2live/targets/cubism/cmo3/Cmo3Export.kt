@@ -1,3 +1,4 @@
+/** Lowers an edited RigIR back onto a retained CMO3 model graph and reconciles differences. */
 package io.github.psd2live.targets.cubism.cmo3
 
 import io.github.psd2live.format.model.Deformer

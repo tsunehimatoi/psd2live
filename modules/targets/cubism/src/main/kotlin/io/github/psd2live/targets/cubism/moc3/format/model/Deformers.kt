@@ -1,3 +1,4 @@
+/** MOC3 warp and rotation deformer model types and their keyform payloads. */
 package io.github.psd2live.targets.cubism.moc3.format.model
 
 /**

@@ -1,3 +1,4 @@
+/** Shared lookup tables, unique ID maps, and coordinate conversion context for MOC3 import. */
 package io.github.psd2live.targets.cubism.moc3.import
 
 import io.github.psd2live.format.model.Rgb

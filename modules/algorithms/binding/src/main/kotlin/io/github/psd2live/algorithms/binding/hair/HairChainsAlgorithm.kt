@@ -1,3 +1,4 @@
+/** Builds chain warps, parameters, and pendulum physics for hair layers over the rig scaffold. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.*

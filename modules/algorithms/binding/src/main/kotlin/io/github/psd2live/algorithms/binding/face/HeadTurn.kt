@@ -1,3 +1,4 @@
+/** Models cylindrical head-turn depth motion and shell definitions for Angle X and Angle Y. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.format.model.BlendBinding

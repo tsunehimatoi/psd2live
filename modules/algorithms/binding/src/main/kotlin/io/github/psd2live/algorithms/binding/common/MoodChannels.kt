@@ -1,3 +1,4 @@
+/** Builds ParamCheek and ParamGloom multiply-color and opacity keyform grids. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.format.model.Channel

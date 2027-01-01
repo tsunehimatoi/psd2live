@@ -1,3 +1,4 @@
+/** Computes soft elliptical chest bounce blend shapes with optional rigid-ornament pinning. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.format.model.BlendBinding

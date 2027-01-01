@@ -1,3 +1,4 @@
+/** Lowers RigIR parameters into MOC3 parameter records with version-gated type flags. */
 package io.github.psd2live.targets.cubism.moc3.export
 
 import io.github.psd2live.targets.cubism.moc3.format.moc.MocParameter

@@ -1,3 +1,4 @@
+/** Hand-modeled CMO3 attribute-serialized value and root model classes. */
 package io.github.psd2live.targets.cubism.cmo3.format.model.custom
 
 import io.github.psd2live.targets.cubism.cmo3.format.model.type.FileRef

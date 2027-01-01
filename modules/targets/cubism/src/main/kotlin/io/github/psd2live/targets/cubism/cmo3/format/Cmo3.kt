@@ -1,3 +1,4 @@
+/** Defines Cmo3Model and the Cmo3 FormatCodec for reading, mutating, and writing Live2D Cubism .cmo3 archives. */
 package io.github.psd2live.targets.cubism.cmo3.format
 
 

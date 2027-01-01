@@ -1,3 +1,4 @@
+/** Internal RigIR helpers for render-root derivation, UV affines, KeyGrid indexing, interpolation, and channel compaction. */
 package io.github.psd2live.targets.cubism.internal
 
 import io.github.psd2live.format.model.*

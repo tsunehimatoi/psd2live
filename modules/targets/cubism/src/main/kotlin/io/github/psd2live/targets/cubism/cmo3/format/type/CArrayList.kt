@@ -1,3 +1,4 @@
+/** MutableList wrapper that serializes as `<carray_list>` in CMO3 XML. */
 package io.github.psd2live.targets.cubism.cmo3.format.type
 
 /**

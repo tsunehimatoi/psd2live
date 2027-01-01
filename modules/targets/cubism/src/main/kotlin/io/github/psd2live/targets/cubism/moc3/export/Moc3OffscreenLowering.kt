@@ -1,3 +1,4 @@
+/** Lowers isolated RigIR parts into MOC3 offscreen composite records and mask index lists. */
 package io.github.psd2live.targets.cubism.moc3.export
 
 import io.github.psd2live.format.model.Channel

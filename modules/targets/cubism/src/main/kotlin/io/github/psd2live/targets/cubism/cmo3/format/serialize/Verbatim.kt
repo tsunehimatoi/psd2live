@@ -1,3 +1,4 @@
+/** Verbatim JDOM subtree wrapper and diagnostics callback for unmodeled CMO3 XML tags. */
 package io.github.psd2live.targets.cubism.cmo3.format.serialize
 
 import org.jdom.Element

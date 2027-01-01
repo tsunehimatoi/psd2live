@@ -1,3 +1,4 @@
+/** Builds expression parameter catalogs and opacity keyform grids from layer metadata. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.format.model.ChannelValue

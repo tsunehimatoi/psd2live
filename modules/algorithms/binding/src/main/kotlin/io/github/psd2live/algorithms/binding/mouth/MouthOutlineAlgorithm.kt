@@ -1,3 +1,4 @@
+/** Modifier plugin building mouth outline lip ribbons and deform paths from source traces. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.*

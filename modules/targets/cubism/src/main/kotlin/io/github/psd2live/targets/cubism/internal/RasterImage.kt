@@ -1,3 +1,4 @@
+/** Straight-alpha RGBA8888 raster image model with alpha-bounds analysis, cropping, and area-averaged thumbnail fitting. */
 package io.github.psd2live.targets.cubism.internal
 
 import kotlin.math.ceil

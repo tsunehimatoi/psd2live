@@ -1,3 +1,4 @@
+/** Encodes and validates lower garment measurements for the skirt binding modifier. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.ModifierAlgorithmContext

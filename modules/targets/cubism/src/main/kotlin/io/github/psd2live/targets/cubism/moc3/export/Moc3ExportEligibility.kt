@@ -1,3 +1,4 @@
+/** Resolves which RigIR drawables and parts are eligible for MOC3 export and records dropped reasons. */
 package io.github.psd2live.targets.cubism.moc3.export
 
 import io.github.psd2live.format.compile.RigIrVisibility

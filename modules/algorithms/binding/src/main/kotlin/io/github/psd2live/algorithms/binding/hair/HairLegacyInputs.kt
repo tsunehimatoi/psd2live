@@ -1,3 +1,4 @@
+/** Encodes, decodes, and hashes source measurements (`hair-legacy/1`) for legacy hair binding. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.ModifierAlgorithmContext

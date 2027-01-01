@@ -1,3 +1,4 @@
+/** Export target converting RigIR into Cubism Editor (`.cmo3`) and optional `.can3` projects. */
 package io.github.psd2live.targets.cubism
 
 import io.github.psd2live.format.compile.*

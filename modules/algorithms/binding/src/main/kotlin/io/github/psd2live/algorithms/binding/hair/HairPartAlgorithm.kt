@@ -1,3 +1,4 @@
+/** Dispatches the unified `hair` part plugin to either `HairChainsAlgorithm` or `HairLegacyAlgorithm`. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.ChangingModifierAlgorithmPlugin

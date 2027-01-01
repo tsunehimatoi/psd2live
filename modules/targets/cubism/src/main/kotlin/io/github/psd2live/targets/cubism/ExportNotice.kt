@@ -1,3 +1,4 @@
+/** Structured notices, entity categories, format enums, and reports emitted by Cubism exports. */
 package io.github.psd2live.targets.cubism
 
 public sealed interface ExportNotice {

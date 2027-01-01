@@ -1,3 +1,4 @@
+/** Computes legacy face surface, contour, feature, hair, and body-lean motion curves. */
 package io.github.psd2live.algorithms.binding
 
 import kotlin.math.*

@@ -1,3 +1,4 @@
+/** Semantic FormatCodec entry point for reading and writing MOC3 binaries and JSON sidecars. */
 package io.github.psd2live.targets.cubism.moc3.format
 
 import kotlinx.serialization.decodeFromString

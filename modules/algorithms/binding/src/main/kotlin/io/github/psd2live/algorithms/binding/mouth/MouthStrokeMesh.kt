@@ -1,3 +1,4 @@
+/** Builds fixed-topology stroke ribbon geometry with normal offsets, miter/round joins, and end caps. */
 package io.github.psd2live.algorithms.binding
 
 import kotlin.math.*

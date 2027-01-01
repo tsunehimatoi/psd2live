@@ -1,3 +1,4 @@
+/** Data types holding aligned head feature landmarks, face contour, and scalar measurements. */
 package io.github.psd2live.core.fit
 
 /**

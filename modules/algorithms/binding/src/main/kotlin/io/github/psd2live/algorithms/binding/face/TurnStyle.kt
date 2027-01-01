@@ -1,3 +1,4 @@
+/** Loads and evaluates Chebyshev-surface head-turn styles, presets, and hair-sheet coefficients. */
 package io.github.psd2live.core.fit
 
 import java.nio.ByteBuffer

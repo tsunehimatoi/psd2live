@@ -1,3 +1,4 @@
+/** Adds tongue-out blend shapes and protruding companion meshes to a captured fitted mouth. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.*

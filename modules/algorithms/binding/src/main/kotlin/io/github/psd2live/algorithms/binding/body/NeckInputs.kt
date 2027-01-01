@@ -1,3 +1,4 @@
+/** Serializes source geometry measurements and mask targets for the neck modifier. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.ModifierAlgorithmContext

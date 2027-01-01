@@ -1,3 +1,4 @@
+/** Writes Cubism Animator project (`.can3`) archives linking clips to a sibling `.cmo3` model. */
 package io.github.psd2live.targets.cubism
 
 import io.github.psd2live.format.compile.Feature

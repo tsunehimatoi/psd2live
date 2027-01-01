@@ -1,3 +1,4 @@
+/** Evaluates lid, white, lash, and skin displacements for a single fitted eye rig. */
 package io.github.psd2live.algorithms.binding
 
 import kotlin.math.PI

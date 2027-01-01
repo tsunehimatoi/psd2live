@@ -1,3 +1,4 @@
+/** Transfers mesh rest positions, keyforms, and warp lattices across parent deformer coordinate frames. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.format.eval.meshSpaceMapping

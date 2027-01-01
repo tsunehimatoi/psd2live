@@ -1,3 +1,4 @@
+/** CMO3 mesh and coordinate reference model types. */
 package io.github.psd2live.targets.cubism.cmo3.format.model.drawable
 
 import io.github.psd2live.targets.cubism.cmo3.format.model.identity.Guid

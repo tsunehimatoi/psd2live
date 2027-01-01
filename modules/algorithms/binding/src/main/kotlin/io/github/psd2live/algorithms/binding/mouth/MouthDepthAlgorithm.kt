@@ -1,3 +1,4 @@
+/** Modifier plugin applying depth parallax and opening-dependent shading to interior mouth meshes. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.*

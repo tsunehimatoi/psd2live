@@ -1,3 +1,7 @@
+/**
+ * Lowers IR meshes into MOC3 ArtMesh records with keyforms, blend flags,
+ * clipping masks, and coordinate space conversion.
+ */
 package io.github.psd2live.targets.cubism.moc3.export
 
 import io.github.psd2live.format.model.Channel

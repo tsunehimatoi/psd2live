@@ -1,3 +1,4 @@
+/** Fits the turning-side forehead contour shift between the skin top and eye line. */
 package io.github.psd2live.core.fit
 
 import kotlin.math.abs

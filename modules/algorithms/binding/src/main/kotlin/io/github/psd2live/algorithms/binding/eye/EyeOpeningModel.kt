@@ -1,3 +1,4 @@
+/** Binary polynomial displacement model for widened eye poses evaluated via Clenshaw recurrence. */
 package io.github.psd2live.algorithms.binding
 
 import java.nio.ByteBuffer

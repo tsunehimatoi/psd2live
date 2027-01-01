@@ -1,3 +1,4 @@
+/** Codable aligned source measurements and scaffold inputs for the legacy mouth modifier. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.ModifierAlgorithmContext

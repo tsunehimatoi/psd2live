@@ -1,3 +1,4 @@
+/** Insertion-order-preserving MutableMap wrapper that serializes as `<hash_map>` in CMO3 XML. */
 package io.github.psd2live.targets.cubism.cmo3.format.type
 
 /**

@@ -1,3 +1,4 @@
+/** Source-bound structural correction override for fitted eye parts. */
 package io.github.psd2live.algorithms.binding
 
 import kotlinx.serialization.Serializable

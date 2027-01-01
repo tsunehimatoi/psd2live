@@ -1,3 +1,4 @@
+/** Enumerations for CAFF preview image types, color layouts, and per-entry compression modes. */
 package io.github.psd2live.targets.cubism.cmo3.format.caff
 
 /**

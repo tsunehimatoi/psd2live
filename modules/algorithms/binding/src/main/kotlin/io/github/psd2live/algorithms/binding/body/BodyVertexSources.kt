@@ -1,3 +1,4 @@
+/** Maps authored mesh vertices through texture-space observation for body binding migration. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.format.eval.VertexSource

@@ -1,3 +1,4 @@
+/** Wrapper over parsed CMO3 `main.xml` JDOM document with version/import/pool views. */
 package io.github.psd2live.targets.cubism.cmo3.format.serialize
 
 import org.jdom.Document

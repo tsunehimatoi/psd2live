@@ -1,3 +1,4 @@
+/** Collects ordered advisory export notices and builds the final MOC3 ExportReport. */
 package io.github.psd2live.targets.cubism.moc3.export
 
 import io.github.psd2live.targets.cubism.ExportEntityCategory

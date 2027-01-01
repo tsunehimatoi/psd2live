@@ -1,8 +1,8 @@
+/** Structural diff between a baseline and edited RigIR for incremental export. */
 package io.github.psd2live.targets.cubism
 
 import io.github.psd2live.format.model.*
 import io.github.psd2live.targets.cubism.internal.tileLineageRoot
-import io.github.psd2live.targets.cubism.internal.vertexCount
 import io.github.psd2live.targets.cubism.lowering.CubismSeamRecord
 
 internal enum class ParameterField { NAME, RANGE, KIND, REPEAT }

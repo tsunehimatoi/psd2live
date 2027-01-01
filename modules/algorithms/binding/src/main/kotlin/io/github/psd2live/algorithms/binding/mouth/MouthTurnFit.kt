@@ -1,3 +1,4 @@
+/** Calibrated mouth width, height, and lip-center offsets for side-view head turns. */
 package io.github.psd2live.core.fit
 
 import kotlin.math.abs

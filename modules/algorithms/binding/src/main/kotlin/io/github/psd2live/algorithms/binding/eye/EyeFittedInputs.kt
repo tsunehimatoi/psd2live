@@ -1,3 +1,4 @@
+/** Serializable source measurements, alignment frames, and material references for eye/fitted. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.*

@@ -1,3 +1,4 @@
+/** PNG datastream framing helpers: signature check, chunk reading/writing with CRC-32 verification, and IDAT zlib wrappers. */
 package io.github.psd2live.targets.cubism.internal
 
 import okio.Buffer

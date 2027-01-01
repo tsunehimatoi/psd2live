@@ -1,3 +1,4 @@
+/** Lid fade modifier algorithm (v2) fading fitted lid lines and shadows along the eye opening axis. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.*

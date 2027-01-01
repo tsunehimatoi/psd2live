@@ -1,3 +1,4 @@
+/** Computes depth-turn deformer and shape additions on top of preceding native face bindings. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.fit.FaceTurn

@@ -1,3 +1,4 @@
+/** Format-level data models for MOC3 offscreen render targets and blend shapes. */
 package io.github.psd2live.targets.cubism.moc3.format.model
 
 /**

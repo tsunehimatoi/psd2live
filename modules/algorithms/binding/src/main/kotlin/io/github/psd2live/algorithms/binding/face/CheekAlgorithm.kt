@@ -1,3 +1,4 @@
+/** Cheek expression modifier plugin and its color-only source measurement codec. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.*

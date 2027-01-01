@@ -1,3 +1,4 @@
+/** Computes local mesh geometry and channel residuals across rig generation migrations. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.format.eval.EPS_KEY

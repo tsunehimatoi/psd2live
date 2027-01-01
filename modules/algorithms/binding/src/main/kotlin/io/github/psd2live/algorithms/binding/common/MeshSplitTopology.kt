@@ -1,3 +1,4 @@
+/** Computes connected triangle islands using union-find for mesh splitting. */
 package io.github.psd2live.algorithms.binding
 
 /** The connected triangle islands shared by mesh modifiers and source-layer splitting. */

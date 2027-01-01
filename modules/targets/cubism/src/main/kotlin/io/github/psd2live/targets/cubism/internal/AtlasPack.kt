@@ -1,3 +1,4 @@
+/** Packs trimmed source-layer rasters into deterministic atlas pages with optional fixed placements. */
 package io.github.psd2live.targets.cubism.internal
 
 import kotlin.math.ceil

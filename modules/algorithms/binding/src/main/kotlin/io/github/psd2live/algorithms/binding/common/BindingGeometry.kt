@@ -1,3 +1,4 @@
+/** Defines shared source-coordinate Side and Bounds primitives for binding algorithms. */
 package io.github.psd2live.algorithms.binding
 
 /** Source-coordinate geometry shared by binding implementations and their host adapters. */

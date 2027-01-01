@@ -1,3 +1,4 @@
+/** Serializable input schema and validation for animal ear, tail, and wing chain binding. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.ModifierAlgorithmContext

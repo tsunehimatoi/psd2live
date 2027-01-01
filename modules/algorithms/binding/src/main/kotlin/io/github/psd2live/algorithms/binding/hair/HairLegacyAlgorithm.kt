@@ -1,3 +1,4 @@
+/** Applies legacy hair follow and sway warp deltas onto the live rig scaffold. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.*

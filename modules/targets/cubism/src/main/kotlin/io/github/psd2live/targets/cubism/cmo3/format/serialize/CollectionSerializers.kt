@@ -1,3 +1,4 @@
+/** CMO3 XML serializers for enums, typed primitive arrays, sets, and maps. */
 package io.github.psd2live.targets.cubism.cmo3.format.serialize
 
 import org.jdom.Element

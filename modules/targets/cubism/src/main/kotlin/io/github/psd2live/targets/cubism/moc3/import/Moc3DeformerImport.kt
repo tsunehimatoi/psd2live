@@ -1,3 +1,4 @@
+/** Imports MOC3 warp and rotation deformers into RigIR and infers missing part ownership. */
 package io.github.psd2live.targets.cubism.moc3.import
 
 import io.github.psd2live.format.model.Deformer

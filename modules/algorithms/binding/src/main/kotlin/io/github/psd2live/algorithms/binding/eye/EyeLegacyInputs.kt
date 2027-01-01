@@ -1,3 +1,4 @@
+/** Encodable source measurement inputs for the legacy eye binding modifier. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.ModifierAlgorithmContext

@@ -1,3 +1,4 @@
+/** Shared kotlinx.serialization Json configuration matching Cubism editor sidecar output. */
 package io.github.psd2live.targets.cubism.moc3.format.json
 
 import kotlinx.serialization.ExperimentalSerializationApi

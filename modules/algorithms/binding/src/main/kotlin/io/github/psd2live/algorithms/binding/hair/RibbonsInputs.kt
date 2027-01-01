@@ -1,3 +1,4 @@
+/** Encodes and validates source chain measurements (`ribbons/1`) for ribbons and pendants. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.ModifierAlgorithmContext

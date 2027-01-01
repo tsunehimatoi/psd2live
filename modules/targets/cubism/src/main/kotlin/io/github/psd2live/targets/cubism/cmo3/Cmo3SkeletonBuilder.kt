@@ -1,3 +1,7 @@
+/**
+ * Builds blank CMO3 model skeletons, root part/parameter groups,
+ * and shared sentinel GUID, color, and label-color helpers.
+ */
 package io.github.psd2live.targets.cubism.cmo3
 
 import io.github.psd2live.format.model.GroupLabel

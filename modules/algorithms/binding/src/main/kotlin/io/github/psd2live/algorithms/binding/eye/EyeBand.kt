@@ -1,3 +1,4 @@
+/** Continuous material band model for eye lid closure and tuft deformation using cubic Hermite sampling. */
 package io.github.psd2live.algorithms.binding
 
 import kotlin.math.*

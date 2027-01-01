@@ -1,3 +1,4 @@
+/** Lowers shared per-keyform multiply/screen color tables and row references for MOC3 v4+. */
 package io.github.psd2live.targets.cubism.moc3.format.encode
 
 import io.github.psd2live.targets.cubism.moc3.format.moc.Section

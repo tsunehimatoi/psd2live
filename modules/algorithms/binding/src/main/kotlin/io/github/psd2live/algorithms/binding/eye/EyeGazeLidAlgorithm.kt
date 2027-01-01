@@ -1,3 +1,4 @@
+/** Computes per-eye gaze-lid coupling shapes and independent iris gaze carrier bindings. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.*

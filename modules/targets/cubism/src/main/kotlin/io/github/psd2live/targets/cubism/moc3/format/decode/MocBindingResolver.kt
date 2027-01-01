@@ -1,3 +1,4 @@
+/** Resolves and accumulates MOC3 keyform-binding indices and detects trailing parameter-union keys. */
 package io.github.psd2live.targets.cubism.moc3.format.decode
 
 import io.github.psd2live.targets.cubism.moc3.format.MocDocument

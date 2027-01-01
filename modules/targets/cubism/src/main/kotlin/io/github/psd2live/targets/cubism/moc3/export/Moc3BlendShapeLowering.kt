@@ -1,3 +1,7 @@
+/**
+ * Lowers IR blend shapes for drawables, warp/rotation deformers, parts, and glues
+ * into MOC3 BlendShape records relative to the default pose.
+ */
 package io.github.psd2live.targets.cubism.moc3.export
 
 import io.github.psd2live.format.model.BlendBinding

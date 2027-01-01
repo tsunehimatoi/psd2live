@@ -1,3 +1,4 @@
+/** Three-layer 65-station lip contour deformation model loaded from `/rig/mouth-three-layer.bin`. */
 package io.github.psd2live.algorithms.binding
 
 import java.nio.ByteBuffer

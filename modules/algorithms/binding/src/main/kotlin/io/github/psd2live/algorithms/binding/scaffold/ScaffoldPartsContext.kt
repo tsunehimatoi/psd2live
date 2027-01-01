@@ -1,8 +1,8 @@
+/** Source classifications and localized labels used to construct the scaffold's organization tree. */
 package io.github.psd2live.algorithms.binding
 
 import kotlinx.serialization.json.*
 
-/** Source classifications and localized labels used to construct the scaffold's organization tree. */
 object ScaffoldPartsContext {
     private const val SCHEMA = "scaffold_parts/1"
     private val labelKeys = listOf("model.part.head") + ScaffoldParts.Slot.entries.map { it.label }.distinct()

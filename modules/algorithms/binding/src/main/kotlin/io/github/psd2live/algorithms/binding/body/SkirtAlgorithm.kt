@@ -1,3 +1,4 @@
+/** Binds skirt waistband, panel sway, and hem flare chains with physics groups. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.algorithms.physics.PhysicsGroups

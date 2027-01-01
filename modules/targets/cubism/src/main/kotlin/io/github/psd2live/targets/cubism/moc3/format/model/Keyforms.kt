@@ -1,3 +1,4 @@
+/** MOC3 RGB color, keyform axis, and mixed-radix keyform binding grid types. */
 package io.github.psd2live.targets.cubism.moc3.format.model
 
 /** An RGB color (each channel typically 0..1); the alpha is always 1 in moc3 color tables. */

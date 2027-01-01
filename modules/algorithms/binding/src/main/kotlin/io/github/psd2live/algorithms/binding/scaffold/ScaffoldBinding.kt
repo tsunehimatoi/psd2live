@@ -1,3 +1,4 @@
+/** Applies deterministic binding scaffold hierarchies and parent rebinds onto a `RigIR` model. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.ModifierTarget

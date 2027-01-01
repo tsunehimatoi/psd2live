@@ -1,3 +1,4 @@
+/** Data models for in-memory CAFF archives, entries, and optional preview thumbnails. */
 package io.github.psd2live.targets.cubism.cmo3.format.caff
 
 /**

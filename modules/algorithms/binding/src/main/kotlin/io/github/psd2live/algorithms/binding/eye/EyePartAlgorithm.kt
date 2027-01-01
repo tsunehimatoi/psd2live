@@ -1,3 +1,4 @@
+/** Unified eye part modifier plugin composing base eye fitting/legacy binding and sub-features. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.ModifierPartConfig

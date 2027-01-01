@@ -1,3 +1,4 @@
+/** Encodes and decodes aligned brow bounds for the legacy brow modifier. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.ModifierAlgorithmContext

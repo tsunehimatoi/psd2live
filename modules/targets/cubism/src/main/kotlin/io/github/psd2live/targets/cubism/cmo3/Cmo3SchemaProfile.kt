@@ -1,3 +1,4 @@
+/** Feature-capability predicates for CMO3 target schema versions. */
 package io.github.psd2live.targets.cubism.cmo3
 
 import io.github.psd2live.targets.cubism.cmo3.format.Cmo3TargetVersion

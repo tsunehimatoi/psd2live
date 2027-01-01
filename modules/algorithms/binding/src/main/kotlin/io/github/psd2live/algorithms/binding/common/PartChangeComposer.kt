@@ -1,3 +1,4 @@
+/** Computes structured ModifierModelChanges diffs between two RigIR snapshots. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.ModifierFieldChange

@@ -1,3 +1,4 @@
+/** Builds physics groups and parameter tree entries for hair chain modifiers. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.algorithms.physics.PhysicsGroups

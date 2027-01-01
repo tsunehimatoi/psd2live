@@ -1,3 +1,4 @@
+/** CMO3 `<file>` reference model supporting archive entry and filesystem paths. */
 package io.github.psd2live.targets.cubism.cmo3.format.model.type
 
 /**

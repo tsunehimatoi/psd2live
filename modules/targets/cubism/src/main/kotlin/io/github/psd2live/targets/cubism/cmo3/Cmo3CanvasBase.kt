@@ -1,3 +1,4 @@
+/** Computes canvas-space base mesh positions for CMO3 art mesh sources. */
 package io.github.psd2live.targets.cubism.cmo3
 
 import io.github.psd2live.format.eval.meshesAtRestOnCanvas

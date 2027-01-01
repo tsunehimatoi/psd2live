@@ -1,3 +1,4 @@
+/** Fits nose and mouth displacement relative to the chin during styled head turns. */
 package io.github.psd2live.core.fit
 
 import kotlin.math.abs

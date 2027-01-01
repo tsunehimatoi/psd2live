@@ -1,3 +1,4 @@
+/** Diffs scaffold binding results into `ModifierModelChanges` without mutating non-target meshes. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.ModifierFieldChange

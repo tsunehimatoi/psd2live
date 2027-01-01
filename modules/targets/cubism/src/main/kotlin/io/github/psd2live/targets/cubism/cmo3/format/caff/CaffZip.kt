@@ -1,3 +1,4 @@
+/** Encodes and decodes CAFF's partial single-entry ("contents") zip stream used for FAST/SMALL compressed blobs. */
 package io.github.psd2live.targets.cubism.cmo3.format.caff
 
 import okio.Buffer

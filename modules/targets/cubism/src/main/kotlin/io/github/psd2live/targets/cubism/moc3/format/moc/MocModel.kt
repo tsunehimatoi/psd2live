@@ -1,3 +1,4 @@
+/** Parsed `.moc3` container model with typed accessors for canvas, parameters, parts, and drawables. */
 package io.github.psd2live.targets.cubism.moc3.format.moc
 
 import io.github.psd2live.targets.cubism.moc3.format.io.LittleEndianReader

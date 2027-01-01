@@ -1,3 +1,4 @@
+/** Custom XML serializer for CAffine and registration of the value-type subsystem. */
 package io.github.psd2live.targets.cubism.cmo3.format.serialize
 
 import org.jdom.Element

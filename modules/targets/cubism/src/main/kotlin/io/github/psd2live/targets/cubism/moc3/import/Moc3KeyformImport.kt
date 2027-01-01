@@ -1,3 +1,4 @@
+/** Converts MOC3 keyform bindings into RigIR key grids and resolves default keyform cell indices. */
 package io.github.psd2live.targets.cubism.moc3.import
 
 import io.github.psd2live.format.model.Floats

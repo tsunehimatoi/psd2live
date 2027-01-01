@@ -1,3 +1,4 @@
+/** Associates source eye drawings with their nearest compatible opening layer. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.ModifierSourceBounds

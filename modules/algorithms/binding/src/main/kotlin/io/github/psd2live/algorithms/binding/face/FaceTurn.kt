@@ -1,3 +1,4 @@
+/** Evaluates styled head-turn face outline fields using thin-plate splines across yaw and pitch poses. */
 package io.github.psd2live.core.fit
 
 import io.github.psd2live.algorithms.binding.ThinPlateSpline

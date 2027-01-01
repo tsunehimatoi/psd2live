@@ -1,3 +1,4 @@
+/** Captures and decodes torso frame, tuning parameters, and optional head pitch grids for body binding. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.ModifierAlgorithmContext

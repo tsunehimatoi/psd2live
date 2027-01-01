@@ -1,3 +1,4 @@
+/** Enumeration of `.moc3` format version bytes (v1 through v6) and Cubism editor ranges. */
 package io.github.psd2live.targets.cubism.moc3.format.moc
 
 import io.github.psd2live.targets.cubism.FormatVersion

@@ -1,3 +1,4 @@
+/** Fitted eye module options and keygrid/shape builders for lids, irises, and highlights. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.format.model.BlendBinding

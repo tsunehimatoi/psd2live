@@ -1,3 +1,4 @@
+/** MOC3 structural model types: parts, glue seam welds, and render-order groups. */
 package io.github.psd2live.targets.cubism.moc3.format.model
 
 /**

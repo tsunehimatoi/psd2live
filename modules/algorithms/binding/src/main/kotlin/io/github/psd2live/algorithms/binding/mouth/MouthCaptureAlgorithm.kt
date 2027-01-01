@@ -1,3 +1,4 @@
+/** Adds facial capture blend axes and press-lip grids to fitted mouth meshes and surrounding skin. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.*

@@ -1,3 +1,4 @@
+/** Imports MOC3 parameters, combined parameter links, and cdi3 parameter group trees into RigIR. */
 package io.github.psd2live.targets.cubism.moc3.import
 
 import io.github.psd2live.format.model.Parameter

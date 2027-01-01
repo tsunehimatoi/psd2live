@@ -1,3 +1,4 @@
+/** Encodes and validates source measurements (`hair-chains/1`) for the hair chains algorithm. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.ModifierAlgorithmContext

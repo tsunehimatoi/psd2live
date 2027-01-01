@@ -1,3 +1,4 @@
+/** Synthesizes zero-filled per-object runtime-slot sections sized for MOC3 loading. */
 package io.github.psd2live.targets.cubism.moc3.format.encode
 
 import io.github.psd2live.targets.cubism.moc3.format.MocDocument

@@ -1,3 +1,4 @@
+/** Selects the best covering aperture mask candidate for an interior mouth component. */
 package io.github.psd2live.algorithms.binding
 
 /** Choose an aperture that covers the component, rather than a nearby lip stroke. */

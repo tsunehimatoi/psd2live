@@ -1,3 +1,4 @@
+/** Computes head-plane parallax and roll hold lattices shared by legacy hair and chain rigs. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.format.model.Floats

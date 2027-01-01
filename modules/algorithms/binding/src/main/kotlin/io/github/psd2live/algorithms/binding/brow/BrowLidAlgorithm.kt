@@ -1,3 +1,4 @@
+/** Couples fitted eyelids and irises to live fitted brow parameters. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.*

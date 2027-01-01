@@ -1,3 +1,4 @@
+/** Computes blink aftershock lid shapes and physics pendulums from fitted eye artwork. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.algorithms.physics.PhysicsGroups

@@ -1,3 +1,4 @@
+/** Legacy eye blink, iris form, gaze lattice, and closed-drawing keygrid generators. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.format.model.ChannelValue

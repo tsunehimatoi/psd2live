@@ -1,3 +1,4 @@
+/** Holds the decoded semantic representation of a MOC3 file for inspection and re-encoding. */
 package io.github.psd2live.targets.cubism.moc3.format
 
 import io.github.psd2live.targets.cubism.moc3.format.moc.CanvasInfo

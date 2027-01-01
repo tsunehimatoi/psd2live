@@ -1,3 +1,7 @@
+/**
+ * Lowers IR warp and rotation deformers into MOC3 deformer records with
+ * keyform bindings and space conversions.
+ */
 package io.github.psd2live.targets.cubism.moc3.export
 
 import io.github.psd2live.format.model.Channel

@@ -1,3 +1,4 @@
+/** Assembles fresh CMO3 CAFF archives and Cmo3Model instances from serialized XML and PNG entries. */
 package io.github.psd2live.targets.cubism.cmo3
 
 import io.github.psd2live.targets.cubism.cmo3.format.Cmo3Author

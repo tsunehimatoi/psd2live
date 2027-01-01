@@ -1,3 +1,4 @@
+/** Binds source topology in its generated parent and computes the legacy source pose. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.format.model.Floats
@@ -9,7 +10,6 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.pow
 
-/** Binds source topology in its generated parent and computes the legacy source pose. */
 object ScaffoldMesh {
     data class RawMesh(val rigPositions: FloatArray, val atlasUvs: FloatArray, val triangles: IntArray)
 

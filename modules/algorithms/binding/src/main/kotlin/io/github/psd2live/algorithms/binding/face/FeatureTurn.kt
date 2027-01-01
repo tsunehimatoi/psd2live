@@ -1,3 +1,4 @@
+/** Places eyes, brows, mouth, nose, ears, and headwear at a styled face-turn pose. */
 package io.github.psd2live.core.fit
 
 import kotlin.math.abs

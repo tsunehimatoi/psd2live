@@ -1,3 +1,4 @@
+/** Big-endian XOR-deobfuscating binary reader for CMO3/CAFF containers. */
 package io.github.psd2live.targets.cubism.cmo3.format.io
 
 /**

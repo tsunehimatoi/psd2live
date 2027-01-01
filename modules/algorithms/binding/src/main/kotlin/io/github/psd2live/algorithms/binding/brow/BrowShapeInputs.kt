@@ -1,3 +1,4 @@
+/** Encodes and decodes artwork measurements and raw meshes for brow shape modifiers. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.ModifierAlgorithmContext

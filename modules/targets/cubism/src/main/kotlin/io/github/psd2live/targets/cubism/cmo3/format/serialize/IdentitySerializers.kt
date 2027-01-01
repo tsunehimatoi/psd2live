@@ -1,3 +1,4 @@
+/** CMO3 serializers and tag registration for `*Guid` and `*Id` identity tokens. */
 package io.github.psd2live.targets.cubism.cmo3.format.serialize
 
 import org.jdom.Element

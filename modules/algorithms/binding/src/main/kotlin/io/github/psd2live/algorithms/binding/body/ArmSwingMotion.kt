@@ -1,3 +1,4 @@
+/** Generates native arm swing lattice shapes and pendulum physics slot definitions. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.algorithms.physics.PhysicsInput
