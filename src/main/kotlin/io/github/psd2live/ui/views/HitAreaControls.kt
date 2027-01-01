@@ -183,6 +183,7 @@ internal fun hitAreaMenuRows(
 	viewModel: PSD2LiveViewModel,
 	editable: Boolean,
 	close: () -> Unit,
+	includeDocumentPreset: Boolean = true,
 	add: (highlight: Boolean, content: @Composable () -> Unit) -> Unit,
 ) {
 	val meshId = drawable.id.raw
@@ -198,7 +199,7 @@ internal fun hitAreaMenuRows(
 		FloatingMenuRow(tr("hitArea.menuNew"), { close(); viewModel.createHitArea(listOf(meshId)) }, enabled = editable,
 			icon = { IconAdd(Modifier.size(12.dp), it) })
 	}
-	if (areas.isEmpty()) add(editable) {
+	if (includeDocumentPreset && areas.isEmpty()) add(editable) {
 		FloatingMenuRow(tr("hitArea.preset"), { close(); viewModel.presetHitAreas() }, enabled = editable,
 			icon = { IconMouse(false, Modifier.size(12.dp), it) })
 	}

@@ -703,6 +703,15 @@ private fun PSD2LiveAppContent(
 							onShowHistory = { viewModel.showHistoryModule() },
 						)
 					}
+					val adaptiveHdScope = remember(
+						state.previewModel,
+						state.layout.referenceLayerIds,
+						state.layout.hdReports,
+						state.layerAssetIds,
+						state.assets,
+					) {
+						projectAdaptiveHdScope(state)
+					}
 					Box(Modifier.fillMaxWidth().graphicsLayer { clip = true }) {
 					AppTitleBar(
 						canScanMeshSplits = state.canCheckMeshSplits,
@@ -749,6 +758,24 @@ private fun PSD2LiveAppContent(
 						onTextureEnhance = {
 							if (hasInput && !isBusy) {
 								viewModel.openTextureEnhance(io.github.psd2live.application.assetbridge.EnhanceScope.AllBitmapLayers)
+							}
+						},
+						hdProjectRasterCount = adaptiveHdScope.rasterIds.size,
+						hdProjectRecommendCount = adaptiveHdScope.recommendedIds.size,
+						hdProjectActiveCount = adaptiveHdScope.activeHdIds.size,
+						onMeasureProjectHd = {
+							if (hasInput && !isBusy && adaptiveHdScope.rasterIds.size > 1) {
+								viewModel.measureHdLayers(adaptiveHdScope.rasterIds)
+							}
+						},
+						onApplyProjectHd = {
+							if (hasInput && !isBusy && adaptiveHdScope.recommendedIds.isNotEmpty()) {
+								viewModel.measureHdLayers(adaptiveHdScope.recommendedIds, applyRecommended = true)
+							}
+						},
+						onRestoreProjectHd = {
+							if (hasInput && !isBusy && adaptiveHdScope.activeHdIds.isNotEmpty()) {
+								viewModel.restoreHdLayers(adaptiveHdScope.activeHdIds)
 							}
 						},
 						onFindReplace = { viewModel.openObjectDialog(PSD2LiveViewModel.ObjectDialog.FIND_REPLACE) },

@@ -195,6 +195,12 @@ fun AppTitleBar(
 	onStartScreen: () -> Unit = {},
 	onMeshSplitScan: () -> Unit = {},
 	onTextureEnhance: () -> Unit = {},
+	hdProjectRasterCount: Int = 0,
+	hdProjectRecommendCount: Int = 0,
+	hdProjectActiveCount: Int = 0,
+	onMeasureProjectHd: () -> Unit = {},
+	onApplyProjectHd: () -> Unit = {},
+	onRestoreProjectHd: () -> Unit = {},
 	onFindReplace: () -> Unit = {},
 	onConvertIds: () -> Unit = {},
 	/** Tools > Upgrade split records: enabled while the document holds version 1 split records. */
@@ -748,6 +754,36 @@ fun AppTitleBar(
 						onHover = { activeSubmenu = null },
 						onClick = { activeMenu = null; activeSubmenu = null; onTextureEnhance() },
 					)
+					if (hasInput && (hdProjectRasterCount > 1 || hdProjectRecommendCount > 0 || hdProjectActiveCount > 0)) {
+						AppSubmenuItem(
+							text = tr("menu.tools.adaptiveHd"),
+							isOpen = activeSubmenu == "adaptiveHd",
+							onOpen = { activeSubmenu = "adaptiveHd" },
+							onDismiss = { if (activeSubmenu == "adaptiveHd") activeSubmenu = null },
+						) {
+							if (hdProjectRasterCount > 1) {
+								AppMenuItem(
+									text = tr("layers.hd.measureProject", hdProjectRasterCount),
+									enabled = !isBusy,
+									onClick = { activeMenu = null; activeSubmenu = null; onMeasureProjectHd() },
+								)
+							}
+							if (hdProjectRecommendCount > 0) {
+								AppMenuItem(
+									text = tr("layers.hd.applyProject", hdProjectRecommendCount),
+									enabled = !isBusy,
+									onClick = { activeMenu = null; activeSubmenu = null; onApplyProjectHd() },
+								)
+							}
+							if (hdProjectActiveCount > 0) {
+								AppMenuItem(
+									text = tr("layers.hd.restoreProject", hdProjectActiveCount),
+									enabled = !isBusy,
+									onClick = { activeMenu = null; activeSubmenu = null; onRestoreProjectHd() },
+								)
+							}
+						}
+					}
 
 					AppMenuSeparator()
 

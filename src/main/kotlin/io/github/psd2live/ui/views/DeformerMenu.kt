@@ -1,8 +1,13 @@
 package io.github.psd2live.ui.views
 
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import io.github.psd2live.application.ImageLayerInsertion
@@ -12,6 +17,7 @@ import io.github.psd2live.ui.CreatePlacementKind
 import io.github.psd2live.ui.CreateRelation
 import io.github.psd2live.ui.components.CompactButton
 import io.github.psd2live.ui.components.GridIcon
+import io.github.psd2live.ui.components.IconAdd
 import io.github.psd2live.ui.components.IconCollapseBranch
 import io.github.psd2live.ui.components.IconContextualWarp
 import io.github.psd2live.ui.components.IconExpandBranch
@@ -30,11 +36,20 @@ import io.github.psd2live.ui.state.ShortcutAction
 import io.github.psd2live.ui.theme.LocalToolColors
 import io.github.psd2live.ui.theme.LocalToolTypography
 import io.github.psd2live.ui.utils.NativeFilePicker
+import io.github.psd2live.ui.views.texture.FloatingMenuAction
+import io.github.psd2live.ui.views.texture.FloatingMenuActionStrip
 import io.github.psd2live.ui.views.texture.FloatingMenuRow
+import io.github.psd2live.ui.views.texture.FloatingMenuDivider
 import io.github.psd2live.ui.views.texture.FloatingMenuSection
+import io.github.psd2live.ui.views.texture.FloatingMenuSubmenuRow
 import io.github.psd2live.ui.views.tooloptions.GlidingColumn
+import io.github.psd2live.ui.views.tooloptions.MenuCascade
+import io.github.psd2live.ui.views.tooloptions.MenuSecondLevel
 
-/** Deformer actions use the same menu rows and gliding highlight as meshes and references. */
+private val DEFORMER_MENU_WIDTH = 248.dp
+private val DEFORMER_SUBMENU_WIDTH = 236.dp
+
+/** Deformer actions use the same top quick-action strip, submenus, and gliding highlight as ArtMesh menus. */
 @Composable
 internal fun DeformerMenu(
     deformer: Deformer,
@@ -47,58 +62,160 @@ internal fun DeformerMenu(
     onRequestCreate: ((CreatePlacementKind, CreateRelation, Boolean, String) -> Unit)?,
 ) {
     val editable = !state.isBusy && !state.workspaceEditBusy && !state.editorDraftBusy
+    var addOpen by remember { mutableStateOf(false) }
+    val self = "${if (deformer is Deformer.Warp) "warp" else "rotation"}:${deformer.id.raw}"
+    val canPaste = editable && viewModel.hasObjectClipboard()
+    val hasChildren = viewModel.deformerHasChildren(deformer.id.raw) || chainIds.any { viewModel.deformerHasChildren(it) }
+    val deleteRows = deformerDeleteRows(chainIds, deformer.id.raw, hasChildren)
+    val singleSimpleDelete = deleteRows.size == 1 && !hasChildren && chainIds.size == 1
+
+    fun shortcutTip(label: String, shortcut: String?) = if (shortcut.isNullOrBlank()) label else "$label ($shortcut)"
+
+    val topActions = buildList {
+        add(
+            FloatingMenuAction(
+                label = tr("objectOps.cut"),
+                tooltip = shortcutTip(tr("objectOps.cut"), state.keymap.labelFor(ShortcutAction.CUT)),
+                enabled = editable,
+                icon = { tint -> GridIcon(Modifier.size(13.dp), tint) { cutScissors() } },
+                onClick = { close(); viewModel.cutObjects(listOf(self)) },
+            ),
+        )
+        add(
+            FloatingMenuAction(
+                label = tr("objectOps.copy"),
+                tooltip = shortcutTip(tr("objectOps.copy"), state.keymap.labelFor(ShortcutAction.COPY)),
+                enabled = true,
+                icon = { tint -> GridIcon(Modifier.size(13.dp), tint) { copySheets() } },
+                onClick = { close(); viewModel.copyObjects(listOf(self)) },
+            ),
+        )
+        add(
+            FloatingMenuAction(
+                label = tr("objectOps.paste"),
+                tooltip = tr("objectOps.pasteInto"),
+                enabled = canPaste,
+                icon = { tint -> GridIcon(Modifier.size(13.dp), tint) { pasteBoard() } },
+                onClick = { close(); viewModel.pasteObjects(parent = self) },
+            ),
+        )
+        if (singleSimpleDelete) {
+            val del = deleteRows.single()
+            add(
+                FloatingMenuAction(
+                    label = tr("canvas.hierarchy.action.delete"),
+                    tooltip = tr(del.labelKey),
+                    enabled = editable,
+                    danger = true,
+                    icon = { tint -> IconTrash(Modifier.size(13.dp), tint) },
+                    onClick = { close(); viewModel.deleteDeformers(del.idsInnermostFirst, deleteSubtree = del.deleteSubtree) },
+                ),
+            )
+        }
+    }
+
+    val addSubRows = mutableListOf<Triple<Boolean, Boolean, @Composable () -> Unit>>()
+    addSubRows += Triple(editable, false) {
+        FloatingMenuRow(
+            tr("editor.treeAddWarpParent"),
+            { close(); onRequestCreate?.invoke(CreatePlacementKind.WARP, CreateRelation.AS_PARENT, true, deformer.id.raw) },
+            enabled = editable,
+            icon = { IconContextualWarp(it, Modifier.size(12.dp)) },
+        )
+    }
+    addSubRows += Triple(editable, false) {
+        FloatingMenuRow(
+            tr("editor.treeAddWarpChild"),
+            { close(); onRequestCreate?.invoke(CreatePlacementKind.WARP, CreateRelation.AS_CHILD, true, deformer.id.raw) },
+            enabled = editable,
+            icon = { IconWarpDeformer(it, Modifier.size(12.dp)) },
+        )
+    }
+    addSubRows += Triple(editable, false) {
+        FloatingMenuRow(
+            tr("editor.treeAddRotationParent"),
+            { close(); onRequestCreate?.invoke(CreatePlacementKind.ROTATION, CreateRelation.AS_PARENT, true, deformer.id.raw) },
+            enabled = editable,
+            icon = { IconRotationDeformer(Modifier.size(12.dp), it) },
+        )
+    }
+    if (deformer is Deformer.Warp) {
+        val swung = state.previewModel?.let { io.github.psd2live.core.SwingCatalog.find(state.rigEdits, it.rig.puppet, listOf(deformer.id.raw)) } != null
+        addSubRows += Triple(editable, false) {
+            FloatingMenuRow(
+                tr(if (swung) "swing.menuEdit" else "swing.menu"),
+                { close(); viewModel.beginSwing(listOf(deformer.id.raw)) },
+                enabled = editable,
+                icon = { IconWarpDeformer(it, Modifier.size(12.dp)) },
+            )
+        }
+    }
+    addSubRows += Triple(editable, false) {
+        FloatingMenuRow(
+            tr("canvas.hierarchy.importLayer"),
+            {
+                close()
+                val picked = NativeFilePicker.chooseTransparentImages()
+                if (picked.isNotEmpty()) viewModel.importLayersFromFiles(picked, ImageLayerInsertion(deformer.id.raw))
+            },
+            enabled = editable,
+            icon = { IconSelectionBounds(it, Modifier.size(12.dp)) },
+        )
+    }
+
     val rows = mutableListOf<Triple<Boolean, Boolean, @Composable () -> Unit>>()
     fun add(highlight: Boolean = true, danger: Boolean = false, content: @Composable () -> Unit) { rows += Triple(highlight, danger, content) }
     add(false) { FloatingMenuSection(deformer.name) }
-    add(false) { FloatingMenuSection(tr("canvas.hierarchy.menuAdd")) }
-    add(highlight = editable) { FloatingMenuRow(tr("editor.treeAddWarpParent"),
-        { close(); onRequestCreate?.invoke(CreatePlacementKind.WARP, CreateRelation.AS_PARENT, true, deformer.id.raw) },
-        enabled = editable, icon = { IconContextualWarp(it, Modifier.size(12.dp)) }) }
-    add(highlight = editable) { FloatingMenuRow(tr("editor.treeAddWarpChild"),
-        { close(); onRequestCreate?.invoke(CreatePlacementKind.WARP, CreateRelation.AS_CHILD, true, deformer.id.raw) },
-        enabled = editable, icon = { IconWarpDeformer(it, Modifier.size(12.dp)) }) }
-    add(highlight = editable) { FloatingMenuRow(tr("editor.treeAddRotationParent"),
-        { close(); onRequestCreate?.invoke(CreatePlacementKind.ROTATION, CreateRelation.AS_PARENT, true, deformer.id.raw) },
-        enabled = editable, icon = { IconRotationDeformer(Modifier.size(12.dp), it) }) }
-    if (deformer is Deformer.Warp) {
-        val swung = state.previewModel?.let { io.github.psd2live.core.SwingCatalog.find(state.rigEdits, it.rig.puppet, listOf(deformer.id.raw)) } != null
-        add(highlight = editable) { FloatingMenuRow(tr(if (swung) "swing.menuEdit" else "swing.menu"),
-            { close(); viewModel.beginSwing(listOf(deformer.id.raw)) }, enabled = editable,
-            icon = { IconWarpDeformer(it, Modifier.size(12.dp)) }) }
+    val addRowIndex = rows.size
+    add {
+        FloatingMenuSubmenuRow(
+            label = tr("canvas.hierarchy.menuAdd"),
+            open = addOpen,
+            onOpen = { addOpen = true },
+            icon = { IconAdd(Modifier.size(12.dp), it) },
+        )
     }
-    add(highlight = editable) { FloatingMenuRow(tr("canvas.hierarchy.importLayer"), {
-        close()
-        val picked = NativeFilePicker.chooseTransparentImages()
-        if (picked.isNotEmpty()) viewModel.importLayersFromFiles(picked, ImageLayerInsertion(deformer.id.raw))
-    }, enabled = editable, icon = { IconSelectionBounds(it, Modifier.size(12.dp)) }) }
-    val self = "${if (deformer is Deformer.Warp) "warp" else "rotation"}:${deformer.id.raw}"
-    add(false) { FloatingMenuSection(tr("objectOps.section")) }
-    add { FloatingMenuRow(tr("objectOps.copy"), { close(); viewModel.copyObjects(listOf(self)) },
-        trailing = state.keymap.labelFor(ShortcutAction.COPY), icon = { GridIcon(Modifier.size(12.dp), it) { copySheets() } }) }
-    add(highlight = editable) { FloatingMenuRow(tr("objectOps.cut"), { close(); viewModel.cutObjects(listOf(self)) },
-        enabled = editable, trailing = state.keymap.labelFor(ShortcutAction.CUT), icon = { GridIcon(Modifier.size(12.dp), it) { cutScissors() } }) }
-    val canPaste = editable && viewModel.hasObjectClipboard()
-    add(highlight = canPaste) { FloatingMenuRow(tr("objectOps.pasteInto"), { close(); viewModel.pasteObjects(parent = self) },
-        enabled = canPaste, icon = { GridIcon(Modifier.size(12.dp), it) { pasteBoard() } }) }
-    add(false) { FloatingMenuSection(tr("canvas.hierarchy.menuView")) }
     add { FloatingMenuRow(tr("canvas.hierarchy.expandBranch"), { close(); expandBranch() },
         icon = { IconExpandBranch(Modifier.size(12.dp), it) }) }
     add { FloatingMenuRow(tr("canvas.hierarchy.collapseBranch"), { close(); collapseBranch() },
         icon = { IconCollapseBranch(Modifier.size(12.dp), it) }) }
 
-    val hasChildren = viewModel.deformerHasChildren(deformer.id.raw) || chainIds.any { viewModel.deformerHasChildren(it) }
-    for (row in deformerDeleteRows(chainIds, deformer.id.raw, hasChildren)) {
-        add(highlight = editable, danger = true) {
-            FloatingMenuRow(
-                label = if (row.count > 0) tr(row.labelKey, row.count) else tr(row.labelKey),
-                onClick = { close(); viewModel.deleteDeformers(row.idsInnermostFirst, deleteSubtree = row.deleteSubtree) },
-                enabled = editable,
-                danger = true,
-                icon = { IconTrash(Modifier.size(12.dp), it) },
-            )
+    if (!singleSimpleDelete) {
+        add(false) { FloatingMenuDivider() }
+        for (row in deleteRows) {
+            add(highlight = editable, danger = true) {
+                FloatingMenuRow(
+                    label = if (row.count > 0) tr(row.labelKey, row.count) else tr(row.labelKey),
+                    onClick = { close(); viewModel.deleteDeformers(row.idsInnermostFirst, deleteSubtree = row.deleteSubtree) },
+                    enabled = editable,
+                    danger = true,
+                    icon = { IconTrash(Modifier.size(12.dp), it) },
+                )
+            }
         }
     }
-    GlidingColumn(Modifier.width(248.dp), rows.size, { rows[it].first }, dangers = { rows[it].second }) { rows[it].third() }
+
+    MenuCascade {
+        Column(Modifier.width(DEFORMER_MENU_WIDTH)) {
+            FloatingMenuActionStrip(topActions, onHover = { addOpen = false })
+            FloatingMenuDivider()
+            GlidingColumn(
+                modifier = Modifier.width(DEFORMER_MENU_WIDTH),
+                count = rows.size,
+                highlights = { rows[it].first },
+                onHover = { if (it != addRowIndex) addOpen = false },
+                dangers = { rows[it].second },
+            ) { rows[it].third() }
+        }
+        MenuSecondLevel("add".takeIf { addOpen }, primaryWidth = DEFORMER_MENU_WIDTH) {
+            GlidingColumn(
+                modifier = Modifier.width(DEFORMER_SUBMENU_WIDTH),
+                count = addSubRows.size,
+                highlights = { addSubRows[it].first },
+                dangers = { addSubRows[it].second },
+            ) { addSubRows[it].third() }
+        }
+    }
 }
 
 /** One delete row of the deformer menu: unwrap only (keep children) or delete entire subtree. */

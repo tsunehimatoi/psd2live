@@ -43,17 +43,17 @@ internal fun submenuPosition(anchor: IntRect, window: IntSize, size: IntSize, pr
 
 /** The same second-level placement, panel and motion for canvas and hierarchy menus. */
 @Composable
-internal fun MenuSecondLevel(id: String?, content: @Composable () -> Unit) {
+internal fun MenuSecondLevel(id: String?, primaryWidth: Dp = 236.dp, content: @Composable () -> Unit) {
     val density = LocalDensity.current
     val direction = LocalMenuDirection.current
     val transition = remember { MutableTransitionState(false) }
     transition.targetState = id != null
     if (!transition.currentState && !transition.targetState) return
-    val provider = remember(density, direction) {
+    val provider = remember(density, direction, primaryWidth) {
         object : PopupPositionProvider {
             override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize): IntOffset {
                 val (position, left) = with(density) {
-                    submenuPosition(anchorBounds, windowSize, popupContentSize, 236.dp.roundToPx(), 4.dp.roundToPx(), 8.dp.roundToPx())
+                    submenuPosition(anchorBounds, windowSize, popupContentSize, primaryWidth.roundToPx(), 4.dp.roundToPx(), 8.dp.roundToPx())
                 }
                 direction?.value = left
                 return position

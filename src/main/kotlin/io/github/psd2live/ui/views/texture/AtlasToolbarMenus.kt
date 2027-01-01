@@ -73,6 +73,7 @@ import io.github.psd2live.ui.theme.Corners
 import io.github.psd2live.ui.theme.LocalToolColors
 import io.github.psd2live.ui.theme.LocalToolTypography
 import io.github.psd2live.ui.theme.Motion
+import io.github.psd2live.ui.theme.handCursor
 import kotlinx.coroutines.launch
 import kotlin.math.exp
 import kotlin.math.ln
@@ -353,6 +354,101 @@ internal fun FloatingMenuSection(text: String) {
 @Composable
 internal fun FloatingMenuDivider() {
 	Box(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 3.dp).height(0.5.dp).background(LocalToolColors.current.border.copy(alpha = 0.5f)))
+}
+
+/** One quick-action tile in a Windows-11-style horizontal icon strip at the top of a context menu. */
+internal data class FloatingMenuAction(
+	val label: String,
+	val tooltip: String = label,
+	val enabled: Boolean = true,
+	val active: Boolean = false,
+	val danger: Boolean = false,
+	val icon: @Composable (Color) -> Unit,
+	val onClick: () -> Unit,
+)
+
+/**
+ * Windows-11-style horizontal quick-action bar across the top of a context menu (e.g. Cut / Copy / Paste / Hide / Delete),
+ * keeping frequent actions one click away while shortening the vertical menu below.
+ */
+@Composable
+internal fun FloatingMenuActionStrip(
+	actions: List<FloatingMenuAction>,
+	modifier: Modifier = Modifier,
+	onHover: (() -> Unit)? = null,
+) {
+	if (actions.isEmpty()) return
+	val colors = LocalToolColors.current
+	Row(
+		modifier = modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 2.dp),
+		verticalAlignment = Alignment.CenterVertically,
+	) {
+		actions.forEachIndexed { index, action ->
+			if (index > 0) {
+				Box(Modifier.width(0.5.dp).height(24.dp).background(colors.border.copy(alpha = 0.45f)))
+			}
+			val interactionSource = remember { MutableInteractionSource() }
+			val hovered by interactionSource.collectIsHoveredAsState()
+			LaunchedEffect(hovered) { if (hovered) onHover?.invoke() }
+			val bg by animateColorAsState(
+				when {
+					!action.enabled -> Color.Transparent
+					action.danger && hovered -> colors.error.copy(alpha = 0.14f)
+					action.active && hovered -> colors.accent.copy(alpha = 0.20f)
+					action.active -> colors.accent.copy(alpha = 0.12f)
+					hovered -> colors.controlHover.copy(alpha = 0.75f)
+					else -> Color.Transparent
+				},
+				tween(Motion.Instant),
+			)
+			val iconTint = when {
+				!action.enabled -> colors.textDisabled
+				action.danger -> colors.error
+				action.active -> colors.accent
+				else -> colors.textPrimary
+			}
+			val labelTint = when {
+				!action.enabled -> colors.textDisabled
+				action.danger -> colors.error
+				action.active -> colors.accent
+				hovered -> colors.textPrimary
+				else -> colors.textMuted
+			}
+			Box(Modifier.weight(1f).padding(horizontal = 1.dp)) {
+				BarTooltip(action.tooltip) {
+					Column(
+						modifier = Modifier
+							.fillMaxWidth()
+							.height(42.dp)
+							.clip(RoundedCornerShape(Corners.Control))
+							.background(bg)
+							.hoverable(interactionSource)
+							.handCursor(action.enabled)
+							.clickable(
+								interactionSource = interactionSource,
+								indication = null,
+								enabled = action.enabled,
+								onClick = action.onClick,
+							)
+							.semantics { contentDescription = action.tooltip }
+							.padding(horizontal = 2.dp, vertical = 4.dp),
+						horizontalAlignment = Alignment.CenterHorizontally,
+						verticalArrangement = Arrangement.Center,
+					) {
+						Box(Modifier.size(16.dp), contentAlignment = Alignment.Center) { action.icon(iconTint) }
+						Spacer(Modifier.height(2.dp))
+						Text(
+							text = action.label,
+							color = labelTint,
+							fontSize = 9.5.sp,
+							maxLines = 1,
+							overflow = TextOverflow.Ellipsis,
+						)
+					}
+				}
+			}
+		}
+	}
 }
 
 /** A pin row of a [FloatingMenu]: [label], the [value] it pins at, and a push pin. */
