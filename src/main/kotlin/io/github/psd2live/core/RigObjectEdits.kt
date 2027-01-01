@@ -85,7 +85,7 @@ fun RigWarpEdit.applyTo(model: PuppetModel): PuppetModel {
                     drawable.copy(parentDeformerId = child.id,
                         mesh = DrawableMesh(positions = FloatArray(mesh.positions.size) { j ->
                             if (j % 2 == 0) (mesh.positions[j] - x0) / width else (mesh.positions[j] - y0) / height
-                        }, uvs = mesh.uvs, indices = mesh.indices), geometryGrid = drawable.geometryGrid?.let { grid -> KeyformGrid(grid.axes, grid.cells.map { cell ->
+                        }, uvs = mesh.uvs, indices = mesh.indices, meshing = mesh.meshing), geometryGrid = drawable.geometryGrid?.let { grid -> KeyformGrid(grid.axes, grid.cells.map { cell ->
                             KeyformCell(cell.coordinate, MeshDeltaForm(FloatArray(cell.form.positionDeltas.size) { j ->
                                 cell.form.positionDeltas[j] / if (j % 2 == 0) width else height
                             }))

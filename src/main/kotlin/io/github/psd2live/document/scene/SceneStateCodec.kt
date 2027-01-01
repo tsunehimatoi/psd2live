@@ -384,8 +384,8 @@ object SceneStateCodec {
 				locked = obj["locked"]?.jsonPrimitive?.boolean ?: false,
 				userData = obj["userData"]?.jsonPrimitive?.content.orEmpty(),
 				meshingExplicit = obj["meshingExplicit"]?.jsonPrimitive?.boolean ?: false,
-				meshingUserEdges = obj["meshingUserEdges"]?.jsonArray?.let(::intArray) ?: IntArray(0),
-				meshingSupportEdges = obj["meshingSupportEdges"]?.jsonArray?.let(::intArray) ?: IntArray(0),
+				meshingUserEdges = obj["meshingUserEdges"]?.jsonArray?.let(::intArray)?.let { if (it.size % 2 == 0) it else it.copyOf(it.size - 1) } ?: IntArray(0),
+				meshingSupportEdges = obj["meshingSupportEdges"]?.jsonArray?.let(::intArray)?.let { if (it.size % 2 == 0) it else it.copyOf(it.size - 1) } ?: IntArray(0),
 			)
 		}
 		val rootChildren = value["rootChildren"]?.jsonArray.orEmpty().map { decodeChildRef(it.jsonObject) }

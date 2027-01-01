@@ -134,15 +134,34 @@ object MeshMeshingOps {
 	): MeshMeshing {
 		val oldToNew = HashMap<Int, Int>(sources.size * 2)
 		sources.forEachIndexed { newIdx, src ->
-			if (src is VertexSource.FromOld) oldToNew.putIfAbsent(src.oldIndex, newIdx)
+			when (src) {
+				is VertexSource.FromOld -> oldToNew.putIfAbsent(src.oldIndex, newIdx)
+				is VertexSource.AverageOf -> src.oldIndices.forEach { oldIdx -> oldToNew.putIfAbsent(oldIdx, newIdx) }
+				else -> Unit
+			}
 		}
 		// Track vertices split along an old edge `(oldA, oldB)` sorted by `t`.
+		// Handles both direct `LerpOf` and 2-endpoint convex `WeightedOf` produced by `ComposedSteps.fold`.
 		val splitsByOldEdge = HashMap<MeshElement.Edge, MutableList<Pair<Float, Int>>>()
 		sources.forEachIndexed { newIdx, src ->
-			if (src is VertexSource.LerpOf) {
-				val edge = MeshElement.Edge.of(src.oldA, src.oldB)
-				val orderedT = if (src.oldA < src.oldB) src.t else 1f - src.t
-				splitsByOldEdge.getOrPut(edge) { ArrayList(2) } += orderedT to newIdx
+			when (src) {
+				is VertexSource.LerpOf -> {
+					val edge = MeshElement.Edge.of(src.oldA, src.oldB)
+					val orderedT = if (src.oldA < src.oldB) src.t else 1f - src.t
+					splitsByOldEdge.getOrPut(edge) { ArrayList(2) } += orderedT to newIdx
+				}
+				is VertexSource.WeightedOf -> {
+					if (src.indices.size == 2 && src.weights.size == 2 && src.weights[0] > 0f && src.weights[1] > 0f) {
+						val a = src.indices[0]; val b = src.indices[1]
+						if (a != b) {
+							val sum = src.weights[0] + src.weights[1]
+							val edge = MeshElement.Edge.of(a, b)
+							val orderedT = if (a < b) src.weights[1] / sum else src.weights[0] / sum
+							splitsByOldEdge.getOrPut(edge) { ArrayList(2) } += orderedT to newIdx
+						}
+					}
+				}
+				else -> Unit
 			}
 		}
 
@@ -152,6 +171,7 @@ object MeshMeshingOps {
 				if (oldEdge.endpointLow in dropOld || oldEdge.endpointHigh in dropOld) continue
 				val na = oldToNew[oldEdge.endpointLow] ?: continue
 				val nb = oldToNew[oldEdge.endpointHigh] ?: continue
+				if (na == nb) continue
 				val splits = splitsByOldEdge[oldEdge]
 				if (splits.isNullOrEmpty()) {
 					out += MeshElement.Edge.of(na, nb)
@@ -161,7 +181,7 @@ object MeshMeshingOps {
 					splits.sortedBy { it.first }.forEach { chain += it.second }
 					chain += nb
 					for (i in 0 until chain.size - 1) {
-						out += MeshElement.Edge.of(chain[i], chain[i + 1])
+						if (chain[i] != chain[i + 1]) out += MeshElement.Edge.of(chain[i], chain[i + 1])
 					}
 				}
 			}

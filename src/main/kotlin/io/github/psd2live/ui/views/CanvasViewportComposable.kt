@@ -1710,7 +1710,16 @@ fun CanvasViewportComposable(
                 // A button bound to a canvas command fires it before the right press can open a menu: the binding
                 // wins and the menu below is only the fallback, as on the atlas page. A held temporary selection
                 // lasts until that button's release.
-                val command = if (canvasState.keyCapture == null) canvasState.keymap.mouseCommand(pressed, ShortcutScope.CANVAS) else null
+                val mouseScope = when (editor.hierarchyMode) {
+                    EditHierarchyMode.SIMULATE -> ShortcutScope.CANVAS_SIMULATE
+                    EditHierarchyMode.SKELETON -> ShortcutScope.CANVAS_SKELETON
+                    EditHierarchyMode.PAINT -> ShortcutScope.CANVAS_PAINT
+                    else -> ShortcutScope.CANVAS_RIG_MESH
+                }
+                val command = if (canvasState.keyCapture == null) {
+                    canvasState.keymap.mouseCommand(pressed, mouseScope)
+                        ?: canvasState.keymap.mouseCommand(pressed, ShortcutScope.CANVAS)
+                } else null
                 if (command == ShortcutAction.TEMPORARY_SELECT) {
                     if (mode == CanvasMode.EDIT && !canvasState.workspaceEditBusy && editor.beginTemporarySelection())
                         camera.temporarySelectButton = event.button
@@ -2072,7 +2081,16 @@ fun CanvasViewportComposable(
 				// A wheel notch bound to a canvas command (Alt + wheel turns the brush by default) fires it; one
 				// the command does not take keeps zooming below.
 				val notch = wheelBindingOf(change.scrollDelta, event.keyboardModifiers)
-				val command = if (canvasState.keyCapture == null) canvasState.keymap.mouseCommand(notch, ShortcutScope.CANVAS) else null
+				val wheelScope = when (editor.hierarchyMode) {
+					EditHierarchyMode.SIMULATE -> ShortcutScope.CANVAS_SIMULATE
+					EditHierarchyMode.SKELETON -> ShortcutScope.CANVAS_SKELETON
+					EditHierarchyMode.PAINT -> ShortcutScope.CANVAS_PAINT
+					else -> ShortcutScope.CANVAS_RIG_MESH
+				}
+				val command = if (canvasState.keyCapture == null) {
+					canvasState.keymap.mouseCommand(notch, wheelScope)
+						?: canvasState.keymap.mouseCommand(notch, ShortcutScope.CANVAS)
+				} else null
 				if (command != null && command != ShortcutAction.TEMPORARY_SELECT &&
 					runCanvasCommand(command, event.keyboardModifiers.isShiftPressed, wheel = true)
 				) {

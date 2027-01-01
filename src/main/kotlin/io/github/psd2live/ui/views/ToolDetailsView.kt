@@ -555,6 +555,13 @@ internal fun ToolDetailsView(
                 CanvasTool.MESH_POINT -> {
                     Text(expandShortcutMarkup(tr(editor.meshPointMode.hintKey), editor.state.keymap), style = typography.caption, color = colors.textMuted)
                 }
+                CanvasTool.MESH_DELETE -> {
+                    val hintKey = if (editor.meshDeleteSubTool == io.github.psd2live.ui.MeshDeleteSubTool.ERASER) "editor.meshDelete.eraserHint" else "editor.meshDelete.clickHint"
+                    Text(expandShortcutMarkup(tr(hintKey), editor.state.keymap), style = typography.caption, color = colors.textMuted)
+                }
+                CanvasTool.MESH_KNIFE -> {
+                    Text(expandShortcutMarkup(tr(io.github.psd2live.ui.MeshPointMode.LINE.hintKey), editor.state.keymap), style = typography.caption, color = colors.textMuted)
+                }
                 CanvasTool.ARTMESH_SPLIT -> {
                     Text(expandShortcutMarkup(tr("editor.split.hint"), editor.state.keymap), style = typography.caption, color = colors.textMuted)
                 }

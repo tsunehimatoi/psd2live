@@ -20,7 +20,7 @@ internal object RasterMeshPlacement {
         val converted = puppet.copy(drawables = puppet.drawables.map { drawable ->
             checkCancelled()
             val mesh = requireNotNull(drawable.mesh)
-            drawable.copy(mesh = DrawableMesh(underParent(puppet, drawable.id, shown(mesh.positions, transform(drawable.id))), mesh.uvs, mesh.indices))
+            drawable.copy(mesh = DrawableMesh(underParent(puppet, drawable.id, shown(mesh.positions, transform(drawable.id))), mesh.uvs, mesh.indices, mesh.meshing))
         })
         return generated.copy(puppet = converted)
     }

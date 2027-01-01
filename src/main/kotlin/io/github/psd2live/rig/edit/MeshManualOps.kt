@@ -75,8 +75,15 @@ object MeshManualOps {
 		if (fromVertex !in 0 until mesh.vertexCount) return null
 		val added = addPoints(mesh, listOf(x to y), shapes) ?: return null
 		val newVertex = added.newElements.filterIsInstance<MeshElement.Vertex>().firstOrNull()?.index ?: return null
+		val addedMesh = added.edit.newMesh
+		val target = MeshElement.Edge.of(fromVertex, newVertex)
+		val addedUses = MeshTopology.edgeUses(addedMesh.indices)[target]?.size ?: 0
+		if (addedUses == 1 || (addedUses == 2 && target in MeshMeshingOps.initialSets(addedMesh).first)) {
+			// Boundary extension / boundary split / existing USER edge split already created a solid edge.
+			return added
+		}
 		val grown = shapes.derived(added.edit.vertexSources)
-		val connected = constrainEdge(added.edit.newMesh, fromVertex, newVertex, grown) ?: return null
+		val connected = constrainEdge(addedMesh, fromVertex, newVertex, grown) ?: return null
 		val finalMesh = connected.edit.newMesh
 		return TopologyOpResult(
 			MeshTopologyEdit(finalMesh, added.edit.vertexSources),
@@ -163,14 +170,17 @@ object MeshManualOps {
 		val remainingSupport = LinkedHashSet(supportEdges)
 		val touched = LinkedHashSet<Int>()
 		var anyFlip = false
+		var promotedAny = false
 
 		for (segIndex in 0 until along.size - 1) {
 			val u = along[segIndex].first
 			val v = along[segIndex + 1].first
 			val segEdge = MeshElement.Edge.of(u, v)
+			val existingOwners = flips.owners(segEdge).size
+			if (existingOwners == 2 && segEdge !in locked) promotedAny = true
 			locked += segEdge
 			touched += u; touched += v
-			if (flips.owners(segEdge).isNotEmpty()) continue
+			if (existingOwners > 0) continue
 
 			val ux = p[u * 2].toDouble(); val uy = p[u * 2 + 1].toDouble()
 			val vx = p[v * 2].toDouble(); val vy = p[v * 2 + 1].toDouble()
@@ -179,7 +189,7 @@ object MeshManualOps {
 					segmentsCross(ux, uy, vx, vy, p[e.endpointLow * 2].toDouble(), p[e.endpointLow * 2 + 1].toDouble(), p[e.endpointHigh * 2].toDouble(), p[e.endpointHigh * 2 + 1].toDouble())
 			}
 			if (crossing.isEmpty()) return null
-			if (crossing.any { e -> flips.owners(e).size != 2 || e in userEdges }) return null
+			if (crossing.any { e -> flips.owners(e).size != 2 || e in locked }) return null
 
 			val queue = ArrayDeque(crossing)
 			var guard = crossing.size * crossing.size * 4 + 32
@@ -207,7 +217,7 @@ object MeshManualOps {
 			if (flips.owners(segEdge).isEmpty()) return null
 		}
 
-		if (!anyFlip && flips.owners(target).isEmpty()) return null
+		if (!anyFlip && !promotedAny && flips.owners(target).isEmpty()) return null
 		val indices = flips.lawson(touched, locked)
 		val nextMeshing = MeshMeshingOps.pack(locked, remainingSupport, indices)
 		val result = DrawableMesh(mesh.positions, mesh.uvs, indices, nextMeshing)

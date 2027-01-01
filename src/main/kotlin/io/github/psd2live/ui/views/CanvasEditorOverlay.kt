@@ -327,7 +327,7 @@ internal fun BoxScope.CanvasEditorOverlay(
                 val selectedEdges = if (primary && editor.elementMode == 1) editor.selectedEdges else emptySet()
                 if (editing) {
                     val drawableMesh = editor.model.drawables.firstOrNull { it.id.raw == t.id }?.mesh
-                    val roles = MeshMeshingOps.classifyEdges(t.indices, drawableMesh?.meshing)
+                    val roles = cachedEdgeRoles(t.indices, drawableMesh?.meshing)
                     boundaryWireScratch.clear()
                     userWireScratch.clear()
                     plainWireScratch.clear()
@@ -3769,6 +3769,20 @@ private val uniqueEdgeCache = java.util.WeakHashMap<IntArray, List<io.github.psd
 
 private fun cachedUniqueEdges(indices: IntArray): List<io.github.psd2live.rig.edit.MeshElement.Edge> =
     synchronized(uniqueEdgeCache) { uniqueEdgeCache.getOrPut(indices) { MeshTopology.uniqueEdges(indices) } }
+
+private val edgeRoleCache = java.util.WeakHashMap<IntArray, Pair<io.github.psd2live.rig.model.MeshMeshing?, Map<io.github.psd2live.rig.edit.MeshElement.Edge, MeshEdgeRole>>>()
+
+private fun cachedEdgeRoles(
+    indices: IntArray,
+    meshing: io.github.psd2live.rig.model.MeshMeshing?,
+): Map<io.github.psd2live.rig.edit.MeshElement.Edge, MeshEdgeRole> = synchronized(edgeRoleCache) {
+    val cached = edgeRoleCache[indices]
+    if (cached != null && cached.first === meshing) {
+        cached.second
+    } else {
+        MeshMeshingOps.classifyEdges(indices, meshing).also { edgeRoleCache[indices] = meshing to it }
+    }
+}
 
 /**
  * What Paint mode draws over the canvas: the shape being dragged out, the tip under the pointer (ring, core and, while

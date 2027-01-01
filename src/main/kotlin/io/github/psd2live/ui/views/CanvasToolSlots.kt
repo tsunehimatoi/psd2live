@@ -117,13 +117,15 @@ internal fun BoxScope.CanvasToolSlotRail(
     var openFlyoutSlotId by remember { mutableStateOf<String?>(null) }
 
     // Keep last-used tool memory synced when a shortcut or menu activates any slot member.
-    slots.forEach { slot ->
-        if (effectiveTool in slot.tools && remembered[slot.id] != effectiveTool) {
-            remembered[slot.id] = effectiveTool
+    androidx.compose.runtime.SideEffect {
+        slots.forEach { slot ->
+            if (effectiveTool in slot.tools && remembered[slot.id] != effectiveTool) {
+                remembered[slot.id] = effectiveTool
+            }
         }
-    }
-    if (openFlyoutSlotId != null && slots.none { it.id == openFlyoutSlotId }) {
-        openFlyoutSlotId = null
+        if (openFlyoutSlotId != null && slots.none { it.id == openFlyoutSlotId }) {
+            openFlyoutSlotId = null
+        }
     }
 
     val glueWaiting = editor.glueMeshCount() != 2 && editor.tool != CanvasTool.GLUE

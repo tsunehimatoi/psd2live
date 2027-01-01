@@ -110,7 +110,7 @@ internal class RotationCreationSpace(private val x: Float, private val y: Float,
             if (mesh == null || !parentIsWarp) {
                 return@map d.copy(
                     parentDeformerId = rotation.id,
-                    mesh = mesh?.let { DrawableMesh(points(it.positions), it.uvs, it.indices) },
+                    mesh = mesh?.let { DrawableMesh(points(it.positions), it.uvs, it.indices, it.meshing) },
                     geometryGrid = d.geometryGrid?.let { grid ->
                         KeyformGrid(grid.axes, grid.cells.map {
                             KeyformCell(it.coordinate, MeshDeltaForm(points(it.form.positionDeltas, delta = true)))
@@ -159,7 +159,7 @@ internal class RotationCreationSpace(private val x: Float, private val y: Float,
             }
             d.copy(
                 parentDeformerId = rotation.id,
-                mesh = DrawableMesh(newBase, mesh.uvs, mesh.indices),
+                mesh = DrawableMesh(newBase, mesh.uvs, mesh.indices, mesh.meshing),
                 geometryGrid = newGrid,
                 blendShapes = newBlends,
             )

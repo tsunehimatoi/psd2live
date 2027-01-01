@@ -217,13 +217,21 @@ class MeshManualOpsTest {
 
 	@Test fun insertConnectedPointCreatesSolidUserEdgeWithDashedFillAndRefusesCrossingUserEdge() {
 		val base = grid()
-		// Insert a point at (5, 5) connected from vertex 0 -> edge (0, 9) must be SOLID USER, other spokes DASHED!
-		val inserted = assertNotNull(MeshManualOps.insertConnectedPoint(base, 0, 5f, 5f)).edit.newMesh
+		// Insert a point inside a face at (6, 3) connected from vertex 0 -> edge (0, 9) is SOLID USER, other spokes DASHED!
+		val inserted = assertNotNull(MeshManualOps.insertConnectedPoint(base, 0, 6f, 3f)).edit.newMesh
 		assertTrue(MeshManualOps.isLegal(inserted))
 		val roles = MeshMeshingOps.classifyEdges(inserted)
 		assertEquals(MeshEdgeRole.USER, roles[MeshElement.Edge.of(0, 9)])
 		val otherSpokes = roles.entries.filter { (e, _) -> (e.endpointLow == 9 || e.endpointHigh == 9) && e != MeshElement.Edge.of(0, 9) }
 		assertTrue(otherSpokes.isNotEmpty() && otherSpokes.all { it.value == MeshEdgeRole.AUTOMATIC })
+
+		// Splitting existing SUPPORT diagonal (0, 4) at (5, 5) from vertex 0 promotes (0, 9) to USER while preserving SUPPORT on (4, 9)!
+		val splitSupport = assertNotNull(MeshManualOps.insertConnectedPoint(base, 0, 5f, 5f)).edit.newMesh
+		val splitRoles = MeshMeshingOps.classifyEdges(splitSupport)
+		assertEquals(MeshEdgeRole.USER, splitRoles[MeshElement.Edge.of(0, 9)])
+		assertEquals(MeshEdgeRole.SUPPORT, splitRoles[MeshElement.Edge.of(4, 9)])
+		assertEquals(MeshEdgeRole.AUTOMATIC, splitRoles[MeshElement.Edge.of(1, 9)])
+		assertEquals(MeshEdgeRole.AUTOMATIC, splitRoles[MeshElement.Edge.of(3, 9)])
 
 		// Build a clean quad with a locked USER diagonal (0, 2); trying to constrain crossing diagonal (1, 3) must fail!
 		val quadPos = floatArrayOf(0f, 0f, 10f, 0f, 10f, 10f, 0f, 10f)
@@ -244,5 +252,35 @@ class MeshManualOpsTest {
 		// Without user lock -> reconnect flips (0, 2) to optimal (1, 3) as DASHED AUTOMATIC!
 		val reconnectedFree = assertNotNull(MeshManualOps.reconnect(rhombus)).edit.newMesh
 		assertEquals(MeshEdgeRole.AUTOMATIC, MeshMeshingOps.classifyEdges(reconnectedFree)[MeshElement.Edge.of(1, 3)])
+	}
+
+	@Test fun splittingUserEdgeBoundaryExtensionAndCollinearAutoPromotionPreserveSolidEdges() {
+		// 1. Splitting an existing USER solid edge via addPoints must keep BOTH sub-edges as USER (WeightedOf remap).
+		val quadPos = floatArrayOf(0f, 0f, 10f, 0f, 10f, 10f, 0f, 10f)
+		val quad = DrawableMesh(quadPos, quadPos.copyOf(), intArrayOf(0, 1, 2, 0, 2, 3))
+		val lockedDiag = assertNotNull(MeshManualOps.constrainEdge(quad, 0, 2)).edit.newMesh
+		val split = assertNotNull(MeshManualOps.addPoints(lockedDiag, listOf(5f to 5f))).edit.newMesh
+		val splitRoles = MeshMeshingOps.classifyEdges(split)
+		assertEquals(MeshEdgeRole.USER, splitRoles[MeshElement.Edge.of(0, 4)], "First half of split USER edge must remain USER")
+		assertEquals(MeshEdgeRole.USER, splitRoles[MeshElement.Edge.of(2, 4)], "Second half of split USER edge must remain USER")
+
+		// 2. insertConnectedPoint extending outside from a boundary vertex AND splitting an existing USER edge must succeed.
+		val ext = assertNotNull(MeshManualOps.insertConnectedPoint(lockedDiag, 0, -4f, 5f)).edit.newMesh
+		assertTrue(MeshManualOps.isLegal(ext))
+		val splitConnected = assertNotNull(MeshManualOps.insertConnectedPoint(lockedDiag, 0, 5f, 5f)).edit.newMesh
+		assertEquals(MeshEdgeRole.USER, MeshMeshingOps.classifyEdges(splitConnected)[MeshElement.Edge.of(0, 4)])
+
+		// 3. connectByFlip along collinear already-existing AUTOMATIC edges must promote both sub-edges to USER.
+		val base = grid() // 3x3 grid: vertices 3=(0,5), 4=(5,5), 5=(10,5) are collinear with interior edges (3,4) and (4,5)
+		val released = assertNotNull(
+			MeshManualOps.releaseEdges(base, setOf(MeshElement.Edge.of(3, 4), MeshElement.Edge.of(4, 5))),
+		).edit.newMesh
+		val preRoles = MeshMeshingOps.classifyEdges(released)
+		assertEquals(MeshEdgeRole.AUTOMATIC, preRoles[MeshElement.Edge.of(3, 4)])
+		assertEquals(MeshEdgeRole.AUTOMATIC, preRoles[MeshElement.Edge.of(4, 5)])
+		val promoted = assertNotNull(MeshManualOps.constrainEdge(released, 3, 5)).edit.newMesh
+		val postRoles = MeshMeshingOps.classifyEdges(promoted)
+		assertEquals(MeshEdgeRole.USER, postRoles[MeshElement.Edge.of(3, 4)], "First collinear segment must promote to USER")
+		assertEquals(MeshEdgeRole.USER, postRoles[MeshElement.Edge.of(4, 5)], "Second collinear segment must promote to USER")
 	}
 }
