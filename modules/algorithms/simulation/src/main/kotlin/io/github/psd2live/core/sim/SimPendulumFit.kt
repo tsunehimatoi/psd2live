@@ -1,3 +1,7 @@
+/**
+ * Fits single- and multi-segment Cubism pendulums to recorded simulation motion using
+ * alternating least squares initialization and Nelder-Mead optimization.
+ */
 package io.github.psd2live.core.sim
 
 import io.github.psd2live.algorithms.simulation.*

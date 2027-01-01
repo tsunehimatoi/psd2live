@@ -1,18 +1,16 @@
+/** Pure structural edits and topology/render-tree helpers for [RigIR] instances. */
 package io.github.psd2live.format.eval
 
 import io.github.psd2live.format.model.BlendBinding
 import io.github.psd2live.format.model.Bone
 import io.github.psd2live.format.model.Channel
 import io.github.psd2live.format.model.ChannelValue
-import io.github.psd2live.format.model.Channels
 import io.github.psd2live.format.model.ChildRef
 import io.github.psd2live.format.model.Composite
-import io.github.psd2live.format.model.DeformInfluence
 import io.github.psd2live.format.model.Deformer
 import io.github.psd2live.format.model.Floats
 import io.github.psd2live.format.model.GroupMode
 import io.github.psd2live.format.model.InfluenceSource
-import io.github.psd2live.format.model.Ints
 import io.github.psd2live.format.model.KeyCell
 import io.github.psd2live.format.model.KeyGrid
 import io.github.psd2live.format.model.LatticePoints

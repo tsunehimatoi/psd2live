@@ -1,3 +1,6 @@
+/**
+ * Computes bend and stretch sway geometry for a single Warp lattice.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.algorithms.swing.*

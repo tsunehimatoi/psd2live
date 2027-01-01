@@ -1,3 +1,4 @@
+/** Optional synchronous stage timing observer owned by the embedding host. */
 package io.github.psd2live.core.modifier
 
 /**

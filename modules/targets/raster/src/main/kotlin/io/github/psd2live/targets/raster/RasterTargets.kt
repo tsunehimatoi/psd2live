@@ -1,3 +1,4 @@
+/** Raster export targets: PNG sequence, sprite sheet, animated GIF, and ffmpeg video. */
 package io.github.psd2live.targets.raster
 
 import io.github.psd2live.format.compile.*

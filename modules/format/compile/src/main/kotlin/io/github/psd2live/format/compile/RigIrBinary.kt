@@ -1,3 +1,4 @@
+/** Exact versioned binary codec for full [RigIR] values with planar float array encoding. */
 package io.github.psd2live.format.compile
 
 import io.github.psd2live.format.model.*

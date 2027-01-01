@@ -1,3 +1,6 @@
+/**
+ * Binary-framed stdio transport for protocol 2 algorithm plugin workers.
+ */
 package io.github.psd2live.algorithm.worker
 
 import kotlinx.serialization.json.Json

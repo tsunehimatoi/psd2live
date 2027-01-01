@@ -1,3 +1,7 @@
+/**
+ * Applies baked simulation results (static corrections, mode parameters, keyforms, blend shapes,
+ * and pendulum physics rules) back onto a rebuilt RigIR model.
+ */
 package io.github.psd2live.core.sim
 
 import io.github.psd2live.algorithms.physics.RigPhysicsEdit

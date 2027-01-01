@@ -1,3 +1,4 @@
+/** Modifier algorithm that validates and appends a pendulum physics group from persisted config. */
 package io.github.psd2live.algorithms.physics
 
 import io.github.psd2live.core.modifier.ReadingModifierAlgorithmPlugin

@@ -1,3 +1,4 @@
+/** Modifier algorithm generating side/form shadows using a shifted inverse-mask cutter silhouette. */
 package io.github.psd2live.algorithms.shadow
 
 import io.github.psd2live.core.modifier.*

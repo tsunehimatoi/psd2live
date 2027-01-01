@@ -1,3 +1,7 @@
+/**
+ * Analyzes how each rig input parameter translates, rotates, or reshapes a simulated body
+ * relative to its pinned root or goal field.
+ */
 package io.github.psd2live.core.sim
 
 import io.github.psd2live.algorithms.simulation.*

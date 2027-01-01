@@ -1,3 +1,4 @@
+/** In-process modifier module exposing the built-in world, cast, and form shadow algorithms. */
 package io.github.psd2live.algorithms.shadow
 
 import io.github.psd2live.core.modifier.InProcessModifierModule

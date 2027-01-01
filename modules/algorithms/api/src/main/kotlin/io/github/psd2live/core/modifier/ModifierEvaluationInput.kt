@@ -1,3 +1,4 @@
+/** Read-only, observation-recording view of preceding RigIR state for modifier plugins. */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.format.model.*

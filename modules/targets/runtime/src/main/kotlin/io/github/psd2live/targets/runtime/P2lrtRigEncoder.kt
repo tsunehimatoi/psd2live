@@ -1,3 +1,4 @@
+/** [RuntimeRigEncoder] service provider delegating to [P2lrt.write]. */
 package io.github.psd2live.targets.runtime
 
 import io.github.psd2live.format.eval.RuntimeRigEncoder

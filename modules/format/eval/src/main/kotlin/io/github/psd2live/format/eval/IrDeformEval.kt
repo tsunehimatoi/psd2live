@@ -1,3 +1,4 @@
+/** CPU RigIR deformation evaluator, transform hierarchy builder, mesh/canvas space mapping, and legacy glue lifter. */
 package io.github.psd2live.format.eval
 
 import io.github.psd2live.format.compile.GeometryEvaluator
@@ -27,11 +28,8 @@ import io.github.psd2live.format.model.Pivot
 import io.github.psd2live.format.model.RenderGroup
 import io.github.psd2live.format.model.Rgb
 import io.github.psd2live.format.model.RigIR
-import io.github.psd2live.format.model.SurfaceSlice
 import kotlin.math.abs
-import kotlin.math.atan2
 import kotlin.math.cos
-import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin

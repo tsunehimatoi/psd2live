@@ -1,3 +1,6 @@
+/**
+ * Deterministic 2D XPBD physics solver with colliders, walls, distance, triangle, bend, weld, and long-range constraints.
+ */
 package io.github.psd2live.core.sim
 
 import kotlin.math.abs

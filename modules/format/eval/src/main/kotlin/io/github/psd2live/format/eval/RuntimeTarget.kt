@@ -1,3 +1,6 @@
+/**
+ * Runtime compatibility targets, version-gated feature checks, and RigIR usage queries.
+ */
 package io.github.psd2live.format.eval
 
 import io.github.psd2live.format.model.AlphaBlend

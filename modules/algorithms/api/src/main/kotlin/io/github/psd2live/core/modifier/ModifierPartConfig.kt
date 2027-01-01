@@ -1,3 +1,4 @@
+/** Shared interpretation of persisted part modifier settings and child facade reconstitution. */
 package io.github.psd2live.core.modifier
 
 import kotlinx.serialization.json.*

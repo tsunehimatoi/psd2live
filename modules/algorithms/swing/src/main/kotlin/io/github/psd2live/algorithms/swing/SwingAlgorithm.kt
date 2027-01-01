@@ -1,3 +1,6 @@
+/**
+ * Modifier algorithm plugin that wraps targets and applies procedural swing keyforms and physics rules.
+ */
 package io.github.psd2live.algorithms.swing
 
 import io.github.psd2live.algorithms.physics.PhysicsGroups

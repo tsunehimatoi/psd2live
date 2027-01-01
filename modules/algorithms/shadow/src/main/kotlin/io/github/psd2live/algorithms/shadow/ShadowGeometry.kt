@@ -1,3 +1,4 @@
+/** Geometry helpers for shadow light offset, UV-to-raster mapping, blur padding, and cast projection. */
 package io.github.psd2live.algorithms.shadow
 
 import io.github.psd2live.core.modifier.ModifierAlgorithmContext

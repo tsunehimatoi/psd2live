@@ -1,3 +1,4 @@
+/** Minimal Spine 4.2 binary (`.skel`) reader test fixture producing JSON-equivalent maps. */
 package io.github.psd2live.targets.spine
 
 import java.io.DataInputStream

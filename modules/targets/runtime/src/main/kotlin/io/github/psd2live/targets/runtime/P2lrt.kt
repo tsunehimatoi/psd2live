@@ -1,3 +1,4 @@
+/** Compiled `.p2lrt` v1/v2 runtime rig encoder and export target. */
 package io.github.psd2live.targets.runtime
 
 import io.github.psd2live.format.compile.*

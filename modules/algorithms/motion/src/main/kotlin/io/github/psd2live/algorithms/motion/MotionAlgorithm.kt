@@ -1,3 +1,4 @@
+/** Modifier algorithm that compiles persisted motion clip configs into RigIR clips and parameter roles. */
 package io.github.psd2live.algorithms.motion
 
 import io.github.psd2live.core.*

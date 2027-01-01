@@ -1,3 +1,4 @@
+/** Immutable source-canvas layer bounds, transforms, and raster observations for modifier evaluation. */
 package io.github.psd2live.core.modifier
 
 import kotlinx.serialization.Serializable

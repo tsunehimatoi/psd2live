@@ -1,3 +1,4 @@
+/** Encoding-independent data model for an exported Spine skeleton, attachments, physics, and animations. */
 package io.github.psd2live.targets.spine
 
 /**

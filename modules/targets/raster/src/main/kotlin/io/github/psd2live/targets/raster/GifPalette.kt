@@ -1,3 +1,4 @@
+/** Median-cut 256-color palette builder and Floyd-Steinberg mapper for GIF export. */
 package io.github.psd2live.targets.raster
 
 import io.github.psd2live.format.compile.RasterImage

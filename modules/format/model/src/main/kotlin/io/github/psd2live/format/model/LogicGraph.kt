@@ -1,3 +1,6 @@
+/**
+ * IR types for AOT-compiled expression graphs and state machines serialized to runtime GRPH chunks.
+ */
 package io.github.psd2live.format.model
 
 /** Blend mode for a compiled graph parameter write instruction. */

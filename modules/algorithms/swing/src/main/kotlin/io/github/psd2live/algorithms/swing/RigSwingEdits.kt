@@ -1,3 +1,6 @@
+/**
+ * Data models, presets, generator, and warp space helpers for procedural swing modifier edits.
+ */
 package io.github.psd2live.algorithms.swing
 
 import io.github.psd2live.core.SwingDeformer

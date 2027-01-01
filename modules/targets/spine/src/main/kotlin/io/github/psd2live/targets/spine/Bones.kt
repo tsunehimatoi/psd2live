@@ -1,3 +1,4 @@
+/** 2D affine transforms and local bone frames for Spine export. */
 package io.github.psd2live.targets.spine
 
 import kotlin.math.cos

@@ -1,3 +1,4 @@
+/** Splits and joins [RigIR] into self-describing frame, deformer, and mesh binary objects. */
 package io.github.psd2live.format.compile
 
 import io.github.psd2live.format.model.*

@@ -1,3 +1,4 @@
+/** Out-of-process worker entry point hosting the builtin baked simulation algorithm. */
 package io.github.psd2live.algorithms.simulation
 
 import io.github.psd2live.algorithm.worker.AlgorithmWorker

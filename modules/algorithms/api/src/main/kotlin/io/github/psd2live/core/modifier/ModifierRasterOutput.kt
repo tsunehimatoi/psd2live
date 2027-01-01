@@ -1,3 +1,4 @@
+/** Generated artwork raster outputs and batch validation prior to host atlas packing. */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.format.model.*

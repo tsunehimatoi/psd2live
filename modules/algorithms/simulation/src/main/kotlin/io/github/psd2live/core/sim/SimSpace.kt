@@ -1,3 +1,6 @@
+/**
+ * Defines keyform spaces, local-to-world Jacobians, and residual helpers for simulation targets.
+ */
 package io.github.psd2live.core.sim
 
 import io.github.psd2live.algorithms.simulation.*
@@ -7,7 +10,6 @@ import io.github.psd2live.format.eval.meshSpaceMapping
 import io.github.psd2live.format.model.RigIR
 import kotlin.math.abs
 import kotlin.math.cos
-import kotlin.math.hypot
 import kotlin.math.sin
 
 /**

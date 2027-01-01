@@ -1,3 +1,4 @@
+/** Computes direct-bake spatial displacement modes and cantilever responses for hair strands. */
 package io.github.psd2live.core.sim
 
 import kotlin.math.PI

@@ -1,3 +1,4 @@
+/** In-process modifier module registering the builtin baked simulation algorithm. */
 package io.github.psd2live.algorithms.simulation
 
 import io.github.psd2live.core.modifier.InProcessModifierModule

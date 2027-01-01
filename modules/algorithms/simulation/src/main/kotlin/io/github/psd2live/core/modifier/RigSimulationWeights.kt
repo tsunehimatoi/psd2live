@@ -1,3 +1,4 @@
+/** Applies captured automatic simulation vertex weights with spatial resampling and fallbacks. */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.algorithms.simulation.VertexGroupKind

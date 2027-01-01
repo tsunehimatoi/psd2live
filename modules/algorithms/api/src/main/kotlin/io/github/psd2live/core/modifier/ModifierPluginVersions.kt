@@ -1,3 +1,4 @@
+/** SemVer parsing, comparison, and range validation for modifier plugin dependencies. */
 package io.github.psd2live.core.modifier
 
 /** Numeric precedence, prerelease identifiers and build metadata are deliberately separate from package identity. */

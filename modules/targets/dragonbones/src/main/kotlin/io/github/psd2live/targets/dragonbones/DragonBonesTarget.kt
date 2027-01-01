@@ -1,3 +1,6 @@
+/**
+ * DragonBones 5.5 export target baking RigIR meshes, bones, parameters, and clips into skeleton JSON and atlases.
+ */
 package io.github.psd2live.targets.dragonbones
 
 import io.github.psd2live.format.compile.*

@@ -1,3 +1,4 @@
+/** Deterministic separable premultiplied-alpha RGBA8888 raster resampling and resizing. */
 package io.github.psd2live.format.compile
 
 import kotlin.math.floor

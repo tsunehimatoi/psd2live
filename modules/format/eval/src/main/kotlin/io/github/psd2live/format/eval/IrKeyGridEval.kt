@@ -1,3 +1,4 @@
+/** KeyGrid evaluation helpers: axis bracketing, multilinear corner weights, and channel/form sampling. */
 package io.github.psd2live.format.eval
 
 import io.github.psd2live.format.model.Channel

@@ -1,3 +1,4 @@
+/** Mask boundary loop extraction and convex-hull clipping polygons for Spine export. */
 package io.github.psd2live.targets.spine
 
 import io.github.psd2live.format.compile.PoseGeometry

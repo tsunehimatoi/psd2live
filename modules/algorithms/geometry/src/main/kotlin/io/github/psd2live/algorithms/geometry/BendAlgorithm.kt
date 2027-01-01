@@ -1,3 +1,4 @@
+/** Modifier plugin that bends a target rest mesh along its vertical axis in parent space. */
 package io.github.psd2live.algorithms.geometry
 
 import io.github.psd2live.core.modifier.ModifierEvaluationInput

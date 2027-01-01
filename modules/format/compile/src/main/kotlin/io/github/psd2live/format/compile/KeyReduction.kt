@@ -1,3 +1,6 @@
+/**
+ * Reduces sampled keyframe tracks using linear interpolation error tolerance.
+ */
 package io.github.psd2live.format.compile
 
 import kotlin.math.abs

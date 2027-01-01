@@ -1,3 +1,4 @@
+/** Data models and JSON codecs for cloth/hair simulation edits, materials, colliders, and walls. */
 package io.github.psd2live.algorithms.simulation
 
 import io.github.psd2live.algorithms.physics.PhysicsInput

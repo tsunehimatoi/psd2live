@@ -1,3 +1,4 @@
+/** Immutable author inputs, byte resources, and upstream capability snapshots for modifier evaluation. */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.format.model.RigIR

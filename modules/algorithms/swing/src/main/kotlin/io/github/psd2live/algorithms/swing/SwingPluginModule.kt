@@ -1,3 +1,6 @@
+/**
+ * In-process modifier module registering the built-in sway algorithm.
+ */
 package io.github.psd2live.algorithms.swing
 
 import io.github.psd2live.core.modifier.InProcessModifierModule

@@ -1,3 +1,4 @@
+/** Runtime visibility filtering and compaction of [RigIR] parts, meshes, slices, and atlas pages. */
 package io.github.psd2live.format.compile
 
 import io.github.psd2live.format.model.*

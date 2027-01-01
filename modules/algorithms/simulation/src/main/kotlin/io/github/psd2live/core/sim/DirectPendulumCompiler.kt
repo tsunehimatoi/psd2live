@@ -1,3 +1,4 @@
+/** Compiles independent direct-bake deformation channels into Cubism pendulum parameters. */
 package io.github.psd2live.core.sim
 
 import io.github.psd2live.algorithms.simulation.*

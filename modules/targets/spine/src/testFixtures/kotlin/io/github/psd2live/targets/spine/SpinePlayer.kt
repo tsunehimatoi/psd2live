@@ -1,3 +1,4 @@
+/** Minimal Spine 4.2 additive animation pose evaluator test fixture. */
 package io.github.psd2live.targets.spine
 
 import kotlin.math.cos

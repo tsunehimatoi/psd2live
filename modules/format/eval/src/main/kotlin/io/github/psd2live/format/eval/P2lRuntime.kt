@@ -1,3 +1,4 @@
+/** JDK FFM bindings for the native PSD2Live runtime (`p2l_runtime`), GPU backend, and geometry evaluator. */
 package io.github.psd2live.format.eval
 
 import io.github.psd2live.format.compile.GeometryEvaluator

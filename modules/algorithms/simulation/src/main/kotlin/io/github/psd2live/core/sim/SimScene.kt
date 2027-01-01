@@ -1,3 +1,7 @@
+/**
+ * Builds and drives an XPBD simulation scene from a RigIR model, managing particle constraints,
+ * pins, glues, colliders, walls, and rest-shape calibration.
+ */
 package io.github.psd2live.core.sim
 
 import io.github.psd2live.algorithms.simulation.*

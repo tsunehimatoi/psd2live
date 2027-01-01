@@ -1,3 +1,7 @@
+/**
+ * Generates per-input step and frequency-sweep training motions and groups inputs into
+ * sideways and vertical channels for DOF-based simulation baking.
+ */
 package io.github.psd2live.core.sim
 
 import io.github.psd2live.algorithms.simulation.*

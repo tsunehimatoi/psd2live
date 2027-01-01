@@ -1,3 +1,4 @@
+/** Export target lowering a [RigIR] to a Unity `.p2lunity` folder with textures and self-removing importer setup. */
 package io.github.psd2live.targets.unity
 
 import io.github.psd2live.format.compile.*

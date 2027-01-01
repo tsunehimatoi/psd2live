@@ -1,3 +1,6 @@
+/**
+ * Data model, topology hashing, JSON codec, and validation for painted cloth texture directions.
+ */
 package io.github.psd2live.core.sim
 
 import io.github.psd2live.algorithms.simulation.*

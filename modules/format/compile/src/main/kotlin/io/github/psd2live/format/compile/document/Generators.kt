@@ -1,3 +1,4 @@
+/** Content hashing, generator dependency graph, LRU generation cache, and three-way merge utilities. */
 package io.github.psd2live.format.compile.document
 
 import java.security.MessageDigest

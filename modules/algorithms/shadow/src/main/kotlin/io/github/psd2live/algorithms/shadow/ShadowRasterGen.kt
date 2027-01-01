@@ -1,3 +1,4 @@
+/** Cached RGBA raster generator for solid/blurred shadow silhouettes and auto skin tint derivation. */
 package io.github.psd2live.algorithms.shadow
 
 import io.github.psd2live.core.modifier.ModifierAlgorithmContext

@@ -1,3 +1,4 @@
+/** Standalone worker entry point for the built-in motion clip algorithm. */
 package io.github.psd2live.algorithms.motion
 
 import io.github.psd2live.algorithm.worker.AlgorithmWorker

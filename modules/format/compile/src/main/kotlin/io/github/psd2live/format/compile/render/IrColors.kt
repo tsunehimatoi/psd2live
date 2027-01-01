@@ -1,3 +1,4 @@
+/** Evaluates per-mesh multiply/screen colors and per-part composite values from [RigIR] channels. */
 package io.github.psd2live.format.compile.render
 
 import io.github.psd2live.format.model.*

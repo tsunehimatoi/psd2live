@@ -1,3 +1,6 @@
+/**
+ * Example changing-algorithm plugin worker that curls target mesh vertices.
+ */
 package custom.ribbon
 
 import io.github.psd2live.algorithm.worker.AlgorithmWorker

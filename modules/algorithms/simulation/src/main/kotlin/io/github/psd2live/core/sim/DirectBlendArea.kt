@@ -1,3 +1,4 @@
+/** Quadratic minimizer finding the minimum signed triangle area over two linear keyform intervals. */
 package io.github.psd2live.core.sim
 
 /** Finds the least signed area of a triangle over a pair of linear keyform intervals. */

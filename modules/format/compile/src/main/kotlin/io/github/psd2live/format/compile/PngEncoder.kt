@@ -1,3 +1,4 @@
+/** Deterministic 8-bit RGBA PNG encoder that filters and deflates row bands in parallel. */
 package io.github.psd2live.format.compile
 
 import java.io.ByteArrayOutputStream

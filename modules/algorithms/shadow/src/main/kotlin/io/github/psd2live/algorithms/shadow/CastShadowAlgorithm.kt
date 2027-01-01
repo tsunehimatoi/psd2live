@@ -1,3 +1,4 @@
+/** Modifier algorithm generating cast shadows via offscreen isolated parts or merged masks. */
 package io.github.psd2live.algorithms.shadow
 
 import io.github.psd2live.core.modifier.*

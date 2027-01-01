@@ -1,3 +1,4 @@
+/** Exports a layered PSD of the rig rendered at a single pose. */
 package io.github.psd2live.targets.psd
 
 import io.github.psd2live.format.compile.*

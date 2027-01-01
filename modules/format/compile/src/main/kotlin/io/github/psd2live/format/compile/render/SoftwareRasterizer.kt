@@ -1,3 +1,6 @@
+/**
+ * Software CPU rasterizer that renders posed RigIR geometry, textures, masks, and blend modes into ARGB pixels.
+ */
 package io.github.psd2live.format.compile.render
 
 import io.github.psd2live.format.compile.FrameSpec

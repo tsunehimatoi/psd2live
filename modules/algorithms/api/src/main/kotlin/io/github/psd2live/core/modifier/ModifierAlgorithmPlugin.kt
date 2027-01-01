@@ -1,3 +1,4 @@
+/** Plugin contracts, manifest schema, embedding policy, and metadata types for modifier algorithms. */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.format.model.RigIR

@@ -1,3 +1,4 @@
+/** Typed incremental model edits, precondition checks, and application helpers for modifier plugins. */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.format.model.*

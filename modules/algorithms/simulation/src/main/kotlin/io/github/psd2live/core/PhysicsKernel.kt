@@ -1,3 +1,4 @@
+/** Allocation-free array-based physics kernel matching PhysicsEngine for fast fitting loops. */
 package io.github.psd2live.core
 
 import io.github.psd2live.algorithms.physics.*

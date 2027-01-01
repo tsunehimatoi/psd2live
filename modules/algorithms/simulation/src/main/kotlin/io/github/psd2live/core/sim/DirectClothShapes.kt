@@ -1,3 +1,4 @@
+/** Computes direct-bake spatial displacement modes and frequency responses for cloth meshes. */
 package io.github.psd2live.core.sim
 
 import kotlin.math.PI

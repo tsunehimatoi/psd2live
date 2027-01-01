@@ -1,3 +1,4 @@
+/** Export target lowering a [RigIR] to a Spine 4.2 skeleton (JSON or `.skel`) with atlas and pages. */
 package io.github.psd2live.targets.spine
 
 import io.github.psd2live.format.compile.*

@@ -1,3 +1,6 @@
+/**
+ * Encodes and decodes versioned author-context metadata and resources for workers.
+ */
 package io.github.psd2live.algorithm.worker
 
 import io.github.psd2live.core.modifier.*

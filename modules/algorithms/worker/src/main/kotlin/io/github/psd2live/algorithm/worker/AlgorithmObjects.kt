@@ -1,3 +1,6 @@
+/**
+ * Content-addressed RigIR object store and delta helpers shared by host and workers.
+ */
 package io.github.psd2live.algorithm.worker
 
 import io.github.psd2live.format.compile.RigIrObjects

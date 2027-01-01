@@ -1,3 +1,4 @@
+/** Modifier plugin implementing the model-wide lighting anchor for shadow worlds. */
 package io.github.psd2live.algorithms.shadow
 
 import io.github.psd2live.core.modifier.ChangingModifierAlgorithmPlugin

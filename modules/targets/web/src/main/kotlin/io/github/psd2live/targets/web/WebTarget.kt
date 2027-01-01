@@ -1,3 +1,4 @@
+/** Export target packaging a browser WebGL/WebAssembly player folder with the compiled `.p2lrt` rig. */
 package io.github.psd2live.targets.web
 
 import io.github.psd2live.format.compile.*

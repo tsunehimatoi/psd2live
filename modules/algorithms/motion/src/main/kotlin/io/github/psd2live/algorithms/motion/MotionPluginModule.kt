@@ -1,3 +1,4 @@
+/** In-process modifier module exposing the built-in motion clip algorithm. */
 package io.github.psd2live.algorithms.motion
 
 import io.github.psd2live.core.modifier.InProcessModifierModule

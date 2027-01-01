@@ -1,3 +1,4 @@
+/** Standalone worker entry point for the built-in geometry bend algorithm. */
 package io.github.psd2live.algorithms.geometry
 
 import io.github.psd2live.algorithm.worker.AlgorithmWorker

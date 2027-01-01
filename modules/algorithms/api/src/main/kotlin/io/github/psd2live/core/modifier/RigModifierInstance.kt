@@ -1,3 +1,4 @@
+/** Persisted modifier instance reference, targets, and deterministic output ID encoding. */
 package io.github.psd2live.core.modifier
 
 import kotlinx.serialization.Serializable

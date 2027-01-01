@@ -1,3 +1,4 @@
+/** Self-contained 8-bit RGB layered PSD writer with PackBits RLE channels. */
 package io.github.psd2live.targets.psd
 
 import java.awt.AlphaComposite
@@ -5,7 +6,6 @@ import java.awt.Color
 import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
-import kotlin.math.roundToInt
 
 /**
  * Self-contained layered PSD writer for [PosedPsdTarget] (8-bit RGB, PackBits RLE channels,

@@ -1,3 +1,4 @@
+/** KeyGrid algebraic operations: form interpolation, axis/key editing, union refinement, and lossless compaction. */
 package io.github.psd2live.format.eval
 
 import io.github.psd2live.format.model.Channel

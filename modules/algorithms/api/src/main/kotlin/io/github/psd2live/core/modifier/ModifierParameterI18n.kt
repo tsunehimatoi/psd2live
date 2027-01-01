@@ -1,3 +1,4 @@
+/** Standard parameter group ordering and host-supplied localization overrides for plugin parameters. */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.format.model.ParameterNode

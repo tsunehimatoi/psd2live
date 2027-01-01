@@ -1,3 +1,4 @@
+/** Cubism-compatible pendulum physics engine for preview, panel simulation, and settling. */
 package io.github.psd2live.core
 
 import io.github.psd2live.algorithms.physics.*

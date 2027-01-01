@@ -1,3 +1,4 @@
+/** Data model, JSON codec, and artist presets for per-vertex painted simulation collision maps. */
 package io.github.psd2live.core.sim
 
 import io.github.psd2live.format.model.MeshGeometry

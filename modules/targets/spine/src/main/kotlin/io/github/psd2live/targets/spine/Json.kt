@@ -1,3 +1,4 @@
+/** Minimal deterministic JSON AST and serializer used by the Spine skeleton JSON writer. */
 package io.github.psd2live.targets.spine
 
 /** A small JSON value tree with deterministic output, enough for the puppet payload. */

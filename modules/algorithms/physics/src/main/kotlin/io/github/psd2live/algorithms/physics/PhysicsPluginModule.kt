@@ -1,3 +1,4 @@
+/** In-process modifier module exposing the built-in pendulum physics algorithm. */
 package io.github.psd2live.algorithms.physics
 
 import io.github.psd2live.core.modifier.InProcessModifierModule

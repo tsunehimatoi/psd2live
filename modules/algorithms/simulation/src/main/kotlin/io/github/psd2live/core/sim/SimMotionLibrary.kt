@@ -1,3 +1,7 @@
+/**
+ * Synthesizes deterministic normalized training and held-out motion clips (steps, drags,
+ * shakes, resonance swings, and idle sway) for simulation baking.
+ */
 package io.github.psd2live.core.sim
 
 import kotlin.math.PI

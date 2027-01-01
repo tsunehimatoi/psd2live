@@ -1,3 +1,4 @@
+/** Evaluates deformer and native bone frames plus lattice interpolation for Spine export. */
 package io.github.psd2live.targets.spine
 
 import io.github.psd2live.format.model.*

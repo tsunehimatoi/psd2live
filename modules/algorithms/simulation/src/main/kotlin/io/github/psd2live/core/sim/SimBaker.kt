@@ -1,3 +1,4 @@
+/** Bakes cloth and hair simulations into parameters, keyforms, and pendulums (direct and reference modes). */
 package io.github.psd2live.core.sim
 
 import io.github.psd2live.algorithms.simulation.*

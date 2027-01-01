@@ -1,3 +1,6 @@
+/**
+ * Shared deformation math kernels for parameter normalization, lattice warps, offset summation, bone skinning, and blend curves.
+ */
 package io.github.psd2live.format.eval
 
 import kotlin.math.abs

@@ -1,3 +1,4 @@
+/** Cubism-compatible pendulum physics data model and JSON serialization/patching helpers. */
 package io.github.psd2live.algorithms.physics
 
 import kotlinx.serialization.json.*

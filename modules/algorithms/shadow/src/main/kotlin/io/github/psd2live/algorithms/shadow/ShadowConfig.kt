@@ -1,3 +1,4 @@
+/** Serializable configuration enums and data models for world, cast, and form shadows. */
 package io.github.psd2live.algorithms.shadow
 
 import kotlinx.serialization.Serializable

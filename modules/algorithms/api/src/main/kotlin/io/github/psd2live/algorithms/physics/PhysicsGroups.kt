@@ -1,3 +1,4 @@
+/** Neutral conversion and conflict validation for generated and authored physics groups. */
 package io.github.psd2live.algorithms.physics
 
 import io.github.psd2live.format.model.Physics

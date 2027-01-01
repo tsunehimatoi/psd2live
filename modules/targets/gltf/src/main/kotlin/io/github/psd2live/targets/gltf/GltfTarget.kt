@@ -1,3 +1,6 @@
+/**
+ * glTF 2.0 binary (.glb) export target baking RigIR meshes, morph targets, skins, and clip animations.
+ */
 package io.github.psd2live.targets.gltf
 
 import io.github.psd2live.format.compile.*

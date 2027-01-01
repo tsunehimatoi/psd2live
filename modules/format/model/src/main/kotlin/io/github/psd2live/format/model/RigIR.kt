@@ -1,3 +1,6 @@
+/**
+ * Core flat rig IR consumed by all exporters: canvas, parameters, parts, deformers, bones, meshes, and render tree.
+ */
 package io.github.psd2live.format.model
 
 /**

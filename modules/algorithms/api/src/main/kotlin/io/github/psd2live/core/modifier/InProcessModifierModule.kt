@@ -1,3 +1,4 @@
+/** Entrypoint interface for thin-JAR modifier plugins running in-process under JVM. */
 package io.github.psd2live.core.modifier
 
 /**

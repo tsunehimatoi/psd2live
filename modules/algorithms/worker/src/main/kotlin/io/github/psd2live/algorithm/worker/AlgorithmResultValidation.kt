@@ -1,3 +1,6 @@
+/**
+ * Performs structural and numeric validation on decoded algorithm worker RigIR results.
+ */
 package io.github.psd2live.algorithm.worker
 
 import io.github.psd2live.format.model.*

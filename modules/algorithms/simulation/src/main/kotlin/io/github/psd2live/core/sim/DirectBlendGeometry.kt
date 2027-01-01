@@ -1,3 +1,4 @@
+/** Projects unsafe joint keyform poses onto local triangle area constraints in the authored basis. */
 package io.github.psd2live.core.sim
 
 import kotlin.math.abs

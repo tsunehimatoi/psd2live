@@ -1,3 +1,6 @@
+/**
+ * Advanced runtime IR models: virtual bones, XPBD simulations, colliders, expressions, poses, and hit areas.
+ */
 package io.github.psd2live.format.model
 
 /**

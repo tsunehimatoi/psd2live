@@ -1,3 +1,6 @@
+/**
+ * Example standalone JVM algorithm worker communicating over protocol 1 stdio JSON.
+ */
 package examples.plugins
 
 import kotlinx.serialization.json.*

@@ -1,3 +1,4 @@
+/** Computes dependency-scoped RigIR subsets and fingerprints for simulation bake reuse. */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.algorithms.simulation.RigSimEdit

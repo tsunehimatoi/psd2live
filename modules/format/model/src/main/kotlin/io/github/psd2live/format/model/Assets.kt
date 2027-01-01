@@ -1,3 +1,6 @@
+/**
+ * IR models for texture atlases, physics pendulums, animation clips, and editor authoring landmarks.
+ */
 package io.github.psd2live.format.model
 
 /**

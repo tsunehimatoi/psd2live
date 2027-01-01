@@ -1,3 +1,6 @@
+/**
+ * Samples per-parameter poses and measures cross-term error for additive baking targets.
+ */
 package io.github.psd2live.format.compile
 
 import io.github.psd2live.format.model.*

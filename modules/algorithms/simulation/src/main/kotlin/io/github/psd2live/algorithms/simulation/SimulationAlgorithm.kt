@@ -1,3 +1,4 @@
+/** Modifier plugin that bakes and applies cloth/hair simulation outputs onto a RigIR. */
 package io.github.psd2live.algorithms.simulation
 
 import io.github.psd2live.algorithms.physics.PhysicsGroups

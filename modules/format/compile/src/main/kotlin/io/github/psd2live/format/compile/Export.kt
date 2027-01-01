@@ -1,3 +1,6 @@
+/**
+ * Core export target contracts, capability profiles, options, reports, and compiler runner.
+ */
 package io.github.psd2live.format.compile
 
 import io.github.psd2live.format.model.ColorBlend

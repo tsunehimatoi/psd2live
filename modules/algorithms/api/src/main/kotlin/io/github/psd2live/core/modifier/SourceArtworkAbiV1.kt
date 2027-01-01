@@ -1,9 +1,9 @@
+/** Frozen Host ABI v1 constants and pure-data snapshots for read-only source artwork views. */
 package io.github.psd2live.core.modifier
 
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject

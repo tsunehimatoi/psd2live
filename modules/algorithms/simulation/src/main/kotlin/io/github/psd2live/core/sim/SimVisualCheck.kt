@@ -1,3 +1,6 @@
+/**
+ * Visual quality metrics comparing baked motion against reference simulation runs.
+ */
 package io.github.psd2live.core.sim
 
 import kotlinx.serialization.json.JsonObject

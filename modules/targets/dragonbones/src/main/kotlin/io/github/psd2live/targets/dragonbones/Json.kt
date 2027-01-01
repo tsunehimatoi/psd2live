@@ -1,3 +1,6 @@
+/**
+ * Lightweight deterministic JSON AST and serializer for DragonBones skeleton output.
+ */
 package io.github.psd2live.targets.dragonbones
 
 /** A small JSON value tree with deterministic output, enough for a DragonBones skeleton. */

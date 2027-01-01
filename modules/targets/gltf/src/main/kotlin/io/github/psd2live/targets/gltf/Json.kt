@@ -1,3 +1,6 @@
+/**
+ * Lightweight deterministic JSON AST and serializer for glTF document output.
+ */
 package io.github.psd2live.targets.gltf
 
 /** A small JSON value tree with deterministic output, enough for a glTF document. */

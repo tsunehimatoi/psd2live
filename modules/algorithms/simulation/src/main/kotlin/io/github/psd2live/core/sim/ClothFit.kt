@@ -1,3 +1,4 @@
+/** Analyzes garment raster images to estimate per-cell looseness for cloth simulation. */
 package io.github.psd2live.core.sim
 
 import io.github.psd2live.format.model.TileArt

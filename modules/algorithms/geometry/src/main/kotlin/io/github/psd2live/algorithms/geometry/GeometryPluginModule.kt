@@ -1,3 +1,4 @@
+/** In-process modifier module exposing the built-in geometry bend algorithm. */
 package io.github.psd2live.algorithms.geometry
 
 import io.github.psd2live.core.modifier.InProcessModifierModule

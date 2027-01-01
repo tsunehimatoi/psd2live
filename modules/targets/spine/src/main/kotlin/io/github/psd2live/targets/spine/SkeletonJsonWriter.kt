@@ -1,3 +1,4 @@
+/** Serializes a [Skeleton] into the Spine 4.2 JSON format, omitting default values. */
 package io.github.psd2live.targets.spine
 
 /** Writes a [Skeleton] as Spine 4.2 skeleton JSON; values at Spine's defaults are left out. */

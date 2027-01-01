@@ -1,3 +1,4 @@
+/** Serialized simulation bake results, baked axes/modes, input checks, and setup fingerprinting. */
 package io.github.psd2live.algorithms.simulation
 
 import io.github.psd2live.algorithms.physics.RigPhysicsEdit

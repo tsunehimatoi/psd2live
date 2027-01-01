@@ -1,3 +1,4 @@
+/** Direct simulation baker that derives keyforms, blend limits, and pendulums without frame training. */
 package io.github.psd2live.core.sim
 
 import io.github.psd2live.algorithms.simulation.*

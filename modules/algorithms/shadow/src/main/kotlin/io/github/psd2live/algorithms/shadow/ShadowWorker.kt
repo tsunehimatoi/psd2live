@@ -1,3 +1,4 @@
+/** Standalone worker entry point for the built-in world, cast, and form shadow algorithms. */
 package io.github.psd2live.algorithms.shadow
 
 import io.github.psd2live.algorithm.worker.AlgorithmWorker

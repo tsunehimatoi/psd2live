@@ -1,3 +1,6 @@
+/**
+ * IR types for parameter keyform grids, channels, mesh/deformer form data, and additive blend shapes.
+ */
 package io.github.psd2live.format.model
 
 /** One parameter axis of a keyform grid and the parameter values it is keyed at, ascending. */

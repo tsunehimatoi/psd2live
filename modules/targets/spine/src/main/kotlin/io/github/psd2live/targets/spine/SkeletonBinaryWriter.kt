@@ -1,3 +1,4 @@
+/** Serializes a [Skeleton] into the Spine 4.2 binary (`.skel`) format. */
 package io.github.psd2live.targets.spine
 
 import java.io.ByteArrayOutputStream

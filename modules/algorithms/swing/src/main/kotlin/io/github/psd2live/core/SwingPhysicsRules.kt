@@ -1,3 +1,6 @@
+/**
+ * Builds swing-specific pendulum physics rules from rig swing edits.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.algorithms.physics.*

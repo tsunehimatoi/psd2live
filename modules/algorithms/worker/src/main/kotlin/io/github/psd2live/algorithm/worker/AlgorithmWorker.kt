@@ -1,3 +1,6 @@
+/**
+ * Persistent stdio worker loop for JVM algorithm plugins supporting protocols 1 and 2.
+ */
 package io.github.psd2live.algorithm.worker
 
 import io.github.psd2live.core.modifier.*

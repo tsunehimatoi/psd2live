@@ -1,3 +1,4 @@
+/** Motion clip data models, JSON codec, normalization helpers, and RigIR curve conversion. */
 package io.github.psd2live.algorithms.motion
 
 import kotlinx.serialization.json.*

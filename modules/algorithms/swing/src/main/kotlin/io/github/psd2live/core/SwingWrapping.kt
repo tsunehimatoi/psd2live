@@ -1,3 +1,6 @@
+/**
+ * Wraps target meshes in tight Warp lattices for swing deformations.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.algorithms.swing.*

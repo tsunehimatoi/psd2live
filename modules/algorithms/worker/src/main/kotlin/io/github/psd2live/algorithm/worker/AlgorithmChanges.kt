@@ -1,3 +1,6 @@
+/**
+ * Encodes and decodes sparse before/after model changes for algorithm workers.
+ */
 package io.github.psd2live.algorithm.worker
 
 import io.github.psd2live.core.modifier.*

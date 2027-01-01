@@ -1,3 +1,6 @@
+/**
+ * Export capability scanning, clip sampling, raster frame types, and evaluator interfaces.
+ */
 package io.github.psd2live.format.compile
 
 import io.github.psd2live.format.model.*

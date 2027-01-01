@@ -1,3 +1,6 @@
+/**
+ * Immutable content-compared value wrappers (Floats, Ints, Bytes), linear RGB, and blend mode enums.
+ */
 package io.github.psd2live.format.model
 
 /** An immutable float vector compared by content, so IR values are plain data. */

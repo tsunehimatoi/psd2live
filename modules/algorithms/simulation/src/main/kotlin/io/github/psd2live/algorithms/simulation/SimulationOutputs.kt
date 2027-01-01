@@ -1,3 +1,4 @@
+/** Maps baked simulation parameters and pendulum groups to modifier instance output IDs. */
 package io.github.psd2live.algorithms.simulation
 
 import io.github.psd2live.core.modifier.RigModifierInstance

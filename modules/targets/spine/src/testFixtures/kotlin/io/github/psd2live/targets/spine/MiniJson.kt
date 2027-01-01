@@ -1,3 +1,4 @@
+/** Minimal JSON parser test fixture for reading exported Spine skeleton JSON. */
 package io.github.psd2live.targets.spine
 
 /** A minimal JSON reader for the tests: objects, arrays, strings, numbers, booleans and null. */
