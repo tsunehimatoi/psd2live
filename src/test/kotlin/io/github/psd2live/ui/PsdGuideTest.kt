@@ -1,6 +1,8 @@
 package io.github.psd2live.ui
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -8,15 +10,23 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.toSize
 import io.github.psd2live.application.PsdGuideBindings
 import io.github.psd2live.application.WorkspaceInitialModifiers
 import io.github.psd2live.application.WorkspacePartitionEdits
@@ -69,14 +79,16 @@ import io.github.psd2live.ui.views.GUIDE_DIMMED_ALPHA
 import io.github.psd2live.ui.views.GUIDE_HOVERED_ALPHA
 import io.github.psd2live.ui.views.GuideRigCanvas
 import io.github.psd2live.ui.views.GuideRigRenderers
+import io.github.psd2live.ui.views.GuideViewport
 import io.github.psd2live.ui.views.MaterialThumbnails
 import io.github.psd2live.ui.views.MeshBudgetCodec
 import io.github.psd2live.ui.views.MeshGuideLayerGeometry
-import io.github.psd2live.ui.views.MeshGuideViewport
+import io.github.psd2live.ui.views.MeshGuidePreview
 import io.github.psd2live.ui.views.ModifierCountTier
 import io.github.psd2live.ui.views.ModifierPresetCategory
 import io.github.psd2live.ui.views.ModifierPresetSelection
 import io.github.psd2live.ui.views.ModifierSimulationMode
+import io.github.psd2live.ui.views.SplitGuidePreview
 import io.github.psd2live.ui.views.guidePointer
 import io.github.psd2live.ui.views.guideRigFrame
 import io.github.psd2live.ui.views.hitTestMeshLayers
@@ -97,10 +109,12 @@ import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.coroutines.CoroutineContext
 import kotlin.io.path.extension
+import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -564,8 +578,8 @@ class PsdGuideTest {
 		val source = assertNotNull(guide.source)
 		fun focus(vararg names: String) { guide.bindingFocus = names.map { guide.layer(it).source.id.raw } }
 
-		// The scene has the PSD's size, so in full view its pixels match canvas coordinates 1:1.
-		SceneProbe(420, 420, currentCoroutineContext()) { BindingGuidePreview(guide, source) }.use { probe ->
+		// The scene has the PSD's size, so its pixels are the canvas's.
+		SceneProbe(420, 420, currentCoroutineContext()) { BindingGuidePreview(guide, source, vm.state.value.keymap) }.use { probe ->
 			val covered = 210 to 100 // The face lies over the back hair here.
 			val aside = 210 to 270 // Only the skirt.
 			val face = guide.layer("face").pixel(covered)
@@ -573,10 +587,7 @@ class PsdGuideTest {
 			val skirt = guide.layer("skirt").pixel(aside)
 			assertEquals(listOf(face, skirt), probe.pixels(covered, aside))
 
-			// Focusing a layer smoothly frames it (auto-focus on by default, matching Split step),
-			// and clicking Full View returns to 1:1 overview while keeping the layer focused.
 			focus("back_hair")
-			probe.click(tr("psdGuide.binding.zoomAll"))
 			probe.until("The focused layer must show through the layers above it") { probe.pixels(covered).single() == hair }
 			val dimmed = probe.pixels(aside).single()
 			guide.bindingOtherLayersMode = GuideOtherLayersMode.HIDE
@@ -608,13 +619,12 @@ class PsdGuideTest {
 		val guide = vm.psdGuide
 		settled(guide)
 		val source = assertNotNull(guide.source)
-		SceneProbe(420, 420, currentCoroutineContext()) { BindingGuidePreview(guide, source) }.use { probe ->
+		SceneProbe(420, 420, currentCoroutineContext()) { BindingGuidePreview(guide, source, vm.state.value.keymap) }.use { probe ->
 			probe.pixels()
 			probe.click(Offset(210f, 270f))
 			assertEquals(listOf(guide.layer("skirt").source.id.raw), guide.bindingFocus)
 			probe.pixels()
-			// Bottom-right corner is empty canvas outside both the framed skirt and the top-left/bottom-left bars.
-			probe.click(Offset(410f, 410f))
+			probe.click(Offset(60f, 270f))
 			assertEquals(emptyList(), guide.bindingFocus)
 		}
 		SceneProbe(420, 1200, currentCoroutineContext()) { BindingGuideControls(guide) }.use { probe ->
@@ -624,6 +634,329 @@ class PsdGuideTest {
 			assertEquals(listOf(guide.layer("front_hair").source.id.raw), guide.bindingFocus)
 			probe.click("front_hair")
 			assertEquals(emptyList(), guide.bindingFocus)
+		}
+	}
+
+	/** The canvases of the steps that pick layers, around [middle] of a scene of 840 by 600, and the eyes as their selection. */
+	private class CanvasStep(
+		val name: String,
+		val middle: Offset,
+		val preview: @Composable () -> Unit,
+		val select: () -> Unit,
+		val hasSelection: () -> Boolean,
+		val clear: () -> Unit,
+	)
+
+	private suspend fun canvasSteps(vm: PSD2LiveViewModel): List<CanvasStep> {
+		vm.openExternalFile(Characters.eyesPsd(temp).toString())
+		val guide = vm.psdGuide
+		settled(guide)
+		if (!guide.splitScanned) { guide.scan(); settled(guide) }
+		val source = assertNotNull(guide.source)
+		val keymap = vm.state.value.keymap
+		val eyes = guide.splitItems.single().offer.layerId
+		return listOf(
+			CanvasStep("Split", Offset(420f, 300f), { SplitGuidePreview(guide, source, keymap) },
+				{ guide.showSplitPreview(eyes) }, { guide.splitFocus == eyes }, { guide.showSplitPreview(null) }),
+			// Right of its layer list.
+			CanvasStep("Mesh", Offset(530f, 300f), { MeshGuidePreview(guide, source, keymap) },
+				{ guide.selectMeshLayer(eyes) }, { guide.meshFocus == eyes }, { guide.selectMeshLayer(null) }),
+			CanvasStep("Binding", Offset(420f, 300f), { BindingGuidePreview(guide, source, keymap) },
+				{ guide.bindingFocus = listOf(eyes) }, { guide.bindingFocus == listOf(eyes) }, { guide.bindingFocus = emptyList() }),
+		)
+	}
+
+	@Test fun everyCanvasOfTheGuideZoomsAndPansUnderTheMouse() = editor { vm, _ ->
+		for (step in canvasSteps(vm)) SceneProbe(840, 600, currentCoroutineContext(), step.preview).use { probe ->
+			// On the top, the skirt and the end of a leg, clear of the eyes the steps mark.
+			fun onArtwork(by: Offset) = listOf(Offset(0f, -40f), Offset(20f, 60f), Offset(-30f, 250f))
+				.map { step.middle + it + by }.map { it.x.toInt() to it.y.toInt() }.toTypedArray()
+			val artwork = probe.pixels(*onArtwork(Offset.Zero))
+			val background = setOf(ToolColors.Dark.checkerLight.toArgb(), ToolColors.Dark.checkerDark.toArgb())
+			assertTrue(artwork.none { it in background }, step.name)
+
+			val by = Offset(70f, -30f)
+			for (button in listOf(PointerButton.Primary, PointerButton.Tertiary)) {
+				probe.drag(step.middle, by, button)
+				assertEquals(artwork, probe.pixels(*onArtwork(by)), "${step.name}, $button")
+				probe.drag(step.middle, -by, button)
+				assertEquals(artwork, probe.pixels(*onArtwork(Offset.Zero)), "${step.name}, $button")
+			}
+			assertFalse(step.hasSelection(), "A drag in ${step.name} must not select")
+
+			probe.wheel(step.middle, 3f)
+			assertTrue(probe.pixels(*onArtwork(Offset.Zero)).last() in background, "${step.name} must zoom out")
+			probe.move(step.middle + Offset(250f, -200f)) // Beside the artwork, where nothing lights up.
+			probe.key(Key.MoveHome)
+			probe.until("${step.name} must show everything again") { probe.pixels(*onArtwork(Offset.Zero)) == artwork }
+		}
+	}
+
+	@Test fun onlyTheSplitStepDropsASelectionThatLeavesTheView() = editor { vm, _ ->
+		for (step in canvasSteps(vm)) SceneProbe(840, 600, currentCoroutineContext(), step.preview).use { probe ->
+			probe.pixels()
+			step.select()
+			repeat(3) { probe.pixels() } // The camera glides to the eyes where the step frames its selection.
+			fun belowTheEyes(draggedBy: Int) = 420 + draggedBy to 450
+			val face = probe.pixels(belowTheEyes(0))
+			if (step.name != "Binding") {
+				step.clear()
+				repeat(3) { probe.pixels() }
+				probe.drag(step.middle, Offset(90f, 40f))
+				step.select()
+				probe.until("${step.name} must frame a selection wherever the view was moved") { probe.pixels(belowTheEyes(0)) == face }
+			}
+
+			probe.drag(step.middle, Offset(-220f, 0f))
+			probe.pixels()
+			assertTrue(step.hasSelection(), step.name)
+			if (step.name != "Binding") { // Which frames a selection only on request.
+				probe.key(Key.F)
+				probe.until("${step.name} must frame the selection again") { probe.pixels(belowTheEyes(0)) == face }
+				probe.drag(step.middle, Offset(-220f, 0f))
+			}
+			probe.drag(step.middle, Offset(-170f, 0f))
+			repeat(3) { probe.pixels() }
+			if (step.name == "Split") {
+				assertFalse(step.hasSelection())
+				assertEquals(face, probe.pixels(belowTheEyes(-390)), "The view must stay where it was dragged")
+			} else {
+				assertTrue(step.hasSelection(), step.name)
+			}
+		}
+	}
+
+	@Test fun theSplitStepKeepsItsSelectionCloseToTheView() = editor { vm, _ ->
+		val split = canvasSteps(vm).first()
+		var size by mutableStateOf(DpSize(840.dp, 600.dp))
+		SceneProbe(840, 600, currentCoroutineContext()) { Box(Modifier.fillMaxSize()) { Box(Modifier.size(size)) { split.preview() } } }.use { probe ->
+			fun select() {
+				split.select()
+				repeat(3) { probe.pixels() }
+				assertTrue(split.hasSelection())
+			}
+			/** [move] keeps the selection as often as [times] says, and drops it once more. */
+			fun dropsAfter(times: Int, what: String, move: () -> Unit) {
+				select()
+				repeat(times) { move() }
+				probe.pixels()
+				assertTrue(split.hasSelection(), "$what, $times times")
+				move()
+				probe.pixels()
+				assertFalse(split.hasSelection(), "$what, once more")
+			}
+			probe.pixels()
+			// 1.15 to the 4th is 1.75 times farther away, to the 5th 2.01 times: the limit is at 1 / 0.55.
+			dropsAfter(4, "Zooming out") { probe.wheel(split.middle, 1f) }
+			// And 2.31 and 2.66 times closer: here it is at 2.6.
+			dropsAfter(6, "Zooming in") { probe.wheel(split.middle, -1f) }
+			// 44% of the canvas are 264 pixels down and 369 across.
+			dropsAfter(4, "Dragging up") { probe.drag(split.middle, Offset(0f, -60f)) }
+			dropsAfter(4, "Dragging down") { probe.drag(split.middle, Offset(0f, 60f)) }
+			dropsAfter(6, "Dragging to the side") { probe.drag(split.middle, Offset(60f, 0f)) }
+
+			// Another size of the canvas is neither: the focused layer is as much in the middle as it was.
+			for ((from, to) in listOf(DpSize(420.dp, 300.dp) to DpSize(840.dp, 600.dp), DpSize(840.dp, 600.dp) to DpSize(420.dp, 300.dp))) {
+				size = from
+				select()
+				val middle = Offset(from.width.value / 2, from.height.value / 2)
+				probe.drag(middle, Offset(12f, 0f))
+				probe.wheel(middle, if (from.width < to.width) 1f else -1f)
+				size = to
+				repeat(3) { probe.pixels() }
+				probe.drag(Offset(to.width.value / 2, to.height.value / 2), Offset(8f, 0f))
+				probe.pixels()
+				assertTrue(split.hasSelection(), "$from to $to")
+				split.clear()
+				repeat(3) { probe.pixels() }
+			}
+		}
+	}
+
+	@Test fun escapeAndHomeDropTheSelectionAsEachStepDoes() = editor { vm, _ ->
+		for (step in canvasSteps(vm)) SceneProbe(840, 600, currentCoroutineContext(), step.preview).use { probe ->
+			probe.drag(step.middle, Offset(20f, 0f)) // Which gives the canvas the keys.
+			for ((key, keeps) in listOf(Key.Escape to false, Key.MoveHome to (step.name == "Binding"))) {
+				step.select()
+				probe.pixels()
+				probe.key(key)
+				probe.pixels()
+				assertEquals(keeps, step.hasSelection(), "${step.name}, $key")
+			}
+			// A chip of the bar leaves the keys to the canvas.
+			val chip = when (step.name) {
+				"Mesh" -> tr("psdGuide.mesh.fitView")
+				"Binding" -> tr("psdGuide.binding.zoomAll")
+				else -> continue
+			}
+			step.select()
+			probe.click(chip)
+			probe.pixels()
+			assertTrue(step.hasSelection(), step.name)
+			probe.key(Key.Escape)
+			assertFalse(step.hasSelection(), "${step.name} after a click on '$chip'")
+		}
+	}
+
+	@Test fun aSecondClickOnTheOnlyLayerThereClearsTheMeshFocus() = editor { vm, _ ->
+		val mesh = canvasSteps(vm)[1]
+		val guide = vm.psdGuide
+		SceneProbe(840, 600, currentCoroutineContext(), mesh.preview).use { probe ->
+			probe.pixels()
+			probe.click(mesh.middle + Offset(-30f, 250f)) // The end of a leg.
+			assertNotNull(guide.meshFocus)
+			repeat(3) { probe.pixels() } // The camera brings it into the middle.
+			probe.click(mesh.middle)
+			assertNull(guide.meshFocus)
+		}
+	}
+
+	@Test fun theMeshCameraStaysOnAFramedLayerWhoseBoundsChange() = editor { vm, _ ->
+		// A higher alpha threshold leaves nothing of this layer but a strip at its right end, and narrows the character.
+		val figure = Characters.figure().source
+		val glow = WorkspaceSourceLayer(LayerId("glow"), "glow", "", SourceLayerKind.Raster, true, 9, LayerBounds(10, 300, 130, 100), 1f,
+			false, LayerBlend.Normal, ChannelMask.ALL,
+			LayerRaster(130, 100, ByteArray(130 * 100 * 4) { if (it % 4 != 3) 90 else if (it / 4 % 130 > 100) -1 else 20 }), null, null, false)
+		val psd = PsdWriter.write(figure.widthPx, figure.heightPx, figure.layers + glow, figure.groups)
+		vm.openExternalFile(Files.write(temp.resolve("glow.psd"), psd).toString())
+		val guide = vm.psdGuide
+		settled(guide)
+		fun source() = assertNotNull(guide.source)
+		for (width in listOf(600, 840)) {
+			guide.applyGlobalMesh(assertNotNull(guide.guide).globalMeshSettings(source()).copy(alphaThreshold = 1))
+			settled(guide)
+			guide.selectMeshLayer(source().model.analysis.layers.single { it.source.name == "glow" }.source.id.raw)
+			SceneProbe(width, 600, currentCoroutineContext()) { MeshGuidePreview(guide, source(), vm.state.value.keymap) }.use { probe ->
+				val middle = (width + 220) / 2
+				val around = (-100..100 step 4).flatMap { listOf(middle + it to 300, middle to 300 + it) }.toTypedArray()
+				probe.pixels()
+				guide.applyGlobalMesh(assertNotNull(guide.guide).globalMeshSettings(source()).copy(alphaThreshold = 30))
+				settled(guide)
+				repeat(4) { probe.pixels() }
+				val followed = probe.pixels(*around)
+				probe.click(tr("psdGuide.mesh.fitView"))
+				repeat(3) { probe.pixels() }
+				assertEquals(probe.pixels(*around), followed, "On a canvas in $width pixels")
+			}
+		}
+	}
+
+	@Test fun theBindingStepNamesOnlyLayersInView() = editor { vm, _ ->
+		val binding = canvasSteps(vm).last()
+		SceneProbe(840, 600, currentCoroutineContext(), binding.preview).use { probe ->
+			vm.psdGuide.bindingOtherLayersMode = GuideOtherLayersMode.SHOW
+			val edge = (60..540 step 2).map { 825 to it }.toTypedArray()
+			probe.drag(binding.middle, Offset(400f, 0f))
+			probe.drag(Offset(100f, 300f), Offset(400f, 0f))
+			probe.move(Offset(100f, 300f))
+			val empty = probe.pixels(*edge)
+			binding.select()
+			probe.pixels()
+			assertEquals(empty, probe.pixels(*edge))
+		}
+	}
+
+	@Test fun theBarOfTheBindingStepFitsANarrowCanvas() = editor { vm, _ ->
+		val binding = canvasSteps(vm).last()
+		SceneProbe(200, 400, currentCoroutineContext(), binding.preview).use { probe ->
+			binding.select()
+			repeat(3) { probe.pixels() }
+			val chips = listOf("psdGuide.binding.zoomAll", "psdGuide.binding.zoomFocus", "psdGuide.mesh.others.dim",
+				"psdGuide.mesh.others.hide", "psdGuide.mesh.others.show").map { probe.bounds(tr(it)) }
+			for (chip in chips) assertTrue(chip.left >= 0f && chip.right <= 200f && chip.width > 20f, "$chips")
+			for ((index, chip) in chips.withIndex()) assertTrue(chips.drop(index + 1).none { it.overlaps(chip) }, "$chips")
+		}
+	}
+
+	@Test fun tuningTheMeshLeavesAMovedViewAlone() = editor { vm, _ ->
+		// A glow beside the figure that only a low alpha threshold counts as artwork.
+		val figure = Characters.figure().source
+		val glow = WorkspaceSourceLayer(LayerId("glow"), "glow", "", SourceLayerKind.Raster, true, 9, LayerBounds(10, 300, 40, 40), 1f,
+			false, LayerBlend.Normal, ChannelMask.ALL, LayerRaster(40, 40, ByteArray(40 * 40 * 4) { if (it % 4 == 3) 20 else 90 }), null, null, false)
+		val psd = PsdWriter.write(figure.widthPx, figure.heightPx, figure.layers + glow, figure.groups)
+		vm.openExternalFile(Files.write(temp.resolve("glow.psd"), psd).toString())
+		val guide = vm.psdGuide
+		settled(guide)
+		fun source() = assertNotNull(guide.source)
+		SceneProbe(840, 600, currentCoroutineContext()) { MeshGuidePreview(guide, source(), vm.state.value.keymap) }.use { probe ->
+			probe.pixels()
+			probe.drag(Offset(530f, 300f), Offset(70f, -30f))
+			probe.wheel(Offset(530f, 300f), -2f)
+			probe.move(Offset(800f, 560f)) // Beside the artwork, where nothing lights up.
+			val artwork = arrayOf(600 to 230, 620 to 330, 570 to 520)
+			val before = probe.pixels(*artwork)
+
+			val character = source().model.analysis.anchors.character
+			guide.applyGlobalMesh(assertNotNull(guide.guide).globalMeshSettings(source()).copy(alphaThreshold = 30))
+			settled(guide)
+			assertNotEquals(character, source().model.analysis.anchors.character, "What the overview shows must have changed")
+			repeat(3) { probe.pixels() }
+			assertEquals(before, probe.pixels(*artwork))
+		}
+	}
+
+	@Test fun theBindingCameraFollowsTheSelectionOnRequest() = editor { vm, _ ->
+		vm.openExternalFile(Characters.figurePsd(temp).toString())
+		val guide = vm.psdGuide
+		settled(guide)
+		val source = assertNotNull(guide.source)
+		val focusChip = tr("psdGuide.binding.zoomFocus")
+		val allChip = tr("psdGuide.binding.zoomAll")
+		fun focus(vararg names: String) { guide.bindingFocus = names.map { guide.layer(it).source.id.raw } }
+
+		// The scene has the PSD's size, so its pixels are the canvas's while everything shows.
+		SceneProbe(420, 420, currentCoroutineContext()) { BindingGuidePreview(guide, source, vm.state.value.keymap) }.use { probe ->
+			/** Waits until [layer] shows its pixel [from] at [at], off by what magnifying it blends in. */
+			suspend fun shows(layer: String, from: Pair<Int, Int>, at: Pair<Int, Int>, message: String) {
+				val expected = guide.layer(layer).pixel(from)
+				probe.until("$message: the $layer's $from must show at $at") {
+					val actual = probe.pixels(at).single()
+					listOf(16, 8, 0).all { abs((expected shr it and 0xff) - (actual shr it and 0xff)) <= 2 }
+				}
+			}
+			val middle = 210 to 210
+			probe.pixels()
+			assertFalse(probe.has(focusChip))
+			val allChipAt = probe.at(allChip)
+
+			focus("face")
+			shows("face", 190 to 100, 190 to 100, "Selecting a layer must leave the view alone")
+			assertTrue(probe.has(focusChip))
+			focus("skirt")
+			shows("skirt", 210 to 270, 210 to 270, "As must selecting another one")
+			probe.click(focusChip)
+			shows("skirt", 210 to 267, middle, "The skirt must move into the middle")
+			shows("skirt", 181 to 267, 130 to 210, "The skirt must fill the view")
+			focus("face")
+			shows("face", 210 to 70, middle, "The camera must go on to the next layer")
+			guide.bindingOtherLayersMode = GuideOtherLayersMode.HIDE
+			assertEquals(allChipAt, probe.at(allChip), "The chip must not move, whatever is selected and shown")
+			probe.click(allChipAt)
+			repeat(3) { probe.pixels() }
+			probe.click(allChipAt) // The second half of a double click.
+			assertEquals(GuideOtherLayersMode.HIDE, guide.bindingOtherLayersMode)
+			assertEquals(listOf(guide.layer("face").source.id.raw), guide.bindingFocus)
+			shows("face", 190 to 100, 190 to 100, "Everything must show again")
+			guide.bindingOtherLayersMode = GuideOtherLayersMode.DIM
+
+			// A view moved by hand stays there whatever is selected, until it is asked for everything.
+			probe.drag(Offset(210f, 330f), Offset(40f, 20f))
+			focus("skirt")
+			shows("skirt", 210 to 270, 250 to 290, "Selecting a layer must leave a moved view alone")
+			focus()
+			shows("skirt", 210 to 270, 250 to 290, "Deselecting it must as well")
+			assertFalse(probe.has(focusChip))
+			probe.click(allChip)
+			shows("skirt", 210 to 270, 210 to 270, "Everything must show again")
+
+			// The keys do the same, and without a selection to follow the camera shows everything.
+			probe.click(Offset(210f, 270f))
+			shows("skirt", 210 to 270, 210 to 270, "Clicking a layer must leave the view alone")
+			probe.key(Key.F)
+			shows("skirt", 210 to 267, middle, "The skirt must move into the middle")
+			probe.key(Key.Escape)
+			assertEquals(emptyList(), guide.bindingFocus)
+			shows("skirt", 210 to 270, 210 to 270, "Everything must show again")
 		}
 	}
 
@@ -748,7 +1081,7 @@ class PsdGuideTest {
 		val backSmall = makeQuadLayer("back", order = 1, left = 40f, top = 40f, w = 80, h = 80) { _, _ -> true }
 		val frontArch = makeQuadLayer("front", order = 5, left = 10f, top = 10f, w = 140, h = 140) { x, y -> y < 40 || x < 35 || x >= 105 }
 		val layers = listOf(backSmall, frontArch)
-		val vp = MeshGuideViewport(androidx.compose.ui.unit.IntSize(800, 600), centerX = 100f, centerY = 90f, scale = 0.45f)
+		val vp = GuideViewport(androidx.compose.ui.unit.IntSize(800, 600), centerX = 100f, centerY = 90f, scale = 0.45f)
 		assertEquals(listOf("back"), hitTestMeshLayers(vp.toCanvas(80f, 80f), vp, layers).map { it.layerId })
 		assertEquals(listOf("front", "back"), hitTestMeshLayers(vp.toCanvas(42f, 45f), vp, layers).map { it.layerId })
 		assertTrue(hitTestMeshLayers(vp.toCanvas(5f, 5f), vp, layers).isEmpty())
@@ -851,13 +1184,42 @@ class PsdGuideTest {
 			scene.sendPointerEvent(PointerEventType.Release, point, button = PointerButton.Primary)
 		}
 
-		fun click(text: String) {
+		/** Drags from [from] by [by], in steps as a hand does. */
+		fun drag(from: Offset, by: Offset, button: PointerButton = PointerButton.Primary) {
+			move(from)
+			scene.sendPointerEvent(PointerEventType.Press, from, button = button)
+			for (step in 1..10) move(from + by * (step / 10f))
+			scene.sendPointerEvent(PointerEventType.Release, from + by, button = button)
+		}
+
+		/** Turns the wheel by [notches], positive ones towards the user. */
+		fun wheel(at: Offset, notches: Float) {
+			move(at)
+			scene.sendPointerEvent(PointerEventType.Scroll, at, scrollDelta = Offset(0f, notches))
+		}
+
+		@OptIn(InternalComposeUiApi::class)
+		fun key(key: Key) {
+			scene.sendKeyEvent(KeyEvent(key, KeyEventType.KeyDown))
+			scene.sendKeyEvent(KeyEvent(key, KeyEventType.KeyUp))
+		}
+
+		private fun find(text: String): SemanticsNode? {
 			fun find(node: SemanticsNode): SemanticsNode? =
 				if (node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == text }) node
 				else node.children.firstNotNullOfOrNull(::find)
 			pixels()
-			click(assertNotNull(scene.semanticsOwners.firstNotNullOfOrNull { find(it.rootSemanticsNode) }, "No '$text' to click").boundsInRoot.center)
+			return scene.semanticsOwners.firstNotNullOfOrNull { find(it.rootSemanticsNode) }
 		}
+
+		fun has(text: String): Boolean = find(text) != null
+
+		/** Where [text] is laid out, whether or not anything clips it. */
+		fun bounds(text: String): Rect = assertNotNull(find(text), "No '$text' there").let { Rect(it.positionInRoot, it.size.toSize()) }
+
+		fun at(text: String): Offset = bounds(text).center
+
+		fun click(text: String) = click(at(text))
 
 		override fun close() = scene.close()
 	}

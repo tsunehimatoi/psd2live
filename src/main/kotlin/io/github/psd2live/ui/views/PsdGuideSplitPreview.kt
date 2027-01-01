@@ -1,10 +1,6 @@
 package io.github.psd2live.ui.views
 
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
@@ -12,14 +8,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -30,18 +21,6 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onKeyEvent
-import androidx.compose.ui.input.key.type
-import androidx.compose.ui.input.pointer.PointerButton
-import androidx.compose.ui.input.pointer.PointerEventType
-import androidx.compose.ui.input.pointer.PointerIcon
-import androidx.compose.ui.input.pointer.onPointerEvent
-import androidx.compose.ui.input.pointer.pointerHoverIcon
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -62,22 +41,13 @@ import io.github.psd2live.ui.components.BatchSplitItemState
 import io.github.psd2live.ui.state.Keymap
 import io.github.psd2live.ui.state.PsdGuideState
 import io.github.psd2live.ui.state.ShortcutAction
-import io.github.psd2live.ui.state.ShortcutScope
-import io.github.psd2live.ui.state.buttonBindingOf
-import io.github.psd2live.ui.state.wheelBindingOf
 import io.github.psd2live.ui.theme.Corners
 import io.github.psd2live.ui.theme.LocalToolColors
 import io.github.psd2live.ui.theme.LocalToolTypography
-import io.github.psd2live.ui.theme.Motion
 import io.github.psd2live.ui.theme.Spacing
 import io.github.psd2live.ui.theme.ToolColors
-import io.github.psd2live.ui.theme.handCursor
 import io.github.psd2live.ui.utils.toImageBitmapFast
 import io.github.psd2live.ui.views.texture.canvasChrome
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.launch
-import java.awt.Cursor
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -149,9 +119,11 @@ private fun buildSplitComponentMeshes(
     }
 }
 
+private val SplitFraming = GuideFraming(inset = 14.dp, margin = 0.55f, maxZoom = 16f)
+
 private fun hitTestSplitLayer(
     position: Offset,
-    viewport: GuideCameraViewport?,
+    viewport: GuideViewport?,
     candidates: List<BatchSplitItemState>,
 ): BatchSplitItemState? {
     viewport ?: return null
@@ -171,11 +143,10 @@ private fun hitTestSplitLayer(
 /**
  * Interactive full-canvas preview for the Split step:
  * - Renders the full source artwork so zooming in on a layer keeps surrounding context visible.
- * - Reuses [CanvasNavigation] + [Keymap] for wheel zoom, pan drag, zoom drag, Spacebar pan, and zoom shortcuts.
+ * - Zooms and pans with the [GuideCamera] every step shares.
  * - Selecting a layer smoothly animates camera framing and tints its real mesh triangles + outer contour.
  * - Panning away or zooming far from the focused layer automatically clears selection without snapping back.
  */
-@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 internal fun SplitGuidePreview(
     state: PsdGuideState,
@@ -185,18 +156,11 @@ internal fun SplitGuidePreview(
     val colors = LocalToolColors.current
     val typography = LocalToolTypography.current
     val measurer = rememberTextMeasurer()
-    val scope = rememberCoroutineScope()
-    val density = LocalDensity.current.density
-    val insetPx = with(LocalDensity.current) { 14.dp.toPx() }
-    val focusRequester = remember { FocusRequester() }
 
     val candidates = state.splitItems
     val baseModel = state.guide?.base?.model ?: source.model
     val analysis = baseModel.analysis
     val image = remember(analysis.preview) { analysis.preview.toImageBitmapFast() }
-    val characterBounds = analysis.anchors.character
-    val defaultCenterX = (characterBounds.left + characterBounds.right) * 0.5f
-    val defaultCenterY = (characterBounds.top + characterBounds.bottom) * 0.5f
 
     val meshesByLayerId = remember(baseModel, candidates) {
         candidates.associate { it.offer.layerId to buildSplitComponentMeshes(baseModel, it) }
@@ -205,182 +169,49 @@ internal fun SplitGuidePreview(
     val focusedItem = remember(candidates, state.splitFocus) {
         state.splitFocus?.let { id -> candidates.firstOrNull { it.offer.layerId == id } }
     }
-
-    var canvasSize by remember { mutableStateOf(IntSize.Zero) }
+    val focusedBounds = focusedItem?.offer?.plan?.componentBounds?.reduceOrNull(Bounds::union)
     var hoveredLayerId by remember { mutableStateOf<String?>(null) }
 
-    // Camera state in source-image coordinates + relative zoom (1f = full character overview).
-    val camCenterX = remember(baseModel) { Animatable(defaultCenterX) }
-    val camCenterY = remember(baseModel) { Animatable(defaultCenterY) }
-    val camZoom = remember(baseModel) { Animatable(1f) }
-    var cameraAnimJob by remember { mutableStateOf<Job?>(null) }
+    val camera = rememberGuideCamera(analysis.anchors.character, SplitFraming, focusedBounds)
     var skipNextResetAnimation by remember { mutableStateOf(false) }
-    var focusedTarget by remember { mutableStateOf<GuideCameraTarget?>(null) }
-    var initializedSize by remember(baseModel) { mutableStateOf(false) }
-
-    // Pointer / keyboard navigation state matching AtlasPageView & main canvas.
-    var spaceHeld by remember { mutableStateOf(false) }
-    var isPanning by remember { mutableStateOf(false) }
-    val pointerNav = remember {
-        object {
-            var panFrom: Offset? = null
-            var panButton: PointerButton? = null
-            var zoomDragAnchor: Offset? = null
-            var zoomDragLastY: Float = 0f
-            var primaryDownAt: Offset? = null
-            var primaryDragged: Boolean = false
-        }
-    }
-
-    val baseScale = remember(canvasSize, characterBounds, image.width, image.height, insetPx) {
-        computeGuideBaseScale(canvasSize, characterBounds, image.width, image.height, insetPx)
-    }
-
-    fun currentViewport(): GuideCameraViewport? {
-        if (canvasSize.width <= 0 || canvasSize.height <= 0) return null
-        return GuideCameraViewport(
-            canvasSize = canvasSize,
-            centerX = camCenterX.value,
-            centerY = camCenterY.value,
-            scale = (baseScale * camZoom.value).coerceAtLeast(1e-4f),
-        )
-    }
-
-    fun cancelCameraAnimation() {
-        cameraAnimJob?.cancel()
-        cameraAnimJob = null
-    }
-
-    fun animateCameraTo(target: GuideCameraTarget, snap: Boolean = false) {
-        cancelCameraAnimation()
-        cameraAnimJob = scope.launch {
-            if (snap) {
-                camCenterX.snapTo(target.centerX)
-                camCenterY.snapTo(target.centerY)
-                camZoom.snapTo(target.zoom)
-            } else {
-                val spec = tween<Float>(Motion.Fold, easing = FastOutSlowInEasing)
-                coroutineScope {
-                    launch { camCenterX.animateTo(target.centerX, spec) }
-                    launch { camCenterY.animateTo(target.centerY, spec) }
-                    launch { camZoom.animateTo(target.zoom, spec) }
-                }
-            }
-        }
-    }
 
     fun checkAutoDeselect() {
-        val focused = focusedItem ?: return
-        val target = focusedTarget ?: return
-        val vp = currentViewport() ?: return
-        val compBounds = focused.offer.plan.componentBounds
-        if (compBounds.isEmpty()) return
-        val union = compBounds.reduce(Bounds::union)
-        val unionRect = vp.toCanvasRect(union)
-        val viewCenter = Offset(canvasSize.width * 0.5f, canvasSize.height * 0.5f)
-        val dx = abs(unionRect.center.x - viewCenter.x)
-        val dy = abs(unionRect.center.y - viewCenter.y)
-        val maxDx = maxOf(canvasSize.width * 0.44f, unionRect.width * 0.70f)
-        val maxDy = maxOf(canvasSize.height * 0.44f, unionRect.height * 0.70f)
-        val zoomOutTooFar = camZoom.value < target.zoom * 0.55f
-        val zoomInTooFar = camZoom.value > target.zoom * 2.6f
+        val viewport = camera.viewport ?: return
+        val focusedRect = viewport.toCanvasRect(focusedBounds ?: return)
+        val view = viewport.canvasSize
+        val dx = abs(focusedRect.center.x - view.width * 0.5f)
+        val dy = abs(focusedRect.center.y - view.height * 0.5f)
+        val maxDx = maxOf(view.width * 0.44f, focusedRect.width * 0.70f)
+        val maxDy = maxOf(view.height * 0.44f, focusedRect.height * 0.70f)
+        val zoomOutTooFar = camera.zoomSinceFramed < 0.55f
+        val zoomInTooFar = camera.zoomSinceFramed > 2.6f
         val pannedAway = dx > maxDx || dy > maxDy
         if (zoomOutTooFar || zoomInTooFar || pannedAway) {
-            skipNextResetAnimation = true
             state.showSplitPreview(null)
+            skipNextResetAnimation = state.splitFocus == null
         }
     }
 
-    fun zoomAbout(anchorScreen: Offset, wheelDelta: Float) {
-        val vp = currentViewport() ?: return
-        cancelCameraAnimation()
-        val oldZoom = camZoom.value.toDouble()
-        val nextZoom = CanvasNavigation.wheelZoom(oldZoom, wheelDelta).toFloat()
-        if (nextZoom == camZoom.value) return
-        val anchorImage = vp.toImage(anchorScreen)
-        val nextScale = (baseScale * nextZoom).coerceAtLeast(1e-4f)
-        val nextCenterX = anchorImage.x - (anchorScreen.x - canvasSize.width * 0.5f) / nextScale
-        val nextCenterY = anchorImage.y - (anchorScreen.y - canvasSize.height * 0.5f) / nextScale
-        scope.launch {
-            camZoom.snapTo(nextZoom)
-            camCenterX.snapTo(nextCenterX)
-            camCenterY.snapTo(nextCenterY)
-            checkAutoDeselect()
-        }
-    }
-
-    fun panBy(deltaScreen: Offset) {
-        val vp = currentViewport() ?: return
-        cancelCameraAnimation()
-        val nextCenterX = camCenterX.value - deltaScreen.x / vp.scale
-        val nextCenterY = camCenterY.value - deltaScreen.y / vp.scale
-        scope.launch {
-            camCenterX.snapTo(nextCenterX)
-            camCenterY.snapTo(nextCenterY)
-            checkAutoDeselect()
-        }
-    }
-
-    fun runSplitNavCommand(action: ShortcutAction?): Boolean {
-        val center = Offset(canvasSize.width * 0.5f, canvasSize.height * 0.5f)
-        return when (action) {
-            ShortcutAction.ZOOM_IN -> { zoomAbout(center, -1f); true }
-            ShortcutAction.ZOOM_OUT -> { zoomAbout(center, 1f); true }
-            ShortcutAction.CANCEL -> {
-                if (state.splitFocus != null) {
-                    state.showSplitPreview(null)
-                    true
-                } else false
-            }
-            ShortcutAction.FRAME_VIEW -> {
-                val focused = focusedItem
-                if (focused != null && focused.offer.plan.componentBounds.isNotEmpty()) {
-                    val union = focused.offer.plan.componentBounds.reduce(Bounds::union)
-                    animateCameraTo(computeGuideFocusTarget(canvasSize, baseScale, union, insetPx))
-                } else {
-                    animateCameraTo(GuideCameraTarget(defaultCenterX, defaultCenterY, 1f))
-                }
+    fun runSplitNavCommand(action: ShortcutAction): Boolean = when (action) {
+        ShortcutAction.CANCEL -> {
+            if (state.splitFocus != null) {
+                state.showSplitPreview(null)
                 true
-            }
-            ShortcutAction.RESET_CAMERA, ShortcutAction.ZOOM_RESET -> {
-                if (state.splitFocus != null) {
-                    state.showSplitPreview(null)
-                } else {
-                    animateCameraTo(GuideCameraTarget(defaultCenterX, defaultCenterY, 1f))
-                }
-                true
-            }
-            else -> false
+            } else false
         }
+        ShortcutAction.FRAME_VIEW -> { camera.frame(focusedBounds); true }
+        ShortcutAction.RESET_CAMERA -> {
+            if (state.splitFocus != null) state.showSplitPreview(null) else camera.frame(null)
+            true
+        }
+        else -> false
     }
 
-    // Animate camera framing whenever selection changes (or snap on initial layout).
-    LaunchedEffect(focusedItem?.offer?.layerId, canvasSize, baseScale) {
-        if (canvasSize.width <= 0 || canvasSize.height <= 0) return@LaunchedEffect
-        val firstLayout = !initializedSize
-        initializedSize = true
-        val focused = focusedItem
-        if (focused != null && focused.offer.plan.componentBounds.isNotEmpty()) {
-            skipNextResetAnimation = false
-            val union = focused.offer.plan.componentBounds.reduce(Bounds::union)
-            val target = computeGuideFocusTarget(canvasSize, baseScale, union, insetPx)
-            focusedTarget = target
-            animateCameraTo(target, snap = firstLayout)
-        } else {
-            focusedTarget = null
-            if (skipNextResetAnimation) {
-                skipNextResetAnimation = false
-            } else {
-                animateCameraTo(GuideCameraTarget(defaultCenterX, defaultCenterY, 1f), snap = firstLayout)
-            }
-        }
+    // Animate camera framing whenever selection changes.
+    LaunchedEffect(focusedItem?.offer?.layerId) {
+        if (focusedBounds != null || !skipNextResetAnimation) camera.frame(focusedBounds)
+        skipNextResetAnimation = false
     }
-
-    val currentCandidates by rememberUpdatedState(candidates)
-    val currentBusy by rememberUpdatedState(state.busy)
-    val currentFocusedId by rememberUpdatedState(focusedItem?.offer?.layerId)
-    val currentKeymap by rememberUpdatedState(keymap)
-    val currentSpace by rememberUpdatedState(spaceHeld)
 
     val hoveredItem = remember(hoveredLayerId, candidates) {
         hoveredLayerId?.let { id -> candidates.firstOrNull { it.offer.layerId == id } }
@@ -405,136 +236,28 @@ internal fun SplitGuidePreview(
 
     val palette = splitPartPalette(colors)
     val hoveredComponent = state.splitHoveredComponent
-    val grabbingCursor = remember { PointerIcon(Cursor.getPredefinedCursor(Cursor.MOVE_CURSOR)) }
 
     GuideCanvasFrame(Modifier.fillMaxSize()) {
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
-                .focusRequester(focusRequester)
-                .onKeyEvent { event ->
-                    if (event.key == Key.Spacebar) {
-                        spaceHeld = event.type == KeyEventType.KeyDown
-                        return@onKeyEvent true
-                    }
-                    if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
-                    runSplitNavCommand(currentKeymap.match(event, ShortcutScope.CANVAS))
-                }
-                .focusable()
-                .onSizeChanged { canvasSize = it }
-                .then(
-                    if (isPanning || spaceHeld) Modifier.pointerHoverIcon(grabbingCursor)
-                    else Modifier.handCursor(hoveredLayerId != null && !state.busy),
-                )
-                .onPointerEvent(PointerEventType.Scroll) { event ->
-                    val change = event.changes.firstOrNull() ?: return@onPointerEvent
-                    val notch = wheelBindingOf(change.scrollDelta, event.keyboardModifiers)
-                    if (runSplitNavCommand(currentKeymap.mouseCommand(notch, ShortcutScope.CANVAS))) {
-                        change.consume()
-                        return@onPointerEvent
-                    }
-                    val delta = if (change.scrollDelta.y != 0f) change.scrollDelta.y else change.scrollDelta.x
-                    if (delta == 0f) return@onPointerEvent
-                    zoomAbout(change.position, delta)
-                    change.consume()
-                }
-                .onPointerEvent(PointerEventType.Press) { event ->
-                    val change = event.changes.firstOrNull() ?: return@onPointerEvent
-                    focusRequester.requestFocus()
-                    val pressed = buttonBindingOf(event.button, event.keyboardModifiers)
-                    val gesture = currentKeymap.gesture(pressed)
-                    if (CanvasNavigation.pans(gesture, event.button, currentSpace)) {
-                        pointerNav.panFrom = change.position
-                        pointerNav.panButton = event.button
-                        isPanning = true
-                        if (hoveredLayerId != null) hoveredLayerId = null
-                        change.consume()
-                    } else if (gesture == ShortcutAction.ZOOM_DRAG) {
-                        pointerNav.zoomDragAnchor = change.position
-                        pointerNav.zoomDragLastY = change.position.y
-                        pointerNav.panButton = event.button
-                        if (hoveredLayerId != null) hoveredLayerId = null
-                        change.consume()
-                    } else if (runSplitNavCommand(currentKeymap.mouseCommand(pressed, ShortcutScope.CANVAS))) {
-                        change.consume()
-                    } else if (event.button == PointerButton.Primary && !currentBusy) {
-                        pointerNav.primaryDownAt = change.position
-                        pointerNav.primaryDragged = false
-                        change.consume()
-                    }
-                }
-                .onPointerEvent(PointerEventType.Move) { event ->
-                    val change = event.changes.firstOrNull() ?: return@onPointerEvent
-                    val zoomAnchor = pointerNav.zoomDragAnchor
-                    if (zoomAnchor != null) {
-                        zoomAbout(zoomAnchor, (change.position.y - pointerNav.zoomDragLastY) / (24f * density))
-                        pointerNav.zoomDragLastY = change.position.y
-                        change.consume()
-                        return@onPointerEvent
-                    }
-                    val from = pointerNav.panFrom
-                    if (from != null) {
-                        panBy(change.position - from)
-                        pointerNav.panFrom = change.position
-                        change.consume()
-                        return@onPointerEvent
-                    }
-                    val down = pointerNav.primaryDownAt
-                    if (down != null && (change.position - down).getDistance() > 4f * density) {
-                        pointerNav.primaryDragged = true
-                    }
-                    if (change.pressed) {
-                        if (hoveredLayerId != null) hoveredLayerId = null
-                        return@onPointerEvent
-                    }
-                    val nextHover = if (!currentBusy) {
-                        hitTestSplitLayer(change.position, currentViewport(), currentCandidates)?.offer?.layerId
-                    } else null
-                    if (nextHover != hoveredLayerId) hoveredLayerId = nextHover
-                }
-                .onPointerEvent(PointerEventType.Release) { event ->
-                    val change = event.changes.firstOrNull()
-                    if (pointerNav.panButton != null && (event.button == null || event.button == pointerNav.panButton)) {
-                        pointerNav.panFrom = null
-                        pointerNav.zoomDragAnchor = null
-                        pointerNav.panButton = null
-                        if (isPanning) isPanning = false
-                        change?.consume()
-                        return@onPointerEvent
-                    }
-                    val down = pointerNav.primaryDownAt
-                    if (down != null && event.button == PointerButton.Primary) {
-                        val dragged = pointerNav.primaryDragged
-                        pointerNav.primaryDownAt = null
-                        pointerNav.primaryDragged = false
-                        if (!dragged && !currentBusy && change != null) {
-                            val hit = hitTestSplitLayer(change.position, currentViewport(), currentCandidates)
-                            if (hit != null) {
-                                state.showSplitPreview(hit.offer.layerId)
-                            } else if (currentFocusedId != null) {
-                                state.showSplitPreview(null)
-                            }
-                        }
-                        change?.consume()
-                    }
-                }
-                .onPointerEvent(PointerEventType.Exit) {
-                    if (hoveredLayerId != null) hoveredLayerId = null
-                    if (pointerNav.panFrom == null && pointerNav.zoomDragAnchor == null) {
-                        pointerNav.primaryDownAt = null
-                        pointerNav.primaryDragged = false
-                    }
-                },
+                .guideCanvasInput(
+                    camera = camera,
+                    keymap = keymap,
+                    overTarget = hoveredLayerId != null && !state.busy,
+                    onHover = { at ->
+                        hoveredLayerId = at?.takeUnless { state.busy }
+                            ?.let { hitTestSplitLayer(it, camera.viewport, candidates) }?.offer?.layerId
+                    },
+                    onClick = { at ->
+                        state.showSplitPreview(hitTestSplitLayer(at, camera.viewport, candidates)?.offer?.layerId)
+                    },
+                    onCommand = { runSplitNavCommand(it) },
+                    onMoved = { checkAutoDeselect() },
+                ),
         ) {
-            if (size.width <= 0f || size.height <= 0f) return@Canvas
-
             drawGuideChecker(light = colors.checkerLight, dark = colors.checkerDark)
-            val vp = GuideCameraViewport(
-                canvasSize = IntSize(size.width.roundToInt(), size.height.roundToInt()),
-                centerX = camCenterX.value,
-                centerY = camCenterY.value,
-                scale = (baseScale * camZoom.value).coerceAtLeast(1e-4f),
-            )
+            val vp = camera.viewport ?: return@Canvas
 
             // Always draw the full source image so zoomed-in focus preserves full surrounding artwork.
             val imgTopLeft = vp.toCanvas(0f, 0f)
