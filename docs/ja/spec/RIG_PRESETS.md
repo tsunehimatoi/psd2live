@@ -22,7 +22,7 @@
 
 ## レジストリとレシピ規則
 
-`modules/app-core/src/main/kotlin/io/github/psd2live/core/recipe/RigModules.kt` が唯一の正規レジストリです。
+`modules/app-core/src/main/kotlin/io/github/psd2live/document/settings/RigRecipe.kt` の `RigModules` が唯一の正規レジストリです。
 
 - **基礎アルゴリズム**：各部位の先頭は `<部位>/legacy` に固定され、新アルゴリズムをその後に登録し、末尾が新規プロジェクトの既定となります。
 - **モジュールメタデータ**：各モジュールは重要度（`CORE` / `MAJOR` / `MINOR`）、依存（`requires`）、素材適用条件（`applies`）、追加パラメータ、オフ時のコスト見積もり、物理グループ、任意の旧スイッチ対応を宣言します。

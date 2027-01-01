@@ -30,7 +30,7 @@
 
 - 默认写出版本 2（块目录、16 字节对齐、CRC、字符串表、编码数组、`PGUI` / `META`、核心原生原语 `BONE` v2 / `INFL` / `SLCE` 与可选扩展块，完整规范见 [P2LRT_V2.md](P2LRT_V2.md)）；
 - 导出选项 `v1` 写出版本 1 单一顺序流；`compress`（加 `zstd` 选 zstd）压缩可缩小块；`compact_floats` 以 `f16` / `unorm16` 压缩位置与 UV；`strip_names` 剥离显示名；`hidden_parts` / `hidden_meshes` / `guide_parts` 经共享可见性裁剪过滤隐藏对象；
-- 读取器（`runtime/src/rig.rs`、`container.rs`）同时支持 v1 与 v2 并解析为同一内存结构 `Rig`，严格校验越界、对齐与长度，跳过未知可选块，拒绝未知必需块。
+- 读取器（`runtime/src/rig/`、`container.rs`）同时支持 v1 与 v2 并解析为同一内存结构 `Rig`，严格校验越界、对齐与长度，跳过未知可选块，拒绝未知必需块。
 
 ## 求值规则
 

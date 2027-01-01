@@ -30,7 +30,7 @@ Little-endian binary compactly storing compiled IR (canvas, parameters, parents-
 
 - Writes version 2 by default (chunk TOC, 16-byte alignment, CRC, string table, typed arrays, `PGUI` / `META`, core native primitives `BONE` v2 / `INFL` / `SLCE`, and optional extension chunks; see [P2LRT_V2.md](P2LRT_V2.md));
 - Export option `v1` writes the sequential v1 stream; `compress` (plus `zstd` for zstd) compresses shrinking chunks; `compact_floats` encodes positions and UVs with `f16` / `unorm16`; `strip_names` removes display names; `hidden_parts` / `hidden_meshes` / `guide_parts` filter hidden objects via shared visibility pruning;
-- The reader (`runtime/src/rig.rs`, `container.rs`) parses both v1 and v2 into one `Rig` struct, strictly validating bounds, alignment, and lengths, skipping unknown optional chunks and rejecting unknown required chunks.
+- The reader (`runtime/src/rig/`, `container.rs`) parses both v1 and v2 into one `Rig` struct, strictly validating bounds, alignment, and lengths, skipping unknown optional chunks and rejecting unknown required chunks.
 
 ## Evaluation Rules
 

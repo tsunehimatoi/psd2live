@@ -22,7 +22,7 @@ This page specifies how automatic rig generation is organized per area into **ba
 
 ## Registry and Recipe Rules
 
-`modules/app-core/src/main/kotlin/io/github/psd2live/core/recipe/RigModules.kt` is the single authoritative registry.
+`RigModules` in `modules/app-core/src/main/kotlin/io/github/psd2live/document/settings/RigRecipe.kt` is the single authoritative registry.
 
 - **Base algorithms**: The first entry in every area is `<area>/legacy`; newer algorithms register after it, and the last entry is the default for new projects.
 - **Module metadata**: Each module declares importance (`CORE` / `MAJOR` / `MINOR`), dependencies (`requires`), artwork applicability (`applies`), added parameters, estimated disabled cost, physics groups, and optional legacy toggle mapping.

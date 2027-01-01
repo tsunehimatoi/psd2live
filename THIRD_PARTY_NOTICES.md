@@ -33,7 +33,7 @@ PSD2Live does not bundle or redistribute FFmpeg in release packages. Video and a
 
 ## MHR joint reference cages
 
-`src/main/resources/skinning/mhr-joints.tsv` contains modified, sampled sagittal surface cages
+`modules/app-core/src/main/resources/skinning/mhr-joints.tsv` contains modified, sampled sagittal surface cages
 derived from Meta's [MHR v1.0.1 model assets](https://github.com/facebookresearch/MHR/releases/tag/v1.0.1).
 The model and its assets are licensed under Apache-2.0; the asset license is reproduced in
 `docs/licenses/MHR.txt`. The original model is not distributed with PSD2Live.
