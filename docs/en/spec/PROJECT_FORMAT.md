@@ -78,15 +78,16 @@ See [Algorithm Plugin Protocol & Contract](ALGORITHM_PLUGIN_PROTOCOL.md#5-trust-
 - **Recovery checkpoint**: `recovery.json` records loading identity, HEAD, persistent pose, and tasks, and is cleared on clean save or discard.
 - **Unsaved boundary (`*`)**: Source art, model edits, generation/export settings, history switches, parameter poses/locks, snapshots, canvas visibility, assets, and workspace structure mark the project unsaved. Selection, camera, edit/preview mode, layout, playback state, and live preview frames do not.
 
-## Legacy v1 / v2 Compatibility and Lossless Migration
+## Legacy v1 / v2 Compatibility and Conversion
 
-- **Streaming lossless migration**: All v1 and v2 archives (across all historical node and revision schemas) migrate losslessly to v3. Revisions stream in topological order one at a time to keep memory bounded on large projects.
-- **Earlier v3 projects**: Edits used to be kept as a journal with checkpoints (`rig.journal`, `rig_checkpoint`) and replayed; now they are applied to `scene` directly. A v3 project that still holds a journal or another retired subtree is converted once, as v1 and v2 projects are.
-- **Full verification and atomic commit**: Migration writes a temporary v3 archive, verifies the full SHA-256 inventory, and reopens it to confirm HEAD (and root/sampled) snapshot logical equivalence before touching the target path.
+- **Current state only**: A v1 or v2 project is converted to v3 once. The state it was saved in (HEAD) becomes the single history node of the new project; its earlier revisions and branches stay only in the original file.
+- **Edits left out**: Edits that no longer fit, such as those of a mesh whose vertices have changed, are left out. `p2l migrate` lists them, the app writes them to its log.
+- **Earlier v3 projects**: Edits used to be kept as a journal with checkpoints (`rig.journal`, `rig_checkpoint`) and replayed; now they are applied to `scene` directly. A v3 project that still holds a journal or another retired subtree is converted in the same way.
+- **Verification and atomic replacement**: The new archive is written to a temporary file, checked against its SHA-256 inventory, and only then moved into place. The result is not compared with the original, so look the converted project over before you delete the backup.
 - **Original file handling**:
-  - **Keep backup (default)**: Preserves the original archive beside the v3 file as `<stem>.v1.psd2live` or `<stem>.v2.psd2live` for rollback anytime.
-  - **Clean up after verification**: Deletes the legacy file only after integrity and equivalence checks succeed.
-  - **Compatibility mode**: Opens the legacy project without modifying the file on disk.
+  - **Keep backup (default)**: Copies the original to `<stem>.bak.psd2live` beside it, or to `.bak2`, `.bak3` and so on when another file has that name.
+  - **Clean up**: The converted project replaces the original and no copy is kept, so the earlier history is lost.
+  - **Compatibility mode**: Converts and opens a temporary copy; the file on disk is not modified.
 
 ## Validation Boundaries and Entry Points
 
