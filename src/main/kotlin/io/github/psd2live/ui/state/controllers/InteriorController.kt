@@ -1,3 +1,4 @@
+/** Controller for interior surface authoring drafts, solo view toggles, and live physics audition. */
 package io.github.psd2live.ui.state
 
 import io.github.psd2live.document.interior.*
@@ -364,12 +365,13 @@ internal class InteriorController(
 		trialBase = puppet
 		trialPuppet = projected
 		trialEditor = editor
-		trialPhysics =
+		val nextPhysics =
 			PhysicsEngine(
 				groups,
 				PhysicsEngine.ranges(io.github.psd2live.rig.model.RigIrMapper.parametersToIr(projected.parameters)),
 				current.rigEdits.physicsFps.toFloat(),
 			)
+		trialPhysics = nextPhysics
 		val world =
 			RigDeformationEvaluator()
 				.evaluate(puppet, emptyMap())
@@ -389,7 +391,7 @@ internal class InteriorController(
 				previousEffect?.id == effect.id &&
 				aliases == previousAliases
 		if (carry) {
-			trialPhysics!!.carryOver(previous!!)
+			nextPhysics.carryOver(previous)
 			trialLastOut.putAll(previousLastOut)
 		}
 		stepTrial(0f, reset = !carry)

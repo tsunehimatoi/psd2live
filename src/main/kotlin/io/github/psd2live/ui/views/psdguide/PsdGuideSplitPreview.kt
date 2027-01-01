@@ -1,3 +1,6 @@
+/**
+ * Interactive full-canvas preview for the PSD guide split step.
+ */
 package io.github.psd2live.ui.views
 
 import androidx.compose.foundation.Canvas

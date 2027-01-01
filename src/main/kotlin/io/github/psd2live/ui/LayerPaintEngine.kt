@@ -1,3 +1,4 @@
+/** Compose color adapter over the shared headless RasterPaintEngine. */
 package io.github.psd2live.ui
 
 import androidx.compose.ui.graphics.Color

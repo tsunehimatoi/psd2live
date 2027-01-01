@@ -1,3 +1,7 @@
+/**
+ * Vector timeline icons rendered on the shared 18-unit icon grid for bookmarks,
+ * track visibility/freeze toggles, markers, loop closure, and motion trajectories.
+ */
 package io.github.psd2live.ui.components
 
 import androidx.compose.foundation.layout.size

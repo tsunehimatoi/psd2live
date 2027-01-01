@@ -1,3 +1,6 @@
+/**
+ * Main physics panel view displaying the ordered group list, toolbar, status, and context menus.
+ */
 package io.github.psd2live.ui.views.physics
 
 import androidx.compose.foundation.VerticalScrollbar
@@ -9,7 +12,6 @@ import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -273,7 +275,7 @@ internal fun ContextMenuBuilder.addPhysicsGroupMenuItems(
 
 	section(group.setting.name)
 	if (canRename) {
-		action(tr("physics.rename"), icon = { IconManualEdits(Modifier.size(12.dp), it) }, onClick = { dismiss(); onRename!!() })
+		action(tr("physics.rename"), icon = { IconManualEdits(Modifier.size(12.dp), it) }, onClick = { dismiss(); onRename() })
 	}
 	if (canDuplicate) {
 		action(tr("physics.duplicate"), onClick = { dismiss(); viewModel.createPhysicsGroup(group.setting, onSelect) })

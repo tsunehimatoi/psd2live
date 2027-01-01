@@ -1,7 +1,7 @@
+/** Immutable per-frame scene snapshots (canvas, atlas, and paint uploads) handed to the GPU renderer. */
 package io.github.psd2live.render
 
 import io.github.psd2live.document.CanvasViewport
-import org.jetbrains.skia.Bitmap
 import io.github.psd2live.rig.model.Drawable
 import io.github.psd2live.rig.model.RigDeformedGeometry
 import java.awt.image.BufferedImage

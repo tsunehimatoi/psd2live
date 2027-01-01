@@ -1,3 +1,4 @@
+/** Settings section for graphics quality presets, display/GPU options, antialiasing, optional Cubism SDK, and advanced caches. */
 package io.github.psd2live.ui.components
 
 import androidx.compose.foundation.layout.Arrangement

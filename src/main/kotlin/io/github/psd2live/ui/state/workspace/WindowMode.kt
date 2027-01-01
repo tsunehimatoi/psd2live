@@ -1,3 +1,4 @@
+/** Main window placement modes managed directly by the application chrome. */
 package io.github.psd2live.ui.state
 
 /**

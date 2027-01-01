@@ -1,3 +1,4 @@
+/** Shared pointer cursor icon and click-to-select/double-click-to-open modifier helpers. */
 package io.github.psd2live.ui.theme
 
 import androidx.compose.runtime.Composable

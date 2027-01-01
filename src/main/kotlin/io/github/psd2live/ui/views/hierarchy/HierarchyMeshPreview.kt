@@ -1,3 +1,4 @@
+/** Hover preview state and ArtMesh thumbnail content for hierarchy rows and relation traces. */
 package io.github.psd2live.ui.views
 
 import androidx.compose.foundation.shape.RoundedCornerShape

@@ -1,3 +1,6 @@
+/**
+ * Routes dragged system files and material items to registered drop zones by priority and publishes active drag feedback.
+ */
 package io.github.psd2live.ui.state
 
 import io.github.psd2live.application.ImageLayerInsertion

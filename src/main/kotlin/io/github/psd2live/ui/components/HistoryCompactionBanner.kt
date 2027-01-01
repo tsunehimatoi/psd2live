@@ -1,3 +1,4 @@
+/** Non-blocking banner alerting users when project history exceeds compaction thresholds. */
 package io.github.psd2live.ui.components
 
 import androidx.compose.animation.AnimatedVisibility

@@ -1,3 +1,4 @@
+/** Off-thread existence probing and session caching for recent file paths. */
 package io.github.psd2live.ui.state
 
 import androidx.compose.runtime.Composable

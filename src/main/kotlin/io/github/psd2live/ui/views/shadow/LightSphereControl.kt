@@ -1,3 +1,6 @@
+/**
+ * Interactive 2D light sphere control for adjusting shadow azimuth and elevation.
+ */
 package io.github.psd2live.ui.views.shadow
 
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -19,7 +22,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
-import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.skiaCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import io.github.psd2live.i18n.tr
@@ -250,7 +253,7 @@ internal fun LightSphereControl(
     fun activeEl(): Float = if (live.dragging) live.dragEl else currentElevation
 
     fun requestRedraw() {
-        if (composited) windowGpu?.requestRedraw() else fallbackVersion++
+        if (composited) windowGpu.requestRedraw() else fallbackVersion++
     }
 
     fun updateFromPoint(point: Offset, sizePx: Float): Pair<Float, Float> {
@@ -337,7 +340,7 @@ internal fun LightSphereControl(
                 fallbackVersion
                 drawIntoCanvas { canvas ->
                     sphereResources.drawSphere(
-                        canvas = canvas.nativeCanvas,
+                        canvas = canvas.skiaCanvas,
                         width = size.width,
                         height = size.height,
                         density = density,
@@ -385,7 +388,7 @@ internal fun LightSphereControl(
                 onFallbackDraw = {
                     drawIntoCanvas { canvas ->
                         readoutResources.draw(
-                            canvas = canvas.nativeCanvas,
+                            canvas = canvas.skiaCanvas,
                             width = size.width,
                             height = size.height,
                             density = density,

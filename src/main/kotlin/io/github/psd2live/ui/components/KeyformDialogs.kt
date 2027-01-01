@@ -1,3 +1,4 @@
+/** Keyform paste-with-options and multi-key editing dialogs hosted over the workspace. */
 package io.github.psd2live.ui.components
 
 import androidx.compose.foundation.layout.*

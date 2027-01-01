@@ -1,3 +1,4 @@
+/** State holder and async orchestrator for the guided PSD import workflow (split, mesh, binding, preset, face). */
 package io.github.psd2live.ui.state
 
 import androidx.compose.runtime.*

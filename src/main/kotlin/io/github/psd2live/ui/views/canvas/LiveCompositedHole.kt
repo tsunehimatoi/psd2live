@@ -1,3 +1,4 @@
+/** Direct-Skia composited hole view and ARGB blending helpers avoiding Compose picture invalidation churn. */
 package io.github.psd2live.ui.views
 
 import androidx.compose.foundation.layout.Spacer

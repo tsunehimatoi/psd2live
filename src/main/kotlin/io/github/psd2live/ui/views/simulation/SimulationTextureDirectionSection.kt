@@ -1,3 +1,6 @@
+/**
+ * Simulation panel section for painting, filling, clearing, and inspecting per-mesh cloth texture grain directions.
+ */
 package io.github.psd2live.ui.views.simulation
 
 import androidx.compose.foundation.layout.Arrangement

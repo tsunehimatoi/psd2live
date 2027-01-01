@@ -1,3 +1,7 @@
+/**
+ * Confirmation modal shown when opening a v3 project containing untrusted embedded plugins,
+ * allowing users to stay materialized-only or trust the listed SHA-256 digests.
+ */
 package io.github.psd2live.ui.components
 
 import androidx.compose.foundation.BorderStroke

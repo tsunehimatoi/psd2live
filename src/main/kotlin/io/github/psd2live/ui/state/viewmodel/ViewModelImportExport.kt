@@ -1,3 +1,4 @@
+/** ViewModel extensions for PSD/CMO3/layout imports, PSD import guide orchestration, and model/target exports. */
 package io.github.psd2live.ui.state
 
 import io.github.psd2live.project.MutationAuthor

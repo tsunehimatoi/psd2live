@@ -1,3 +1,4 @@
+/** Controls for saving, applying, deleting, and inserting named skeleton poses. */
 package io.github.psd2live.ui.views
 
 import androidx.compose.foundation.layout.*

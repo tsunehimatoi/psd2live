@@ -1,30 +1,17 @@
+/**
+ * Deform/weight brush strokes, brush preset switching, multi-mesh edit selection, and Alt+right-drag brush adjustment.
+ */
 package io.github.psd2live.ui
 
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import io.github.psd2live.core.*
-import io.github.psd2live.core.scene.SceneBezierEdits
-import io.github.psd2live.core.scene.SceneCommandApplier
 import io.github.psd2live.document.*
 import io.github.psd2live.document.CanvasViewport
-import io.github.psd2live.document.transform
 import io.github.psd2live.i18n.tr
-import io.github.psd2live.rig.edit.MeshEdgeRole
-import io.github.psd2live.rig.edit.MeshElement
-import io.github.psd2live.rig.edit.MeshManualOps
-import io.github.psd2live.rig.edit.MeshMeshingOps
-import io.github.psd2live.rig.edit.MeshRefinementOps
-import io.github.psd2live.rig.edit.MeshShapes
-import io.github.psd2live.rig.edit.MeshTopology
 import io.github.psd2live.rig.eval.*
 import io.github.psd2live.rig.model.*
 import io.github.psd2live.ui.state.*
-import io.github.psd2live.ui.tutorial.expandShortcutMarkup
-import io.github.psd2live.ui.utils.toImageBitmapFast
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.launch
 import kotlinx.serialization.json.*
-import java.awt.image.BufferedImage
 import kotlin.math.*
 
 /**

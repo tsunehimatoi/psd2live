@@ -1,3 +1,6 @@
+/**
+ * SkSL layer-composite blender shader source mirroring BlendMath formulas for the software Skia canvas painter.
+ */
 package io.github.psd2live.render.glsl
 
 // The layer-composite SkSL blender for the software Skia canvas painter (SkiaRigPainter).

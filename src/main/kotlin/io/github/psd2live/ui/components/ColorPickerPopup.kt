@@ -1,7 +1,7 @@
+/** Interactive color picker popup, swatches, and paint foreground/background color controls. */
 package io.github.psd2live.ui.components
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -36,7 +36,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
-import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.skiaCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -50,7 +50,6 @@ import io.github.psd2live.ui.theme.LocalToolColors
 import io.github.psd2live.ui.theme.LocalToolTypography
 import io.github.psd2live.ui.views.LiveCompositedHole
 import io.github.psd2live.ui.views.rememberWindowGpu
-import io.github.psd2live.ui.views.toSkiaArgb
 import java.util.concurrent.atomic.AtomicLong
 import javax.swing.JColorChooser
 import javax.swing.SwingUtilities
@@ -475,7 +474,7 @@ fun ColorPickerPopupContent(
         val rgb = java.awt.Color.HSBtoRGB(live.hue, live.sat, live.bri) and 0xFFFFFF
         live.rgb = rgb
         if (composited) {
-            windowGpu?.requestRedraw()
+            windowGpu.requestRedraw()
         } else {
             fallbackVersion++
         }
@@ -506,7 +505,7 @@ fun ColorPickerPopupContent(
         live.rgb = cleanRgb
         currentColor = cleanRgb
         hexText = "%06X".format(cleanRgb)
-        if (composited) windowGpu?.requestRedraw() else fallbackVersion++
+        if (composited) windowGpu.requestRedraw() else fallbackVersion++
         onColorChangedNow(cleanRgb)
     }
 
@@ -590,7 +589,7 @@ fun ColorPickerPopupContent(
                         @Suppress("UNUSED_EXPRESSION")
                         fallbackVersion
                         drawIntoCanvas { canvas ->
-                            svResources.draw(canvas.nativeCanvas, size.width, size.height, density, live.hue, live.sat, live.bri)
+                            svResources.draw(canvas.skiaCanvas, size.width, size.height, density, live.hue, live.sat, live.bri)
                         }
                     },
                     onSkiaDraw = { canvas, w, h, d, _ ->
@@ -639,7 +638,7 @@ fun ColorPickerPopupContent(
                         @Suppress("UNUSED_EXPRESSION")
                         fallbackVersion
                         drawIntoCanvas { canvas ->
-                            hueResources.draw(canvas.nativeCanvas, size.width, size.height, density, live.hue)
+                            hueResources.draw(canvas.skiaCanvas, size.width, size.height, density, live.hue)
                         }
                     },
                     onSkiaDraw = { canvas, w, h, d, _ ->
@@ -673,7 +672,7 @@ fun ColorPickerPopupContent(
                             fallbackVersion
                             drawIntoCanvas { canvas ->
                                 swatchResources.fillPaint.color = 0xFF000000.toInt() or live.rgb
-                                canvas.nativeCanvas.drawRect(SkiaRect.makeWH(size.width, size.height), swatchResources.fillPaint)
+                                canvas.skiaCanvas.drawRect(SkiaRect.makeWH(size.width, size.height), swatchResources.fillPaint)
                             }
                         },
                         onSkiaDraw = { canvas, w, h, _, _ ->

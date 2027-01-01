@@ -1,3 +1,6 @@
+/**
+ * Top-left floating hierarchy mode bar with mode switcher, deformation levels, simulate/skeleton extras, and target badges.
+ */
 package io.github.psd2live.ui.views
 
 import io.github.psd2live.document.*

@@ -1,3 +1,4 @@
+/** Flat preferences-page layout primitives (groups, labelled rows, hints, and indented blocks) for settings sections. */
 package io.github.psd2live.ui.components
 
 import androidx.compose.foundation.background

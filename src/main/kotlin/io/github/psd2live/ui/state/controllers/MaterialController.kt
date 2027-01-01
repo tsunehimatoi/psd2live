@@ -1,10 +1,10 @@
+/** Material library, reference image, HD vector, and drag-and-drop command controller. */
 package io.github.psd2live.ui.state
 
 import io.github.psd2live.application.WorkspaceDocumentPort
 import io.github.psd2live.project.MutationAuthor
 import io.github.psd2live.project.WorkspaceMutationResult
 import io.github.psd2live.i18n.tr
-import kotlinx.coroutines.Dispatchers
 import kotlinx.serialization.json.*
 
 /** Material/reference commands and pointer drafts; the runtime remains the document owner. */

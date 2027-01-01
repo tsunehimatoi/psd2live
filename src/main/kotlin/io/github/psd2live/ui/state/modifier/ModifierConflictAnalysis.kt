@@ -1,3 +1,4 @@
+/** Detects hard and soft conflicts among existing or candidate modifier stack entries. */
 package io.github.psd2live.ui.state
 
 import io.github.psd2live.application.WorkspaceModifierPlan

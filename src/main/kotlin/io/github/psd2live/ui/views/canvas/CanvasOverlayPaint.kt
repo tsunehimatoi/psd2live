@@ -1,3 +1,7 @@
+/**
+ * Canvas overlays for Paint mode: floating session bar, shared-asset usage counting, selection
+ * marching ants, free-transform handles, shape previews, brush tip rings, and eyedropper readouts.
+ */
 package io.github.psd2live.ui.views
 
 import io.github.psd2live.document.*

@@ -1,3 +1,4 @@
+/** Native dock inspector for authoring, auditioning, and guiding interior surface effects. */
 package io.github.psd2live.ui.views
 
 import io.github.psd2live.document.ParameterKind
@@ -204,10 +205,10 @@ private fun InteriorBody(
 			vm.interior.stopTrial()
 			return@LaunchedEffect
 		}
-		val useComposited = composited && windowGpu != null
-		vm.interior.setCompositedTrial(useComposited)
+		val compositedGpu = if (composited) windowGpu else null
+		vm.interior.setCompositedTrial(compositedGpu != null)
 		vm.interior.startTrial(effect)
-		if (useComposited) {
+		if (compositedGpu != null) {
 			var ownsScrub = false
 			fun publishTrialValues() {
 				val values = vm.interior.trialValues
@@ -227,7 +228,7 @@ private fun InteriorBody(
 					var lastPublishedVersion = vm.interior.trialVersion
 					var last = 0L
 					while (true) {
-						val now = windowGpu.awaitFrame()
+						val now = compositedGpu.awaitFrame()
 						val dt = if (last == 0L) 0f else (now - last) / 1_000_000_000f
 						last = now
 						if (dt > 0f) {

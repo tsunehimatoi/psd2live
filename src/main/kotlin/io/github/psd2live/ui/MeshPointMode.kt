@@ -1,3 +1,4 @@
+/** Sub-mode enum distinguishing single-point placement and polyline cutting in the mesh point tool. */
 package io.github.psd2live.ui
 
 import io.github.psd2live.ui.state.ShortcutAction

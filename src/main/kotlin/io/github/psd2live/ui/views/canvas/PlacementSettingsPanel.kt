@@ -1,3 +1,4 @@
+/** Floating settings panel for configuring warp, rotation, or path deformer placement on the canvas. */
 package io.github.psd2live.ui.views
 
 import io.github.psd2live.document.*

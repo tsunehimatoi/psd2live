@@ -1,3 +1,4 @@
+/** Desktop LWJGL STB fallback image decoder registered via ServiceLoader. */
 package io.github.psd2live.ui
 
 import io.github.psd2live.application.FallbackImageDecoder

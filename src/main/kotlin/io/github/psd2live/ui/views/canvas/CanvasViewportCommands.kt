@@ -1,3 +1,4 @@
+/** Shortcut command dispatch and pie menu slice builders for edit and preview canvas viewports. */
 package io.github.psd2live.ui.views
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.size

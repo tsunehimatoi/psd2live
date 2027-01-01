@@ -1,3 +1,4 @@
+/** Direct native Skia painters and shelf-atlas caches for parameter tracks, 2D pads, and rings. */
 package io.github.psd2live.ui.views
 
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -8,7 +9,6 @@ import io.github.psd2live.rig.model.EPS_KEY
 import io.github.psd2live.ui.components.SliderKeyMark
 import io.github.psd2live.ui.components.SliderKeyShape
 import org.jetbrains.skia.Canvas as SkiaCanvas
-import org.jetbrains.skia.DirectContext
 import org.jetbrains.skia.Paint as SkiaPaint
 import org.jetbrains.skia.PaintMode as SkiaPaintMode
 import org.jetbrains.skia.PaintStrokeCap as SkiaPaintStrokeCap

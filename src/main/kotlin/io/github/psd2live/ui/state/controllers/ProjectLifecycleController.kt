@@ -1,3 +1,4 @@
+/** Coordinates save/discard navigation prompts and queued Save As requests. */
 package io.github.psd2live.ui.state
 
 import io.github.psd2live.i18n.tr

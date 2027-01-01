@@ -1,3 +1,6 @@
+/**
+ * Application-level canvas background preference model supporting checker, solid, and transparent modes.
+ */
 package io.github.psd2live.ui.state
 
 import androidx.compose.runtime.Immutable

@@ -1,3 +1,7 @@
+/**
+ * Docked texture upscaling and asset bridge workspace page covering provider/model setup,
+ * dry-run queue review, background execution progress, and before/after comparator commit.
+ */
 package io.github.psd2live.ui.components
 
 import androidx.compose.foundation.Canvas

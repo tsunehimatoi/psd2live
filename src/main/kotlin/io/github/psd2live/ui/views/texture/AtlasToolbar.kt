@@ -1,3 +1,6 @@
+/**
+ * Floating toolbar primitives for the atlas viewport: frosted bars, chips, split/accent buttons, gliding segments, and banners.
+ */
 package io.github.psd2live.ui.views.texture
 
 import androidx.compose.animation.animateColorAsState

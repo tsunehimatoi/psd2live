@@ -1,18 +1,13 @@
+/** Explicit durable UI/config JSON codec for workspace state, settings, and layouts. */
 package io.github.psd2live.ui.state
 
 import io.github.psd2live.core.applyTo
-import io.github.psd2live.project.HistoryAnnotation
 import io.github.psd2live.project.WorkspaceAuxiliaryCodec
-import io.github.psd2live.project.WorkspaceAuxiliaryData
-
-import io.github.psd2live.project.ParameterSnapshot
 
 import io.github.psd2live.document.settings.WorkspaceSettingsCodec.encodeFillParameters
 import io.github.psd2live.document.settings.WorkspaceSettingsCodec.decodeFillParameters
-import io.github.psd2live.document.settings.WorkspaceSettingsCodec.mergeFillParameters
 import io.github.psd2live.document.settings.WorkspaceSettingsCodec.encodeRigTuning
 import io.github.psd2live.document.settings.WorkspaceSettingsCodec.decodeRigTuning
-import io.github.psd2live.document.settings.WorkspaceSettingsCodec.mergeRigTuning
 import io.github.psd2live.document.settings.WorkspaceSettingsCodec.decodeMouthCurve
 
 import io.github.psd2live.document.MeshSettings

@@ -1,3 +1,4 @@
+/** Dockable dual-mode Logic Graph and state machine editor with live script sync and AOT compilation. */
 package io.github.psd2live.ui.views
 
 import androidx.compose.foundation.background

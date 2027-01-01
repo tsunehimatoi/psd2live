@@ -1,16 +1,18 @@
+/**
+ * Modal dialogs for animation authoring workflows: controller pose recording,
+ * motion template application, physics baking, and audio lip-sync baking.
+ */
 package io.github.psd2live.ui.views
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -34,12 +36,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
-import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.skiaCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.github.psd2live.core.MotionTemplate
 import io.github.psd2live.core.ParameterControlTarget
 import io.github.psd2live.core.ParameterController
@@ -53,7 +54,6 @@ import io.github.psd2live.ui.components.CompactNumberSpinner
 import io.github.psd2live.ui.components.CompactTextField
 import io.github.psd2live.ui.components.IconClose
 import io.github.psd2live.ui.components.ModalDialogFrame
-import io.github.psd2live.ui.components.ModalTone
 import io.github.psd2live.ui.state.PSD2LiveState
 import io.github.psd2live.ui.state.PSD2LiveViewModel
 import io.github.psd2live.ui.theme.LocalToolColors
@@ -379,7 +379,7 @@ private fun ControllerRecorderDialog(
 							onFallbackDraw = {
 								val tick = live.fallbackVersion
 								if (tick < 0L) return@LiveCompositedHole
-								drawIntoCanvas { c -> paintPad(c.nativeCanvas, size.width, size.height, density, fillBg = false) }
+								drawIntoCanvas { c -> paintPad(c.skiaCanvas, size.width, size.height, density, fillBg = false) }
 							},
 							onSkiaDraw = { c, w, h, d, _ -> paintPad(c, w, h, d, fillBg = true) },
 						)
@@ -413,7 +413,7 @@ private fun ControllerRecorderDialog(
 							val tick = live.fallbackVersion
 							if (tick < 0L) return@LiveCompositedHole
 							drawIntoCanvas { c ->
-								readoutRes.draw(c.nativeCanvas, live.formatReadout(), textArgb, bgArgb, size.width, size.height, density, fontScale, fillBg = false)
+								readoutRes.draw(c.skiaCanvas, live.formatReadout(), textArgb, bgArgb, size.width, size.height, density, fontScale, fillBg = false)
 							}
 						},
 						onSkiaDraw = { c, w, h, d, fs ->

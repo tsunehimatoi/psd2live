@@ -1,3 +1,6 @@
+/**
+ * Lock-free-read live parameter pose bridge backed by primitive SoA arrays for zero-allocation reads.
+ */
 package io.github.psd2live.ui.state
 
 import io.github.psd2live.format.model.Parameter as IrParameter

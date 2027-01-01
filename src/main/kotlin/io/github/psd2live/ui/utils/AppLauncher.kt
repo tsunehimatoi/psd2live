@@ -1,3 +1,4 @@
+/** Spawns a fresh PSD2Live GUI process using the native launcher or current JVM command line. */
 package io.github.psd2live.ui.utils
 
 import java.nio.file.Files

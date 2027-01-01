@@ -1,3 +1,4 @@
+/** Borderless frosted glass surface modifiers for floating toolbars and top options bar. */
 package io.github.psd2live.ui.theme
 
 import androidx.compose.foundation.background

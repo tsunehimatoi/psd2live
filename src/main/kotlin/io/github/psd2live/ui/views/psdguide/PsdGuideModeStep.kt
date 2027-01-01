@@ -1,3 +1,7 @@
+/**
+ * Mode selection step for the PSD import guide, offering automatic generation,
+ * clean manual modeling, and a disabled placeholder for future vision-only generation.
+ */
 package io.github.psd2live.ui.views
 
 import androidx.compose.animation.AnimatedVisibility

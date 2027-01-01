@@ -1,3 +1,4 @@
+/** Converts reference node placement to and from shared transform-control coordinates. */
 package io.github.psd2live.ui.views
 
 import androidx.compose.ui.geometry.Offset

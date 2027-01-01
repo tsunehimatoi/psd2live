@@ -1,3 +1,4 @@
+/** Unified transform-warp Bezier cage model, hit-testing, and drag deformation math. */
 package io.github.psd2live.ui
 
 import androidx.compose.ui.geometry.Offset

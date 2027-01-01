@@ -1,3 +1,4 @@
+/** Mutable gesture state captured for a single warp control numeric edit. */
 package io.github.psd2live.ui.state
 
 import io.github.psd2live.application.WorkspaceDocumentOperation

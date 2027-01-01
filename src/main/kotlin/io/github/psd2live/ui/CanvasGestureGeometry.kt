@@ -1,3 +1,6 @@
+/**
+ * Screen-space geometry helpers shared by canvas pointer previews and committed gestures.
+ */
 package io.github.psd2live.ui
 
 import androidx.compose.ui.geometry.Offset

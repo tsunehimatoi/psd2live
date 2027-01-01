@@ -1,3 +1,4 @@
+/** Canvas tool options bar, top mode bar tool options, and unified cascading tool context menu views. */
 package io.github.psd2live.ui.views.tooloptions
 
 import androidx.compose.foundation.background
@@ -23,7 +24,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -95,7 +95,6 @@ import io.github.psd2live.ui.views.texture.FloatingMenuRadio
 import io.github.psd2live.ui.views.texture.FloatingMenuRow
 import io.github.psd2live.ui.views.texture.FloatingMenuSection
 import io.github.psd2live.ui.views.texture.FloatingMenuSlider
-import io.github.psd2live.ui.views.texture.FloatingMenuSubmenuRow
 import io.github.psd2live.ui.views.texture.FloatingMenuSwitch
 import io.github.psd2live.ui.views.texture.GlidingSegments
 import io.github.psd2live.ui.views.texture.LocalMenuGlideHost

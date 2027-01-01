@@ -1,3 +1,4 @@
+/** UI-layer controller and state types for the texture upscaling and Asset Bridge workflow. */
 package io.github.psd2live.ui.state
 
 import io.github.psd2live.application.WorkspaceDocumentPort

@@ -1,3 +1,7 @@
+/**
+ * Mesh step UI for the PSD import guide: searchable layer list, interactive wireframe canvas,
+ * and global or per-layer mesh parameter editors.
+ */
 package io.github.psd2live.ui.views
 
 import androidx.compose.foundation.Canvas
@@ -12,7 +16,6 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -64,10 +67,8 @@ import io.github.psd2live.core.LayerSpace
 import io.github.psd2live.core.MeshCoverage
 import io.github.psd2live.core.MeshResolution
 import io.github.psd2live.core.RigCanvasSupport
-import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.core.textureLayer
 import io.github.psd2live.document.Bounds
-import io.github.psd2live.document.MeshSettings
 import io.github.psd2live.document.MeshTrace
 import io.github.psd2live.document.MeshUnits
 import io.github.psd2live.document.art.LayerRaster
@@ -750,7 +751,7 @@ private fun MeshGuideCanvas(
     val hoveredLayerBitmap = remember(hoveredLayer?.raster, focusedLayer?.layerId) {
         val hl = hoveredLayer ?: return@remember null
         if (hl.layerId == focusedLayer?.layerId) return@remember null
-        val r = hl.raster ?: return@remember null
+        val r = hl.raster
         if (r.width <= 0 || r.height <= 0) null else rgbaImageBitmap(r.width, r.height, r.rgba)
     }
     val totalVertices = remember(layers) { layers.sumOf { it.vertexCount } }

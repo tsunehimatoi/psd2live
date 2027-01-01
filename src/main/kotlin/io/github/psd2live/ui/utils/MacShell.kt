@@ -1,3 +1,4 @@
+/** macOS app-bundle host integration for native screen menu bar, chrome, and file open requests. */
 package io.github.psd2live.ui.utils
 
 import androidx.compose.runtime.Composable

@@ -1,7 +1,7 @@
+/** Helper resolving the effective parameter pose shown in preview canvas information overlays. */
 package io.github.psd2live.ui.views
 
 import io.github.psd2live.core.PreviewFrame
-import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.rig.model.*
 
 /**

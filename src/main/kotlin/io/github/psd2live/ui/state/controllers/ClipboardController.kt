@@ -1,3 +1,4 @@
+/** Controller for object/asset clipboard operations, mesh duplication, find/replace, and ID conversion. */
 package io.github.psd2live.ui.state
 
 import androidx.compose.runtime.getValue

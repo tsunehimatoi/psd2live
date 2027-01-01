@@ -1,3 +1,4 @@
+/** Camera state, viewport mapping, pointer/key input, and mesh highlight helpers for PSD guide previews. */
 package io.github.psd2live.ui.views
 
 import androidx.compose.animation.core.FastOutSlowInEasing

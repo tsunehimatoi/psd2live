@@ -1,3 +1,4 @@
+/** DrawScope renderer for the unified transform-warp Bezier cage overlay and handles. */
 package io.github.psd2live.ui
 
 import androidx.compose.ui.geometry.Offset

@@ -1,3 +1,6 @@
+/**
+ * Canvas overlay drawing cloth wireframe, painted collision vertices, and brush cursor.
+ */
 package io.github.psd2live.ui.views.simulation
 
 import androidx.compose.ui.geometry.Offset

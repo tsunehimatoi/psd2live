@@ -1,9 +1,9 @@
+/** Utilities for opening validated URLs, directories, and clipboard text on the desktop. */
 package io.github.psd2live.ui.utils
 
 import java.awt.Desktop
 import java.awt.Toolkit
 import java.awt.datatransfer.StringSelection
-import java.io.File
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path

@@ -1,3 +1,4 @@
+/** Compose Offset adapter for the shared rotation-guide coordinate frame. */
 package io.github.psd2live.ui
 
 import androidx.compose.ui.geometry.Offset

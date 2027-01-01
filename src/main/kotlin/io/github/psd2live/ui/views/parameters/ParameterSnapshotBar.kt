@@ -1,3 +1,4 @@
+/** One-line parameter snapshot bar with hover preview, apply, rename, overwrite, and delete actions. */
 package io.github.psd2live.ui.views
 
 import androidx.compose.foundation.BorderStroke

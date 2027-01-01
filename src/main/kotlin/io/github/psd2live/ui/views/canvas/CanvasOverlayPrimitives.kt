@@ -1,3 +1,7 @@
+/**
+ * Shared canvas overlay drawing primitives and caches: cursor pills, target contour paths,
+ * haloed rings, diamonds, mesh weight washes/heat ramps, dash effects, and vertex handles.
+ */
 package io.github.psd2live.ui.views
 
 import androidx.compose.ui.geometry.CornerRadius

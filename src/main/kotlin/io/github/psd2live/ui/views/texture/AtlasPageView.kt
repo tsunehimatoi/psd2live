@@ -1,3 +1,6 @@
+/**
+ * Immediate-Mode atlas viewport displaying page tiles, interactive transforms, context menu, and status chrome.
+ */
 package io.github.psd2live.ui.views.texture
 
 import androidx.compose.foundation.background
@@ -12,7 +15,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -40,8 +42,6 @@ import io.github.psd2live.ui.theme.LocalToolTypography
 import io.github.psd2live.ui.utils.rgbaImageBitmap
 import io.github.psd2live.ui.views.LocalAwtWindow
 import io.github.psd2live.ui.views.rememberWindowGpu
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 /** Standard Cubism power-of-two page size tiers the budget offers (`256..16384`). */
 internal val ATLAS_PAGE_SIZES = listOf(256, 512, 1024, 2048, 4096, 8192, 16384)

@@ -1,3 +1,7 @@
+/**
+ * Theme settings section rendering built-in and custom theme preview cards alongside
+ * the live color token editor with clipboard import/export support.
+ */
 package io.github.psd2live.ui.components
 
 import androidx.compose.foundation.BorderStroke

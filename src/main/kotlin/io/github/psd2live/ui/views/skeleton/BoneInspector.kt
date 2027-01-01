@@ -1,3 +1,4 @@
+/** Inspector sections for editing the selected skeleton bone, joint limits, IK, and sampling settings. */
 package io.github.psd2live.ui.views
 
 import androidx.compose.foundation.layout.Arrangement
@@ -17,7 +18,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.psd2live.core.SkeletonAuthoring

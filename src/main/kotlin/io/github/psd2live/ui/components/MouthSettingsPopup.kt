@@ -1,3 +1,4 @@
+/** Popup editor and interactive Skia Bezier canvas for configuring mouth lip curve presets and control points. */
 package io.github.psd2live.ui.components
 
 import io.github.psd2live.document.*
@@ -15,7 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
-import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.skiaCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
@@ -131,7 +132,7 @@ internal fun MouthSettingsEditor(
         curve = next
         live.curve = next
         shape = "custom"
-        if (composited) windowGpu?.requestRedraw() else fallbackVersion++
+        if (composited) windowGpu.requestRedraw() else fallbackVersion++
     }
     fun activeCurve(): MouthCurve = if (live.dragging) live.curve else curve
 
@@ -160,7 +161,7 @@ internal fun MouthSettingsEditor(
                             val preset = MouthCurve.preset(it)
                             curve = preset
                             live.curve = preset
-                            if (composited) windowGpu?.requestRedraw() else fallbackVersion++
+                            if (composited) windowGpu.requestRedraw() else fallbackVersion++
                             onApply(shape, preset)
                         }
                     },
@@ -178,7 +179,7 @@ internal fun MouthSettingsEditor(
                 composited = composited,
                 fallbackVersion = fallbackVersion,
                 onSelect = { selected = it },
-                onLiveRedraw = { if (composited) windowGpu?.requestRedraw() else fallbackVersion++ },
+                onLiveRedraw = { if (composited) windowGpu.requestRedraw() else fallbackVersion++ },
                 onCommit = ::changeCurve,
             )
             Text(tr("mouth.curve.hint"), fontSize = 10.sp, color = colors.textMuted)
@@ -377,7 +378,7 @@ private fun BezierMouthCanvas(
                 @Suppress("UNUSED_EXPRESSION")
                 fallbackVersion
                 drawIntoCanvas { canvas ->
-                    drawMouthSkia(canvas.nativeCanvas, size.width, size.height, density, fillBg = false)
+                    drawMouthSkia(canvas.skiaCanvas, size.width, size.height, density, fillBg = false)
                 }
             },
             onSkiaDraw = { canvas, w, h, d, _ ->

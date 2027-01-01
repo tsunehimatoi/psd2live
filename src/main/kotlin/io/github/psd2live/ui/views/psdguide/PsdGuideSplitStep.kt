@@ -1,3 +1,6 @@
+/**
+ * Inline candidate list and naming controls for the PSD guide split step.
+ */
 package io.github.psd2live.ui.views
 
 import androidx.compose.animation.AnimatedVisibility
@@ -39,7 +42,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import io.github.psd2live.ui.components.Divider
 import io.github.psd2live.ui.components.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect

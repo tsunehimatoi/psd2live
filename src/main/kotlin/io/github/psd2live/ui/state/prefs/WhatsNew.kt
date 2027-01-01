@@ -1,3 +1,4 @@
+/** Loader and markdown parser for localized release notes (whatsnew/<tag>.md). */
 package io.github.psd2live.ui.state
 
 import io.github.psd2live.i18n.AppLanguage

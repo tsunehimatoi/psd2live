@@ -1,3 +1,6 @@
+/**
+ * Composited bottom-left status pill and cursor host for live atlas hover, zoom, and drag feedback.
+ */
 package io.github.psd2live.ui.views.texture
 
 import androidx.compose.foundation.layout.Spacer
@@ -9,7 +12,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
-import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.skiaCanvas
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import io.github.psd2live.application.atlas.WorkspaceAtlasTile
@@ -102,7 +105,7 @@ internal fun AtlasStatusPill(
 		onFallbackDraw = {
 			live.fallbackTick.value
 			drawIntoCanvas { canvas ->
-				paintPill(canvas.nativeCanvas, size.width, size.height, density, fontScale)
+				paintPill(canvas.skiaCanvas, size.width, size.height, density, fontScale)
 			}
 		},
 		onSkiaDraw = { canvas, width, height, density, fontScale ->

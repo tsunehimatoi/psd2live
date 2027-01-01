@@ -1,3 +1,4 @@
+/** Unified weight-binding tool panel for painting bone, deformer-chain, and simulation weights. */
 package io.github.psd2live.ui.views
 
 import androidx.compose.foundation.background

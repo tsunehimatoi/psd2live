@@ -1,3 +1,6 @@
+/**
+ * Frame timing ring buffer and Skia-drawn performance overlay rendered directly over the window canvas.
+ */
 package io.github.psd2live.render
 
 import io.github.psd2live.i18n.tr

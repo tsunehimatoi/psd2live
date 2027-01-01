@@ -1,3 +1,4 @@
+/** Shared chrome, folder/name rows, link/ring slots, divider sizing, and context menus for the parameter panel. */
 package io.github.psd2live.ui.views
 
 import androidx.compose.ui.draw.alpha

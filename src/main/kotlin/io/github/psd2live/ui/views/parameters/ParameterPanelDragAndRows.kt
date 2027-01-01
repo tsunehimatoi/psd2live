@@ -1,3 +1,4 @@
+/** Parameter panel row models, tree-flattening builder, and drag-and-drop reorder state/modifiers. */
 package io.github.psd2live.ui.views
 
 import androidx.compose.animation.core.animateFloatAsState

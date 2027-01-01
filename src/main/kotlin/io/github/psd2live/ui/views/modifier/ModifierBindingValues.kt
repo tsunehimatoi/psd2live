@@ -1,3 +1,4 @@
+/** Descriptor-driven form controls for legacy modifier binding values and tuning fields. */
 package io.github.psd2live.ui.views
 
 import androidx.compose.foundation.layout.*
@@ -6,7 +7,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import io.github.psd2live.application.WorkspaceDocumentOperation
-import io.github.psd2live.document.settings.RigTuning
 import io.github.psd2live.core.modifier.*
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.components.*

@@ -1,3 +1,4 @@
+/** Skia-backed virtualized hierarchy tree viewport with GPU compositing and inline overlays. */
 package io.github.psd2live.ui.views
 
 import androidx.compose.foundation.BorderStroke
@@ -34,7 +35,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asSkiaBitmap
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
-import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.skiaCanvas
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
@@ -2167,7 +2168,7 @@ internal fun HierarchyTreeSkiaViewport(
 	val useHole = windowGpu != null && windowGpu.composited.value
 	val requestViewportRedraw: () -> Unit = remember(windowGpu, useHole) {
 		{
-			if (useHole) windowGpu?.requestRedraw() else fallbackDrawTrigger++
+			if (useHole) windowGpu.requestRedraw() else fallbackDrawTrigger++
 		}
 	}
 	DisposableEffect(scrollController, requestViewportRedraw) {
@@ -2784,7 +2785,7 @@ internal fun HierarchyTreeSkiaViewport(
 			)
 		}
 
-		if (useHole && windowGpu != null) {
+		if (useHole) {
 			LiveCompositedHole(
 				modifier = Modifier.fillMaxSize().padding(end = 6.dp),
 				gpu = windowGpu,
@@ -2802,7 +2803,7 @@ internal fun HierarchyTreeSkiaViewport(
 					@Suppress("UNUSED_VARIABLE")
 					val tick = fallbackDrawTrigger
 					drawIntoCanvas { c ->
-						paintContent(c.nativeCanvas, size.width, size.height, this.density, this.fontScale, fillBg = false)
+						paintContent(c.skiaCanvas, size.width, size.height, this.density, this.fontScale, fillBg = false)
 					}
 				},
 				onSkiaDraw = { c, w, h, d, fs ->
@@ -2814,7 +2815,7 @@ internal fun HierarchyTreeSkiaViewport(
 				@Suppress("UNUSED_VARIABLE")
 				val tick = fallbackDrawTrigger
 				drawIntoCanvas { c ->
-					paintContent(c.nativeCanvas, size.width, size.height, this.density, this.fontScale, fillBg = false)
+					paintContent(c.skiaCanvas, size.width, size.height, this.density, this.fontScale, fillBg = false)
 				}
 			}
 		}

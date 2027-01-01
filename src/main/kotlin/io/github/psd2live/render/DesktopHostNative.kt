@@ -1,3 +1,4 @@
+/** FFM bindings for the standalone desktop-host native library (interop probes, tearing, and overlays). */
 package io.github.psd2live.render
 
 import java.io.File

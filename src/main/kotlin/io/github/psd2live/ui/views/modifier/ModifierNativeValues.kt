@@ -1,3 +1,4 @@
+/** Renders native configuration forms for swing, physics, simulation, motion, and skeleton skin modifiers. */
 package io.github.psd2live.ui.views
 
 import io.github.psd2live.algorithms.motion.*

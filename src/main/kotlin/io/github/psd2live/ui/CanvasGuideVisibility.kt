@@ -1,3 +1,6 @@
+/**
+ * Computes and caches visible warp/rotation deformer guide IDs from the current selection and overlay flags.
+ */
 package io.github.psd2live.ui
 
 import io.github.psd2live.core.RigInformationOverlay

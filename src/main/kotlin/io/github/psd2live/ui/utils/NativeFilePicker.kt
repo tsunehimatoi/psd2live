@@ -1,3 +1,4 @@
+/** Cross-platform native file and directory picker dialogs with single-instance focus guarding. */
 package io.github.psd2live.ui.utils
 
 import io.github.psd2live.i18n.tr
@@ -10,7 +11,6 @@ import java.awt.KeyboardFocusManager
 import java.awt.Toolkit
 import java.awt.Window
 import java.io.File
-import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.FutureTask
 import javax.swing.JDialog

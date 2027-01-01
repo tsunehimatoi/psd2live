@@ -1,3 +1,6 @@
+/**
+ * Exponential backoff and warning-deduplication helper for recovering from failing preview frames.
+ */
 package io.github.psd2live.ui.state
 
 /** A broken preview backs off without blocking edits or repeatedly publishing the same warning. */

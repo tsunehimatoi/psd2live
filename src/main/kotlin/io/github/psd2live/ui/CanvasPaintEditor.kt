@@ -1,25 +1,15 @@
+/** Paint session lifecycle, live stroke rasterization, selection tools, and free-transform handlers for [CanvasEditor]. */
 package io.github.psd2live.ui
 
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import io.github.psd2live.core.*
-import io.github.psd2live.core.scene.SceneBezierEdits
-import io.github.psd2live.core.scene.SceneCommandApplier
 import io.github.psd2live.document.*
 import io.github.psd2live.document.CanvasViewport
 import io.github.psd2live.document.transform
 import io.github.psd2live.i18n.tr
-import io.github.psd2live.rig.edit.MeshEdgeRole
-import io.github.psd2live.rig.edit.MeshElement
-import io.github.psd2live.rig.edit.MeshManualOps
-import io.github.psd2live.rig.edit.MeshMeshingOps
-import io.github.psd2live.rig.edit.MeshRefinementOps
-import io.github.psd2live.rig.edit.MeshShapes
-import io.github.psd2live.rig.edit.MeshTopology
 import io.github.psd2live.rig.eval.*
 import io.github.psd2live.rig.model.*
 import io.github.psd2live.ui.state.*
-import io.github.psd2live.ui.tutorial.expandShortcutMarkup
 import io.github.psd2live.ui.utils.toImageBitmapFast
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
@@ -336,7 +326,7 @@ internal fun CanvasEditor.commitPaintSessionImpl(rebuildMesh: Boolean) {
 
 internal fun CanvasEditor.screenToCanvasPixel(pos: Offset, viewport: CanvasViewport) : Pair<Int, Int>? {
     val session = paintSession ?: return null
-    val (fx, fy) = session.toFrame(viewport.canvasX(pos.x).toFloat(), viewport.canvasY(pos.y).toFloat())
+    val (fx, fy) = session.toFrame(viewport.canvasX(pos.x), viewport.canvasY(pos.y))
     val cx = kotlin.math.floor(fx).toInt()
     val cy = kotlin.math.floor(fy).toInt()
     if (cx !in 0 until session.canvasWidth || cy !in 0 until session.canvasHeight) return null
@@ -384,7 +374,7 @@ internal fun CanvasEditor.pickColorAt(pos: Offset, viewport: CanvasViewport, sec
  */
 internal fun CanvasEditor.screenToCanvasPoint(pos: Offset, viewport: CanvasViewport) : Pair<Float, Float>? {
     val session = paintSession ?: return null
-    return session.toFrame(viewport.canvasX(pos.x).toFloat(), viewport.canvasY(pos.y).toFloat())
+    return session.toFrame(viewport.canvasX(pos.x), viewport.canvasY(pos.y))
 }
 
 /**

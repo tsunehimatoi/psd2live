@@ -1,3 +1,4 @@
+/** Parameter snapshots, canvas ruler guides, onion skin, random pose, and pointer tracking helpers for [PSD2LiveViewModel]. */
 package io.github.psd2live.ui.state
 
 import io.github.psd2live.project.ParameterSnapshot

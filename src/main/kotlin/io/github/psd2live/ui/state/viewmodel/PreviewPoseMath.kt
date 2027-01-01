@@ -1,3 +1,4 @@
+/** Pure preview pose merging helpers, layout animation presentation checks, and workspace bake job runner. */
 package io.github.psd2live.ui.state
 
 import io.github.psd2live.project.MutationAuthor

@@ -1,3 +1,4 @@
+/** Canvas overlay drawing interior tool surface frames, arch handles, propagation arrows, and guide lines. */
 package io.github.psd2live.ui.views
 
 import io.github.psd2live.document.interior.*

@@ -1,3 +1,4 @@
+/** Definitions of app-level dock pages, help/settings tabs, and persisted page arrangements. */
 package io.github.psd2live.ui.state
 
 /**

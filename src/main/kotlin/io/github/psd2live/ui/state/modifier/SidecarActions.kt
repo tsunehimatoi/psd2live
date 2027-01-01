@@ -1,3 +1,4 @@
+/** View-model actions for expression, pose group, and motion event sidecar edits. */
 package io.github.psd2live.ui.state
 
 import io.github.psd2live.application.WorkspaceDocumentOperation

@@ -1,3 +1,6 @@
+/**
+ * Canvas overlays and floating bars for the ArtMesh Bezier split edit session.
+ */
 package io.github.psd2live.ui.views
 
 import androidx.compose.foundation.background
@@ -39,7 +42,6 @@ import io.github.psd2live.ui.EditHierarchyMode
 import io.github.psd2live.ui.SplitPenHit
 import io.github.psd2live.ui.commitSplitSession
 import io.github.psd2live.ui.components.CompactTextField
-import io.github.psd2live.ui.components.Text
 import io.github.psd2live.ui.discardSplitSession
 import io.github.psd2live.ui.splitCanvasToScreen
 import io.github.psd2live.ui.state.ShortcutAction

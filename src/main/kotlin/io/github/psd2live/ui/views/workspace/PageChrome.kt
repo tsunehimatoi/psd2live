@@ -1,3 +1,6 @@
+/**
+ * Shared layout chrome for app pages (start, help, settings): navigation lists, items, badges, and readable body column.
+ */
 package io.github.psd2live.ui.views
 
 import io.github.psd2live.ui.theme.Corners

@@ -1,3 +1,6 @@
+/**
+ * Brush shape definitions, falloff weight evaluation, and connected-topology walk for canvas deformer brushes.
+ */
 package io.github.psd2live.ui
 
 import androidx.compose.ui.geometry.Offset

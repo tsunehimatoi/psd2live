@@ -1,3 +1,4 @@
+/** Shape variants, shortcuts, and labels for the paint shape tool. */
 package io.github.psd2live.ui
 
 import io.github.psd2live.ui.state.ShortcutAction

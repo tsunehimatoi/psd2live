@@ -1,3 +1,6 @@
+/**
+ * Opt-in development hooks for reading back actual Skiko window surface pixels after picture replay.
+ */
 package io.github.psd2live.render
 
 import io.github.psd2live.util.PresentationFrame

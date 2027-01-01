@@ -1,3 +1,4 @@
+/** Shared collapsible section, fold controller, status badge, and card primitives for modifier panels. */
 package io.github.psd2live.ui.views
 
 import androidx.compose.animation.AnimatedVisibility
@@ -17,7 +18,6 @@ import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import io.github.psd2live.ui.components.Divider
 import io.github.psd2live.ui.components.Text

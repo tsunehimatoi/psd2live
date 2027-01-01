@@ -1,13 +1,10 @@
+/** Hierarchy toolbar sort dropdown button and mode icons. */
 package io.github.psd2live.ui.views
 
 import io.github.psd2live.ui.components.AppMenuPanel
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.RoundedCornerShape
-import io.github.psd2live.ui.components.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf

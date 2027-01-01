@@ -1,3 +1,4 @@
+/** Preview-mode floating toolbar rail, mode bar, and tracking icon for runtime and playback toggles. */
 package io.github.psd2live.ui.views
 
 import androidx.compose.foundation.layout.BoxScope

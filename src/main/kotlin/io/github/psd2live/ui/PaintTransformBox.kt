@@ -1,3 +1,4 @@
+/** Free-transform bounding box state and gesture math for paint mode. */
 package io.github.psd2live.ui
 
 import androidx.compose.runtime.getValue

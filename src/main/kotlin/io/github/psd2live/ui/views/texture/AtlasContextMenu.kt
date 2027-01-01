@@ -1,9 +1,9 @@
+/** Context menu popup for tile and page actions in the texture atlas workspace. */
 package io.github.psd2live.ui.views.texture
 
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.dp
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.components.IconLock

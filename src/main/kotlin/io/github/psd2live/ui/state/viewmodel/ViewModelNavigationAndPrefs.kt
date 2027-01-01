@@ -1,3 +1,4 @@
+/** Page navigation, help/settings routing, theme customization, and UI preference helpers for [PSD2LiveViewModel]. */
 package io.github.psd2live.ui.state
 
 import androidx.compose.runtime.getValue

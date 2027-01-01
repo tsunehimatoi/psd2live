@@ -1,3 +1,6 @@
+/**
+ * Off-UI-thread physics step-response curve computation and composited Skia/Canvas graph rendering.
+ */
 package io.github.psd2live.ui.views.physics
 
 import androidx.compose.foundation.BorderStroke
@@ -32,7 +35,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
-import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.skiaCanvas
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -275,7 +278,7 @@ internal fun ResponseGraph(
 			val snap = ResponseTraceSnapshot(active, trace)
 			holder.snapshot = snap
 			holder.version++
-			if (composited && windowGpu != null) {
+			if (composited) {
 				windowGpu.requestRedraw()
 			} else {
 				fallbackSnapshot = snap
@@ -285,7 +288,7 @@ internal fun ResponseGraph(
 
 	Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
 		Text(tr("physics.response"), style = typography.caption.copy(fontSize = 9.5.sp), color = colors.textMuted)
-		if (composited && windowGpu != null) {
+		if (composited) {
 			val graphViewId = remember { "physics-response@${responseHoleSeq.incrementAndGet()}" }
 			val graphResources = remember { ResponseGraphSkiaResources() }
 			val inputBgArgb = colors.inputBackground.toSkiaArgb()
@@ -370,7 +373,7 @@ internal fun ResponseGraph(
 					closeables = graphResources,
 					onFallbackDraw = {
 						drawIntoCanvas { canvas ->
-							paintGraph(canvas.nativeCanvas, size.width, size.height, fillBg = false)
+							paintGraph(canvas.skiaCanvas, size.width, size.height, fillBg = false)
 						}
 					},
 					onSkiaDraw = { canvas, w, h, _, _ ->
@@ -412,7 +415,7 @@ internal fun ResponseGraph(
 								}
 								if (line != null) {
 									lineResources.textPaint.color = textMutedArgb
-									canvas.nativeCanvas.drawTextLine(line, 0f, size.height * 0.5f + baseOffset, lineResources.textPaint)
+									canvas.skiaCanvas.drawTextLine(line, 0f, size.height * 0.5f + baseOffset, lineResources.textPaint)
 								}
 							}
 						},

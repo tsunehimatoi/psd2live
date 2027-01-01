@@ -1,3 +1,6 @@
+/**
+ * Unified native GPU canvas and atlas-page renderer combining `p2l_gpu` artwork drawing with vector overlays.
+ */
 package io.github.psd2live.render
 
 import io.github.psd2live.format.eval.P2lRuntime

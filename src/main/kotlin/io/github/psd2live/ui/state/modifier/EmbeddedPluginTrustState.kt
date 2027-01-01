@@ -1,3 +1,4 @@
+/** UI state models for untrusted embedded plugin approval prompts and external-only plugin hints. */
 package io.github.psd2live.ui.state
 
 import io.github.psd2live.application.ExternalOnlyPluginStatus

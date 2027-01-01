@@ -1,3 +1,4 @@
+/** Shared corner radius and layout spacing tokens for panels and controls. */
 package io.github.psd2live.ui.theme
 
 import androidx.compose.ui.unit.dp

@@ -1,3 +1,4 @@
+/** Unified cascading context menu DSL, popup shells, and row-aligned second-level submenu positioning. */
 package io.github.psd2live.ui.views.tooloptions
 
 import androidx.compose.animation.core.MutableTransitionState

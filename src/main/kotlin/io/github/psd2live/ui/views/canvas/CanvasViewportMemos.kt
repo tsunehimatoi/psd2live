@@ -1,3 +1,7 @@
+/**
+ * Memoized draw-pass caches, identity wrappers, and frame counters used by the canvas viewport
+ * to avoid redundant geometry, snapshot, guide, and wireframe recomputation across pan/zoom redraws.
+ */
 package io.github.psd2live.ui.views
 
 import androidx.compose.ui.geometry.Offset

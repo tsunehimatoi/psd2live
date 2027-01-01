@@ -1,3 +1,4 @@
+/** Settings section for history compaction thresholds, retention policy, and quick compaction actions. */
 package io.github.psd2live.ui.components
 
 import androidx.compose.foundation.layout.Arrangement

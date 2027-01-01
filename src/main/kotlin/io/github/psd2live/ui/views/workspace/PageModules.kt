@@ -1,3 +1,6 @@
+/**
+ * Routing and metadata (titles, icons, actions) for dock panels hosted inside app pages.
+ */
 package io.github.psd2live.ui.views
 
 import androidx.compose.foundation.layout.size

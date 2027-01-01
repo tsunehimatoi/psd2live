@@ -1,3 +1,4 @@
+/** Immutable UI state snapshot for PSD2Live, including canvas view options, workspaces, logs, and project settings. */
 package io.github.psd2live.ui.state
 
 import io.github.psd2live.document.MeshSettings

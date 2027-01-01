@@ -1,3 +1,6 @@
+/**
+ * Dockable workspace inspector showing four-ledger storage breakdown, history persistence policy, and compaction actions.
+ */
 package io.github.psd2live.ui.views
 
 import androidx.compose.foundation.BorderStroke

@@ -1,3 +1,4 @@
+/** Controls for painting, cleaning, resetting, and transferring manual skeleton mesh weights. */
 package io.github.psd2live.ui.views
 
 import androidx.compose.foundation.layout.*
@@ -7,7 +8,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.psd2live.core.SkeletonManualWeights
-import io.github.psd2live.core.SkeletonWeightBrushMode
 import io.github.psd2live.core.SkeletonWeightTransferMode
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.CanvasEditor

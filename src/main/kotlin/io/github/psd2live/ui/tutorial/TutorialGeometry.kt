@@ -1,3 +1,6 @@
+/**
+ * Computes non-overlapping spotlight scrim rectangles and clamped coach-card placement relative to a target hole.
+ */
 package io.github.psd2live.ui.tutorial
 
 import androidx.compose.ui.geometry.Rect

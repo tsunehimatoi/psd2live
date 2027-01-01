@@ -1,3 +1,4 @@
+/** UI-layer adapter for simulation weight brush modes, gradient reach, and Alt inversion. */
 package io.github.psd2live.ui
 
 import androidx.compose.ui.geometry.Offset

@@ -1,10 +1,13 @@
+/**
+ * Preset step UI for the PSD import guide: live rig preview and modifier preset
+ * selection/summary controls.
+ */
 package io.github.psd2live.ui.views
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import io.github.psd2live.ui.components.Divider
 import io.github.psd2live.ui.components.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -15,7 +18,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
 import io.github.psd2live.application.WorkspaceModelPresetLibrary
 import io.github.psd2live.application.WorkspacePsdGuide
 import io.github.psd2live.i18n.tr

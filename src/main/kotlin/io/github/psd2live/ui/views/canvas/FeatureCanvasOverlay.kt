@@ -1,3 +1,4 @@
+/** Canvas overlay drawing fitted facial feature handles and outline wires for the feature tool. */
 package io.github.psd2live.ui.views
 
 import androidx.compose.ui.graphics.drawscope.DrawScope

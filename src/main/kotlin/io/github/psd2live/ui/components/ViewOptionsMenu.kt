@@ -1,3 +1,7 @@
+/**
+ * Canvas view-option icons rendered on the shared 18-unit icon grid for texture preview,
+ * mesh/warp overlays, selection bounds, deform path guides, and breadcrumbs.
+ */
 package io.github.psd2live.ui.components
 
 import androidx.compose.foundation.layout.size

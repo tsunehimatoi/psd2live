@@ -1,3 +1,4 @@
+/** Shared texture workspace widgets: density heatmap legend, icons, atlas pack configuration controls, and commit number fields. */
 package io.github.psd2live.ui.views.texture
 
 import androidx.compose.foundation.Canvas

@@ -1,3 +1,4 @@
+/** Window GPU backend bindings (OpenGL WGL/GLX/GLFW, Metal, and Direct3D 12) shared with Skiko. */
 package io.github.psd2live.render
 
 import org.jetbrains.skiko.SkiaLayer

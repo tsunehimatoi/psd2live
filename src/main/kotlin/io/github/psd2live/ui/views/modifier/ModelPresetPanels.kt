@@ -1,3 +1,4 @@
+/** Model preset folder rows for simulation presets, rig modules, and tuning controls. */
 package io.github.psd2live.ui.views
 
 import io.github.psd2live.core.recipe.of
@@ -30,7 +31,6 @@ import io.github.psd2live.ui.components.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue

@@ -1,3 +1,4 @@
+/** Standalone material paint and colour-adjustment window sharing canvas Paint mode tools. */
 package io.github.psd2live.ui.views
 
 import androidx.compose.foundation.Canvas
@@ -22,7 +23,7 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
-import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.skiaCanvas
 import org.jetbrains.skia.FilterTileMode
 import org.jetbrains.skia.Image as SkiaImage
 import org.jetbrains.skia.Paint as SkiaPaint
@@ -366,7 +367,7 @@ internal fun MaterialEditor(item: ImageAsset, state: PSD2LiveState, vm: PSD2Live
 						val cell = 8.dp.toPx().roundToInt().coerceAtLeast(1)
 						val checkerPaint = checkerCache.ensurePaint(cell, colors.checkerLight.toSkiaArgb(), colors.checkerDark.toSkiaArgb())
 						drawIntoCanvas { canvas ->
-							val native = canvas.nativeCanvas
+							val native = canvas.skiaCanvas
 							native.save()
 							native.translate(origin.x, origin.y)
 							native.drawRect(SkiaRect.makeWH(w, h), checkerPaint)

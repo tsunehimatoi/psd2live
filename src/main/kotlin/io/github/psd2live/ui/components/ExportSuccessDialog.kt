@@ -1,3 +1,4 @@
+/** Dialog summarizing a completed export with its output folder and any warnings or notes. */
 package io.github.psd2live.ui.components
 
 import androidx.compose.foundation.BorderStroke

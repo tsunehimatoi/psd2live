@@ -1,7 +1,7 @@
+/** Photoshop-style colour picker components for painting: SV field, hue strip, compare swatch, channels, and swatches. */
 package io.github.psd2live.ui.components
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -36,7 +36,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
-import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.skiaCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
@@ -279,14 +279,14 @@ fun PsColorField(
 		val current = live.snapshot()
 		if (current.rgb != colorRgb) {
 			live.set(Hsb.of(colorRgb, current.h, current.s))
-			if (composited) windowGpu?.requestRedraw() else fallbackVersion++
+			if (composited) windowGpu.requestRedraw() else fallbackVersion++
 		}
 	}
 	val change by rememberUpdatedState(onColorChange)
 	val release by rememberUpdatedState(onRelease)
 	fun setLive(next: Hsb) {
 		live.set(next)
-		if (composited) windowGpu?.requestRedraw() else fallbackVersion++
+		if (composited) windowGpu.requestRedraw() else fallbackVersion++
 		change(next.color)
 	}
 	val bgArgb = backgroundColor.toSkiaArgb()
@@ -326,7 +326,7 @@ fun PsColorField(
 					@Suppress("UNUSED_EXPRESSION")
 					fallbackVersion
 					drawIntoCanvas { canvas ->
-						svResources.draw(canvas.nativeCanvas, size.width, size.height, density, live.h, live.s, live.b)
+						svResources.draw(canvas.skiaCanvas, size.width, size.height, density, live.h, live.s, live.b)
 					}
 				},
 				onSkiaDraw = { canvas, w, h, d, _ ->
@@ -359,7 +359,7 @@ fun PsColorField(
 					@Suppress("UNUSED_EXPRESSION")
 					fallbackVersion
 					drawIntoCanvas { canvas ->
-						hueResources.draw(canvas.nativeCanvas, size.width, size.height, density, live.h, bgArgb, borderArgb, arrowArgb, fillBg = false)
+						hueResources.draw(canvas.skiaCanvas, size.width, size.height, density, live.h, bgArgb, borderArgb, arrowArgb, fillBg = false)
 					}
 				},
 				onSkiaDraw = { canvas, w, h, d, _ ->

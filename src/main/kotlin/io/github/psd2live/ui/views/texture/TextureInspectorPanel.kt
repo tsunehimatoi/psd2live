@@ -1,3 +1,4 @@
+/** Texture workspace inspector panel displaying layer size chain, density controls, rotation, pixels, and atlas summary. */
 package io.github.psd2live.ui.views.texture
 
 import androidx.compose.foundation.BorderStroke

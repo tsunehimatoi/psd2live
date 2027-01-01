@@ -1,3 +1,4 @@
+/** Renders the modifier stack panel, inspection tabs, apply dialog, and modifier addition menu. */
 package io.github.psd2live.ui.views
 
 import androidx.compose.foundation.BorderStroke

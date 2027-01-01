@@ -1,3 +1,4 @@
+/** Bone silhouette kinds and role-based color palette for skeleton overlays. */
 package io.github.psd2live.ui
 
 import androidx.compose.ui.graphics.Color

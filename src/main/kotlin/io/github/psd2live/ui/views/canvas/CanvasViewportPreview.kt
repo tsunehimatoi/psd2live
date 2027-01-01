@@ -1,3 +1,7 @@
+/**
+ * Preview-mode composited hole holder, live FPS and physics-rate chips, cached Skia FPS label
+ * painter, and asynchronous hit-area highlight overlay for the canvas viewport.
+ */
 package io.github.psd2live.ui.views
 
 
@@ -178,7 +182,7 @@ internal fun PreviewFpsChip(
 				val tintArgb = tint.toArgb()
 				val currentTintArgb by rememberUpdatedState(tintArgb)
 				SideEffect {
-					if (useLiveHole && gpu?.composited?.value == true) gpu.requestRedraw()
+					if (useLiveHole && gpu.composited.value) gpu.requestRedraw()
 				}
 				LiveCompositedHole(
 					modifier = Modifier.size(width = 62.dp, height = 24.dp),

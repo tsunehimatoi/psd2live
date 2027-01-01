@@ -1,3 +1,4 @@
+/** Column definitions and serializable order, width, and visibility layout for the log dock. */
 package io.github.psd2live.ui.views
 
 /** A column of the log dock. The message takes the room the others leave and is always shown. */

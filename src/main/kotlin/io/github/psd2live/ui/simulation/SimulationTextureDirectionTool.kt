@@ -1,3 +1,6 @@
+/**
+ * Canvas brush tool for painting and erasing sparse per-triangle cloth texture directions.
+ */
 package io.github.psd2live.ui.simulation
 
 import androidx.compose.runtime.getValue

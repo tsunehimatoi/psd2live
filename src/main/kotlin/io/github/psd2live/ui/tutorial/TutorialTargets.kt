@@ -1,3 +1,4 @@
+/** Registry and Compose modifier for tracking window bounds of interactive tutorial targets. */
 package io.github.psd2live.ui.tutorial
 
 import androidx.compose.runtime.Composable

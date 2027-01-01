@@ -1,3 +1,4 @@
+/** Parameter value input/editor, live snapshot binding state, and hovered key-owner popup. */
 package io.github.psd2live.ui.views
 
 import androidx.compose.ui.draw.alpha
@@ -48,7 +49,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
-import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.skiaCanvas
 import io.github.psd2live.render.WindowGpu
 import java.util.concurrent.atomic.AtomicLong
 import org.jetbrains.skia.Paint as SkiaPaint
@@ -152,7 +153,7 @@ internal fun ParameterValueInput(
 			LiveCompositedHole(
 				modifier = Modifier.fillMaxSize().padding(horizontal = 2.dp, vertical = 1.5.dp),
 				gpu = holeGpu,
-				viewId = holeViewId!!,
+				viewId = holeViewId,
 				enabled = holeEnabled,
 				layer = holeLayer,
 				incrementalDirty = holeLayer != null,
@@ -169,7 +170,7 @@ internal fun ParameterValueInput(
 				onFallbackDraw = {
 					drawIntoCanvas { canvas ->
 						resources.painter.draw(
-							canvas = canvas.nativeCanvas,
+							canvas = canvas.skiaCanvas,
 							value = currentValue(),
 							colorArgb = textColorArgb,
 							xPadPx = 4f * density,

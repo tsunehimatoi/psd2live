@@ -1,3 +1,6 @@
+/**
+ * Builds GPU overlay batches for rig warp lattices, rotation needles, selection bounds, and deform paths.
+ */
 package io.github.psd2live.render
 
 import io.github.psd2live.document.Bounds

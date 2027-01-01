@@ -1,3 +1,6 @@
+/**
+ * Mesh settings dock panel for editing global defaults or per-ArtMesh overrides with live preview.
+ */
 package io.github.psd2live.ui.views
 
 import androidx.compose.animation.AnimatedVisibility

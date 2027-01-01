@@ -1,3 +1,4 @@
+/** Interactive pendulum editor canvas and runtime state for live physics auditioning and tuning. */
 package io.github.psd2live.ui.views.physics
 
 import androidx.compose.foundation.BorderStroke
@@ -20,7 +21,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -32,7 +32,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
-import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.skiaCanvas
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
@@ -721,7 +721,7 @@ internal fun PendulumEditor(
 				closeables = resources,
 				onFallbackDraw = {
 					drawIntoCanvas { canvas ->
-						paintPendulumSkia(canvas.nativeCanvas, size.width, size.height, density, fontScale, fillBg = false)
+						paintPendulumSkia(canvas.skiaCanvas, size.width, size.height, density, fontScale, fillBg = false)
 					}
 				},
 				onSkiaDraw = { canvas, w, h, d, fs ->

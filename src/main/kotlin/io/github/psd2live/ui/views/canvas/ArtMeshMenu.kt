@@ -1,3 +1,7 @@
+/**
+ * Hierarchy context menu for ArtMesh drawables built on the cascading context menu shell,
+ * with quick actions, draw order editing, mask/hit-area submenus, and texture/split options.
+ */
 package io.github.psd2live.ui.views
 
 import androidx.compose.foundation.background

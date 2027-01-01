@@ -1,3 +1,4 @@
+/** Off-thread loader and session cache for recent file metadata, canvas size, and thumbnails. */
 package io.github.psd2live.ui.state
 
 import androidx.compose.runtime.Composable

@@ -1,3 +1,6 @@
+/**
+ * Progressive startup crash recovery for native GPU backends and safe LWJGL native extraction path configuration.
+ */
 package io.github.psd2live.render
 
 import java.nio.file.Files

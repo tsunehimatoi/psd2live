@@ -1,3 +1,4 @@
+/** Hierarchy sibling sorting modes, bounds helpers, relation clustering, and natural name ordering. */
 package io.github.psd2live.ui.views
 
 import io.github.psd2live.rig.model.Deformer

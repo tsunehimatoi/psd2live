@@ -1,3 +1,6 @@
+/**
+ * Tracks active editor field editing sessions by token so overlapping edits coalesce into a single history commit.
+ */
 package io.github.psd2live.ui.state
 
 /**

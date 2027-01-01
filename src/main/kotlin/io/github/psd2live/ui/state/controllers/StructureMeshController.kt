@@ -1,3 +1,4 @@
+/** Manages texture-structure remeshing options, live canvas preview queries, and edits. */
 package io.github.psd2live.ui.state
 
 import androidx.compose.runtime.*

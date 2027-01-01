@@ -1,3 +1,6 @@
+/**
+ * Simulation panel section for cloth collision painting and editing capsule, ArtMesh contour, and polyline wall colliders.
+ */
 package io.github.psd2live.ui.views.simulation
 
 import androidx.compose.foundation.background

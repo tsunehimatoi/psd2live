@@ -1,3 +1,4 @@
+/** Derives and deduplicates application log entries from workspace state and history transitions. */
 package io.github.psd2live.ui.state
 
 import io.github.psd2live.i18n.tr

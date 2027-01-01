@@ -1,3 +1,6 @@
+/**
+ * Data types for GPU-drawn world-space guide overlays (lines, points, fills, polylines, and texture quads).
+ */
 package io.github.psd2live.render
 
 /**

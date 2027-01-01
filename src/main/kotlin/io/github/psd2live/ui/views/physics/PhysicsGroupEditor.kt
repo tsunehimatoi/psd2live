@@ -1,3 +1,4 @@
+/** Physics group editor panel combining pendulum preview, dynamics, inputs, outputs, and header actions. */
 package io.github.psd2live.ui.views.physics
 
 import androidx.compose.foundation.clickable

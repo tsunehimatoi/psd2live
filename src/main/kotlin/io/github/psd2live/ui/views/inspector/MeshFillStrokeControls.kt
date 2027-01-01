@@ -1,3 +1,6 @@
+/**
+ * Reusable Compose controls for configuring solid mesh fill color/opacity and boundary edge strokes.
+ */
 package io.github.psd2live.ui.views
 
 import androidx.compose.foundation.layout.Arrangement

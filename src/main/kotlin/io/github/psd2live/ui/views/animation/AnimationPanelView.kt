@@ -1,3 +1,7 @@
+/**
+ * Animation side panel listing generated motion presets and custom clips with playback,
+ * rename, search, and expandable per-motion settings.
+ */
 package io.github.psd2live.ui.views
 
 import androidx.compose.animation.AnimatedVisibility

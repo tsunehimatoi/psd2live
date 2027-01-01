@@ -1,3 +1,6 @@
+/**
+ * Declares the shared catalog of tool options, menu/bar filtering, folding budgets, and brush-key stepping helpers.
+ */
 package io.github.psd2live.ui.tooloptions
 
 import io.github.psd2live.core.SkeletonWeightBrushMode
@@ -775,7 +778,7 @@ private fun MutableList<ToolOption>.addPointModes(editor: CanvasEditor) {
         add(ActionOption("topology.reconnect", "editor.reconnect", { it.editable }, { it.reconnectMesh() },
             OptionIcon.TOPOLOGY, place = OptionPlace.MENU))
         // The whole mesh, made again from the layer's pixels, beside the edits to its points.
-        addLayerActions(editor, editor.targetLayerId(target), target?.id)
+        addLayerActions(editor, editor.targetLayerId(target), target.id)
     }
     if (!editing && target != null) {
         addKeyformTools(editor)

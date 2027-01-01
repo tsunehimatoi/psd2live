@@ -1,3 +1,4 @@
+/** Vector icons for canvas tools, modes, brush/paint shapes, vertex groups, and panel sections. */
 package io.github.psd2live.ui.views
 
 import androidx.compose.foundation.Canvas

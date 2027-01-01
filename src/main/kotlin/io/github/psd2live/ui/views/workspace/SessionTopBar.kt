@@ -1,3 +1,6 @@
+/**
+ * Floating top action bar for active canvas edit sessions (summary, undo, redo, discard, apply).
+ */
 package io.github.psd2live.ui.views
 
 import androidx.compose.animation.AnimatedVisibility

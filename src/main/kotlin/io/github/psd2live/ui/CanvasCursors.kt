@@ -1,3 +1,6 @@
+/**
+ * Custom AWT canvas cursors (eyedropper, transform box handles, and cage handles) with high-contrast outlines.
+ */
 package io.github.psd2live.ui
 
 import java.awt.BasicStroke

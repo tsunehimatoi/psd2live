@@ -1,3 +1,4 @@
+/** Texture atlas workspace UI state, drag/pending tile models, snapshot wrapper, and density/placement helpers. */
 package io.github.psd2live.ui.state
 
 import androidx.compose.runtime.Immutable

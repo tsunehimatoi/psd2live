@@ -1,3 +1,4 @@
+/** Handles timeline keyframe and Bezier handle drag gestures with single-commit submission. */
 package io.github.psd2live.ui.state
 
 import io.github.psd2live.algorithms.motion.*

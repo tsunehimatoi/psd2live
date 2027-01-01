@@ -1,3 +1,4 @@
+/** Asynchronous DPI-aware ArtMesh preview and icon components with GPU/CPU thumbnail caching. */
 package io.github.psd2live.ui.components
 
 import androidx.compose.foundation.BorderStroke

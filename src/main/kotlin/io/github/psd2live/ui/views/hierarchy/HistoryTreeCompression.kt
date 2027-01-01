@@ -1,3 +1,4 @@
+/** Groups linear history snapshot runs into compact display cards for the history tree. */
 package io.github.psd2live.ui.views
 
 import io.github.psd2live.project.HistoryAnnotation

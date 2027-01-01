@@ -1,3 +1,4 @@
+/** Indexes modifier-generated deformers and meshes to guard against unsupported base-rig edits. */
 package io.github.psd2live.ui.state
 
 import io.github.psd2live.core.RigPreviewModel
@@ -6,8 +7,6 @@ import io.github.psd2live.rig.model.Drawable
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
 /** Identifies the active modifier that generated a hierarchy deformer or mesh. */

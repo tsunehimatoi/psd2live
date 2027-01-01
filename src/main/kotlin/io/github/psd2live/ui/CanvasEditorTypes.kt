@@ -1,3 +1,6 @@
+/**
+ * Shared enums, data models, tool palettes, and geometry helpers for the canvas editor.
+ */
 package io.github.psd2live.ui
 
 import androidx.compose.ui.geometry.Offset

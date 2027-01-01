@@ -1,3 +1,4 @@
+/** Shared editor animation duration constants for transitions, folds, and tooltips. */
 package io.github.psd2live.ui.theme
 
 /**

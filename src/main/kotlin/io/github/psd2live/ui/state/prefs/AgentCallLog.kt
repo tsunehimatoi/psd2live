@@ -1,3 +1,4 @@
+/** Formats MCP session lifecycle events and tool call records into application log entries. */
 package io.github.psd2live.ui.state
 
 import io.github.psd2live.agent.AgentCallRecord

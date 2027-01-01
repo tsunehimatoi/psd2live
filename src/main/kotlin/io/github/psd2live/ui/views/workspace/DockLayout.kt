@@ -1,3 +1,4 @@
+/** Dock tree data model, layout mutations, presets, reconciliation, and sidebar projection. */
 package io.github.psd2live.ui.views
 
 import kotlinx.serialization.Serializable

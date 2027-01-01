@@ -1,3 +1,4 @@
+/** Controller for keyboard shortcut recording, keymap presets, and workspace tab management. */
 package io.github.psd2live.ui.state
 
 import androidx.compose.ui.input.key.Key

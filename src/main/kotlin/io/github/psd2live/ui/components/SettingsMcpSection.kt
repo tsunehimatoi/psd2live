@@ -1,3 +1,4 @@
+/** Settings section for MCP endpoint status, client connection snippets, service configuration, and peer instances. */
 package io.github.psd2live.ui.components
 
 import androidx.compose.foundation.BorderStroke

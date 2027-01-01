@@ -1,3 +1,4 @@
+/** Renders modifier role pills, capability status badges, diagnostics cards, and the white-box contract tab. */
 package io.github.psd2live.ui.views
 
 import androidx.compose.foundation.BorderStroke

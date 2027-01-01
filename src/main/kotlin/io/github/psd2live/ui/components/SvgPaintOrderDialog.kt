@@ -1,3 +1,4 @@
+/** Modal dialog for inspecting SVG paint order step by step against the original raster or full render. */
 package io.github.psd2live.ui.components
 
 import androidx.compose.foundation.Image

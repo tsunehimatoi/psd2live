@@ -1,3 +1,4 @@
+/** Adapters building render snapshots, direct-asset bindings, and artwork draw plans. */
 package io.github.psd2live.ui
 
 import io.github.psd2live.core.RigCanvasSupport

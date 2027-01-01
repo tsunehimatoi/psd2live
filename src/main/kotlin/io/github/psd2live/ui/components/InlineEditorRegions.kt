@@ -1,3 +1,4 @@
+/** CompositionLocal tracking pointer presses inside inline text fields within dialogs. */
 package io.github.psd2live.ui.components
 
 import androidx.compose.runtime.staticCompositionLocalOf

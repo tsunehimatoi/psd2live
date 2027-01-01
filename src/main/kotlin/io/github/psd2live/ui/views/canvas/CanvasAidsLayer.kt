@@ -1,3 +1,7 @@
+/**
+ * Canvas overlay drawing and menu controls for grids, guides, rulers, onion skinning,
+ * and random pose tools.
+ */
 package io.github.psd2live.ui.views
 
 import androidx.compose.foundation.border

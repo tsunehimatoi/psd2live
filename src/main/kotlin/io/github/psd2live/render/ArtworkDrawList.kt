@@ -1,3 +1,4 @@
+/** Builds artwork draw lists and hierarchical composite render trees for both Skia and GPU painters. */
 package io.github.psd2live.render
 
 import io.github.psd2live.rig.model.AlphaBlendMode

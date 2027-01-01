@@ -1,3 +1,4 @@
+/** Renders the tutorial spotlight scrim, target frame, hit blockers, and coach card overlay. */
 package io.github.psd2live.ui.tutorial
 
 import androidx.compose.foundation.background

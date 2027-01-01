@@ -1,3 +1,7 @@
+/**
+ * Caches Compose window pictures on a 3-slot GPU surface ring and composites live views underneath or above them.
+ * Uses dirty-region partial replay and incremental layer caching to minimize per-frame CPU/GPU overhead.
+ */
 package io.github.psd2live.render
 
 import org.jetbrains.skia.BlendMode
@@ -421,7 +425,7 @@ internal class WindowCompositor(
 					mayHaveTreeChanges = shouldReplay,
 				)
 				if (shouldReplay || dirtyOutcome !is DirtyRegionOutcome.Clean) {
-					if (!forceFull && dirtyOutcome is DirtyRegionOutcome.Clean && prevImage != null) {
+					if (!forceFull && dirtyOutcome is DirtyRegionOutcome.Clean) {
 						skippedCleanFrames.incrementAndGet()
 					} else {
 						pictureFrames.incrementAndGet()

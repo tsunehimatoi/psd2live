@@ -1,3 +1,4 @@
+/** Global user preferences, display scaling, theme, graphics, keymap, and recent-file persistence. */
 package io.github.psd2live.ui.state
 
 import io.github.psd2live.ui.theme.CustomTheme

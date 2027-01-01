@@ -1,3 +1,4 @@
+/** Composited canvas renderer and image/mesh caches for the texture atlas page view. */
 package io.github.psd2live.ui.views.texture
 
 import androidx.compose.foundation.layout.fillMaxSize

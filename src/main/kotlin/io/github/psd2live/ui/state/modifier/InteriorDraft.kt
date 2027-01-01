@@ -1,3 +1,4 @@
+/** Per-layer unsaved authoring draft for native interior surface effects and canvas handles. */
 package io.github.psd2live.ui.state
 
 import io.github.psd2live.document.interior.*

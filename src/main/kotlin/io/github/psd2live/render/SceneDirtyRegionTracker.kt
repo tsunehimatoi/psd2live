@@ -1,3 +1,6 @@
+/**
+ * Tracks dirty Compose `OwnedLayer` and composited hole bounds for partial window surface updates.
+ */
 package io.github.psd2live.render
 
 import androidx.compose.ui.graphics.layer.GraphicsLayer

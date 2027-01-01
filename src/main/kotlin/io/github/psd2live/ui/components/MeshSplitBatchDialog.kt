@@ -1,3 +1,4 @@
+/** Batch mesh-component split dialog, per-layer split state, and shared split-card UI. */
 package io.github.psd2live.ui.components
 
 import io.github.psd2live.ui.utils.toImageBitmapFast
@@ -48,7 +49,6 @@ import io.github.psd2live.ui.theme.Motion
 import io.github.psd2live.ui.theme.Spacing
 import io.github.psd2live.ui.theme.handCursor
 import io.github.psd2live.ui.utils.toImageBitmapFast
-import io.github.psd2live.ui.views.texture.glideItem
 
 internal enum class SplitNamesMode { LR, TB, NUMBER, CUSTOM }
 

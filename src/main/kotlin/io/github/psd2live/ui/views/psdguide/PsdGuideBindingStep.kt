@@ -1,3 +1,7 @@
+/**
+ * Binding step UI for the PSD guide: interactive layer preview canvas, filterable review/layer list,
+ * and pinned semantic classification inspector.
+ */
 package io.github.psd2live.ui.views
 
 import androidx.compose.animation.AnimatedVisibility

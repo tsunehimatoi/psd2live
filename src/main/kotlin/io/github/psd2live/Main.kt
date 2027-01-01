@@ -1,3 +1,6 @@
+/**
+ * Desktop application entry point launching GUI, companion MCP server, or headless CLI execution paths.
+ */
 package io.github.psd2live
 
 import io.github.psd2live.application.run
@@ -41,11 +44,6 @@ import io.github.psd2live.render.SkiaGpu
 import io.github.psd2live.ui.state.DesktopStageWindowController
 import io.github.psd2live.ui.state.DesktopWorkspace
 import io.github.psd2live.ui.views.StageWindowsHost
-import io.github.psd2live.core.PSD2LivePipeline
-import io.github.psd2live.document.PipelineConfig
-import io.github.psd2live.core.ProgressListener
-import io.github.psd2live.i18n.AppLanguage
-import io.github.psd2live.i18n.I18n
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.state.PSD2LiveViewModel
 import io.github.psd2live.ui.state.UiFailureReports
@@ -64,7 +62,6 @@ import java.util.concurrent.atomic.AtomicBoolean
 import javax.swing.JOptionPane
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
-import kotlin.io.path.absolutePathString
 import kotlin.system.exitProcess
 
 import androidx.compose.ui.window.WindowPosition

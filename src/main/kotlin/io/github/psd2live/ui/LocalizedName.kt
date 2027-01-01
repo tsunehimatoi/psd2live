@@ -1,3 +1,4 @@
+/** Localized display-name extensions for SemanticTag, Side, and LayerType. */
 package io.github.psd2live.ui
 
 import io.github.psd2live.document.LayerType

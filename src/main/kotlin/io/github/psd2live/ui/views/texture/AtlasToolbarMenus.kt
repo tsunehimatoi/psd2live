@@ -1,3 +1,6 @@
+/**
+ * Floating popup menu container, side tooltip popover, appearance/arrival modifiers, and gliding hover highlight.
+ */
 package io.github.psd2live.ui.views.texture
 
 import androidx.compose.animation.animateColorAsState

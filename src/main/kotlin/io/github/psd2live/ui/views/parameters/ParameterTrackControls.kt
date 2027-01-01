@@ -1,3 +1,4 @@
+/** 1D track, 360-degree ring dial, and composited Skia drawing helpers for parameter controls. */
 package io.github.psd2live.ui.views
 
 import androidx.compose.ui.draw.alpha
@@ -22,7 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
-import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.skiaCanvas
 import io.github.psd2live.render.WindowGpu
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.pointer.PointerButton
@@ -409,7 +410,7 @@ internal fun ParameterCompositedSurface1D(
 			skipClipWhenUnclipped = true,
 			onFallbackDraw = {
 				drawIntoCanvas { canvas ->
-					paint(canvas.nativeCanvas, size.width, size.height, density, fontScale, false, true, valueNow())
+					paint(canvas.skiaCanvas, size.width, size.height, density, fontScale, false, true, valueNow())
 				}
 			},
 			onSkiaDraw = { canvas, w, h, d, fs ->
@@ -424,7 +425,7 @@ internal fun ParameterCompositedSurface1D(
 	}
 	Canvas(modifier = modifier.alpha(drawAlpha)) {
 		drawIntoCanvas { canvas ->
-			paint(canvas.nativeCanvas, size.width, size.height, density, fontScale, false, false, fallbackValue())
+			paint(canvas.skiaCanvas, size.width, size.height, density, fontScale, false, false, fallbackValue())
 		}
 	}
 }
@@ -493,7 +494,7 @@ internal fun ParameterCompositedSurface2D(
 			skipClipWhenUnclipped = true,
 			onFallbackDraw = {
 				drawIntoCanvas { canvas ->
-					paint(canvas.nativeCanvas, size.width, size.height, density, fontScale, false, true, xValueNow(), yValueNow())
+					paint(canvas.skiaCanvas, size.width, size.height, density, fontScale, false, true, xValueNow(), yValueNow())
 				}
 			},
 			onSkiaDraw = { canvas, w, h, d, fs ->
@@ -511,7 +512,7 @@ internal fun ParameterCompositedSurface2D(
 	}
 	Canvas(modifier = modifier.alpha(drawAlpha)) {
 		drawIntoCanvas { canvas ->
-			paint(canvas.nativeCanvas, size.width, size.height, density, fontScale, false, false, fallbackX(), fallbackY())
+			paint(canvas.skiaCanvas, size.width, size.height, density, fontScale, false, false, fallbackX(), fallbackY())
 		}
 	}
 }

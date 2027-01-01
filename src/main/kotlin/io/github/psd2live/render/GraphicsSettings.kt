@@ -1,3 +1,6 @@
+/**
+ * Graphics option enums, persistent [GraphicsOptions] model, and startup/runtime [GraphicsSettings] controller.
+ */
 package io.github.psd2live.render
 
 /**

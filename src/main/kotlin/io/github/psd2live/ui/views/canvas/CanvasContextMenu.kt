@@ -1,3 +1,7 @@
+/**
+ * Context menu opened at the right-click location on the edit canvas, showing reference
+ * image actions or the active tool's options inside the shared PressMenu shell.
+ */
 package io.github.psd2live.ui.views
 
 import androidx.compose.foundation.layout.Column

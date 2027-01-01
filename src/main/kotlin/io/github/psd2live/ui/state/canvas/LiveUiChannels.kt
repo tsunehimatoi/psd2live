@@ -1,3 +1,6 @@
+/**
+ * Lock-free-read live hover channel for layer and deformer highlights without Compose snapshot churn.
+ */
 package io.github.psd2live.ui.state
 
 /**

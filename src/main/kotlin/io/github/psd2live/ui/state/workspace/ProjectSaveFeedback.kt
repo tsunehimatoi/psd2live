@@ -1,3 +1,6 @@
+/**
+ * Computes the UI projection for project save and recovery persistence feedback from view model and runtime state.
+ */
 package io.github.psd2live.ui.state
 
 import io.github.psd2live.application.WorkspacePersistencePhase

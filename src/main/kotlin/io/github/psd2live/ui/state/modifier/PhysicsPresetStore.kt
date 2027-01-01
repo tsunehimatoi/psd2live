@@ -1,3 +1,4 @@
+/** Thin UI facade over the shared process-owned physics preset library. */
 package io.github.psd2live.ui.state
 
 import io.github.psd2live.application.WorkspacePhysicsPresetLibrary

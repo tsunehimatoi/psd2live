@@ -1,3 +1,4 @@
+/** ViewModel extensions for live pose publishing, motion playback loop ticking, and software/paused physics stepping. */
 package io.github.psd2live.ui.state
 
 import androidx.compose.runtime.getValue

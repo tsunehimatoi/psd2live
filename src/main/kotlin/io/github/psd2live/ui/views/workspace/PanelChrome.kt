@@ -1,3 +1,6 @@
+/**
+ * Shared dock panel chrome: responsive wrapping toolbar with foldable search, tool buttons/switches, section rows, and dividers.
+ */
 package io.github.psd2live.ui.views
 
 import io.github.psd2live.ui.theme.Corners

@@ -1,3 +1,6 @@
+/**
+ * Row, section, action strip, switch, slider, swatch, submenu, and radio controls for [FloatingMenu].
+ */
 package io.github.psd2live.ui.views.texture
 
 import androidx.compose.animation.animateColorAsState

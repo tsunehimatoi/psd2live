@@ -1,3 +1,4 @@
+/** Controller for AssetPool actions, texture enhance commits, and layer layout commands. */
 package io.github.psd2live.ui.state
 
 import io.github.psd2live.application.WorkspaceDocumentOperation

@@ -1,3 +1,6 @@
+/**
+ * Holds a pending start-preset selection for a single new import until mesh piece inspection and naming complete.
+ */
 package io.github.psd2live.ui.state
 
 /** One new import's preset, held while its mesh pieces are inspected and named. Never restored for an old project. */

@@ -1,3 +1,7 @@
+/**
+ * Top-level dock panels and navigation chrome for the multi-step PSD import guide,
+ * coordinating step headers, live preview viewport, step controls, and finish actions.
+ */
 package io.github.psd2live.ui.views
 
 import androidx.compose.animation.AnimatedContent

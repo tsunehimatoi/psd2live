@@ -1,3 +1,6 @@
+/**
+ * GPU scene builder and standing-item cache for rendering atlas page tiles, heatmaps, and mesh wireframes.
+ */
 package io.github.psd2live.ui.views.texture
 
 import androidx.compose.ui.geometry.Offset

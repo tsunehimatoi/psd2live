@@ -1,3 +1,4 @@
+/** Non-focusable hover callout popup with directional arrow positioned beside a panel edge. */
 package io.github.psd2live.ui.components
 
 import androidx.compose.foundation.layout.Box

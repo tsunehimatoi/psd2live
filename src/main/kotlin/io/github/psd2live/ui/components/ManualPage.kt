@@ -1,3 +1,4 @@
+/** Manual and tutorial page parser, inline formatter, and composable renderer with MCP operation docs. */
 package io.github.psd2live.ui.components
 
 import androidx.compose.foundation.BorderStroke

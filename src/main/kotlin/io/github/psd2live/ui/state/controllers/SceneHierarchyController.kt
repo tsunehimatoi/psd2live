@@ -1,3 +1,5 @@
+/** Manages scene hierarchy selection, visibility, clipping masks, reparenting,
+ * explicit delete modes, draw order, hit areas, colliders, and layer classification. */
 package io.github.psd2live.ui.state
 
 import androidx.compose.runtime.getValue

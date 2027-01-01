@@ -1,3 +1,4 @@
+/** Shared visual chrome, cards, badges, thumbnails, checker drawing, and progress spinner for PSD guide views. */
 package io.github.psd2live.ui.views
 
 import androidx.compose.animation.core.LinearEasing
@@ -390,7 +391,7 @@ internal fun GuideSpinner(
 ) {
     val windowGpu = rememberWindowGpu()
     val composited = windowGpu != null && windowGpu.composited.value
-    if (composited && windowGpu != null) {
+    if (composited) {
         val holeViewId = remember { "~guidespinner@${guideSpinnerHoleSeq.incrementAndGet()}" }
         val resources = remember { GuideSpinnerSkiaResources() }
         val periodNanos = Motion.Pulse.toLong().coerceAtLeast(1L) * 1_000_000L

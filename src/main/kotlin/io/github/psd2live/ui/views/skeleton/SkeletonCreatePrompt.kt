@@ -1,3 +1,4 @@
+/** Canvas prompt offering skeleton creation and atomic paired-layer splitting when no armature exists. */
 package io.github.psd2live.ui.views
 
 import androidx.compose.foundation.layout.Arrangement

@@ -1,3 +1,4 @@
+/** Companion panel for editing swing deformer session options, readouts, physics, and commit/delete actions. */
 package io.github.psd2live.ui.components
 
 import androidx.compose.foundation.BorderStroke

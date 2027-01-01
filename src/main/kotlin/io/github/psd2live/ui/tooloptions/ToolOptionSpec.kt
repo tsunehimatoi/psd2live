@@ -1,3 +1,6 @@
+/**
+ * Defines the UI-agnostic data model for tool options rendered by the options bar, context menu, and brush keys.
+ */
 package io.github.psd2live.ui.tooloptions
 
 import io.github.psd2live.ui.CanvasEditor

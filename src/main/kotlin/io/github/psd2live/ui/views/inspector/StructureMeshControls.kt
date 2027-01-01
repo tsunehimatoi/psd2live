@@ -1,3 +1,4 @@
+/** Options and apply controls for texture-structure remeshing in Mesh and Interior panels. */
 package io.github.psd2live.ui.views
 
 import androidx.compose.foundation.layout.*

@@ -1,3 +1,7 @@
+/**
+ * Animation timeline editor view supporting dopesheet and curve editing modes,
+ * track aids, markers, onion-skin controls, and GPU-composited live playback.
+ */
 package io.github.psd2live.ui.views
 
 import io.github.psd2live.ui.parameterKeyMarks
@@ -60,7 +64,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
-import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.skiaCanvas
 import io.github.psd2live.render.WindowGpu
 import io.github.psd2live.ui.theme.Corners
 import java.util.concurrent.atomic.AtomicLong
@@ -681,7 +685,7 @@ private fun TrackRow(
 						val activeClip = editor.effectiveClip(latestClip)
 						val activeCurve = if (activeClip === latestClip) latestCurve else activeClip.curve(latestCurve.parameterId) ?: latestCurve
 						val v = latestFrozen ?: MotionClips.sample(activeCurve, editor.livePlayhead.coerceIn(0f, activeClip.duration))
-						resources.painter.draw(canvas.nativeCanvas, v, textColorArgb, 0f, size.width, size.height, density, fontScale)
+						resources.painter.draw(canvas.skiaCanvas, v, textColorArgb, 0f, size.width, size.height, density, fontScale)
 					}
 				},
 				onSkiaDraw = { canvas, w, h, d, fs ->
@@ -1357,7 +1361,7 @@ private fun Timeline(
 				closeables = resources,
 				onFallbackDraw = {
 					drawIntoCanvas { canvas ->
-						drawTimelineWithPlayhead(canvas.nativeCanvas, size.width, size.height, this.density, fontScale, fillBg = false)
+						drawTimelineWithPlayhead(canvas.skiaCanvas, size.width, size.height, this.density, fontScale, fillBg = false)
 					}
 				},
 				onSkiaDraw = { canvas, w, h, d, fs ->
@@ -1516,7 +1520,7 @@ private fun TimelineAidControls(viewModel: PSD2LiveViewModel, clip: MotionClip?,
 	) { IconMarker(tint = colors.textPrimary) }
 	CompactIconButton(
 		onClick = { viewModel.closeMotionLoop() },
-		enabled = enabled && clip?.curves?.isNotEmpty() == true,
+		enabled = enabled && clip.curves.isNotEmpty(),
 		tooltip = hint(tr("animation.editor.closeLoopTooltip"), ShortcutAction.MOTION_CLOSE_LOOP),
 		size = 22.dp,
 	) { IconCloseLoop(tint = colors.textPrimary) }
@@ -1945,7 +1949,7 @@ private fun LivePlayheadSpinnerBox(
 			closeables = resources,
 			onFallbackDraw = {
 				drawIntoCanvas { canvas ->
-					resources.painter.draw(canvas.nativeCanvas, readPlayhead(), textColorArgb, 2f * density, size.width, size.height, density, fontScale)
+					resources.painter.draw(canvas.skiaCanvas, readPlayhead(), textColorArgb, 2f * density, size.width, size.height, density, fontScale)
 				}
 			},
 			onSkiaDraw = { canvas, w, h, d, fs ->

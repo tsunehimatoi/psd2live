@@ -1,3 +1,4 @@
+/** Custom application title bar, top-level menus, dropdown primitives, and window controls. */
 package io.github.psd2live.ui.components
 
 import io.github.psd2live.ui.views.texture.LocalMenuGlide

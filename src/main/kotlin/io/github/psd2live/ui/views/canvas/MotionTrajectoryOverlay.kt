@@ -1,3 +1,4 @@
+/** Canvas overlay rendering the selected object's sampled motion trajectory and playhead indicator. */
 package io.github.psd2live.ui.views
 
 import androidx.compose.foundation.Canvas
@@ -13,7 +14,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
-import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.skiaCanvas
 import androidx.compose.ui.unit.dp
 import io.github.psd2live.core.MotionTrajectory
 import io.github.psd2live.core.RigPreviewModel
@@ -110,7 +111,7 @@ internal fun MotionTrajectoryOverlay(
 			closeables = resources,
 			onFallbackDraw = {
 				drawIntoCanvas { canvas ->
-					drawTrajectory(canvas.nativeCanvas, size.width, size.height, density, fontScale)
+					drawTrajectory(canvas.skiaCanvas, size.width, size.height, density, fontScale)
 				}
 			},
 			onSkiaDraw = { canvas, w, h, d, fs ->

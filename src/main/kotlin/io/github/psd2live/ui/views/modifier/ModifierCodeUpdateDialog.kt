@@ -1,3 +1,4 @@
+/** Modal dialog for rebuilding a dev plugin source and rebinding modifier instances to the new artifact. */
 package io.github.psd2live.ui.views
 
 import androidx.compose.foundation.layout.*

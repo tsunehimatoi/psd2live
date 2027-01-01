@@ -1,3 +1,6 @@
+/**
+ * Canvas brush tool for painting per-vertex cloth and hair collision modes (solid, directed, or erase).
+ */
 package io.github.psd2live.ui.simulation
 
 import androidx.compose.runtime.getValue

@@ -1,3 +1,4 @@
+/** Shared Blender-style octahedral/rectangular bone shapes, icons, and IK guide drawing helpers. */
 package io.github.psd2live.ui.components
 
 import androidx.compose.ui.geometry.Offset
@@ -7,7 +8,6 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.StrokeJoin
 import kotlin.math.hypot
-import kotlin.math.roundToInt
 
 /**
  * The one bone look, shared by the canvas armature and every bone icon: a Blender-style octahedron

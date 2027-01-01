@@ -1,9 +1,9 @@
+/** Vertical draw-order ruler with Skia composited rendering, hover callout, and inline numeric editor. */
 package io.github.psd2live.ui.components
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -28,7 +28,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
-import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.skiaCanvas
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isShiftPressed as isKeyShiftPressed
@@ -289,7 +289,7 @@ fun DrawOrderRuler(
 	var fallbackVersion by remember { mutableIntStateOf(0) }
 
 	fun requestRulerRedraw() {
-		if (composited) windowGpu?.requestRedraw() else fallbackVersion++
+		if (composited) windowGpu.requestRedraw() else fallbackVersion++
 	}
 
 	fun orderToY(order: Float, h: Float): Float {
@@ -809,7 +809,7 @@ fun DrawOrderRuler(
 					live.activeDragMoved = false
 					val nextCursor = if (pickBaseEntry(pos, hitThresholdPx) != null) 1 else 0
 					if (cursorMode != nextCursor) cursorMode = nextCursor
-					if (shouldCommit && targetId != null) {
+					if (shouldCommit) {
 						viewModel.beginEditorField("layer.draw_order.ruler")
 						viewModel.setLayerDrawOrder(targetId, finalOrder)
 						viewModel.endEditorField("layer.draw_order.ruler")
@@ -862,7 +862,7 @@ fun DrawOrderRuler(
 				@Suppress("UNUSED_EXPRESSION")
 				fallbackVersion
 				drawIntoCanvas { canvas ->
-					drawRulerSkia(canvas.nativeCanvas, size.width, size.height, density, fontScale, fillBg = false)
+					drawRulerSkia(canvas.skiaCanvas, size.width, size.height, density, fontScale, fillBg = false)
 				}
 			},
 			onSkiaDraw = { canvas, w, h, d, fs ->

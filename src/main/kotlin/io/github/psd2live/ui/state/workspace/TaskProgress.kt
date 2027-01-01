@@ -1,3 +1,4 @@
+/** Bottom status bar task progress indicator model and priority resolver. */
 package io.github.psd2live.ui.state
 
 import io.github.psd2live.i18n.tr

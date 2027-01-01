@@ -1,3 +1,6 @@
+/**
+ * Non-snapshot live camera, pointer-drag, and FPS channel for high-frequency canvas viewport updates.
+ */
 package io.github.psd2live.ui.state
 
 import androidx.compose.runtime.mutableIntStateOf

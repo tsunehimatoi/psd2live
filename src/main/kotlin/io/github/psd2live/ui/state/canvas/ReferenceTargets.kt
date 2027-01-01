@@ -1,3 +1,4 @@
+/** Reference target models, opacity draft preview, conversion eligibility, and pin row grouping. */
 package io.github.psd2live.ui.state
 
 import io.github.psd2live.project.PinPoint

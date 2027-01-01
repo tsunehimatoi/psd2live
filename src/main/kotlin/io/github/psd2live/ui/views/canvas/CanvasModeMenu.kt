@@ -1,3 +1,6 @@
+/**
+ * Canvas interaction mode dropdown menu (Rig, Mesh, Simulate, Skeleton, Paint, Preview) with keyboard navigation.
+ */
 package io.github.psd2live.ui.views
 
 import androidx.compose.animation.AnimatedContent
@@ -33,7 +36,6 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import io.github.psd2live.ui.components.Text
 import androidx.compose.runtime.Composable

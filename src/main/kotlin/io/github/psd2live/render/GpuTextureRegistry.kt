@@ -1,3 +1,4 @@
+/** Context-scoped reference-counted GPU texture registry shared across a window's renderers. */
 package io.github.psd2live.render
 
 import java.awt.image.BufferedImage

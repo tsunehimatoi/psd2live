@@ -1,6 +1,8 @@
+/**
+ * Canvas overlay drawing cloth mesh wireframes, painted grain direction segments, and the texture-direction brush cursor.
+ */
 package io.github.psd2live.ui.views.simulation
 
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap

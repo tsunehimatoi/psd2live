@@ -1,3 +1,6 @@
+/**
+ * DrawScope renderer for canvas edit overlays: mesh wireframes, weights, warp/rotation deformers, transform cages, and hover contours.
+ */
 package io.github.psd2live.ui.views
 
 import io.github.psd2live.document.*
@@ -22,12 +25,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.rotate
-import androidx.compose.ui.graphics.skiaCanvas
-import org.jetbrains.skia.BlendMode as SkiaBlendMode
-import org.jetbrains.skia.Paint as SkiaPaint
-import org.jetbrains.skia.VertexMode as SkiaVertexMode
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontFamily
@@ -40,8 +38,6 @@ import io.github.psd2live.ui.components.*
 import io.github.psd2live.ui.state.MeshWireframeScope
 import io.github.psd2live.ui.theme.ToolColors
 import io.github.psd2live.rig.edit.MeshEdgeRole
-import io.github.psd2live.rig.edit.MeshMeshingOps
-import io.github.psd2live.rig.edit.MeshTopology
 
 internal class OverlayDrawScratch {
     val plainWireScratch = ArrayList<Offset>(256)

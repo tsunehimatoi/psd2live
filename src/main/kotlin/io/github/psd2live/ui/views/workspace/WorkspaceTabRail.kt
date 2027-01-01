@@ -1,3 +1,4 @@
+/** Collapsible left navigation rail for workspaces, workflow pages, window modules, and settings. */
 package io.github.psd2live.ui.views
 
 import androidx.compose.animation.AnimatedVisibility

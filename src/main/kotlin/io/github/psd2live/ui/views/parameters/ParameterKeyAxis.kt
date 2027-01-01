@@ -1,3 +1,4 @@
+/** Interactive Skia-backed key-stop axis rail with snapping, dragging, and inline numeric editing. */
 package io.github.psd2live.ui.views
 
 import androidx.compose.foundation.clickable
@@ -13,7 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
-import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.skiaCanvas
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -236,7 +237,7 @@ internal fun ParameterKeyAxis(
     }
 
     fun requestAxisRedraw() {
-        if (composited) windowGpu?.requestRedraw() else fallbackVersion++
+        if (composited) windowGpu.requestRedraw() else fallbackVersion++
     }
 
     fun xOf(value: Float, width: Float): Float {
@@ -522,7 +523,7 @@ internal fun ParameterKeyAxis(
                 fallbackVersion
                 val drawDensity = this.density
                 drawIntoCanvas { canvas ->
-                    drawTrackSkia(canvas.nativeCanvas, size.width, size.height, drawDensity, fillBg = false)
+                    drawTrackSkia(canvas.skiaCanvas, size.width, size.height, drawDensity, fillBg = false)
                 }
             },
             onSkiaDraw = { canvas, w, h, d, _ ->
@@ -542,7 +543,7 @@ internal fun ParameterKeyAxis(
                         val drawDensity = this.density
                         drawIntoCanvas { canvas ->
                             labelsResources.drawLabels(
-                                canvas = canvas.nativeCanvas,
+                                canvas = canvas.skiaCanvas,
                                 width = size.width,
                                 height = size.height,
                                 density = drawDensity,

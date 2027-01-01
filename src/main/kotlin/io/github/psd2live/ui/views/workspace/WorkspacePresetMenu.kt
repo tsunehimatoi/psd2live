@@ -1,7 +1,7 @@
+/** Workspace preset dropdown menu, layout thumbnail sketches, and preset icons. */
 package io.github.psd2live.ui.views
 
 import io.github.psd2live.ui.components.AppDropdownMenu
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border

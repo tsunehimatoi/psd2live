@@ -1,3 +1,4 @@
+/** UI-local raster paint session, selection state, and transform preview buffer. */
 package io.github.psd2live.ui
 
 import androidx.compose.runtime.getValue

@@ -1,3 +1,6 @@
+/**
+ * Shared physics panel widgets including composited Skia sliders, output reach readouts, and labels.
+ */
 package io.github.psd2live.ui.views.physics
 
 import androidx.compose.foundation.BorderStroke
@@ -22,7 +25,7 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
-import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.skiaCanvas
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.onPointerEvent
@@ -179,7 +182,7 @@ internal fun SliderRow(
 
 	Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
 		FieldLabel(title)
-		if (composited && windowGpu != null) {
+		if (composited) {
 			val trackViewId = remember { "physics-slider-track@${physicsWidgetHoleSeq.incrementAndGet()}" }
 			val valueViewId = remember { "physics-slider-val@${physicsWidgetHoleSeq.incrementAndGet()}" }
 			val trackResources = remember { PhysicsSliderTrackSkiaResources() }
@@ -276,7 +279,7 @@ internal fun SliderRow(
 				closeables = trackResources,
 				onFallbackDraw = {
 					drawIntoCanvas { canvas ->
-						paintTrack(canvas.nativeCanvas, size.width, size.height, density, fillBg = false)
+						paintTrack(canvas.skiaCanvas, size.width, size.height, density, fillBg = false)
 					}
 				},
 				onSkiaDraw = { canvas, w, h, d, _ ->
@@ -291,7 +294,7 @@ internal fun SliderRow(
 				closeables = valueResources,
 				onFallbackDraw = {
 					drawIntoCanvas { canvas ->
-						valueResources.painter.draw(canvas.nativeCanvas, latestLiveValue(), textPrimaryArgb, 0f, size.width, size.height, density, fontScale)
+						valueResources.painter.draw(canvas.skiaCanvas, latestLiveValue(), textPrimaryArgb, 0f, size.width, size.height, density, fontScale)
 					}
 				},
 				onSkiaDraw = { canvas, w, h, d, fs ->
@@ -323,7 +326,7 @@ internal fun OutputReachReadout(runtime: PendulumRuntime, index: Int) {
 	val typography = LocalToolTypography.current
 	val windowGpu = rememberWindowGpu()
 	val composited = windowGpu != null && windowGpu.composited.value
-	if (composited && windowGpu != null) {
+	if (composited) {
 		val template = tr("physics.reach", "999%")
 		val ascii = remember(template) { template.all { it.code in 32..126 } }
 		val measurer = rememberTextMeasurer(cacheSize = 8)
@@ -350,7 +353,7 @@ internal fun OutputReachReadout(runtime: PendulumRuntime, index: Int) {
 					val (line, baseOffset) = resources.ensureLine(pct, template, ascii, 10.5f * density * fontScale)
 					resources.textPaint.color = if (reach != null && reach > 1.005f) warningArgb else mutedArgb
 					val x = (size.width - line.width).coerceAtLeast(0f)
-					canvas.nativeCanvas.drawTextLine(line, x, size.height * 0.5f + baseOffset, resources.textPaint)
+					canvas.skiaCanvas.drawTextLine(line, x, size.height * 0.5f + baseOffset, resources.textPaint)
 				}
 			},
 			onSkiaDraw = { canvas, w, h, d, fs ->

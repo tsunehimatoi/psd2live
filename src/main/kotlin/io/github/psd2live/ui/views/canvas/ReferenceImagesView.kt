@@ -1,3 +1,4 @@
+/** Canvas rendering, keyform pinning panel, and context menu for reference images and layers. */
 package io.github.psd2live.ui.views
 
 import androidx.compose.foundation.Canvas
@@ -54,7 +55,6 @@ import io.github.psd2live.ui.views.tooloptions.invokeMenuAction
 import io.github.psd2live.ui.theme.LocalToolColors
 import io.github.psd2live.ui.theme.handCursor
 import io.github.psd2live.ui.views.texture.FloatingMenuRow
-import io.github.psd2live.ui.views.texture.FloatingMenuSlider
 import io.github.psd2live.ui.views.tooloptions.CascadingContextMenu
 import io.github.psd2live.ui.views.tooloptions.contextMenuItems
 import kotlin.math.roundToInt

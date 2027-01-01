@@ -1,3 +1,4 @@
+/** Timeline and curve viewport mappings, ruler tick math, hit-testing, and snapping utilities. */
 package io.github.psd2live.ui
 
 import androidx.compose.ui.geometry.Offset

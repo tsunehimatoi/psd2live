@@ -1,3 +1,4 @@
+/** Read-only index of clipping masks, depth splits, glues, slices, and influences for the hierarchy. */
 package io.github.psd2live.ui.views
 
 import io.github.psd2live.core.RigPreviewModel

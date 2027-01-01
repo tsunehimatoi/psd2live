@@ -1,3 +1,6 @@
+/**
+ * Native GPU renderer for evaluated [P2lRuntime.Rig] previews over `p2l_gpu_draw_rig`.
+ */
 package io.github.psd2live.render
 
 import io.github.psd2live.format.eval.P2lRuntime

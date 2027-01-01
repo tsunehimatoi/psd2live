@@ -1,3 +1,4 @@
+/** Persists unhandled UI exceptions to disk and wraps Compose window exception handling. */
 package io.github.psd2live.ui.state
 
 import androidx.compose.ui.window.WindowExceptionHandler

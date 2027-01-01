@@ -1,3 +1,4 @@
+/** Shared in-window modal dialog frame, panel chrome, tone badge, message, and prompt-suppression checkbox. */
 package io.github.psd2live.ui.components
 
 import androidx.compose.foundation.BorderStroke

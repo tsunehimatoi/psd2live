@@ -1,3 +1,4 @@
+/** Model presets section and layers table view with semantic tags, variants, and legacy migration banner. */
 package io.github.psd2live.ui.views
 
 import io.github.psd2live.ui.components.AppMenuItem
@@ -5,13 +6,10 @@ import io.github.psd2live.ui.components.AppDropdownMenu
 import io.github.psd2live.document.displayedRect
 import io.github.psd2live.document.canvasRect
 import io.github.psd2live.document.transform
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonPrimitive
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,8 +26,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import io.github.psd2live.ui.components.Divider
 import io.github.psd2live.ui.components.Text
 import androidx.compose.runtime.Composable
@@ -37,7 +33,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -49,25 +44,21 @@ import androidx.compose.ui.input.pointer.isAltPressed
 import io.github.psd2live.ui.state.isPrimaryPressed
 import io.github.psd2live.ui.state.ShortcutAction
 import androidx.compose.ui.input.pointer.isShiftPressed
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import io.github.psd2live.core.ClassifiedLayer
 import io.github.psd2live.document.LayerClassificationOverride
 import io.github.psd2live.document.LayerType
 import io.github.psd2live.core.MouthLipLayer
 import io.github.psd2live.core.MouthLipLayers
 import io.github.psd2live.document.SemanticTag
-import io.github.psd2live.document.Side
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.components.ColorPickerSwatch
 import io.github.psd2live.ui.components.CompactCheckbox
 import io.github.psd2live.ui.components.CompactDropdown
 import io.github.psd2live.ui.components.CompactNumberSpinner
-import io.github.psd2live.ui.components.CompactSectionHeader
 import io.github.psd2live.ui.components.CompactSlider
 import io.github.psd2live.ui.components.CompactTextField
 import io.github.psd2live.ui.components.LiveFloatDraft
@@ -82,10 +73,8 @@ import io.github.psd2live.ui.theme.LocalToolColors
 import io.github.psd2live.ui.theme.LocalToolTypography
 import io.github.psd2live.ui.tutorial.TutorialTargetId
 import io.github.psd2live.ui.tutorial.tutorialTarget
-import kotlin.math.roundToInt
 import io.github.psd2live.ui.components.IconEye
 import io.github.psd2live.ui.components.IconPaintColorSwap
-import io.github.psd2live.ui.components.IconUndo
 import io.github.psd2live.ui.theme.Motion
 import io.github.psd2live.ui.theme.handCursor
 

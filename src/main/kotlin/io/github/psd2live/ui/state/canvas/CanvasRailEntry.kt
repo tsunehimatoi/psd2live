@@ -1,3 +1,6 @@
+/**
+ * Canvas display rail toggle entries and content-availability predicates for edit and preview modes.
+ */
 package io.github.psd2live.ui.state
 
 /**

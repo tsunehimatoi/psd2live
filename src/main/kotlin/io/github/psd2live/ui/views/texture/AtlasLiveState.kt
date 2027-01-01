@@ -1,3 +1,6 @@
+/**
+ * High-frequency interactive camera, hover, and drag state for the atlas viewport kept off Compose recomposition.
+ */
 package io.github.psd2live.ui.views.texture
 
 import androidx.compose.runtime.mutableStateOf

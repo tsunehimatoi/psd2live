@@ -1,3 +1,6 @@
+/**
+ * Frame-rate pacing helper that selects due display frames with carryover budget.
+ */
 package io.github.psd2live.ui.state
 
 /** Nanoseconds between frames at [fps]; 0 when unlimited. */

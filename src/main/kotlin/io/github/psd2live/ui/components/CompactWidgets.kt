@@ -1,3 +1,4 @@
+/** Core compact DCC widgets, 18-grid vector icons, context menus, and composited-hole input controls. */
 package io.github.psd2live.ui.components
 
 import io.github.psd2live.ui.views.texture.glideRow
@@ -68,7 +69,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
-import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.skiaCanvas
 import io.github.psd2live.ui.views.LiveCompositedHole
 import io.github.psd2live.ui.views.SkiaMonoValuePainter
 import io.github.psd2live.ui.views.rememberWindowGpu
@@ -1330,7 +1331,7 @@ internal fun LiveMonoValueLabel(
 				fallbackVersion
 				drawIntoCanvas { canvas ->
 					resources.painter.draw(
-						canvas = canvas.nativeCanvas,
+						canvas = canvas.skiaCanvas,
 						value = currentValue(),
 						colorArgb = fgArgb,
 						xPadPx = xPadDp.value * density,
@@ -1451,8 +1452,8 @@ fun CompactNumberSpinner(
 					onFallbackDraw = {
 						drawIntoCanvas { canvas ->
 							resources.painter.draw(
-								canvas = canvas.nativeCanvas,
-								value = (liveProvider?.invoke() ?: value).toFloat(),
+								canvas = canvas.skiaCanvas,
+								value = liveProvider.invoke().toFloat(),
 								colorArgb = textColorArgb,
 								xPadPx = 2f * density,
 								widthPx = size.width,
@@ -1467,7 +1468,7 @@ fun CompactNumberSpinner(
 						canvas.drawRect(SkiaRect.makeWH(w, h), resources.bgPaint)
 						resources.painter.draw(
 							canvas = canvas,
-							value = (liveProvider?.invoke() ?: value).toFloat(),
+							value = liveProvider.invoke().toFloat(),
 							colorArgb = textColorArgb,
 							xPadPx = 2f * d,
 							widthPx = w,
@@ -1633,7 +1634,7 @@ fun CompactSlider(
 		val keyMarkValues = remember(keyMarks) {
 			if (keyMarks.isEmpty()) FloatArray(0) else FloatArray(keyMarks.size) { keyMarks[it].value }
 		}
-		val bgArgb = liveBackground!!.toSkiaArgb()
+		val bgArgb = liveBackground.toSkiaArgb()
 		val trackBgArgb = colors.inputBackground.toSkiaArgb()
 		val accentArgb = colors.accent.toSkiaArgb()
 		val accentHoverArgb = colors.accentHover.toSkiaArgb()
@@ -1705,13 +1706,13 @@ fun CompactSlider(
 			.onPointerEvent(PointerEventType.Enter) {
 				if (!liveState.hovered) {
 					liveState.hovered = true
-					windowGpu?.requestRedraw()
+					windowGpu.requestRedraw()
 				}
 			}
 			.onPointerEvent(PointerEventType.Exit) {
 				if (liveState.hovered) {
 					liveState.hovered = false
-					windowGpu?.requestRedraw()
+					windowGpu.requestRedraw()
 				}
 			}
 			.pointerHoverIcon(if (enabled) HandPointer else PointerIcon.Default)
@@ -1734,7 +1735,7 @@ fun CompactSlider(
 							val lc = liveChange
 							if (lc != null) lc(v)
 							else if (liveCommit == null) changeValue(v)
-							windowGpu?.requestRedraw()
+							windowGpu.requestRedraw()
 						}
 						emit(at(down.position.x))
 						down.consume()
@@ -1748,7 +1749,7 @@ fun CompactSlider(
 						liveState.dragging = false
 						liveCommit?.invoke(lastVal)
 						finishChange()
-						windowGpu?.requestRedraw()
+						windowGpu.requestRedraw()
 					}
 				}
 			}
@@ -1761,7 +1762,7 @@ fun CompactSlider(
 			closeables = resources,
 			onFallbackDraw = {
 				drawIntoCanvas { canvas ->
-					drawSliderSkia(canvas.nativeCanvas, size.width, size.height, density, fillBg = false)
+					drawSliderSkia(canvas.skiaCanvas, size.width, size.height, density, fillBg = false)
 				}
 			},
 			onSkiaDraw = { canvas, w, h, d, _ ->

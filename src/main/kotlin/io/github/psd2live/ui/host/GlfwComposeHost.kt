@@ -1,3 +1,7 @@
+/**
+ * Native LWJGL3/GLFW desktop window host running Compose's headless CanvasLayersComposeScene
+ * on a shared OpenGL 3.3+ DirectContext without AWT, Swing EDT, or SkiaLayer.
+ */
 package io.github.psd2live.ui.host
 
 import androidx.compose.runtime.Composable

@@ -1,3 +1,7 @@
+/**
+ * Interactive history tree view with operation list sidebar, node inspector,
+ * annotations, zoom/pan navigation, and compact linear-run grouping.
+ */
 package io.github.psd2live.ui.views
 
 import androidx.compose.foundation.*

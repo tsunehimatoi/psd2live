@@ -1,3 +1,4 @@
+/** CompositionLocal exposing the enclosing AWT window to composables. */
 package io.github.psd2live.ui.views
 
 import androidx.compose.runtime.staticCompositionLocalOf

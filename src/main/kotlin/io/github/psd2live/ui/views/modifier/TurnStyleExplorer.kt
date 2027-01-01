@@ -1,3 +1,4 @@
+/** Dialog for previewing random or nearby turn-style parameter candidates across pose angles. */
 package io.github.psd2live.ui.views
 
 import androidx.compose.animation.core.animateFloatAsState

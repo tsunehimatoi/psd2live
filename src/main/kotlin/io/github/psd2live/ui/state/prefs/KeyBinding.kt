@@ -1,3 +1,4 @@
+/** Keyboard and mouse input binding model, formatting, parsing, and reserved-binding checks. */
 package io.github.psd2live.ui.state
 
 import androidx.compose.ui.geometry.Offset

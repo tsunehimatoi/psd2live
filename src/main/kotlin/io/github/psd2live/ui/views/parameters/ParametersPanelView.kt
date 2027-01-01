@@ -1,3 +1,4 @@
+/** Parameters panel root view managing folders, linked pairs, drag-reordering, column sizing, and random pose. */
 package io.github.psd2live.ui.views
 
 import androidx.compose.ui.draw.alpha

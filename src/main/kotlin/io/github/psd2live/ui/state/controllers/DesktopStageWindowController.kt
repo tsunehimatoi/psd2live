@@ -1,3 +1,4 @@
+/** Desktop stage window controller managing companion windows and primary Skia GPU ownership. */
 package io.github.psd2live.ui.state
 
 import io.github.psd2live.application.StageCameraTarget

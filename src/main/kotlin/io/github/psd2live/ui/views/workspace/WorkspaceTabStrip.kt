@@ -1,10 +1,9 @@
+/** Workspace tab strip, draggable workspace chips, app-page chips, and window-module menu. */
 package io.github.psd2live.ui.views
 
 import io.github.psd2live.ui.components.AppDropdownMenu
 import io.github.psd2live.ui.theme.Corners
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures

@@ -1,3 +1,4 @@
+/** Lifecycle-scoped async runner for UI mesh-split checks with timeout and cancellation safety. */
 package io.github.psd2live.ui.state
 
 import kotlinx.coroutines.*

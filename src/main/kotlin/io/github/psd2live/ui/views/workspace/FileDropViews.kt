@@ -1,3 +1,4 @@
+/** File drag-and-drop zone modifiers, cursor hint label, and canvas drop-target tiles. */
 package io.github.psd2live.ui.views
 
 import androidx.compose.foundation.background

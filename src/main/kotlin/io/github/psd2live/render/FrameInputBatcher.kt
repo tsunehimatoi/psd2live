@@ -1,3 +1,4 @@
+/** Coalesces high-frequency continuous UI drag mutations to at most one snapshot update per frame. */
 package io.github.psd2live.render
 
 import io.github.psd2live.util.UiThreadDispatch

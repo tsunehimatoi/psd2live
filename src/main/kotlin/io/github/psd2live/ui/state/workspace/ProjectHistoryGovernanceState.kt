@@ -1,3 +1,6 @@
+/**
+ * Defines history compaction preferences, storage ledger snapshots, and UI-to-backend bridges for compaction and legacy project migration.
+ */
 package io.github.psd2live.ui.state
 
 import androidx.compose.runtime.Immutable

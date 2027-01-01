@@ -1,3 +1,4 @@
+/** Wrapper around JetBrains Runtime's custom title bar API for app-drawn native window captions. */
 package io.github.psd2live.ui.utils
 
 import androidx.compose.runtime.staticCompositionLocalOf

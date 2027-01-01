@@ -1,3 +1,6 @@
+/**
+ * Compose-observable editing session for the pen-style ArtMesh split tool with local undo/redo and live previews.
+ */
 package io.github.psd2live.ui
 
 import androidx.compose.runtime.getValue

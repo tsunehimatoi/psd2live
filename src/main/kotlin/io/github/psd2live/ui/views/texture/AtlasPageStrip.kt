@@ -1,3 +1,6 @@
+/**
+ * Collapsible multi-page thumbnail strip for the atlas viewport with async thumbnails and cross-page drag-and-drop.
+ */
 package io.github.psd2live.ui.views.texture
 
 import androidx.compose.foundation.Image

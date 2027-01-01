@@ -1,3 +1,4 @@
+/** Draws model reference layers onto the Skia canvas with cached GPU-friendly images. */
 package io.github.psd2live.ui.views
 
 import io.github.psd2live.document.CanvasViewport

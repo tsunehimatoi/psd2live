@@ -1,3 +1,4 @@
+/** Groups and renders preset modifier contents by package reference and evaluation status. */
 package io.github.psd2live.ui.views
 
 import androidx.compose.animation.AnimatedVisibility

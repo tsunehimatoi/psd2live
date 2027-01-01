@@ -1,3 +1,4 @@
+/** Authoritative shortcut scopes, actions, presets, conflict index, and capture validation. */
 package io.github.psd2live.ui.state
 
 import androidx.compose.ui.input.key.KeyEvent

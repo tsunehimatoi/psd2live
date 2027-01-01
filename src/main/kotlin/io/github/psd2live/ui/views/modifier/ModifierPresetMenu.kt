@@ -1,3 +1,7 @@
+/**
+ * Modifier preset selection menu, parameter count estimator, and user preset library UI.
+ * Persists the active preset controls across popup dismissals and app restarts.
+ */
 package io.github.psd2live.ui.views
 
 import io.github.psd2live.core.recipe.of

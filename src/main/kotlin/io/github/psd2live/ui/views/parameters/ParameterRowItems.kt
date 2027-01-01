@@ -1,3 +1,4 @@
+/** Single-parameter and linked-pair row composables for the parameters panel and audition pads. */
 package io.github.psd2live.ui.views
 
 import androidx.compose.ui.draw.alpha

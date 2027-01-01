@@ -1,3 +1,4 @@
+/** Export dialog summary row displaying the committed texture atlas and linking to the Texture workspace. */
 package io.github.psd2live.ui.components
 
 import androidx.compose.foundation.BorderStroke

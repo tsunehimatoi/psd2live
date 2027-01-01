@@ -1,3 +1,4 @@
+/** Hierarchy toolbar dropdown for display toggles and batch visibility actions. */
 package io.github.psd2live.ui.views
 
 import androidx.compose.foundation.layout.Box

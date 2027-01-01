@@ -1,3 +1,4 @@
+/** Settings section for installing, toggling, uninstalling modifier plugins and inspecting dev sources/artifacts. */
 package io.github.psd2live.ui.components
 
 import androidx.compose.foundation.layout.*

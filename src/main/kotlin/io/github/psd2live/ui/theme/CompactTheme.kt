@@ -1,3 +1,4 @@
+/** Compact DCC theme color palettes, typography scales, CompositionLocals, and theme provider. */
 package io.github.psd2live.ui.theme
 
 import androidx.compose.runtime.Composable

@@ -1,3 +1,6 @@
+/**
+ * Opt-in receipt hook that records GPU completion timestamps after Skiko replays a picture onto the window surface.
+ */
 package io.github.psd2live.render
 
 import io.github.psd2live.util.PresentationMeasurements

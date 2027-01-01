@@ -1,3 +1,4 @@
+/** Defines left-rail compound tool slots, last-used memory, flyout menus, and active tool variants. */
 package io.github.psd2live.ui.views
 
 import androidx.compose.foundation.layout.Box

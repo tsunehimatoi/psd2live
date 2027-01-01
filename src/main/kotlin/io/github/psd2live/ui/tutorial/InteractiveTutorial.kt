@@ -1,3 +1,6 @@
+/**
+ * Defines interactive tutorial chapters, paths, step metadata, completion checks, and the full tutorial catalog.
+ */
 package io.github.psd2live.ui.tutorial
 
 import io.github.psd2live.ui.EditHierarchyMode

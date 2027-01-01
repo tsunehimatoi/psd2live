@@ -1,3 +1,4 @@
+/** Modal dialogs for adjusting SVG rasterization resolution and splitting named SVG groups into layers. */
 package io.github.psd2live.ui.components
 
 import androidx.compose.foundation.layout.Arrangement

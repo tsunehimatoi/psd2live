@@ -1,3 +1,4 @@
+/** Multi-page shared Skia GPU shelf atlas and window-scoped registry for batched UI element caching. */
 package io.github.psd2live.render
 
 import org.jetbrains.skia.BlendMode

@@ -1,3 +1,4 @@
+/** Preview runtime session management, frame acceptance, interactive overlays, and SDK/FFmpeg installation for [PSD2LiveViewModel]. */
 package io.github.psd2live.ui.state
 
 import androidx.compose.runtime.getValue
@@ -330,10 +331,10 @@ internal fun PSD2LiveViewModel.requestSdkFrameImpl(width: Int, height: Int, scal
 	snapshot = latest
 	canvas = canvas?.let { previous -> snapshot.activeWorkspace.canvases.firstOrNull { it.id == previous.id && it.mode == CanvasMode.PREVIEW } ?: return }
 	val useActiveCanvasFields = canvas == null || canvas.id == snapshot.activeCanvas.id
-	val presAnim = if (useActiveCanvasFields) snapshot.animationEnabled else canvas!!.presentation.animationEnabled
-	val presTracking = if (useActiveCanvasFields) snapshot.mouseTrackingEnabled else canvas!!.presentation.mouseTrackingEnabled
-	val presParams = if (useActiveCanvasFields) snapshot.parameterValues else canvas!!.presentation.parameterValues
-	val presLocked = if (useActiveCanvasFields) snapshot.lockedParameters else canvas!!.presentation.lockedParameters
+	val presAnim = if (useActiveCanvasFields) snapshot.animationEnabled else canvas.presentation.animationEnabled
+	val presTracking = if (useActiveCanvasFields) snapshot.mouseTrackingEnabled else canvas.presentation.mouseTrackingEnabled
+	val presParams = if (useActiveCanvasFields) snapshot.parameterValues else canvas.presentation.parameterValues
+	val presLocked = if (useActiveCanvasFields) snapshot.lockedParameters else canvas.presentation.lockedParameters
 	val inPreview = snapshot.previewLive
 	if (inPreview) {
 		ensureSdkSessionLoaded()
@@ -347,8 +348,8 @@ internal fun PSD2LiveViewModel.requestSdkFrameImpl(width: Int, height: Int, scal
 		snapshot.activeWorkspace.pose?.authoringPose != true
 	val rawPointer = canvasPointers[viewId] ?: (if (pointerActive) pointerX to pointerY else null)
 	val nativePointerActive = (sdkSession.active == PreviewBackend.CUBISM || useInteractiveP2lrt) && tracking && rawPointer != null
-	val reqPointerX = if (nativePointerActive && rawPointer != null) rawPointer.first else 0f
-	val reqPointerY = if (nativePointerActive && rawPointer != null) -rawPointer.second else 0f
+	val reqPointerX = if (nativePointerActive) rawPointer.first else 0f
+	val reqPointerY = if (nativePointerActive) -rawPointer.second else 0f
 	val effectiveOverrides = if (useNativeCubismClock || useInteractiveP2lrt) {
 		if (presLocked.isEmpty()) emptyMap() else presParams.filterKeys { it in presLocked }
 	} else {

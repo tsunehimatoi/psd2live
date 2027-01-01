@@ -1,3 +1,4 @@
+/** Canvas skeleton pose tool facade for hit testing, dragging, rest pose, and weights. */
 package io.github.psd2live.ui
 
 import io.github.psd2live.document.CanvasViewport
@@ -8,11 +9,9 @@ import io.github.psd2live.core.SkeletonPoseSolver
 import io.github.psd2live.core.SkeletonPoses
 import io.github.psd2live.core.SkeletonRig
 import io.github.psd2live.document.SkeletonSpec
-import io.github.psd2live.core.SkeletonWeights
 import io.github.psd2live.rig.model.DrawableId
 import io.github.psd2live.rig.model.ParameterId
 import io.github.psd2live.rig.model.PuppetModel
-import kotlin.math.hypot
 
 internal typealias PosedBone = io.github.psd2live.core.PosedBone
 

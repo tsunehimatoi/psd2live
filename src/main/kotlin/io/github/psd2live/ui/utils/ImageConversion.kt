@@ -1,3 +1,4 @@
+/** Fast bulk conversion between AWT BufferedImage/RGBA buffers and Skia/Compose bitmaps. */
 package io.github.psd2live.ui.utils
 
 import androidx.compose.ui.graphics.ImageBitmap

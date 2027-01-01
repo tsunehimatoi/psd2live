@@ -1,3 +1,6 @@
+/**
+ * Bridges the desktop [PSD2LiveViewModel] to the headless [WorkspaceHost], including presentation projection and history compaction actions.
+ */
 package io.github.psd2live.ui.state
 
 import io.github.psd2live.core.applyTo

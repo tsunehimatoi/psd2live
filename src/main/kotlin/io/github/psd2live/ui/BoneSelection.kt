@@ -1,3 +1,6 @@
+/**
+ * Compose-observable bone selection state keeping primary bone synchronized with the selected ID set.
+ */
 package io.github.psd2live.ui
 
 import androidx.compose.runtime.getValue

@@ -1,3 +1,6 @@
+/**
+ * Simulation inspector panel hosting the body list, toolbar, bake controls, material, inputs, outputs, obstacles, and glue editors.
+ */
 package io.github.psd2live.ui.views.simulation
 
 import androidx.compose.foundation.VerticalScrollbar
@@ -48,7 +51,6 @@ import io.github.psd2live.algorithms.physics.PhysicsInput
 import io.github.psd2live.algorithms.physics.PhysicsSourceType
 import io.github.psd2live.algorithms.simulation.GlueRole
 import io.github.psd2live.algorithms.simulation.RigSimEdit
-import io.github.psd2live.algorithms.simulation.SimBake
 import io.github.psd2live.core.sim.SimGenerator
 import io.github.psd2live.algorithms.simulation.SimInputRange
 import io.github.psd2live.algorithms.simulation.SimKind

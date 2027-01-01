@@ -1,3 +1,4 @@
+/** Modal dialog and settings rows for exporting non-Cubism neutral formats, including FFmpeg status. */
 package io.github.psd2live.ui.components
 
 import androidx.compose.foundation.BorderStroke

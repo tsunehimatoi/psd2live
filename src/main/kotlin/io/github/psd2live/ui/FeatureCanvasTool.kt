@@ -1,3 +1,4 @@
+/** Interactive canvas tool for dragging fitted facial-feature handles into the rig recipe. */
 package io.github.psd2live.ui
 
 import androidx.compose.runtime.getValue

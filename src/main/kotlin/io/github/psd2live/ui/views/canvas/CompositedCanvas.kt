@@ -1,3 +1,4 @@
+/** Compose canvas wrapper backed by a window compositor Picture layer for decoupled redraws. */
 package io.github.psd2live.ui.views
 
 import androidx.compose.foundation.layout.Spacer

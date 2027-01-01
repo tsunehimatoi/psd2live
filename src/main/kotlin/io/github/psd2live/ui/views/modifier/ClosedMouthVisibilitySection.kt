@@ -1,3 +1,4 @@
+/** Modifier inspector section for editing the closed-mouth opacity curve over mouth opening. */
 package io.github.psd2live.ui.views
 
 import androidx.compose.foundation.layout.*

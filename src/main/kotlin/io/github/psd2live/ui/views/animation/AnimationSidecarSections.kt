@@ -1,3 +1,7 @@
+/**
+ * Sidecar sections for the animation panel covering expressions (exp3), pose groups (pose3),
+ * and an overview of motion events and ArtMesh user data.
+ */
 package io.github.psd2live.ui.views
 
 import androidx.compose.animation.AnimatedVisibility

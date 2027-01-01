@@ -1,3 +1,4 @@
+/** Context menu and delete-mode confirmation dialog for deformers and parts in the hierarchy tree. */
 package io.github.psd2live.ui.views
 
 import androidx.compose.foundation.layout.size

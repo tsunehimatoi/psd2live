@@ -1,3 +1,4 @@
+/** Reusable off-heap binary command encoder for native GPU/software editor vector overlays. */
 package io.github.psd2live.render
 
 import java.lang.foreign.Arena

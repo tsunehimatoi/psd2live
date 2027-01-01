@@ -1,3 +1,4 @@
+/** Centralized, cached reflection access to Skiko and Compose Desktop internals with contract verification. */
 package io.github.psd2live.render
 
 import org.jetbrains.skiko.SkiaLayer

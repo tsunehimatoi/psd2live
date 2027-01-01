@@ -1,3 +1,4 @@
+/** ViewModel extensions for modifier stack actions, generation updates, authoring edits, and parameter panel structure. */
 package io.github.psd2live.ui.state
 
 import io.github.psd2live.project.MutationAuthor

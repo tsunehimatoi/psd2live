@@ -1,3 +1,4 @@
+/** Renders canvas overlay gizmos for rotation arrows, deform paths, brushes, and active tool previews. */
 package io.github.psd2live.ui.views
 
 import io.github.psd2live.document.*

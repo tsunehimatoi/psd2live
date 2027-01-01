@@ -1,3 +1,4 @@
+/** Interactive canvas tool for editing interior-effect surface handles, propagation, and fold guides. */
 package io.github.psd2live.ui
 
 import io.github.psd2live.document.interior.*

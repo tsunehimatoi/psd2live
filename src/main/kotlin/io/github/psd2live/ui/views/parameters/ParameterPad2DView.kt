@@ -1,3 +1,4 @@
+/** Combined 2D parameter pad composable with key grid, right-click snapping, and Skia rendering. */
 package io.github.psd2live.ui.views
 
 import androidx.compose.foundation.border

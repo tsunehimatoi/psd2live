@@ -1,3 +1,4 @@
+/** Blender-style radial pie menu controller, hit-testing utilities, and canvas overlay. */
 package io.github.psd2live.ui.components
 
 import androidx.compose.animation.core.Animatable

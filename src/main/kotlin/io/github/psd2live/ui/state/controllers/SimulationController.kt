@@ -1,3 +1,4 @@
+/** Coordinates cloth and hair simulation authoring, baking, presets, and live preview sessions. */
 package io.github.psd2live.ui.state
 
 import androidx.compose.runtime.getValue

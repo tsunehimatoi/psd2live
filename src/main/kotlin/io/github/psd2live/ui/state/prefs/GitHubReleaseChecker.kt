@@ -1,3 +1,4 @@
+/** Checks the GitHub Releases API for newer PSD2Live versions and sanitizes release links. */
 package io.github.psd2live.ui.state
 
 import io.github.psd2live.AppVersion

@@ -1,3 +1,4 @@
+/** Multi-column categorized menu grid and selector popup with shared hover glide and search filtering. */
 package io.github.psd2live.ui.components
 
 import androidx.compose.foundation.BorderStroke

@@ -1,3 +1,6 @@
+/**
+ * Floating top/bottom toolbars, external-atlas banner, progress pill, notices, heatmap legend, and options rail for the atlas viewport.
+ */
 package io.github.psd2live.ui.views.texture
 
 import androidx.compose.foundation.layout.Arrangement

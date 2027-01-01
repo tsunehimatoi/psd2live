@@ -1,3 +1,4 @@
+/** Hit-testing and transform-handle drag interaction state for reference image nodes on the canvas. */
 package io.github.psd2live.ui.views
 
 import androidx.compose.runtime.getValue

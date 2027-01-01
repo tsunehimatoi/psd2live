@@ -1,3 +1,4 @@
+/** ViewModel extensions for editor draft submission, history checkout, commit presentation, and preview rebuilds. */
 package io.github.psd2live.ui.state
 
 import io.github.psd2live.project.MutationAuthor

@@ -1,3 +1,4 @@
+/** Camera, hit-testing, keyboard, and tile manipulation gesture controller for the atlas canvas. */
 package io.github.psd2live.ui.views.texture
 
 import androidx.compose.foundation.focusable

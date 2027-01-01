@@ -1,3 +1,4 @@
+/** Start-page preset choices, quick presets, and navigation sections for new PSD imports. */
 package io.github.psd2live.ui.state
 
 import io.github.psd2live.core.PhysicsGenerator

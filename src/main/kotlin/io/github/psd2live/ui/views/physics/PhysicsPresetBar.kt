@@ -1,3 +1,6 @@
+/**
+ * Preset picker and management bar for saving, overwriting, renaming, and deleting physics presets.
+ */
 package io.github.psd2live.ui.views.physics
 
 import androidx.compose.foundation.layout.Arrangement

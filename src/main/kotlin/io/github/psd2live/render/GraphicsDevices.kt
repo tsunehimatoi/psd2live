@@ -1,3 +1,4 @@
+/** Hardware GPU enumeration and per-application GPU selection for Linux (DRM/PRIME) and Windows (DXGI). */
 package io.github.psd2live.render
 
 import java.io.File

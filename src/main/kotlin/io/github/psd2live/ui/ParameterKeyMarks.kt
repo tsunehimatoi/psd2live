@@ -1,3 +1,4 @@
+/** Parameter key-mark queries, bound-component lookups, and middle-click cycling. */
 package io.github.psd2live.ui
 
 import io.github.psd2live.rig.model.EPS_KEY

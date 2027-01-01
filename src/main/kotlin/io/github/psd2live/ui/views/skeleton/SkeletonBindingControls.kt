@@ -1,3 +1,4 @@
+/** Batch controls for binding or unbinding mesh drawables to the currently selected skeleton bone. */
 package io.github.psd2live.ui.views
 
 import androidx.compose.foundation.layout.*

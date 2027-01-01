@@ -1,3 +1,4 @@
+/** Interactive live rig preview canvas, renderer cache, and pointer tracking helpers for PSD guide steps. */
 package io.github.psd2live.ui.views
 
 import io.github.psd2live.document.*
@@ -165,7 +166,7 @@ internal fun LiveGuidePreview(preview: WorkspacePsdGuide.Preview?, modifier: Mod
         var lastFrame = 0L
         // Use the editor's playback clocks while active and stop requesting frames when the model settles.
         val pacer = FramePacer(frameIntervalNanos(60))
-        if (composited && windowGpu != null) {
+        if (composited) {
             withContext(Dispatchers.Main.immediate) {
                 do {
                     val now = windowGpu.awaitFrame()
@@ -206,7 +207,7 @@ internal fun LiveGuidePreview(preview: WorkspacePsdGuide.Preview?, modifier: Mod
                 GuideRigFrame(preview, RigCanvasSupport.evaluate(model, pose))
             }
             live.clock = requested
-            if (composited && windowGpu != null) windowGpu.requestRedraw() else fallbackVersion++
+            fallbackVersion++
         } while (isActive && (idleOn || trackingActive || physicsOn && !physicsClock.settled))
     }
 

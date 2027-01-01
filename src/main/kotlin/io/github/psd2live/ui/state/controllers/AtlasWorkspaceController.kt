@@ -1,3 +1,4 @@
+/** Immediate-mode controller for atlas packing, tile placement, page management, and texture edits. */
 package io.github.psd2live.ui.state
 
 import io.github.psd2live.application.atlas.WorkspaceAtlasTile

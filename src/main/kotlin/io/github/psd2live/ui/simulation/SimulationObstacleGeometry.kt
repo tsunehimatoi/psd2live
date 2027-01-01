@@ -1,3 +1,6 @@
+/**
+ * Pure geometry helpers for tapered capsule simulation obstacles, hit-testing, snapping, and mesh picking.
+ */
 package io.github.psd2live.ui.simulation
 
 import androidx.compose.ui.geometry.Offset

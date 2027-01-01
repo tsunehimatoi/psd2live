@@ -1,3 +1,4 @@
+/** Coordinates swing authoring sessions, live gizmo preview frames, and swing mutations. */
 package io.github.psd2live.ui.state
 
 import androidx.compose.runtime.getValue

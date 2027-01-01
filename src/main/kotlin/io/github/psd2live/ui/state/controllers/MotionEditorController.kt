@@ -1,3 +1,4 @@
+/** Motion clip authoring, keyframe editing, template I/O, physics/lip-sync baking, and playback sync controller. */
 package io.github.psd2live.ui.state
 
 import io.github.psd2live.algorithms.motion.MotionClip

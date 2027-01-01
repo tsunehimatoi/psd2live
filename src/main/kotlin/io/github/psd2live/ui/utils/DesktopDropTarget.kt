@@ -1,3 +1,4 @@
+/** Recursive AWT/Swing drag-and-drop handler resolving dropped files into workspace actions. */
 package io.github.psd2live.ui.utils
 
 import io.github.psd2live.i18n.tr

@@ -1,3 +1,4 @@
+/** Controller preparing and committing warp control gesture edits from a captured model snapshot. */
 package io.github.psd2live.ui.state
 
 import io.github.psd2live.application.WorkspaceDocumentOperation

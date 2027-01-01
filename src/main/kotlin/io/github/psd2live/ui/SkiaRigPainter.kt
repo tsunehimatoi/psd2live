@@ -1,3 +1,4 @@
+/** Skia software rig painter with masking, composite blending, source pixels, and caching. */
 package io.github.psd2live.ui
 
 import io.github.psd2live.core.RigCanvasSupport

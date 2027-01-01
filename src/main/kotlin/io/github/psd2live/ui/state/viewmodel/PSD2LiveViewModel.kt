@@ -1,3 +1,4 @@
+/** Central Compose Desktop view model coordinating workspace state, controllers, preview frames, and project lifecycle. */
 package io.github.psd2live.ui.state
 
 import io.github.psd2live.core.finished

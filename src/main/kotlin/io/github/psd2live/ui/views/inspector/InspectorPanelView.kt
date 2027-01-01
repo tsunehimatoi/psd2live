@@ -1,3 +1,4 @@
+/** Inspector panel for selected bones, warp/rotation deformers, deform paths, and ArtMesh drawables. */
 package io.github.psd2live.ui.views
 
 import androidx.compose.foundation.layout.heightIn
@@ -71,10 +72,6 @@ import io.github.psd2live.ui.state.PSD2LiveState
 import io.github.psd2live.ui.state.PSD2LiveViewModel
 import io.github.psd2live.ui.theme.LocalToolColors
 import io.github.psd2live.ui.theme.LocalToolTypography
-import io.github.psd2live.rig.edit.withDeformerPart
-import io.github.psd2live.rig.edit.withDeformerQuadTransform
-import io.github.psd2live.rig.edit.withDrawableDrawOrder
-import io.github.psd2live.rig.edit.withOrgChildMoved
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
@@ -83,7 +80,6 @@ import kotlinx.serialization.json.buildJsonObject
 import io.github.psd2live.rig.model.BlendMode
 import io.github.psd2live.rig.model.Bone
 import io.github.psd2live.rig.model.ColorRgb
-import io.github.psd2live.rig.model.DeformInfluence
 import io.github.psd2live.rig.model.DeformPath
 import io.github.psd2live.rig.model.Deformer
 import io.github.psd2live.rig.model.DeformerId
@@ -208,7 +204,7 @@ internal fun InspectorPanelView(
                         }
                         ArtMeshInspector(
                             // A bang's window in the eyes is the finished rig's: its masks show and edit as the document has them.
-                            drawable = state.previewModel?.rig?.authoredMasksOf(selectedDrawable) ?: selectedDrawable,
+                            drawable = state.previewModel.rig.authoredMasksOf(selectedDrawable),
                             allParts = puppet.parts.map { it.id.raw to it.name },
                             allDeformers = puppet.deformers.map { it.id.raw to it.name },
                             allDrawables = puppet.drawables.map { it.id.raw to it.name },

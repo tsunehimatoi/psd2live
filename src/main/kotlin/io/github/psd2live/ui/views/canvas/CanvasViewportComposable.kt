@@ -1,3 +1,7 @@
+/**
+ * Main interactive canvas viewport composable hosting Edit and Preview modes, camera controls,
+ * pointer/keyboard input dispatch, onion skinning, guides, and GPU/software layer composition.
+ */
 package io.github.psd2live.ui.views
 
 import io.github.psd2live.ui.SELECTION_TOOLS
@@ -329,7 +333,7 @@ fun CanvasViewportComposable(
 		!onionPlaying
 	val onionClip = if (onionOn) viewModel.editingMotionClip(canvasState) else null
 	val onionParameter = if (onionOn && onionClip == null) editor.parameter?.let(::ParameterId)
-		?.takeIf { id -> previewModel?.rig?.puppet?.parameters?.any { it.id == id } == true } else null
+		?.takeIf { id -> previewModel.rig.puppet.parameters.any { it.id == id } } else null
 	val onionKeys = remember(previewModel?.rig?.puppet, onionParameter, canvasState.selectedLayerId, canvasState.selectedDeformerId) {
 		val model = previewModel
 		if (model == null || onionParameter == null) emptyList() else {
@@ -343,7 +347,7 @@ fun CanvasViewportComposable(
 	val onionLivePose = if (onionOn) viewModel.livePoseShown.collectAsState().value else emptyMap()
 	val onionBasePose = if (onionOn) viewModel.canvasPose(canvasState, onionLivePose) else emptyMap()
 	val onionPoses: List<Pair<io.github.psd2live.ui.OnionGhost, Map<io.github.psd2live.rig.model.ParameterId, Float>>> = when {
-		!onionOn || previewModel == null -> emptyList()
+		!onionOn -> emptyList()
 		onionClip != null -> io.github.psd2live.ui.OnionSkin.frameGhosts(viewModel.motionEditor.playhead, onionClip.fps,
 			aids.onionFrameStep, aids.onionBefore, aids.onionAfter, onionClip.duration, onionClip.loop).map { ghost ->
 			val motion = io.github.psd2live.core.MotionClips.sampleAll(onionClip, ghost.value.toDouble(), loop = false)
@@ -401,7 +405,7 @@ fun CanvasViewportComposable(
 			val local = root - canvasOrigin
 			if (local.x < 0f || local.y < 0f || local.x > viewSize.width || local.y > viewSize.height) return null
 			val viewport = currentViewportFor(viewSize)
-			return Offset(viewport.canvasX(local.x).toFloat(), viewport.canvasY(local.y).toFloat())
+			return Offset(viewport.canvasX(local.x), viewport.canvasY(local.y))
 		}
 		if (mode == CanvasMode.EDIT) {
 			viewModel.materialDropTargets[canvasId] = ::canvasAt
@@ -1400,8 +1404,8 @@ fun CanvasViewportComposable(
                     canvasState.rigEdits.hitAreas.isNotEmpty()) {
                     val viewport = currentViewportFor(viewSize)
                     val geometry = RigCanvasSupport.evaluate(previewModel, informationPose(frameFlow.value))
-                    hitShown = viewModel.previewHitTest(previewModel, geometry, viewport.canvasX(change.position.x).toFloat(),
-                        -viewport.canvasY(change.position.y).toFloat())
+                    hitShown = viewModel.previewHitTest(previewModel, geometry, viewport.canvasX(change.position.x),
+                        -viewport.canvasY(change.position.y))
                 }
                 if (camera.endDrag(previewGpu, isCameraComposited())) {
                     if (interactiveMiddlePanning) {

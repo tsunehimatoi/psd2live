@@ -1,3 +1,4 @@
+/** Canvas/asset paint sessions, overflow detection, contour fill/stroke, depth split, and mesh split controller. */
 package io.github.psd2live.ui.state
 
 import androidx.compose.runtime.getValue
@@ -182,7 +183,7 @@ internal class PaintController(private val vm: PSD2LiveViewModel) {
 	fun beginPaintSession(layerId: String): PaintSession? {
 		val backend = vm.workspaceBackend ?: return null
 		val expected = backend.snapshot().takeIf { it.loaded } ?: return null
-		val expectedState = expected.state ?: return null
+		val expectedState = expected.state
 		val material = layerId.removePrefix(PaintSession.MATERIAL_PREFIX).takeIf { it != layerId }
 		val cur = vm._state.value
 		val preview = cur.previewModel
@@ -292,12 +293,7 @@ internal class PaintController(private val vm: PSD2LiveViewModel) {
 					session.retryCommit()
 					return@launch
 				}
-				val state = snapshot.state ?: run {
-					session.retryCommit()
-					vm.setErrorMessage("Project workspace state unavailable")
-					onFailed()
-					return@launch
-				}
+				val state = snapshot.state
 				vm.mutateState { it.copy(canvasEditBusy = true) }
 				acquiredBusy = true
 				withContext(Dispatchers.Default + WorkspaceExecution(session.projectId, state, MutationAuthor.USER)) {

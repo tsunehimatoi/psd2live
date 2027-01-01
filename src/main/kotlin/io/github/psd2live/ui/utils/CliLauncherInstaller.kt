@@ -1,3 +1,4 @@
+/** Detects and manages the user-level `p2l` CLI symlink under `~/.local/bin/p2l`. */
 package io.github.psd2live.ui.utils
 
 import java.io.File

@@ -1,3 +1,4 @@
+/** Per-view GPU render targets, Skia snapshot wrapping, and per-context resource registry. */
 package io.github.psd2live.render
 
 import io.github.psd2live.format.eval.P2lRuntime

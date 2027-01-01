@@ -1,3 +1,6 @@
+/**
+ * Projects and compares durable project state required for Save/Discard checks without serializing presentation-only fields.
+ */
 package io.github.psd2live.ui.state
 
 /**

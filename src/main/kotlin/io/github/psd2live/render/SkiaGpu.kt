@@ -1,3 +1,4 @@
+/** Unified multi-platform GPU renderer host, window GPU lifecycle, multisampled target, and adaptive vsync pacer. */
 package io.github.psd2live.render
 
 import io.github.psd2live.format.eval.P2lRuntime
@@ -1530,10 +1531,6 @@ internal class MultisampledWindow(private val gpu: WindowGpu) : AutoCloseable {
 			if (samples <= 1) return null
 			return try {
 				org.jetbrains.skia.Surface.makeRenderTarget(context, false, info, samples, org.jetbrains.skia.SurfaceOrigin.TOP_LEFT, props, false)
-					?: run {
-						refusedFrom = minOf(refusedFrom, samples)
-						null
-					}
 			} catch (failure: Throwable) {
 				if (failure is VirtualMachineError) throw failure
 				refusedFrom = minOf(refusedFrom, samples)

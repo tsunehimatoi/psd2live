@@ -1,3 +1,6 @@
+/**
+ * Screen-space geometry and hit math for selected bone angle-limit fans and blend-band canvas handles.
+ */
 package io.github.psd2live.ui
 
 import androidx.compose.ui.geometry.Offset

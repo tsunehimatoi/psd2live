@@ -1,6 +1,9 @@
+/**
+ * Material browser dock panel with folder tree, thumbnail grid/list views, drag-and-drop import/placement,
+ * and cascading context menu actions backed by undoable document edits.
+ */
 package io.github.psd2live.ui.views
 
-import kotlinx.serialization.json.put
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -53,10 +56,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.psd2live.application.asset.AssetUsages
 import io.github.psd2live.document.asset.AssetFolder
-import io.github.psd2live.document.asset.AssetId
 import io.github.psd2live.document.asset.AssetKind
 import io.github.psd2live.document.asset.AssetPixelData
-import io.github.psd2live.document.asset.AssetPixelDigests
 import io.github.psd2live.document.asset.AssetPool
 import io.github.psd2live.document.asset.EncodedPngPixelData
 import io.github.psd2live.document.asset.ImageAsset
@@ -92,9 +93,6 @@ import io.github.psd2live.ui.views.texture.FloatingMenuSection
 import io.github.psd2live.ui.views.tooloptions.CascadingContextMenu
 import io.github.psd2live.ui.views.tooloptions.ContextMenuBuilder
 import io.github.psd2live.ui.views.tooloptions.contextMenuItems
-import io.github.psd2live.ui.views.tooloptions.GlidingColumn
-import io.github.psd2live.ui.views.tooloptions.MenuCascade
-import io.github.psd2live.ui.views.tooloptions.MenuSecondLevel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import io.github.psd2live.document.art.LayerRaster

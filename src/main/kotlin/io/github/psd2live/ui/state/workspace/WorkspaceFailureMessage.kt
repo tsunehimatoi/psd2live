@@ -1,3 +1,4 @@
+/** Maps typed workspace failures to localized user-facing error messages. */
 package io.github.psd2live.ui.state
 
 import io.github.psd2live.application.WorkspaceFailure

@@ -1,3 +1,6 @@
+/**
+ * UI-local multi-click input buffer that captures a gesture scope and submits compiled canvas edits.
+ */
 package io.github.psd2live.ui
 
 import io.github.psd2live.core.scene.SceneCommandApplier

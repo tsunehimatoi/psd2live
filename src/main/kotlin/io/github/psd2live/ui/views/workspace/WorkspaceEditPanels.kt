@@ -1,3 +1,4 @@
+/** Detachable floating/docked editor tool panels for pending placement and swing sessions. */
 package io.github.psd2live.ui.views
 
 import androidx.compose.foundation.gestures.detectDragGestures

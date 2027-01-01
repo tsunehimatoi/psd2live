@@ -1,3 +1,6 @@
+/**
+ * Interactive ArtMesh split pen session hit-testing, Bezier curve editing, and commit handlers for [CanvasEditor].
+ */
 package io.github.psd2live.ui
 
 import androidx.compose.ui.geometry.Offset

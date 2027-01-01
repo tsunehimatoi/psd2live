@@ -1,3 +1,6 @@
+/**
+ * Persists a safe canvas background fallback marker until a transparent desktop session exits normally.
+ */
 package io.github.psd2live.ui.state
 
 import java.util.prefs.Preferences

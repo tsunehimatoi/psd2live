@@ -1,3 +1,4 @@
+/** Status-bar indicator showing project save feedback with tooltip details and recovery retry button. */
 package io.github.psd2live.ui.components
 
 import androidx.compose.foundation.ExperimentalFoundationApi

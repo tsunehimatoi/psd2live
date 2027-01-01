@@ -1,3 +1,4 @@
+/** Configures Windows 11 DWM chrome attributes and Swing backing colors for native OpenGL windows. */
 package io.github.psd2live.ui.utils
 
 import org.lwjgl.system.jawt.JAWT

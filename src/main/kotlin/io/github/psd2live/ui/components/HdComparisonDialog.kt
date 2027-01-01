@@ -1,3 +1,4 @@
+/** Modal dialog for side-by-side HD candidate comparison against the current layer at a frozen pose. */
 package io.github.psd2live.ui.components
 
 import androidx.compose.foundation.Image

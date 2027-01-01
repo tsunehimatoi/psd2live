@@ -1,3 +1,6 @@
+/**
+ * Transient parameter snapshot hover preview state and safe parameter value projection helper.
+ */
 package io.github.psd2live.ui.state
 
 import io.github.psd2live.project.ParameterSnapshot

@@ -1,3 +1,4 @@
+/** 18-unit grid vector icon pen, GridIcon composable, and shared glyph primitives. */
 package io.github.psd2live.ui.components
 
 import androidx.compose.foundation.layout.Spacer

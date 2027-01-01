@@ -1,3 +1,7 @@
+/**
+ * Hierarchical and execution-order modifier stack list view with drag-and-drop reordering,
+ * stage-boundary anchors, conflict/override badges, and row context actions.
+ */
 package io.github.psd2live.ui.views
 
 import androidx.compose.foundation.*

@@ -1,3 +1,7 @@
+/**
+ * Layer semantic tag chip cell, categorized part picker menu, and tag input
+ * helpers for assigning semantic body/face tags and sides to layers.
+ */
 package io.github.psd2live.ui.views
 
 import androidx.compose.foundation.background
@@ -8,7 +12,6 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height

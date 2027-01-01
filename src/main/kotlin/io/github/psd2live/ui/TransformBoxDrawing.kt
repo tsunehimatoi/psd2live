@@ -1,3 +1,4 @@
+/** Compose DrawScope rendering for the shared transform box and its guides. */
 package io.github.psd2live.ui
 
 import androidx.compose.ui.geometry.CornerRadius
@@ -5,7 +6,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope

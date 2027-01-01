@@ -1,3 +1,4 @@
+/** Hover-expanding canvas option rails, view dropdown menu items, and focus mode controls. */
 package io.github.psd2live.ui.views
 
 import androidx.compose.animation.core.FastOutSlowInEasing

@@ -1,3 +1,4 @@
+/** Manages main window bounds and placement transitions across windowed, maximized, and fullscreen modes. */
 package io.github.psd2live.ui.utils
 
 import androidx.compose.ui.awt.ComposeWindow
@@ -66,7 +67,7 @@ object MainWindowModes {
 		val height = minOf(size.height, area.height).coerceAtLeast(1)
 		val fits = preferred != null && preferred.x >= area.x && preferred.y >= area.y &&
 			preferred.x + width <= area.x + area.width && preferred.y + height <= area.y + area.height
-		return if (fits) Rectangle(preferred!!.x, preferred.y, width, height)
+		return if (fits) Rectangle(preferred.x, preferred.y, width, height)
 		else Rectangle(area.x + (area.width - width) / 2, area.y + (area.height - height) / 2, width, height)
 	}
 

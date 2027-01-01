@@ -1,3 +1,6 @@
+/**
+ * Canvas overlays for simulation capsule obstacles, ArtMesh contour colliders, barrier walls, and live preview bounds.
+ */
 package io.github.psd2live.ui.views.simulation
 
 import androidx.compose.foundation.layout.fillMaxSize

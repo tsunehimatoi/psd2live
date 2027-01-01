@@ -1,3 +1,4 @@
+/** UI-layer compatibility facade delegating manual and tutorial lookups to HelpCatalog. */
 package io.github.psd2live.ui.state
 
 import io.github.psd2live.help.HelpCatalog

@@ -1,3 +1,4 @@
+/** Single source of truth defining the File > Export menu hierarchy and target IDs. */
 package io.github.psd2live.ui.components
 
 import io.github.psd2live.ui.state.ShortcutAction

@@ -1,3 +1,6 @@
+/**
+ * Shadow authoring panel for world lighting, cast/form shadow list, and item editing.
+ */
 package io.github.psd2live.ui.views.shadow
 
 import androidx.compose.foundation.VerticalScrollbar

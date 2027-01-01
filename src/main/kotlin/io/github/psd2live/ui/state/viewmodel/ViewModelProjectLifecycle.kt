@@ -1,3 +1,6 @@
+/**
+ * Project open, save, legacy migration, history compaction, instance conflict, and session recovery helpers for [PSD2LiveViewModel].
+ */
 package io.github.psd2live.ui.state
 
 import io.github.psd2live.application.SessionRecovery

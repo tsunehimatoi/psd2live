@@ -1,3 +1,6 @@
+/**
+ * Defines editable colour tokens, built-in and custom theme models, seed-based palette derivation, and text encoding.
+ */
 package io.github.psd2live.ui.theme
 
 import androidx.compose.runtime.Immutable

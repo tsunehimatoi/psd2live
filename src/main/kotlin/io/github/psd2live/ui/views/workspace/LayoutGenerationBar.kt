@@ -1,3 +1,4 @@
+/** Floating bar at the top right of the edit canvas showing pending layout generation status and actions. */
 package io.github.psd2live.ui.views
 
 import androidx.compose.animation.AnimatedVisibility

@@ -1,3 +1,6 @@
+/**
+ * Shared screen-space bone joint and body hit-testing used across armature, pose, and object canvas modes.
+ */
 package io.github.psd2live.ui
 
 import androidx.compose.ui.geometry.Offset

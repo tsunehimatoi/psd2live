@@ -1,3 +1,4 @@
+/** Paint selection shapes, option-label mappings, symmetry modes, and gradient endpoint enums. */
 package io.github.psd2live.ui
 
 import io.github.psd2live.core.PaintSelectionOp

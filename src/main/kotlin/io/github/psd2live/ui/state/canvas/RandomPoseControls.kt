@@ -1,3 +1,6 @@
+/**
+ * Session-scoped random pose controls and restore snapshot state for the canvas toolbar.
+ */
 package io.github.psd2live.ui.state
 
 import androidx.compose.runtime.getValue

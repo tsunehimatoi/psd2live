@@ -1,3 +1,4 @@
+/** Placement options for the workspace tab strip around the dock. */
 package io.github.psd2live.ui.state
 
 /**

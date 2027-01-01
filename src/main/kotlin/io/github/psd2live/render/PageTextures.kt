@@ -1,3 +1,6 @@
+/**
+ * Parallel CPU premultiplied pixel extraction helpers for uploading atlas page images to GPU textures.
+ */
 package io.github.psd2live.render
 
 import java.awt.image.BufferedImage

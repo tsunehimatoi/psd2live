@@ -1,3 +1,4 @@
+/** Notifies the Windows shell via ITaskbarList2 when a native-framed window enters or leaves fullscreen. */
 package io.github.psd2live.ui.utils
 
 import java.awt.Window

@@ -1,3 +1,4 @@
+/** Window-scoped GPU-resident mipmapped ArtMesh thumbnail atlas service. */
 package io.github.psd2live.render
 
 import io.github.psd2live.document.CanvasViewport
@@ -22,7 +23,6 @@ import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicBoolean
-import javax.swing.SwingUtilities
 import kotlin.math.roundToInt
 
 /**

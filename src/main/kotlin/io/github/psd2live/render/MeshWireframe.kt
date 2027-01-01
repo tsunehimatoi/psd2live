@@ -1,3 +1,6 @@
+/**
+ * Builds cached mesh wireframe edges, boundary chains, and hover silhouette overlay batches.
+ */
 package io.github.psd2live.render
 
 import io.github.psd2live.document.ComponentPalette

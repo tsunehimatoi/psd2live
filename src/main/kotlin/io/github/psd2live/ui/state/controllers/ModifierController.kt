@@ -1,3 +1,4 @@
+/** Modifier stack addition, order hierarchy, parameter rebinding, upgrade, and legacy conversion controller. */
 package io.github.psd2live.ui.state
 
 import androidx.compose.runtime.*

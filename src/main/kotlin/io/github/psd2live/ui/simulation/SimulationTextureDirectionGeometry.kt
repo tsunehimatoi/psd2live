@@ -1,3 +1,6 @@
+/**
+ * Pure geometry and JSON patch encoding helpers for per-triangle cloth texture directions.
+ */
 package io.github.psd2live.ui.simulation
 
 import androidx.compose.ui.geometry.Offset

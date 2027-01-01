@@ -1,3 +1,4 @@
+/** Open-time gateway dialog for migrating or solidifying legacy .psd2live project files. */
 package io.github.psd2live.ui.components
 
 import androidx.compose.foundation.BorderStroke

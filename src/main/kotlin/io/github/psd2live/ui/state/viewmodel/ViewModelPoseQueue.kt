@@ -1,3 +1,4 @@
+/** Queued pose commits, parameter scrubbing, snap animations, and canvas pose projection for [PSD2LiveViewModel]. */
 package io.github.psd2live.ui.state
 
 import io.github.psd2live.core.finished

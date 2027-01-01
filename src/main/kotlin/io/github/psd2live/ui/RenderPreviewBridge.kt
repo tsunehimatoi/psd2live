@@ -1,3 +1,4 @@
+/** Bridge wiring concrete GPU render facilities into core.PreviewRenderHost. */
 package io.github.psd2live.ui
 
 import io.github.psd2live.core.PreviewGpuExecutor

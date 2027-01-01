@@ -1,3 +1,4 @@
+/** Hierarchy relation icons, mask popovers, external relations drawer, gutter traces, and hover preview. */
 package io.github.psd2live.ui.views
 
 import androidx.compose.foundation.BorderStroke
@@ -65,8 +66,6 @@ import io.github.psd2live.ui.theme.Motion
 import io.github.psd2live.ui.theme.LocalToolColors
 import io.github.psd2live.ui.theme.LocalToolTypography
 import io.github.psd2live.ui.theme.handCursor
-import io.github.psd2live.ui.views.texture.FloatingMenuRow
-import io.github.psd2live.ui.views.texture.FloatingMenuSection
 import io.github.psd2live.ui.views.tooloptions.ContextMenuPopup
 import kotlin.math.abs
 

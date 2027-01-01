@@ -1,3 +1,6 @@
+/**
+ * Canvas editing tool for creating and reshaping capsule obstacles, toggling openings, and drawing barrier walls.
+ */
 package io.github.psd2live.ui.simulation
 
 import androidx.compose.runtime.getValue

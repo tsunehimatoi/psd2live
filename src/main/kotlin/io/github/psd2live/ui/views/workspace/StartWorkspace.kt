@@ -1,3 +1,4 @@
+/** Start hub panels for browsing recent projects/PSDs, launching new documents, and inspecting file details. */
 package io.github.psd2live.ui.views
 
 import androidx.compose.animation.animateColorAsState
@@ -71,21 +72,17 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import io.github.psd2live.AppVersion
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.components.CompactButton
-import io.github.psd2live.ui.components.CompactSlider
 import io.github.psd2live.ui.components.GridIcon
 import io.github.psd2live.ui.components.HelpNav
 import io.github.psd2live.ui.components.HelpPanel
-import io.github.psd2live.ui.components.ICON_FINE
 import io.github.psd2live.ui.components.IconFolder
 import io.github.psd2live.ui.components.IconPen
 import io.github.psd2live.ui.components.IconPsd
 import io.github.psd2live.ui.components.IconTrash
 import io.github.psd2live.ui.components.SettingsNav
 import io.github.psd2live.ui.components.SettingsPanel
-import io.github.psd2live.ui.components.brackets
 import io.github.psd2live.ui.components.cmo3File
 import io.github.psd2live.ui.components.folder
 import io.github.psd2live.ui.components.psdFile

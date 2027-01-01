@@ -1,3 +1,4 @@
+/** Modal dialogs for find-and-replace on object names/IDs and bulk rig ID conversion. */
 package io.github.psd2live.ui.components
 
 import androidx.compose.foundation.BorderStroke

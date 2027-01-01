@@ -1,3 +1,4 @@
+/** Pure data model and path classification/list helpers for recent projects and PSD files. */
 package io.github.psd2live.ui.state
 
 internal const val RECENT_FILES_MAX = 8

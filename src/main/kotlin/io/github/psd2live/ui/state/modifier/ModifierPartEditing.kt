@@ -1,3 +1,4 @@
+/** UI adapters for reading and updating sub-feature configurations inside a captured modifier part. */
 package io.github.psd2live.ui.state
 
 import io.github.psd2live.core.modifier.*

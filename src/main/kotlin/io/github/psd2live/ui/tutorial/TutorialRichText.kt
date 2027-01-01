@@ -1,3 +1,4 @@
+/** Parses and renders tutorial markup strings containing `{key:...}` and `{kbd:...}` keycaps. */
 package io.github.psd2live.ui.tutorial
 
 import androidx.compose.foundation.layout.Arrangement

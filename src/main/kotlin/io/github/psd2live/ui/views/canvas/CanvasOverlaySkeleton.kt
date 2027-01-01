@@ -1,3 +1,7 @@
+/**
+ * Canvas overlays for Skeleton Pose and Edit modes: posed bone/IK guides, weight visualization,
+ * interactive joint/limit/blend-band handles, bone creation, binding boxes, and weight painting.
+ */
 package io.github.psd2live.ui.views
 
 import io.github.psd2live.document.*

@@ -1,3 +1,6 @@
+/**
+ * Displays a compact usage count badge and hover tooltip preview of ArtMeshes referencing a material asset.
+ */
 package io.github.psd2live.ui.views
 
 import androidx.compose.animation.animateColorAsState

@@ -1,3 +1,6 @@
+/**
+ * View-level canvas drawing aids including grid, rulers, guides, snapping, random pose sampling, and onion skinning.
+ */
 package io.github.psd2live.ui
 
 import io.github.psd2live.project.CanvasGuide

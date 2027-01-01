@@ -1,3 +1,4 @@
+/** Dockable hierarchy tree view, search/filtering, drag-and-drop reparenting, and draw-order ruler. */
 package io.github.psd2live.ui.views
 
 import io.github.psd2live.ui.components.CompactButton

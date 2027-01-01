@@ -1,3 +1,4 @@
+/** Dockable workspace UI: split trees, tab strips, drag-and-drop docking, floating windows, and module hosting. */
 package io.github.psd2live.ui.views
 
 import io.github.psd2live.ui.theme.Spacing
@@ -13,8 +14,6 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.layout.*
-import io.github.psd2live.ui.components.Divider
-import io.github.psd2live.ui.components.Surface
 import io.github.psd2live.ui.components.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment

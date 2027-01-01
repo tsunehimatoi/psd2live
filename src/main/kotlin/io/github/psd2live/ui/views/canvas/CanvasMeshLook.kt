@@ -1,3 +1,6 @@
+/**
+ * Shared visual tokens and draw helpers for editable mesh wires, vertex handles, reach rings, and structure previews.
+ */
 package io.github.psd2live.ui.views
 
 import androidx.compose.ui.geometry.Offset

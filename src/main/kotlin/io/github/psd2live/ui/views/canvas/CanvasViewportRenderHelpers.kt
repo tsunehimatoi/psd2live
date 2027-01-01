@@ -1,3 +1,4 @@
+/** Rendering helpers, viewport math, onion-skin tints, and wireframe/selection visibility rules for the canvas. */
 package io.github.psd2live.ui.views
 
 import io.github.psd2live.ui.buildPlan
@@ -9,7 +10,6 @@ import io.github.psd2live.render.ArtworkOptions
 import io.github.psd2live.render.CanvasGpu
 import io.github.psd2live.render.GpuFrame
 import io.github.psd2live.render.CanvasScene
-import androidx.compose.ui.graphics.nativeCanvas
 import io.github.psd2live.ui.utils.toImageBitmapFast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -236,7 +236,7 @@ internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawGpuFrame(frame
 			if (tint != null) colorFilter = onionTintFilter(tint)
 		} else null
 		try {
-			canvas.nativeCanvas.drawImageRect(frame.image, rect, rect, org.jetbrains.skia.SamplingMode.DEFAULT, paint, true)
+			canvas.skiaCanvas.drawImageRect(frame.image, rect, rect, org.jetbrains.skia.SamplingMode.DEFAULT, paint, true)
             io.github.psd2live.render.WindowFramePresentation.consume(frame, presentationOrigin?.x, presentationOrigin?.y)
 		} finally {
 			paint?.close()

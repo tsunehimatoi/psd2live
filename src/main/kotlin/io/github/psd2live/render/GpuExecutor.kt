@@ -1,3 +1,4 @@
+/** Sequential GPU task executor interface and primary-window implementation for Skia's context. */
 package io.github.psd2live.render
 
 import io.github.psd2live.util.UiThreadDispatch

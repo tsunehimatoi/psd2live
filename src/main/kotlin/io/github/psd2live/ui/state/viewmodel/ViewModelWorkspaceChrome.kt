@@ -1,3 +1,6 @@
+/**
+ * Workspace dock chrome, canvas tab/camera management, logging, file drop routing, and layer/material import helpers for [PSD2LiveViewModel].
+ */
 package io.github.psd2live.ui.state
 
 import io.github.psd2live.project.MutationAuthor

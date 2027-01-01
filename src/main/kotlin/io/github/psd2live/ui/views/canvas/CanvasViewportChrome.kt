@@ -1,3 +1,4 @@
+/** Viewport chrome overlay hosting editor tools, pie menus, guides, notices, and option rails. */
 package io.github.psd2live.ui.views
 import kotlinx.coroutines.launch
 import io.github.psd2live.ui.state.AppSettings

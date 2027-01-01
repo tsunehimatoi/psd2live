@@ -1,3 +1,6 @@
+/**
+ * Shared wheel-zoom, pan gesture, and selection-modifier helpers used by zoomable editing views.
+ */
 package io.github.psd2live.ui.views
 
 import androidx.compose.ui.input.pointer.PointerButton

@@ -1,3 +1,4 @@
+/** Advanced numeric tables for editing exact physics segment, output, and normalization values. */
 package io.github.psd2live.ui.views.physics
 
 import androidx.compose.foundation.layout.Arrangement

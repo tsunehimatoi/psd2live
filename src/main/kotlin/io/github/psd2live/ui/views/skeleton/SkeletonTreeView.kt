@@ -1,3 +1,4 @@
+/** Skeleton hierarchy tree view displaying bones, bound art meshes, and armature editing controls. */
 package io.github.psd2live.ui.views
 
 import androidx.compose.foundation.BorderStroke
@@ -15,7 +16,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -47,19 +47,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.psd2live.document.BoneRole
 import io.github.psd2live.document.SkeletonBone
-import io.github.psd2live.core.SkeletonRig
-import io.github.psd2live.document.SkeletonSampling
 import io.github.psd2live.document.SkeletonSpec
-import io.github.psd2live.core.SkeletonWeights
 import io.github.psd2live.i18n.tr
-import io.github.psd2live.ui.CanvasEditor
 import io.github.psd2live.ui.SkeletonPalette
 import io.github.psd2live.ui.visualKind
 import io.github.psd2live.ui.parameterKeyMarks
 import io.github.psd2live.ui.components.CompactButton
-import io.github.psd2live.ui.components.CompactTextField
-import io.github.psd2live.ui.components.CompactDropdown
-import io.github.psd2live.ui.components.CompactSlider
 import io.github.psd2live.ui.components.CompactToggleChip
 import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.ui.components.ArtMeshIcon
@@ -67,13 +60,11 @@ import io.github.psd2live.ui.components.IconBone
 import io.github.psd2live.ui.components.IconChevron
 import io.github.psd2live.ui.components.IconClose
 import io.github.psd2live.ui.components.IconTrash
-import io.github.psd2live.ui.state.CanvasMode
 import io.github.psd2live.ui.state.PSD2LiveState
 import io.github.psd2live.ui.state.PSD2LiveViewModel
 import io.github.psd2live.ui.theme.LocalToolColors
 import io.github.psd2live.ui.theme.LocalToolTypography
 import io.github.psd2live.rig.model.ParameterId
-import kotlin.math.roundToInt
 import io.github.psd2live.ui.components.IconAdd
 import io.github.psd2live.ui.theme.handCursor
 

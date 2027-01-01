@@ -1,9 +1,7 @@
+/** Dialog for creating, duplicating, editing, or deleting a parameter definition and its key axis. */
 package io.github.psd2live.ui.views
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
-import io.github.psd2live.ui.components.Surface
 import io.github.psd2live.ui.components.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -64,11 +62,11 @@ internal fun ParameterDefinitionDialog(
     var copying by remember { mutableStateOf(copiesOnOpen) }
     val creating = parameter == null || copying
     val isGeneratedLocked = remember(creating, parameter, state.rigEdits.modifierStack, previewModel) {
-        !creating && parameter != null && state.rigEdits.modifierStack != null &&
+        !creating && state.rigEdits.modifierStack != null &&
             previewModel?.authored?.rig?.puppet?.parameters?.none { it.id == parameter.id } == true
     }
     val hasExistingBindings = remember(creating, parameter, baseModel) {
-        !creating && parameter != null && baseModel != null &&
+        !creating && baseModel != null &&
             baseModel.componentsForParameter(parameter.id).isNotEmpty()
     }
     val canChangeKind = creating || (!isGeneratedLocked && !hasExistingBindings)

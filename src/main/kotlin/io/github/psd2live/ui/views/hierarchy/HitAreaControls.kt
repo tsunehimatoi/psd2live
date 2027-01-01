@@ -1,3 +1,7 @@
+/**
+ * Inspector rows and hierarchy menu rows for managing mesh hit areas,
+ * touch policies, mesh colliders, and dynamic surfaces.
+ */
 package io.github.psd2live.ui.views
 
 import androidx.compose.foundation.layout.fillMaxWidth

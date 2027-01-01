@@ -1,3 +1,4 @@
+/** ViewModel extensions for global/per-layer mesh settings, rig recipe/tuning presets, and physics group editing. */
 package io.github.psd2live.ui.state
 
 import androidx.compose.runtime.getValue

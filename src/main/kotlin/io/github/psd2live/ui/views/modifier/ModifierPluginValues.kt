@@ -1,3 +1,4 @@
+/** Renders JSON Schema-driven configuration fields and validation hints for plugin modifiers. */
 package io.github.psd2live.ui.views
 
 import androidx.compose.foundation.layout.*

@@ -1,3 +1,6 @@
+/**
+ * Top-level desktop application shell, root shortcut dispatcher, title bar wiring, dialogs, and status bar.
+ */
 package io.github.psd2live.ui.views
 
 import io.github.psd2live.document.canvasRect
@@ -33,7 +36,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.awt.ComposeWindow
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -112,7 +114,6 @@ import io.github.psd2live.ui.theme.LocalToolColors
 import io.github.psd2live.ui.theme.LocalToolTypography
 import io.github.psd2live.ui.utils.NativeFilePicker
 import io.github.psd2live.ui.components.SidebarToggle
-import java.awt.Desktop
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path

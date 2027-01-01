@@ -1,13 +1,7 @@
+/** Inspector panel for active canvas tool details, numeric transforms, and paint palette controls. */
 package io.github.psd2live.ui.views
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,7 +17,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import io.github.psd2live.ui.components.Divider
-import io.github.psd2live.ui.components.Surface
 import io.github.psd2live.ui.components.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -32,7 +25,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -40,22 +32,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.tutorial.expandShortcutMarkup
-import io.github.psd2live.ui.BrushShape
-import io.github.psd2live.ui.PaintShape
 import io.github.psd2live.ui.CanvasEditor
 import io.github.psd2live.ui.CanvasTarget
 import io.github.psd2live.ui.CanvasTool
-import io.github.psd2live.ui.GLUE_SUB_TOOL_LABELS
-import io.github.psd2live.ui.GLUE_WEIGHT_MODE_LABELS
-import io.github.psd2live.ui.GlueSubTool
-import io.github.psd2live.ui.SelectionStyle
 import io.github.psd2live.ui.SkeletonEditSubTool
-import io.github.psd2live.ui.SkeletonPoseSubTool
 import io.github.psd2live.ui.WarpAddTo
 import io.github.psd2live.ui.WarpSizeStrategy
 import io.github.psd2live.ui.components.AppMenuItem
 import io.github.psd2live.ui.components.CompactButton
-import io.github.psd2live.ui.components.CompactCheckbox
 import io.github.psd2live.ui.components.CompactDropdown
 import io.github.psd2live.ui.components.CompactNumberSpinner
 import io.github.psd2live.ui.components.CompactSectionHeader
@@ -71,9 +55,7 @@ import io.github.psd2live.ui.components.toHex
 import io.github.psd2live.ui.state.PSD2LiveState
 import io.github.psd2live.ui.state.PSD2LiveViewModel
 import io.github.psd2live.ui.theme.LocalToolColors
-import io.github.psd2live.ui.theme.ToolColors
 import io.github.psd2live.ui.theme.LocalToolTypography
-import kotlin.math.abs
 
 @Composable
 internal fun ToolDetailsView(

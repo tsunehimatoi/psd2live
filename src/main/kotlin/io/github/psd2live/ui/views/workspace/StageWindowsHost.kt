@@ -1,3 +1,6 @@
+/**
+ * Hosts detached companion stage windows backed by the shared view model with custom native-resizable titlebar chrome.
+ */
 package io.github.psd2live.ui.views
 
 import androidx.compose.foundation.background

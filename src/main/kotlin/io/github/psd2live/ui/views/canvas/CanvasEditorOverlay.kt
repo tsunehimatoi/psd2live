@@ -1,3 +1,6 @@
+/**
+ * Root Compose overlay over the edit canvas hosting mesh/gizmo drawing, tool bars, pick menu, and session strips.
+ */
 package io.github.psd2live.ui.views
 
 import io.github.psd2live.document.*

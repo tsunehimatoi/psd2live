@@ -1,3 +1,4 @@
+/** Dialog state and availability checks for adding modifiers and presets to selected targets. */
 package io.github.psd2live.ui.state
 
 import io.github.psd2live.core.modifier.ModifierTarget

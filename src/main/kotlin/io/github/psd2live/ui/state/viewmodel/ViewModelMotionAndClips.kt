@@ -1,3 +1,4 @@
+/** Motion preset, clip authoring, playback coordination, and skeleton commit helpers for [PSD2LiveViewModel]. */
 package io.github.psd2live.ui.state
 
 import androidx.compose.runtime.getValue

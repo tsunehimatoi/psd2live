@@ -1,3 +1,6 @@
+/**
+ * Workspace pose and canvas presentation models with pruning and atomic state reconciliation helpers.
+ */
 package io.github.psd2live.ui.state
 
 import io.github.psd2live.core.applyTo

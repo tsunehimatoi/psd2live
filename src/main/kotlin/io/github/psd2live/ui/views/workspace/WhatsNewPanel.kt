@@ -1,3 +1,4 @@
+/** Release notes panel and version navigation list for the start hub updates section. */
 package io.github.psd2live.ui.views
 
 import androidx.compose.foundation.ExperimentalFoundationApi

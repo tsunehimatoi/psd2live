@@ -1,3 +1,4 @@
+/** Composited artwork layer rendering models, reference layers, wireframes, guides, and ghosts. */
 package io.github.psd2live.ui.views
 import io.github.psd2live.ui.build
 import io.github.psd2live.ui.buildPlan
@@ -13,7 +14,6 @@ import io.github.psd2live.render.CanvasScene
 import io.github.psd2live.render.MeshWireframe
 import io.github.psd2live.render.OverlayItem
 import io.github.psd2live.render.OverlayScene
-import androidx.compose.ui.graphics.nativeCanvas
 import io.github.psd2live.render.RigGuides
 import io.github.psd2live.render.WireItem
 import androidx.compose.foundation.background
@@ -302,7 +302,7 @@ internal fun BoxScope.CanvasViewportArtLayer(
 		val warpEvalPose = activeGuidePose
 		val activeWarpPoints = warpPointsMemo.points(model.rig.puppet, warpEvalPose, warpIds)
 
-		if (canUseNativeSdk && snapshotGeometry == null && previewDrawn != null) {
+		if (canUseNativeSdk && snapshotGeometry == null) {
 			setPreviewHoleActive(false)
 			previewHoleHolder.hide(previewGpu, renderKey)
 			// Drawn in this draw, for this frame's request: the texture already matches the camera.
@@ -485,7 +485,7 @@ internal fun BoxScope.CanvasViewportArtLayer(
 				// Background references are drawn by the separate live pass below the rig.
 				val referenceLayersShown = mode == CanvasMode.EDIT && showTexture && model.referenceLayerIds.isNotEmpty()
 				if (referenceLayersShown && !viewOptions.referenceLayersOver) drawIntoCanvas { target ->
-					ReferenceLayerPainter.paint(target.nativeCanvas, model, geometry, viewport, targetVisibleLayerIds)
+					ReferenceLayerPainter.paint(target.skiaCanvas, model, geometry, viewport, targetVisibleLayerIds)
 				}
 
 				// 3a. Texture Channel. The artwork always renders opaque; legibility of the
@@ -557,7 +557,7 @@ internal fun BoxScope.CanvasViewportArtLayer(
 
 			// 3a''. Reference layers over the model, when the view asks for them there.
 			if (mode == CanvasMode.EDIT && showTexture && viewOptions.referenceLayersOver && model.referenceLayerIds.isNotEmpty()) drawIntoCanvas { target ->
-				ReferenceLayerPainter.paint(target.nativeCanvas, model, geometry, viewport, targetVisibleLayerIds)
+				ReferenceLayerPainter.paint(target.skiaCanvas, model, geometry, viewport, targetVisibleLayerIds)
 			}
 
 			// 3a'. Layout reference and density heatmap over the artwork, in canvas units.

@@ -1,3 +1,4 @@
+/** Lightweight Foundation-backed Text, Divider, Surface, and progress indicator primitives. */
 package io.github.psd2live.ui.components
 
 import androidx.compose.animation.core.LinearEasing

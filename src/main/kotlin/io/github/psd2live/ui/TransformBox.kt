@@ -1,3 +1,4 @@
+/** Shared pure transform-box geometry, handle hit testing, and drag math. */
 package io.github.psd2live.ui
 
 import androidx.compose.ui.geometry.Offset

@@ -1,3 +1,7 @@
+/**
+ * Floating canvas hierarchy breadcrumb overlay showing the root-to-selected deformer or
+ * layer chain with ancestor selection, collapsing, and child drill-down menus.
+ */
 package io.github.psd2live.ui.views
 
 import androidx.compose.animation.AnimatedVisibility
@@ -16,7 +20,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Row

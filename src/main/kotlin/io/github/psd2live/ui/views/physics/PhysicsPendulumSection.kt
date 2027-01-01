@@ -1,3 +1,6 @@
+/**
+ * Pendulum segment selector bar and dynamics sliders (length, shakiness, reaction, settling).
+ */
 package io.github.psd2live.ui.views.physics
 
 import androidx.compose.foundation.layout.Arrangement
