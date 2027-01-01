@@ -92,7 +92,7 @@ Facial features and head turns are driven by geometric feature extraction and pa
 ### Eye Structure Corrections
 
 - `module_catalog.eye_structure` returns each eye's component IDs, paths, upper/lower assignment, primitive type, contact zones, and `sourceStamp`.
-- Override `side`, `region`, `primitive`, `contacts`, and `path` (in eye-local coordinates, with matching `sourceStamp`) via `settings.rig.eyeParts[layerId][componentId]`. If artwork changes invalidate `sourceStamp`, overrides are kept inactive; passing `null` resets. `settings` nodes containing `eyeParts` write schema 5 (see [Project Format](PROJECT_FORMAT.md#node-and-revision-schemas)).
+- Override `side`, `region`, `primitive`, `contacts`, and `path` (in eye-local coordinates, with matching `sourceStamp`) via `settings.rig.eyeParts[layerId][componentId]`. If artwork changes invalidate `sourceStamp`, overrides are kept inactive; passing `null` resets. `settings` nodes containing `eyeParts` write schema 5 (see [Project Format](PROJECT_FORMAT.md#three-layer-version-governance)).
 
 ### 3D Head Turn (`HeadTurn` / `face.depth-turn`)
 

@@ -64,7 +64,7 @@ v3 工程通过 `plugins/index.json` 区分两类插件载荷：
 - **轻量内嵌插件（`embed-if-lightweight`）**：非内置插件且包体积 ≤ 10 MB 时，保存时惰性打包为 `plugins/<sha256>.p2lplugin` 写入归档。打开工程时不预解压，仅在受信任且需要求值时按需读取；执行历史 GC 或重打包时自动清理不再被任何可达提交引用的内嵌包。
 - **外部重型插件（`external-only`）**：AI 模型、Python 环境或体积超过 10 MB 的插件绝不写入 `.psd2live`，仅在 `plugins/index.json` 中记录插件身份、SHA-256 与声明式 `externalArtifacts`（`artifactId`、`sha256`、`sourceRef`、`sizeBytes`、`kind`）。在未安装对应本地资源时，工程通过物化结果正常预览、编辑其他部位并导出。
 
-信任校验与未受信任插件确认流程见 [算法插件协议与契约](ALGORITHM_PLUGIN_PROTOCOL.md#信任注册表与未受信任插件确认)。
+信任校验与未受信任插件确认流程见 [算法插件协议与契约](ALGORITHM_PLUGIN_PROTOCOL.md#5-信任注册表与未受信任插件确认)。
 
 ## 固化点、作者态 Rig 与核心子结构
 

@@ -92,7 +92,7 @@
 ### 눈 구조 보정
 
 - `module_catalog.eye_structure`는 각 눈의 컴포넌트 ID, 경로, 상하 귀속, 기하 유형, 접합 구역 및 소스 요약(`sourceStamp`)을 반환합니다.
-- `settings.rig.eyeParts[layerId][componentId]`로 `side`, `region`, `primitive`, `contacts`, `path`를 덮어쓸 수 있습니다(눈 로컬 좌표 사용, 일치하는 `sourceStamp` 필수). 원화가 바뀌어 요약이 불일치하면 덮어쓰기를 유지하되 비활성화하며, `null`을 넘기면 초기화됩니다. `eyeParts`가 포함된 `settings` 노드는 스키마 5로 기록됩니다([프로젝트 형식](PROJECT_FORMAT.md#노드-및-리비전-스키마) 참조).
+- `settings.rig.eyeParts[layerId][componentId]`로 `side`, `region`, `primitive`, `contacts`, `path`를 덮어쓸 수 있습니다(눈 로컬 좌표 사용, 일치하는 `sourceStamp` 필수). 원화가 바뀌어 요약이 불일치하면 덮어쓰기를 유지하되 비활성화하며, `null`을 넘기면 초기화됩니다. `eyeParts`가 포함된 `settings` 노드는 스키마 5로 기록됩니다([프로젝트 형식](PROJECT_FORMAT.md#3계층-버전-거버넌스) 참조).
 
 ### 입체 고개 돌리기 (`HeadTurn` / `face.depth-turn`)
 
