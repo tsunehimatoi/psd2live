@@ -156,7 +156,7 @@ def stage_distribution(
 ) -> None:
     runtime_dir = repo_root / "runtime"
     templates_dir = repo_root / "packaging" / "runtime-dist"
-    web_player_js = repo_root / "targets" / "web" / "src" / "main" / "resources" / "io" / "github" / "psd2live" / "targets" / "web" / "p2l.js"
+    web_player_js = repo_root / "modules" / "targets" / "web" / "src" / "main" / "resources" / "io" / "github" / "psd2live" / "targets" / "web" / "p2l.js"
 
     abi_major, abi_minor = parse_abi_version(runtime_dir / "include" / "p2l_runtime.h")
     if check_abi:
