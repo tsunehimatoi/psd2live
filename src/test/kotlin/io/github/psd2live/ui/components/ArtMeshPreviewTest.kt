@@ -12,6 +12,8 @@ import io.github.psd2live.document.Bounds
 import io.github.psd2live.document.PipelineConfig
 import io.github.psd2live.document.WorkspaceSourceArt
 import io.github.psd2live.rig.model.BlendMode
+import io.github.psd2live.rig.model.Deformer
+import io.github.psd2live.rig.model.DeformerId
 import io.github.psd2live.rig.model.Drawable
 import io.github.psd2live.rig.model.DrawableId
 import io.github.psd2live.rig.model.DrawableMesh
@@ -28,6 +30,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertSame
@@ -188,6 +191,38 @@ class ArtMeshPreviewTest {
 		}
 	}
 
+	@Test
+	fun rebuiltModelWithIdenticalMeshAndDeformerContentPreservesGpuAndCpuCacheKeys() {
+		val pageImg = makeImage(128, 128) { _, _ -> 0xFF55AAFF.toInt() }
+		fun makeDeformers(baseAngle: Float): List<Deformer> = listOf(
+			Deformer.Rotation(DeformerId("d_root"), "Root", parent = null, partId = null, baseAngle = baseAngle, geometryGrid = null),
+			Deformer.Warp(DeformerId("d_child"), "Child", parent = DeformerId("d_root"), partId = null, rows = 2, columns = 2, isQuadTransform = false, geometryGrid = null),
+		)
+		val d1 = drawable("face", quadMesh(0f, 0f, 128f, 128f)).copy(parentDeformerId = DeformerId("d_child"))
+		val d2 = drawable("face", quadMesh(0f, 0f, 128f, 128f)).copy(parentDeformerId = DeformerId("d_child"))
+		val d3 = drawable("face", quadMesh(0f, 0f, 120f, 128f)).copy(parentDeformerId = DeformerId("d_child"))
+
+		val model1 = buildModel(listOf(d1), listOf(pageImg), deformers = makeDeformers(0f), pageContentKey = "stable-page")
+		val model2 = buildModel(listOf(d2), listOf(pageImg), deformers = makeDeformers(0f), pageContentKey = "stable-page")
+		val model3 = buildModel(listOf(d3), listOf(pageImg), deformers = makeDeformers(0f), pageContentKey = "stable-page")
+		val model4 = buildModel(listOf(d2), listOf(pageImg), deformers = makeDeformers(15f), pageContentKey = "stable-page")
+
+		val gpuKey1 = assertNotNull(ArtMeshThumbnailCache.buildGpuKey(model1, d1))
+		val gpuKey2 = assertNotNull(ArtMeshThumbnailCache.buildGpuKey(model2, d2))
+		val gpuKey3 = assertNotNull(ArtMeshThumbnailCache.buildGpuKey(model3, d3))
+		val gpuKey4 = assertNotNull(ArtMeshThumbnailCache.buildGpuKey(model4, d2))
+
+		assertEquals(gpuKey1, gpuKey2, "Rebuilt PuppetModel with identical mesh & deformer content must keep the exact same GpuThumbKey")
+		assertNotEquals(gpuKey1, gpuKey3, "Changed mesh vertex positions must produce a distinct GpuThumbKey")
+		assertNotEquals(gpuKey1, gpuKey4, "Changed ancestor deformer angle must produce a distinct GpuThumbKey")
+
+		val req1 = assertNotNull(ArtMeshThumbnailCache.buildRequest(model1, d1, 32))
+		val req2 = assertNotNull(ArtMeshThumbnailCache.buildRequest(model2, d2, 32))
+		val rendered = assertIs<ArtMeshThumbOutcome.Ready>(ArtMeshThumbnailCache.renderSynchronously(req1))
+		val cachedHit = assertIs<ArtMeshThumbOutcome.Ready>(ArtMeshThumbnailCache.cachedExact(req2))
+		assertSame(rendered.image, cachedHit.image, "CPU thumbnail cache must hit across rebuilt PuppetModel when content is unchanged")
+	}
+
 	private fun makeImage(width: Int, height: Int, argb: (Int, Int) -> Int): BufferedImage =
 		BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB).apply {
 			for (y in 0 until height) {
@@ -231,6 +266,8 @@ class ArtMeshPreviewTest {
 		drawables: List<Drawable>,
 		pages: List<BufferedImage>,
 		parts: List<Part> = emptyList(),
+		deformers: List<Deformer> = emptyList(),
+		pageContentKey: String = "",
 	): RigPreviewModel {
 		val rootChildren = if (parts.isNotEmpty()) {
 			parts.map { OrgChild.Part(it.id) }
@@ -240,7 +277,7 @@ class ArtMeshPreviewTest {
 		val puppet = PuppetModel(
 			parameters = emptyList(),
 			parts = parts,
-			deformers = emptyList(),
+			deformers = deformers,
 			drawables = drawables,
 			rootChildren = rootChildren,
 			rootPartId = null,
@@ -255,9 +292,29 @@ class ArtMeshPreviewTest {
 			emptyList(),
 			pages.first(),
 		)
+		val atlasPages = pages.map { img ->
+			if (pageContentKey.isEmpty()) {
+				AtlasPage(img)
+			} else {
+				val w = img.width
+				val h = img.height
+				val rgba = ByteArray(w * h * 4)
+				var dst = 0
+				for (y in 0 until h) {
+					for (x in 0 until w) {
+						val argb = img.getRGB(x, y)
+						rgba[dst++] = ((argb ushr 16) and 0xFF).toByte()
+						rgba[dst++] = ((argb ushr 8) and 0xFF).toByte()
+						rgba[dst++] = (argb and 0xFF).toByte()
+						rgba[dst++] = ((argb ushr 24) and 0xFF).toByte()
+					}
+				}
+				AtlasPage.fromStraightRgba(w, h, rgba, pageContentKey)
+			}
+		}
 		return RigPreviewModel(
 			analysis = analysis,
-			atlas = PackedAtlas(pages.map { AtlasPage(it) }, emptyMap()),
+			atlas = PackedAtlas(atlasPages, emptyMap()),
 			rig = BuiltRig(puppet, emptyMap(), emptyMap(), emptyMap(), 128f, 128f, 128f, 128f, emptyList()),
 			config = PipelineConfig(),
 			runtimeBundle = CubismRuntimeBundle.deferred { error("Not used in thumbnail unit test") },

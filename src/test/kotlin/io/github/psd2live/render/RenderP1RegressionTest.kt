@@ -282,6 +282,64 @@ class RenderP1RegressionTest {
 	}
 
 	@Test
+	fun gpuThumbnailServiceNotifiesAllConcurrentCallersWithoutOverwriting() {
+		val gpu = onEdt { newValidOpenGlWindowGpu() }
+		val prevOptions = GraphicsSettings.current
+		val failedField = CanvasGpu::class.java.getDeclaredField("_failed").apply { isAccessible = true }
+		@Suppress("UNCHECKED_CAST")
+		val failedState = failedField.get(CanvasGpu) as androidx.compose.runtime.MutableState<Boolean>
+		val prevFailed = failedState.value
+		val dummyDrawable = Drawable(
+			id = DrawableId("mesh_multi_listener"),
+			name = "mesh_multi_listener",
+			parentDeformerId = null,
+			blendMode = BlendMode.Normal,
+			maskedBy = emptyList(),
+			mesh = DrawableMesh(
+				positions = floatArrayOf(0f, 0f, 10f, 0f, 0f, 10f),
+				uvs = floatArrayOf(0f, 0f, 1f, 0f, 0f, 1f),
+				indices = intArrayOf(0, 1, 2),
+			),
+			geometryGrid = null,
+		)
+		val keyA = GpuThumbKey(1, "page0", "mesh_a", 11L, 0)
+		val keyB = GpuThumbKey(1, "page0", "mesh_b", 22L, 0)
+		val reqA = GpuThumbRequest(keyA, BufferedImage(4, 4, BufferedImage.TYPE_INT_ARGB), dummyDrawable, floatArrayOf(0f, 0f, 10f, 0f, 0f, 10f))
+		val reqB = GpuThumbRequest(keyB, BufferedImage(4, 4, BufferedImage.TYPE_INT_ARGB), dummyDrawable, floatArrayOf(0f, 0f, 10f, 0f, 0f, 10f))
+		val dummySurface = Surface.makeRasterN32Premul(8, 8)
+		val dummySnap = dummySurface.makeImageSnapshot()
+		try {
+			GpuThumbnailService.clearForTesting()
+			GraphicsSettings.update(prevOptions.copy(renderPath = RenderPath.GPU))
+			failedState.value = false
+			var notifiedA = 0
+			var notifiedB = 0
+			GpuThumbnailService.request(gpu, reqA) { notifiedA++ }
+			GpuThumbnailService.request(gpu, reqB) { notifiedB++ }
+			val stateMethod = GpuThumbnailService::class.java.getDeclaredMethod("stateFor", WindowGpu::class.java).apply { isAccessible = true }
+			val st = stateMethod.invoke(GpuThumbnailService, gpu) as GpuThumbnailService.WindowThumbState
+			st.slots[keyA] = GpuThumbSlot(dummySnap, 0f, 0f, 8f, 8f)
+			st.slots[keyB] = GpuThumbSlot(dummySnap, 0f, 0f, 8f, 8f)
+			val atlas = GpuThumbnailService.GpuThumbnailAtlas(gpu.resources, st.slots)
+			val resolved = atlas.drainBatch(st, frameId = 1L)
+			assertEquals(2, resolved)
+			val notifyMethod = GpuThumbnailService::class.java.getDeclaredMethod("notifyBatchListeners", GpuThumbnailService.WindowThumbState::class.java)
+				.apply { isAccessible = true }
+			notifyMethod.invoke(GpuThumbnailService, st)
+			javax.swing.SwingUtilities.invokeAndWait { }
+			assertEquals(1, notifiedA, "First requester (e.g. hierarchy tree) must still be notified after second caller registers")
+			assertEquals(1, notifiedB, "Second requester (e.g. Compose ArtMeshPreview) must also be notified")
+		} finally {
+			dummySnap.close()
+			dummySurface.close()
+			failedState.value = prevFailed
+			GraphicsSettings.update(prevOptions)
+			GpuThumbnailService.clearForTesting()
+			onEdt<Unit> { gpu.dispose() }
+		}
+	}
+
+	@Test
 	fun windowCacheRuntimeToggleOffDetachesDirtyCaptureReleasesSurfacesAndReattachesCleanly() = onEdt {
 		val prevOptions = GraphicsSettings.current
 		val tick = mutableStateOf(0)

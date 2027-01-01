@@ -32,6 +32,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import io.github.psd2live.application.ImageLayerInsertion
 import io.github.psd2live.ui.state.FileDropIntent
+import io.github.psd2live.ui.state.HierarchyModifierOwnership
 import io.github.psd2live.ui.state.ReferenceTarget
 import io.github.psd2live.ui.state.ShortcutAction
 import io.github.psd2live.ui.state.ShortcutScope
@@ -427,7 +428,9 @@ internal class TreeDragState {
 	var hoverDropKind by mutableStateOf(TreeDropKind.REPARENT)
 	var hoverInvertMask by mutableStateOf(false)
 	var hoverBlockedReason by mutableStateOf<String?>(null)
+	var hoverBlockedTargetId by mutableStateOf<String?>(null)
 	var hoverInsertLineY by mutableStateOf<Float?>(null)
+	var hoverInsertDepth by mutableStateOf(0)
 	var hoverSiblingParentId by mutableStateOf<String?>(null)
 	var isDragging by mutableStateOf(false)
 	var isPressed by mutableStateOf(false)
@@ -444,7 +447,9 @@ internal class TreeDragState {
 		this.hoverDropKind = TreeDropKind.REPARENT
 		this.hoverInvertMask = false
 		this.hoverBlockedReason = null
+		this.hoverBlockedTargetId = null
 		this.hoverInsertLineY = null
+		this.hoverInsertDepth = 0
 		this.hoverSiblingParentId = null
 		this.isDragging = false
 		this.isPressed = true
@@ -458,6 +463,8 @@ internal class TreeDragState {
 		relations: HierarchyRelationIndex = HierarchyRelationIndex.Empty,
 		altPressed: Boolean = false,
 		canClipTarget: (String) -> Boolean = { true },
+		modifierOwnership: HierarchyModifierOwnership = HierarchyModifierOwnership.Empty,
+		rowDepthByObjectId: Map<String, Int> = emptyMap(),
 	) {
 		if (!isPressed) return
 		this.currentMousePos = pos
@@ -469,61 +476,121 @@ internal class TreeDragState {
 			// Hit-test against all visible rows
 			val hit = itemBounds.hierarchyRowAt(pos.y, includeRoot = true)
 			hoverBlockedReason = null
+			hoverBlockedTargetId = null
 			hoverInsertLineY = null
+			hoverInsertDepth = 0
 			hoverSiblingParentId = null
+
+			// If the dragged item itself is synthesized by an active modifier, block immediately with a clear reason.
+			val draggedOwner = if (dItem.isDeformer) {
+				modifierOwnership.ownerOfDeformer(dItem.id) ?: modifierOwnership.ownerOfDeformer(dItem.targetId)
+			} else {
+				modifierOwnership.ownerOfMesh(dItem.objectId)
+			}
+			if (draggedOwner != null) {
+				hoverTargetId = null
+				hoverDropKind = TreeDropKind.REPARENT
+				hoverInvertMask = false
+				hoverBlockedReason = tr("canvas.hierarchy.dropBlockedModifier", draggedOwner.displayName)
+				return
+			}
+
 			if (hit != null) {
 				if (hit.id == "ROOT") {
-					hoverTargetId = "ROOT"
-					hoverDropKind = TreeDropKind.REPARENT
+					if (dItem.currentParentId == null) {
+						hoverTargetId = null
+						hoverDropKind = TreeDropKind.REPARENT
+						hoverBlockedReason = tr("canvas.hierarchy.dropAlreadyHere", tr("canvas.hierarchy.root"))
+					} else {
+						hoverTargetId = "ROOT"
+						hoverDropKind = TreeDropKind.REPARENT
+					}
 					hoverInvertMask = false
 				} else if (hit.isDeformer) {
-					// Check cycle prevention
-					val canDrop = if (dItem.isDeformer) {
-						hit.targetId != dItem.id && !isDescendantOf(hit.targetId, dItem.id, deformers, parentOverrides)
+					val targetOwner = modifierOwnership.ownerOfDeformer(hit.targetId)
+					if (targetOwner != null) {
+						hoverTargetId = null
+						hoverBlockedTargetId = hit.targetId
+						hoverBlockedReason = tr("canvas.hierarchy.dropBlockedModifier", targetOwner.displayName)
+					} else if (dItem.isDeformer && (hit.targetId == dItem.id || isDescendantOf(hit.targetId, dItem.id, deformers, parentOverrides))) {
+						hoverTargetId = null
+						hoverBlockedTargetId = hit.targetId
+						hoverBlockedReason = tr("canvas.hierarchy.dropBlockedCycle")
+					} else if (dItem.currentParentId == hit.targetId) {
+						hoverTargetId = null
+						hoverBlockedReason = tr("canvas.hierarchy.dropAlreadyHere", hit.name)
 					} else {
-						true
+						hoverTargetId = hit.targetId
 					}
-					hoverTargetId = if (canDrop) hit.targetId else null
 					hoverDropKind = TreeDropKind.REPARENT
 					hoverInvertMask = false
 				} else {
+					val targetMeshOwner = modifierOwnership.ownerOfMesh(hit.objectId)
+					if (targetMeshOwner != null) {
+						hoverTargetId = null
+						hoverBlockedTargetId = hit.objectId
+						hoverBlockedReason = tr("canvas.hierarchy.dropBlockedModifier", targetMeshOwner.displayName)
+						hoverDropKind = TreeDropKind.REPARENT
+						hoverInvertMask = false
+						return
+					}
 					val rowH = (hit.bottom - hit.top).coerceAtLeast(1f)
 					val frac = ((pos.y - hit.top) / rowH).coerceIn(0f, 1f)
+					val targetParent = hit.currentParentId
+					val targetParentOwner = targetParent?.let { modifierOwnership.ownerOfDeformer(it) }
+					val depth = rowDepthByObjectId[hit.objectId] ?: 0
 					if (dItem.isDeformer) {
 						// Dropping a deformer between two meshes reparents it into that mesh's parent deformer
-						val targetParent = hit.currentParentId
-						val canDrop = targetParent == null ||
-							(targetParent != dItem.id && !isDescendantOf(targetParent, dItem.id, deformers, parentOverrides))
-						if (canDrop) {
+						if (targetParentOwner != null) {
+							hoverTargetId = null
+							hoverBlockedTargetId = hit.objectId
+							hoverBlockedReason = tr("canvas.hierarchy.dropBlockedModifier", targetParentOwner.displayName)
+							hoverDropKind = TreeDropKind.REPARENT
+						} else if (targetParent != null && (targetParent == dItem.id || isDescendantOf(targetParent, dItem.id, deformers, parentOverrides))) {
+							hoverTargetId = null
+							hoverBlockedTargetId = hit.objectId
+							hoverBlockedReason = tr("canvas.hierarchy.dropBlockedCycle")
+							hoverDropKind = TreeDropKind.REPARENT
+						} else if (dItem.currentParentId == targetParent) {
+							hoverTargetId = null
+							val pName = targetParent?.let { id -> deformers.firstOrNull { it.id.raw == id }?.name ?: id } ?: tr("canvas.hierarchy.root")
+							hoverBlockedReason = tr("canvas.hierarchy.dropAlreadyHere", pName)
+							hoverDropKind = TreeDropKind.REPARENT
+						} else {
 							val above = frac < 0.5f
 							hoverTargetId = hit.objectId
 							hoverDropKind = if (above) TreeDropKind.INSERT_ABOVE else TreeDropKind.INSERT_BELOW
 							hoverInsertLineY = if (above) hit.top else hit.bottom
+							hoverInsertDepth = depth
 							hoverSiblingParentId = targetParent
-							hoverInvertMask = false
-						} else {
-							hoverTargetId = null
-							hoverDropKind = TreeDropKind.REPARENT
-							hoverInvertMask = false
 						}
-					} else if (frac < 0.28f || frac > 0.72f) {
-						// Top / bottom edge of a mesh row: insert between meshes as sibling / reorder draw order
+						hoverInvertMask = false
+					} else if (frac < 0.30f || frac > 0.70f) {
+						// Top / bottom 30% of a mesh row: insert between meshes as sibling / reorder draw order
 						if (hit.objectId == dItem.objectId) {
 							hoverTargetId = null
 							hoverDropKind = TreeDropKind.REPARENT
 							hoverInvertMask = false
+						} else if (dItem.currentParentId != targetParent && targetParentOwner != null) {
+							hoverTargetId = null
+							hoverBlockedTargetId = hit.objectId
+							hoverBlockedReason = tr("canvas.hierarchy.dropBlockedModifier", targetParentOwner.displayName)
+							hoverDropKind = TreeDropKind.REPARENT
+							hoverInvertMask = false
 						} else {
 							val above = frac < 0.5f
 							hoverTargetId = hit.objectId
 							hoverDropKind = if (above) TreeDropKind.INSERT_ABOVE else TreeDropKind.INSERT_BELOW
 							hoverInsertLineY = if (above) hit.top else hit.bottom
-							hoverSiblingParentId = hit.currentParentId
+							hoverInsertDepth = depth
+							hoverSiblingParentId = targetParent
 							hoverInvertMask = false
 						}
 					} else if (hit.objectId != dItem.objectId && canClipTarget(hit.objectId)) {
-						// Middle 44% of a mesh row: clip / invert-mask onto this mesh
+						// Middle 40% of a mesh row: clip / invert-mask onto this mesh
 						if (relations.wouldCreateMaskCycle(dItem.objectId, hit.objectId)) {
 							hoverTargetId = null
+							hoverBlockedTargetId = hit.objectId
 							hoverDropKind = TreeDropKind.CLIP_MASK
 							hoverBlockedReason = tr("canvas.hierarchy.maskDropCycle")
 						} else {
@@ -541,7 +608,12 @@ internal class TreeDragState {
 				// If not over any item: check if below all items
 				val maxBottom = itemBounds.filter { it.isAttached() }.maxOfOrNull { it.bottom } ?: 0f
 				if (pos.y > maxBottom || pos.y < 35f) {
-					hoverTargetId = "ROOT"
+					if (dItem.currentParentId == null) {
+						hoverTargetId = null
+						hoverBlockedReason = tr("canvas.hierarchy.dropAlreadyHere", tr("canvas.hierarchy.root"))
+					} else {
+						hoverTargetId = "ROOT"
+					}
 					hoverDropKind = TreeDropKind.REPARENT
 					hoverInvertMask = false
 				} else {
@@ -591,7 +663,9 @@ internal class TreeDragState {
 		hoverDropKind = TreeDropKind.REPARENT
 		hoverInvertMask = false
 		hoverBlockedReason = null
+		hoverBlockedTargetId = null
 		hoverInsertLineY = null
+		hoverInsertDepth = 0
 		hoverSiblingParentId = null
 		isDragging = false
 		isPressed = false
@@ -1018,6 +1092,10 @@ private fun HierarchyTreeList(
 	val gutterRowMidYByDrawableId = remember(model) { HashMap<String, Float>() }
 
 	val relations = remember(model) { HierarchyRelationIndex.build(model) }
+	val modifierOwnership = remember(model) { HierarchyModifierOwnership.build(model) }
+	val deformerParentById = remember(deformers, parentOverrides) {
+		deformers.associate { it.id.raw to effectiveParent(it.id.raw, it.parent?.raw, parentOverrides) }
+	}
 
 	// Where each mesh lies at rest, read only while an order needs it.
 	val meshBounds = remember(model.rig.puppet, sort.mode.needsBounds) {
@@ -1252,14 +1330,17 @@ private fun HierarchyTreeList(
 		when (hitRow) {
 			null, is HierarchyDisplayRow.ReferenceItem, is HierarchyDisplayRow.SurfaceSliceItem ->
 				FileDropIntent.InsertLayers(ImageLayerInsertion(), tr("drop.intent.insertInto", root), TreeDropMark.ROOT)
-			is HierarchyDisplayRow.DeformerItem ->
+			is HierarchyDisplayRow.DeformerItem -> {
+				val safeParent = modifierOwnership.nearestEditableParent(hitRow.row.chain.tail.id.raw, deformerParentById)
+				val targetName = safeParent?.let { deformerNameById[it] ?: it } ?: root
 				FileDropIntent.InsertLayers(
-					ImageLayerInsertion(hitRow.row.chain.tail.id.raw),
-					tr("drop.intent.insertInto", hitRow.row.chain.displayName),
+					ImageLayerInsertion(safeParent),
+					tr("drop.intent.insertInto", targetName),
 					TreeDropMark.INTO,
 					hitTop,
 					hitBottom,
 				)
+			}
 			is HierarchyDisplayRow.BoneItem ->
 				FileDropIntent.InsertLayers(
 					ImageLayerInsertion(hitRow.row.bone.id.raw),
@@ -1270,7 +1351,8 @@ private fun HierarchyTreeList(
 				)
 			is HierarchyDisplayRow.DrawableItem -> {
 				val d = hitRow.row.drawable
-				val parentDef = effectiveParent(d.id.raw, d.parentDeformerId?.raw, state.hierarchyParentOverrides)
+				val rawParentDef = effectiveParent(d.id.raw, d.parentDeformerId?.raw, state.hierarchyParentOverrides)
+				val parentDef = modifierOwnership.nearestEditableParent(rawParentDef, deformerParentById)
 				val layerId = model.rig.ownLayerIdByDrawableId[d.id.raw] ?: d.id.raw
 				val inFront = local.y < (hitTop + hitBottom) * 0.5f
 				FileDropIntent.InsertLayers(
@@ -1406,8 +1488,15 @@ private fun HierarchyTreeList(
 						ShortcutAction.DELETE_SELECTION -> {
 							if (!treeEditable) return@onPreviewKeyEvent true
 							val defId = state.selectedDeformerId
-							if (defId != null && viewModel.deformerHasChildren(defId)) {
-								pendingDeformerDeleteId = defId
+							if (defId != null) {
+								val defOwner = modifierOwnership.ownerOfDeformer(defId)
+								if (defOwner != null) {
+									viewModel.setErrorMessage(tr("canvas.hierarchy.modifierEditBlocked", defOwner.displayName))
+								} else if (viewModel.deformerHasChildren(defId)) {
+									pendingDeformerDeleteId = defId
+								} else {
+									viewModel.deleteSelectedObjects()
+								}
 							} else {
 								viewModel.deleteSelectedObjects()
 							}
@@ -1553,6 +1642,7 @@ private fun HierarchyTreeList(
 							treeDrop = treeDrop,
 							treeDropZone = treeDropZone,
 							showDrawOrderNumbers = showDrawOrderNumbers,
+							modifierOwnership = modifierOwnership,
 							onRequestOpenDeformPaths = onRequestOpenDeformPaths,
 							onRequestCreate = onRequestCreate,
 							onPendingClipDrop = { pendingClipDrop = it },
@@ -1586,7 +1676,7 @@ private fun HierarchyTreeList(
 				)
 			}
 
-			// Floating drag preview avatar (follows mouse cursor directly, NO bottom banner jitter)
+			// Floating drag preview avatar rendered in a non-focusable Popup so it is NEVER clipped by the hierarchy panel edge.
 			if (treeDragState.isDragging && treeDragState.draggedItem != null) {
 				val dragItem = treeDragState.draggedItem!!
 				val hoverTarget = treeDragState.hoverTargetId
@@ -1596,7 +1686,7 @@ private fun HierarchyTreeList(
 				val hoverLabel = when {
 					treeDragState.hoverBlockedReason != null -> "⊘ ${treeDragState.hoverBlockedReason}"
 					hoverTarget == null -> "⊘"
-					hoverTarget == "ROOT" -> "→ ${tr("canvas.hierarchy.root")}"
+					hoverTarget == "ROOT" -> tr("canvas.hierarchy.dropMoveInto", tr("canvas.hierarchy.root"))
 					isClipDrop -> {
 						val targetName = relations.nameOf(hoverTarget)
 						if (treeDragState.hoverInvertMask) tr("canvas.hierarchy.maskDropPreviewInvert", targetName)
@@ -1616,7 +1706,10 @@ private fun HierarchyTreeList(
 							}
 						}
 					}
-					else -> "→ " + (deformers.find { it.id.raw == hoverTarget }?.name ?: hoverTarget)
+					else -> {
+						val targetName = deformers.find { it.id.raw == hoverTarget }?.name ?: hoverTarget
+						tr("canvas.hierarchy.dropMoveInto", targetName)
+					}
 				}
 				val isValid = hoverTarget != null
 				val previewTint = when {
@@ -1624,61 +1717,82 @@ private fun HierarchyTreeList(
 					isClipDrop && treeDragState.hoverInvertMask -> colors.warning
 					else -> colors.accent
 				}
+				val mousePos = treeDragState.currentMousePos
+				val dragPopupProvider = remember(mousePos, density) {
+					object : androidx.compose.ui.window.PopupPositionProvider {
+						override fun calculatePosition(
+							anchorBounds: androidx.compose.ui.unit.IntRect,
+							windowSize: androidx.compose.ui.unit.IntSize,
+							layoutDirection: androidx.compose.ui.unit.LayoutDirection,
+							popupContentSize: androidx.compose.ui.unit.IntSize,
+						): IntOffset {
+							val margin = with(density) { 8.dp.roundToPx() }
+							val offsetPx = with(density) { 14.dp.roundToPx() }
+							val rawX = anchorBounds.left + mousePos.x.roundToInt() + offsetPx
+							val rawY = anchorBounds.top + mousePos.y.roundToInt() + offsetPx
+							val maxX = (windowSize.width - popupContentSize.width - margin).coerceAtLeast(margin)
+							val maxY = (windowSize.height - popupContentSize.height - margin).coerceAtLeast(margin)
+							val x = if (rawX <= maxX) rawX.coerceAtLeast(margin)
+							else (anchorBounds.left + mousePos.x.roundToInt() - popupContentSize.width - offsetPx).coerceIn(margin, maxX)
+							val y = rawY.coerceIn(margin, maxY)
+							return IntOffset(x, y)
+						}
+					}
+				}
 
-				Box(
-					modifier = Modifier
-						.offset {
-							IntOffset(
-								x = (treeDragState.currentMousePos.x + 14).roundToInt(),
-								y = (treeDragState.currentMousePos.y + 14).roundToInt(),
-							)
-						}
-						.background(colors.panelElevated, RoundedCornerShape(4.dp))
-						.border(
-							BorderStroke(1.dp, if (isValid) previewTint else colors.textMuted),
-							RoundedCornerShape(4.dp),
-						)
-						.padding(horizontal = 8.dp, vertical = 4.dp),
+				Popup(
+					popupPositionProvider = dragPopupProvider,
+					properties = PopupProperties(focusable = false),
 				) {
-					Row(
-						verticalAlignment = Alignment.CenterVertically,
-						horizontalArrangement = Arrangement.spacedBy(6.dp),
-					) {
-						if (isClipDrop && isValid) {
-							if (treeDragState.hoverInvertMask) IconInvertMask(Modifier.size(11.dp), colors.warning)
-							else IconClipMask(Modifier.size(11.dp), colors.accent)
-						} else if (dragItem.isDeformer) {
-							val def = deformers.find { it.id.raw == dragItem.targetId }
-								?: deformers.find { it.id.raw == dragItem.id }
-							val dragKind = def?.let { deformerIconKind(it) } ?: HierarchyIconKind.WARP
-							HierarchyTypeIcon(
-								kind = dragKind,
-								tint = colors.accent,
-								modifier = Modifier.size(11.dp),
+					Box(
+						modifier = Modifier
+							.background(colors.panelElevated, RoundedCornerShape(4.dp))
+							.border(
+								BorderStroke(1.dp, if (isValid) previewTint else colors.error.copy(alpha = 0.85f)),
+								RoundedCornerShape(4.dp),
 							)
-						} else {
-							ArtMeshIcon(
-								model = model,
-								drawableId = dragItem.objectId,
-								size = 14.dp,
-								fallbackTint = colors.textPrimary,
+							.padding(horizontal = 8.dp, vertical = 4.dp),
+					) {
+						Row(
+							verticalAlignment = Alignment.CenterVertically,
+							horizontalArrangement = Arrangement.spacedBy(6.dp),
+						) {
+							if (isClipDrop && isValid) {
+								if (treeDragState.hoverInvertMask) IconInvertMask(Modifier.size(11.dp), colors.warning)
+								else IconClipMask(Modifier.size(11.dp), colors.accent)
+							} else if (dragItem.isDeformer) {
+								val def = deformers.find { it.id.raw == dragItem.targetId }
+									?: deformers.find { it.id.raw == dragItem.id }
+								val dragKind = def?.let { deformerIconKind(it) } ?: HierarchyIconKind.WARP
+								HierarchyTypeIcon(
+									kind = dragKind,
+									tint = if (isValid) colors.accent else colors.error,
+									modifier = Modifier.size(11.dp),
+								)
+							} else {
+								ArtMeshIcon(
+									model = model,
+									drawableId = dragItem.objectId,
+									size = 14.dp,
+									fallbackTint = colors.textPrimary,
+								)
+							}
+							Text(
+								text = dragItem.name,
+								style = typography.caption.copy(fontSize = 11.sp, fontWeight = FontWeight.Medium),
+								color = colors.textPrimary,
+								maxLines = 1,
+							)
+							Text(
+								text = hoverLabel,
+								style = typography.caption.copy(
+									fontSize = 10.sp,
+									fontWeight = FontWeight.Bold,
+								),
+								color = previewTint,
+								maxLines = 1,
 							)
 						}
-						Text(
-							text = dragItem.name,
-							style = typography.caption.copy(fontSize = 11.sp, fontWeight = FontWeight.Medium),
-							color = colors.textPrimary,
-							maxLines = 1,
-						)
-						Text(
-							text = hoverLabel,
-							style = typography.caption.copy(
-								fontSize = 10.sp,
-								fontWeight = FontWeight.Bold,
-							),
-							color = previewTint,
-							maxLines = 1,
-						)
 					}
 				}
 			}

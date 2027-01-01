@@ -82,6 +82,9 @@ import org.jetbrains.skia.Shader as SkiaShader
 
 private val GPU_THUMB_MIPMAP_SAMPLING = FilterMipmap(FilterMode.LINEAR, MipmapMode.LINEAR)
 private val gpuThumbnailBatchVersion = mutableIntStateOf(0)
+private val onComposeGpuThumbnailBatchReady: () -> Unit = {
+	gpuThumbnailBatchVersion.intValue = gpuThumbnailBatchVersion.intValue + 1
+}
 
 /** Backdrop style painted behind a transparent ArtMesh preview. */
 internal enum class ArtMeshPreviewBackdrop {
@@ -158,9 +161,7 @@ internal fun ArtMeshPreview(
 			val req = withContext(Dispatchers.Default) {
 				ArtMeshThumbnailCache.buildGpuRequest(model, drawable, gpuKey)
 			} ?: return@LaunchedEffect
-			GpuThumbnailService.request(windowGpu, req) {
-				gpuThumbnailBatchVersion.intValue = gpuThumbnailBatchVersion.intValue + 1
-			}
+			GpuThumbnailService.request(windowGpu, req, onComposeGpuThumbnailBatchReady)
 		}
 	}
 
@@ -624,10 +625,66 @@ internal object ArtMeshThumbnailCache {
 		private val deformerById: Map<DeformerId, Deformer> by lazy(LazyThreadSafetyMode.PUBLICATION) {
 			puppet.deformers.associateBy { it.id }
 		}
+		private val deformerSelfHashCache = ConcurrentHashMap<DeformerId, Int>()
 		private val chainSigCache = ConcurrentHashMap<DeformerId, Int>()
+		private val meshFingerprintCache = ConcurrentHashMap<DrawableId, Long>()
 		private val restLock = Any()
 		@Volatile
 		private var restPositions: Map<DrawableId, FloatArray>? = null
+
+		private fun deformerContentHash(def: Deformer): Int {
+			deformerSelfHashCache[def.id]?.let { return it }
+			var h = def.id.raw.hashCode()
+			h = 31 * h + (def.parent?.raw?.hashCode() ?: 0)
+			h = 31 * h + if (def.isEnabled) 1 else 0
+			when (def) {
+				is Deformer.Warp -> {
+					h = 31 * h + 1
+					h = 31 * h + def.rows
+					h = 31 * h + def.columns
+					h = 31 * h + if (def.isQuadTransform) 1 else 0
+					h = 31 * h + def.bezierRows
+					h = 31 * h + def.bezierColumns
+					val grid = def.geometryGrid
+					if (grid != null) {
+						h = 31 * h + grid.axes.size
+						for (axis in grid.axes) {
+							h = 31 * h + axis.parameterId.raw.hashCode()
+							h = 31 * h + floatArrayContentHash(axis.keys)
+						}
+						h = 31 * h + grid.cells.size
+						for (cell in grid.cells) {
+							h = 31 * h + cell.coordinate.contentHashCode()
+							h = 31 * h + floatArrayContentHash(cell.form.controlPoints)
+						}
+					}
+				}
+				is Deformer.Rotation -> {
+					h = 31 * h + 2
+					h = 31 * h + canonicalFloatBits(def.baseAngle)
+					h = 31 * h + if (def.flipX) 1 else 0
+					h = 31 * h + if (def.flipY) 1 else 0
+					val grid = def.geometryGrid
+					if (grid != null) {
+						h = 31 * h + grid.axes.size
+						for (axis in grid.axes) {
+							h = 31 * h + axis.parameterId.raw.hashCode()
+							h = 31 * h + floatArrayContentHash(axis.keys)
+						}
+						h = 31 * h + grid.cells.size
+						for (cell in grid.cells) {
+							h = 31 * h + cell.coordinate.contentHashCode()
+							h = 31 * h + canonicalFloatBits(cell.form.originX)
+							h = 31 * h + canonicalFloatBits(cell.form.originY)
+							h = 31 * h + canonicalFloatBits(cell.form.angle)
+							h = 31 * h + canonicalFloatBits(cell.form.scale)
+						}
+					}
+				}
+			}
+			deformerSelfHashCache[def.id] = h
+			return h
+		}
 
 		fun deformerChainSignature(parentId: DeformerId?): Int {
 			if (parentId == null) return 0
@@ -637,12 +694,19 @@ internal object ArtMeshThumbnailCache {
 			var hops = 0
 			while (cur != null && hops < 64) {
 				val def = deformerById[cur] ?: break
-				sig = sig * 31 + System.identityHashCode(def)
+				sig = sig * 31 + deformerContentHash(def)
 				cur = def.parent
 				hops++
 			}
 			chainSigCache[parentId] = sig
 			return sig
+		}
+
+		fun meshFingerprint(drawable: Drawable, mesh: DrawableMesh): Long {
+			meshFingerprintCache[drawable.id]?.let { return it }
+			val fp = computeMeshContentFingerprint(mesh, drawable.geometryGrid)
+			meshFingerprintCache[drawable.id] = fp
+			return fp
 		}
 
 		fun restWorldPositions(): Map<DrawableId, FloatArray> {
@@ -738,7 +802,7 @@ internal object ArtMeshThumbnailCache {
 			pageIdentity = System.identityHashCode(page),
 			pageContentKey = page.contentKey,
 			drawableId = drawable.id.raw,
-			meshFingerprint = meshFingerprint(mesh),
+			meshFingerprint = pEntry.meshFingerprint(drawable, mesh),
 			deformerChainSignature = pEntry.deformerChainSignature(drawable.parentDeformerId),
 		)
 	}
@@ -759,7 +823,7 @@ internal object ArtMeshThumbnailCache {
 		val pEntry = puppetEntry(model.rig.puppet)
 		val base = BaseKey(
 			drawableId = drawable.id.raw,
-			meshFingerprint = meshFingerprint(mesh),
+			meshFingerprint = pEntry.meshFingerprint(drawable, mesh),
 			deformerChainSignature = pEntry.deformerChainSignature(drawable.parentDeformerId),
 		)
 		return Request(model, drawable, page, ThumbKey(base, tier))
@@ -909,19 +973,41 @@ internal object ArtMeshThumbnailCache {
 		return model.atlas.pages.getOrNull(pageIndex)
 	}
 
-	private fun meshFingerprint(mesh: DrawableMesh): Long {
-		var h = System.identityHashCode(mesh).toLong()
-		h = h * 31L + mesh.positions.size
-		h = h * 31L + mesh.uvs.size
-		h = h * 31L + mesh.indices.size
-		if (mesh.positions.isNotEmpty()) {
-			h = h * 31L + mesh.positions[0].toBits()
-			h = h * 31L + mesh.positions[mesh.positions.size / 2].toBits()
-			h = h * 31L + mesh.positions[mesh.positions.lastIndex].toBits()
+	private fun canonicalFloatBits(v: Float): Int = if (v == 0f) 0 else v.toBits()
+
+	private fun floatArrayContentHash(values: FloatArray): Int {
+		var h = values.size
+		for (v in values) {
+			h = 31 * h + canonicalFloatBits(v)
 		}
-		if (mesh.uvs.isNotEmpty()) {
-			h = h * 31L + mesh.uvs[0].toBits()
-			h = h * 31L + mesh.uvs[mesh.uvs.lastIndex].toBits()
+		return h
+	}
+
+	private fun computeMeshContentFingerprint(
+		mesh: DrawableMesh,
+		geometryGrid: io.github.psd2live.rig.model.KeyformGrid<io.github.psd2live.rig.model.MeshDeltaForm>?,
+	): Long {
+		var h = -0x340d631b7bdddcdbL // FNV-1a 64-bit offset basis
+		fun mix(value: Int) {
+			h = (h xor value.toLong()) * 0x100000001b3L
+		}
+		mix(mesh.positions.size)
+		for (v in mesh.positions) mix(canonicalFloatBits(v))
+		mix(mesh.uvs.size)
+		for (v in mesh.uvs) mix(canonicalFloatBits(v))
+		mix(mesh.indices.size)
+		for (idx in mesh.indices) mix(idx)
+		if (geometryGrid != null) {
+			mix(geometryGrid.axes.size)
+			for (axis in geometryGrid.axes) {
+				mix(axis.parameterId.raw.hashCode())
+				mix(floatArrayContentHash(axis.keys))
+			}
+			mix(geometryGrid.cells.size)
+			for (cell in geometryGrid.cells) {
+				mix(cell.coordinate.contentHashCode())
+				mix(floatArrayContentHash(cell.form.positionDeltas))
+			}
 		}
 		return h
 	}

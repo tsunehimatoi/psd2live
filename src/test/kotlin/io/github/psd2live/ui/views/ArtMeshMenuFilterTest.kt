@@ -1,5 +1,6 @@
 package io.github.psd2live.ui.views
 
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
 import io.github.psd2live.document.art.LayerRaster
@@ -14,6 +15,8 @@ import io.github.psd2live.rig.model.DeformerId
 import io.github.psd2live.testing.MESSAGE_BUNDLES
 import io.github.psd2live.testing.messageBundle
 import io.github.psd2live.ui.state.AppSettings
+import io.github.psd2live.ui.state.HierarchyModifierOwnership
+import io.github.psd2live.ui.state.ModifierObjectOwner
 import io.github.psd2live.ui.state.PSD2LiveState
 import io.github.psd2live.ui.state.ReferenceConversion
 import io.github.psd2live.ui.components.stepDrawOrderByWheel
@@ -193,6 +196,103 @@ class ArtMeshMenuFilterTest {
 	}
 
 	@Test
+	fun modifierOwnershipAndTreeDragBlockIncompatibleModifierOperations() {
+		val ownership = HierarchyModifierOwnership(
+			deformerOwners = mapOf(
+				"modifier:m1:warp_iris" to ModifierObjectOwner("m1", "Eye Rig"),
+			),
+			meshOwners = mapOf(
+				"ArtSeeThrough_2dcee5" to ModifierObjectOwner("m2", "See-Through", isSeeThroughCopy = true, originalDrawableId = "front_hair"),
+			),
+		)
+		val baseDeformer = Deformer.Rotation(DeformerId("d_head"), "Head", parent = null, partId = null, baseAngle = 0f, geometryGrid = null)
+		val modDeformer = Deformer.Rotation(DeformerId("modifier:m1:warp_iris"), "IrisPreserve", parent = DeformerId("d_head"), partId = null, baseAngle = 0f, geometryGrid = null)
+		val deformers = listOf(baseDeformer, modDeformer)
+		val parentById = mapOf("d_head" to null, "modifier:m1:warp_iris" to "d_head")
+
+		assertEquals("d_head", ownership.nearestEditableParent("modifier:m1:warp_iris", parentById))
+		assertNull(ownership.nearestEditableParent("modifier:m1:warp_iris", mapOf("modifier:m1:warp_iris" to null)))
+
+		val baseDefRow = ItemLayoutInfo("d_head", "d_head", "d_head", "Head", isDeformer = true, currentParentId = null, top = 0f, bottom = 20f)
+		val modDefRow = ItemLayoutInfo("modifier:m1:warp_iris", "modifier:m1:warp_iris", "modifier:m1:warp_iris", "IrisPreserve", isDeformer = true, currentParentId = "d_head", top = 20f, bottom = 40f)
+		val normalMeshRow = ItemLayoutInfo("layer_face", "layer_face", "layer_face", "Face", isDeformer = false, currentParentId = "d_head", top = 40f, bottom = 60f, objectId = "mesh_face")
+		val seeThroughRow = ItemLayoutInfo("ArtSeeThrough_2dcee5", "ArtSeeThrough_2dcee5", "ArtSeeThrough_2dcee5", "Front Hair (copy)", isDeformer = false, currentParentId = "d_head", top = 60f, bottom = 80f, objectId = "ArtSeeThrough_2dcee5")
+		val bounds = listOf(baseDefRow, modDefRow, normalMeshRow, seeThroughRow)
+
+		// 1. Dragging a normal mesh onto a modifier-generated deformer must be blocked with a clear reason.
+		val drag = TreeDragState()
+		drag.onPress(normalMeshRow, Offset(10f, 50f))
+		drag.onMove(Offset(10f, 30f), bounds, deformers, emptyMap(), modifierOwnership = ownership)
+		assertNull(drag.hoverTargetId, "Must block reparenting into modifier-generated deformer")
+		assertEquals("modifier:m1:warp_iris", drag.hoverBlockedTargetId)
+		assertNotNull(drag.hoverBlockedReason)
+
+		// 2. Dragging a normal mesh onto a see-through copy mesh must be blocked.
+		drag.onMove(Offset(10f, 70f), bounds, deformers, emptyMap(), modifierOwnership = ownership)
+		assertNull(drag.hoverTargetId, "Must block dropping onto ArtSeeThrough_* copy")
+		assertEquals("ArtSeeThrough_2dcee5", drag.hoverBlockedTargetId)
+		assertNotNull(drag.hoverBlockedReason)
+
+		// 3. Dragging a modifier-generated deformer itself must be blocked everywhere.
+		drag.clear()
+		drag.onPress(modDefRow, Offset(10f, 30f))
+		drag.onMove(Offset(10f, 10f), bounds, deformers, emptyMap(), modifierOwnership = ownership)
+		assertNull(drag.hoverTargetId, "Must block dragging modifier-generated deformer")
+		assertNotNull(drag.hoverBlockedReason)
+
+		// 4. Dragging a normal mesh onto its current parent shows already-here instead of a misleading move target.
+		drag.clear()
+		drag.onPress(normalMeshRow, Offset(10f, 50f))
+		drag.onMove(Offset(10f, 10f), bounds, deformers, emptyMap(), modifierOwnership = ownership)
+		assertNull(drag.hoverTargetId)
+		assertNotNull(drag.hoverBlockedReason)
+	}
+
+	@Test
+	fun appliedModifierIdsAreNotBlockedOnceModifierStackIsEmpty() {
+		val bakedDeformer = Deformer.Rotation(
+			DeformerId("modifier:m1:7368617265642f6465666f726d65723a4465666f726d4972697350726573657276654c"),
+			"IrisPreserveL",
+			parent = null,
+			partId = null,
+			baseAngle = 0f,
+			geometryGrid = null,
+		)
+		val afterApply = HierarchyModifierOwnership.build(
+			deformers = listOf(bakedDeformer),
+			drawables = emptyList(),
+			modifierReport = kotlinx.serialization.json.buildJsonObject {
+				put("entries", kotlinx.serialization.json.JsonArray(emptyList()))
+			},
+		)
+		assertFalse(
+			afterApply.isModifierGeneratedDeformer(bakedDeformer.id.raw),
+			"Baked deformers that keep modifier:m1:* IDs must be freely editable after m1 is applied",
+		)
+
+		val whileActive = HierarchyModifierOwnership.build(
+			deformers = listOf(bakedDeformer),
+			drawables = emptyList(),
+			modifierReport = kotlinx.serialization.json.buildJsonObject {
+				put("entries", kotlinx.serialization.json.JsonArray(listOf(
+					kotlinx.serialization.json.buildJsonObject {
+						put("id", kotlinx.serialization.json.JsonPrimitive("m1"))
+						put("type", kotlinx.serialization.json.JsonPrimitive("eye/fitted"))
+						put("name", kotlinx.serialization.json.JsonPrimitive("Eye Rig"))
+						put("status", kotlinx.serialization.json.JsonPrimitive("active"))
+						put("contributions", kotlinx.serialization.json.JsonArray(emptyList()))
+					},
+				)))
+			},
+		)
+		assertTrue(
+			whileActive.isModifierGeneratedDeformer(bakedDeformer.id.raw),
+			"Objects with active modifier prefix must still be blocked while m1 is active",
+		)
+		assertEquals("Eye Rig", whileActive.ownerOfDeformer(bakedDeformer.id.raw)?.displayName)
+	}
+
+	@Test
 	fun fourLanguageMenuKeysExistAndAreNonBlank() {
 		val keys = listOf(
 			"canvas.hierarchy.action.hide",
@@ -203,6 +303,15 @@ class ArtMeshMenuFilterTest {
 			"canvas.hierarchy.toggleCompactDeformers",
 			"canvas.hierarchy.showAll",
 			"canvas.hierarchy.hideAll",
+			"canvas.hierarchy.modifierGenerated",
+			"canvas.hierarchy.modifierEditBlocked",
+			"canvas.hierarchy.dropBlockedModifier",
+			"canvas.hierarchy.dropBlockedCycle",
+			"canvas.hierarchy.dropMoveInto",
+			"canvas.hierarchy.dropAlreadyHere",
+			"canvas.hierarchy.applyModifierAction",
+			"canvas.hierarchy.selectOriginalLayer",
+			"canvas.hierarchy.modifierBadge",
 		)
 		for (bundle in MESSAGE_BUNDLES) {
 			val props = messageBundle(bundle)

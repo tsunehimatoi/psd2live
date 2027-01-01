@@ -13,6 +13,7 @@ import io.github.psd2live.ui.CreateRelation
 import io.github.psd2live.ui.components.CompactButton
 import io.github.psd2live.ui.components.GridIcon
 import io.github.psd2live.ui.components.IconAdd
+import io.github.psd2live.ui.components.IconCheck
 import io.github.psd2live.ui.components.IconCollapseBranch
 import io.github.psd2live.ui.components.IconContextualWarp
 import io.github.psd2live.ui.components.IconExpandBranch
@@ -25,6 +26,7 @@ import io.github.psd2live.ui.components.Text
 import io.github.psd2live.ui.components.copySheets
 import io.github.psd2live.ui.components.cutScissors
 import io.github.psd2live.ui.components.pasteBoard
+import io.github.psd2live.ui.state.HierarchyModifierOwnership
 import io.github.psd2live.ui.state.PSD2LiveState
 import io.github.psd2live.ui.state.PSD2LiveViewModel
 import io.github.psd2live.ui.state.ShortcutAction
@@ -49,20 +51,24 @@ internal fun DeformerMenu(
 	expandBranch: () -> Unit,
 	collapseBranch: () -> Unit,
 	onRequestCreate: ((CreatePlacementKind, CreateRelation, Boolean, String) -> Unit)?,
+	modifierOwnership: HierarchyModifierOwnership = HierarchyModifierOwnership.Empty,
 ) {
 	val editable = !state.isBusy && !state.workspaceEditBusy && !state.editorDraftBusy
+	val modifierOwner = modifierOwnership.ownerOfDeformer(deformer.id.raw)
+		?: chainIds.firstNotNullOfOrNull { modifierOwnership.ownerOfDeformer(it) }
+	val structureEditable = editable && modifierOwner == null
 	val self = "${if (deformer is Deformer.Warp) "warp" else "rotation"}:${deformer.id.raw}"
-	val canPaste = editable && viewModel.hasObjectClipboard()
+	val canPaste = structureEditable && viewModel.hasObjectClipboard()
 	val hasChildren = viewModel.deformerHasChildren(deformer.id.raw) || chainIds.any { viewModel.deformerHasChildren(it) }
 	val deleteRows = deformerDeleteRows(chainIds, deformer.id.raw, hasChildren)
 	val singleSimpleDelete = deleteRows.size == 1 && !hasChildren && chainIds.size == 1
 
-	val topActions = buildList {
+	val topActions = if (modifierOwner != null) emptyList() else buildList {
 		add(
 			FloatingMenuAction(
 				label = tr("objectOps.cut"),
 				tooltip = shortcutTooltip(tr("objectOps.cut"), state.keymap.labelFor(ShortcutAction.CUT)),
-				enabled = editable,
+				enabled = structureEditable,
 				icon = { tint -> GridIcon(Modifier.size(13.dp), tint) { cutScissors() } },
 				onClick = { close(); viewModel.cutObjects(listOf(self)) },
 			),
@@ -91,7 +97,7 @@ internal fun DeformerMenu(
 				FloatingMenuAction(
 					label = tr("canvas.hierarchy.action.delete"),
 					tooltip = tr(del.labelKey),
-					enabled = editable,
+					enabled = structureEditable,
 					danger = true,
 					icon = { tint -> IconTrash(Modifier.size(13.dp), tint) },
 					onClick = { close(); viewModel.deleteDeformers(del.idsInnermostFirst, deleteSubtree = del.deleteSubtree) },
@@ -102,57 +108,74 @@ internal fun DeformerMenu(
 
 	val items = contextMenuItems {
 		section(deformer.name)
-		submenu(
-			id = "add",
-			label = tr("canvas.hierarchy.menuAdd"),
-			icon = { IconAdd(Modifier.size(12.dp), it) },
-		) {
-			row(highlight = editable) {
-				FloatingMenuRow(
-					tr("editor.treeAddWarpParent"),
-					{ close(); onRequestCreate?.invoke(CreatePlacementKind.WARP, CreateRelation.AS_PARENT, true, deformer.id.raw) },
-					enabled = editable,
-					icon = { IconContextualWarp(it, Modifier.size(12.dp)) },
-				)
-			}
-			row(highlight = editable) {
-				FloatingMenuRow(
-					tr("editor.treeAddWarpChild"),
-					{ close(); onRequestCreate?.invoke(CreatePlacementKind.WARP, CreateRelation.AS_CHILD, true, deformer.id.raw) },
-					enabled = editable,
-					icon = { IconWarpDeformer(it, Modifier.size(12.dp)) },
-				)
-			}
-			row(highlight = editable) {
-				FloatingMenuRow(
-					tr("editor.treeAddRotationParent"),
-					{ close(); onRequestCreate?.invoke(CreatePlacementKind.ROTATION, CreateRelation.AS_PARENT, true, deformer.id.raw) },
-					enabled = editable,
-					icon = { IconRotationDeformer(Modifier.size(12.dp), it) },
-				)
-			}
-			if (deformer is Deformer.Warp) {
-				val swung = state.previewModel?.let { SwingCatalog.find(state.rigEdits, it.rig.puppet, listOf(deformer.id.raw)) } != null
+		if (modifierOwner != null) {
+			section(tr("canvas.hierarchy.modifierGenerated", modifierOwner.displayName))
+			val instanceId = modifierOwner.instanceId
+			if (instanceId != null) {
 				row(highlight = editable) {
 					FloatingMenuRow(
-						tr(if (swung) "swing.menuEdit" else "swing.menu"),
-						{ close(); viewModel.beginSwing(listOf(deformer.id.raw)) },
+						label = tr("canvas.hierarchy.applyModifierAction", modifierOwner.displayName),
+						onClick = { close(); viewModel.applyModifierPrefix(instanceId) },
 						enabled = editable,
-						icon = { IconWarpDeformer(it, Modifier.size(12.dp)) },
+						selected = true,
+						icon = { IconCheck(Modifier.size(12.dp), it) },
 					)
 				}
 			}
-			row(highlight = editable) {
-				FloatingMenuRow(
-					tr("canvas.hierarchy.importLayer"),
-					{
-						close()
-						val picked = NativeFilePicker.chooseTransparentImages()
-						if (picked.isNotEmpty()) viewModel.importLayersFromFiles(picked, ImageLayerInsertion(deformer.id.raw))
-					},
-					enabled = editable,
-					icon = { IconSelectionBounds(it, Modifier.size(12.dp)) },
-				)
+			divider()
+		} else {
+			submenu(
+				id = "add",
+				label = tr("canvas.hierarchy.menuAdd"),
+				icon = { IconAdd(Modifier.size(12.dp), it) },
+			) {
+				row(highlight = structureEditable) {
+					FloatingMenuRow(
+						tr("editor.treeAddWarpParent"),
+						{ close(); onRequestCreate?.invoke(CreatePlacementKind.WARP, CreateRelation.AS_PARENT, true, deformer.id.raw) },
+						enabled = structureEditable,
+						icon = { IconContextualWarp(it, Modifier.size(12.dp)) },
+					)
+				}
+				row(highlight = structureEditable) {
+					FloatingMenuRow(
+						tr("editor.treeAddWarpChild"),
+						{ close(); onRequestCreate?.invoke(CreatePlacementKind.WARP, CreateRelation.AS_CHILD, true, deformer.id.raw) },
+						enabled = structureEditable,
+						icon = { IconWarpDeformer(it, Modifier.size(12.dp)) },
+					)
+				}
+				row(highlight = structureEditable) {
+					FloatingMenuRow(
+						tr("editor.treeAddRotationParent"),
+						{ close(); onRequestCreate?.invoke(CreatePlacementKind.ROTATION, CreateRelation.AS_PARENT, true, deformer.id.raw) },
+						enabled = structureEditable,
+						icon = { IconRotationDeformer(Modifier.size(12.dp), it) },
+					)
+				}
+				if (deformer is Deformer.Warp) {
+					val swung = state.previewModel?.let { SwingCatalog.find(state.rigEdits, it.rig.puppet, listOf(deformer.id.raw)) } != null
+					row(highlight = structureEditable) {
+						FloatingMenuRow(
+							tr(if (swung) "swing.menuEdit" else "swing.menu"),
+							{ close(); viewModel.beginSwing(listOf(deformer.id.raw)) },
+							enabled = structureEditable,
+							icon = { IconWarpDeformer(it, Modifier.size(12.dp)) },
+						)
+					}
+				}
+				row(highlight = structureEditable) {
+					FloatingMenuRow(
+						tr("canvas.hierarchy.importLayer"),
+						{
+							close()
+							val picked = NativeFilePicker.chooseTransparentImages()
+							if (picked.isNotEmpty()) viewModel.importLayersFromFiles(picked, ImageLayerInsertion(deformer.id.raw))
+						},
+						enabled = structureEditable,
+						icon = { IconSelectionBounds(it, Modifier.size(12.dp)) },
+					)
+				}
 			}
 		}
 		row {
@@ -163,21 +186,21 @@ internal fun DeformerMenu(
 			FloatingMenuRow(tr("canvas.hierarchy.collapseBranch"), { close(); collapseBranch() },
 				icon = { IconCollapseBranch(Modifier.size(12.dp), it) })
 		}
-		if (!singleSimpleDelete) {
+		if (modifierOwner == null && !singleSimpleDelete) {
 			divider()
 			submenu(
 				id = "delete",
 				label = tr("canvas.hierarchy.action.delete"),
-				enabled = editable,
+				enabled = structureEditable,
 				danger = true,
 				icon = { IconTrash(Modifier.size(12.dp), it) },
 			) {
 				for (del in deleteRows) {
-					row(highlight = editable, danger = true) {
+					row(highlight = structureEditable, danger = true) {
 						FloatingMenuRow(
 							label = if (del.count > 0) tr(del.labelKey, del.count) else tr(del.labelKey),
 							onClick = { close(); viewModel.deleteDeformers(del.idsInnermostFirst, deleteSubtree = del.deleteSubtree) },
-							enabled = editable,
+							enabled = structureEditable,
 							danger = true,
 							icon = { IconTrash(Modifier.size(12.dp), it) },
 						)

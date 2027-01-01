@@ -61,7 +61,10 @@ internal class ClipboardController(private val vm: PSD2LiveViewModel) {
 		val targets = ArrayList<String>()
 		val layers = current.selectedLayerIds.ifEmpty { setOfNotNull(current.selectedLayerId) }
 		val matchedLayerIds = HashSet<String>()
+		val ownership = HierarchyModifierOwnership.build(preview)
 		for (d in preview.rig.puppet.drawables) {
+			if (d.id.raw in preview.rig.seeThroughCopies) continue
+			if (ownership.isModifierGeneratedMesh(d.id.raw) && d.id.raw !in layers) continue
 			val ownLayer = preview.rig.ownLayerIdByDrawableId[d.id.raw]
 			if (d.mesh != null && (d.id.raw in layers || ownLayer in layers)) {
 				targets += "mesh:${d.id.raw}"
@@ -107,9 +110,37 @@ internal class ClipboardController(private val vm: PSD2LiveViewModel) {
 		objectClipboard.isNotEmpty() || assetClipboardIds.isNotEmpty() || pendingClipboardWrite?.isActive == true ||
 			CrossProjectClipboard.shared.latestObjectMeta() != null
 
+	private fun modifierOwnerIn(targets: List<String>, parent: String? = null): ModifierObjectOwner? {
+		val preview = vm._state.value.previewModel ?: return null
+		val ownership = HierarchyModifierOwnership.build(preview)
+		for (ref in targets) {
+			val kind = ref.substringBefore(':')
+			val id = ref.substringAfter(':', "")
+			if (id.isEmpty()) continue
+			val owner = when (kind) {
+				"warp", "rotation" -> ownership.ownerOfDeformer(id)
+				"mesh" -> ownership.ownerOfMesh(id)
+				else -> null
+			}
+			if (owner != null) return owner
+		}
+		if (parent != null) {
+			val pKind = parent.substringBefore(':')
+			val pId = parent.substringAfter(':', "")
+			if (pId.isNotEmpty() && (pKind == "warp" || pKind == "rotation")) {
+				ownership.ownerOfDeformer(pId)?.let { return it }
+			}
+		}
+		return null
+	}
+
 	fun copyObjects(targets: List<String> = selectedObjectTargets()): Boolean {
 		if (targets.isEmpty()) {
 			vm.setErrorMessage(tr("objectOps.nothingSelected"))
+			return false
+		}
+		modifierOwnerIn(targets)?.let { owner ->
+			vm.setErrorMessage(tr("canvas.hierarchy.modifierEditBlocked", owner.displayName))
 			return false
 		}
 		val unique = targets.distinct()
@@ -227,6 +258,10 @@ internal class ClipboardController(private val vm: PSD2LiveViewModel) {
 			vm.setErrorMessage(tr("objectOps.nothingSelected"))
 			return false
 		}
+		modifierOwnerIn(targets)?.let { owner ->
+			vm.setErrorMessage(tr("canvas.hierarchy.modifierEditBlocked", owner.displayName))
+			return false
+		}
 		val workspace = (vm.workspaceBackend as? DesktopWorkspace)?.takeUnless { vm.editorSessions.anyOpen } ?: return false
 		val unique = targets.distinct()
 		val removedDeformers = unique.mapNotNullTo(HashSet()) {
@@ -263,6 +298,10 @@ internal class ClipboardController(private val vm: PSD2LiveViewModel) {
 	}
 
 	fun pasteObjects(parent: String? = null): Boolean {
+		modifierOwnerIn(emptyList(), parent = parent)?.let { owner ->
+			vm.setErrorMessage(tr("canvas.hierarchy.modifierEditBlocked", owner.displayName))
+			return false
+		}
 		val currentProjectId = vm._state.value.projectId
 		val sharedMeta = CrossProjectClipboard.shared.latestObjectMeta()
 		val puppet = vm._state.value.previewModel?.rig?.puppet

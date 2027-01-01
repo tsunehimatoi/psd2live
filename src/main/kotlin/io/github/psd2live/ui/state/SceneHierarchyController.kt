@@ -240,6 +240,18 @@ internal class SceneHierarchyController(private val vm: PSD2LiveViewModel) {
 		return true
 	}
 
+	private fun checkModifierBlocked(vararg ids: String?): Boolean {
+		val preview = vm._state.value.previewModel ?: return false
+		val ownership = HierarchyModifierOwnership.build(preview)
+		for (id in ids) {
+			if (id == null) continue
+			val owner = ownership.ownerOfAny(id) ?: continue
+			vm.setErrorMessage(tr("canvas.hierarchy.modifierEditBlocked", owner.displayName))
+			return true
+		}
+		return false
+	}
+
 	fun applyClipMask(
 		targetDrawableIds: List<String>,
 		maskDrawableId: String,
@@ -247,6 +259,7 @@ internal class SceneHierarchyController(private val vm: PSD2LiveViewModel) {
 		invert: Boolean? = null,
 	) {
 		val preview = vm._state.value.previewModel ?: return
+		if (checkModifierBlocked(maskDrawableId, *targetDrawableIds.toTypedArray())) return
 		val drawables = preview.rig.puppet.drawables
 		val byId = drawables.associateBy { it.id.raw }
 		val mask = byId[maskDrawableId] ?: return
@@ -488,6 +501,7 @@ internal class SceneHierarchyController(private val vm: PSD2LiveViewModel) {
 	 */
 	fun deleteDeformers(idsInnermostFirst: List<String>, deleteSubtree: Boolean = false) {
 		if (idsInnermostFirst.isEmpty()) return
+		if (checkModifierBlocked(*idsInnermostFirst.toTypedArray())) return
 		val preview = vm._state.value.previewModel ?: return
 		val puppet = preview.rig.puppet
 		val byId = puppet.deformers.associateBy { it.id.raw }
@@ -716,6 +730,7 @@ internal class SceneHierarchyController(private val vm: PSD2LiveViewModel) {
 
 	fun reparentItem(childId: String, newParentId: String?) {
 		val rig = vm._state.value.previewModel?.rig ?: return
+		if (checkModifierBlocked(childId, newParentId)) return
 		if (rig.skeletonBinding?.meshes?.containsKey(childId) == true ||
 			rig.skeletonBinding?.bones?.any { it.deformer?.raw == childId } == true
 		) {
@@ -746,6 +761,7 @@ internal class SceneHierarchyController(private val vm: PSD2LiveViewModel) {
 	fun resetLayerDrawOrder(targetId: String) = changeLayerDrawOrder(targetId, null)
 
 	private fun changeLayerDrawOrder(targetId: String, order: Float?) {
+		if (checkModifierBlocked(targetId)) return
 		val request = WorkspaceDrawOrderEdits.request(targetId, order)
 		vm.workspaceBackend?.takeUnless { vm.editorSessions.anyOpen }?.let { workspace ->
 			val port: WorkspaceDocumentPort = workspace

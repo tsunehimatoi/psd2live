@@ -35,6 +35,7 @@ import io.github.psd2live.ui.CreatePlacementKind
 import io.github.psd2live.ui.CreateRelation
 import io.github.psd2live.ui.components.GridIcon
 import io.github.psd2live.ui.components.IconAdd
+import io.github.psd2live.ui.components.IconCheck
 import io.github.psd2live.ui.components.IconClose
 import io.github.psd2live.ui.components.IconDeformPath
 import io.github.psd2live.ui.components.IconDrawOrder
@@ -51,6 +52,7 @@ import io.github.psd2live.ui.components.Text
 import io.github.psd2live.ui.components.copySheets
 import io.github.psd2live.ui.components.cutScissors
 import io.github.psd2live.ui.components.pasteBoard
+import io.github.psd2live.ui.state.HierarchyModifierOwnership
 import io.github.psd2live.ui.state.PSD2LiveState
 import io.github.psd2live.ui.state.PSD2LiveViewModel
 import io.github.psd2live.ui.state.ReferenceConversion
@@ -133,9 +135,47 @@ internal fun ArtMeshMenu(
 	/** How many layers the hierarchy has selected; the rows below still act on this row's layer only. */
 	selectionCount: Int = 1,
 	onOpenMaskPopover: (() -> Unit)? = null,
+	modifierOwnership: HierarchyModifierOwnership = HierarchyModifierOwnership.Empty,
 ) {
 	val editable = !state.isBusy && !state.workspaceEditBusy && !state.editorDraftBusy
+	val modifierOwner = modifierOwnership.ownerOfMesh(drawable.id.raw)
+	if (modifierOwner != null) {
+		val items = contextMenuItems {
+			section(drawable.name)
+			section(tr("canvas.hierarchy.modifierGenerated", modifierOwner.displayName))
+			val origId = modifierOwner.originalDrawableId
+			if (modifierOwner.isSeeThroughCopy && origId != null) {
+				row {
+					FloatingMenuRow(
+						label = tr("canvas.hierarchy.selectOriginalLayer"),
+						onClick = { close(); viewModel.selectDrawables(listOf(origId)) },
+						icon = { IconEye(true, Modifier.size(12.dp), it) },
+					)
+				}
+			}
+			val instanceId = modifierOwner.instanceId
+			if (instanceId != null) {
+				row(highlight = editable) {
+					FloatingMenuRow(
+						label = tr("canvas.hierarchy.applyModifierAction", modifierOwner.displayName),
+						onClick = { close(); viewModel.applyModifierPrefix(instanceId) },
+						enabled = editable,
+						selected = true,
+						icon = { IconCheck(Modifier.size(12.dp), it) },
+					)
+				}
+			}
+		}
+		CascadingContextMenu(items = items, width = ART_MESH_MENU_WIDTH)
+		return
+	}
 	var editingDrawOrder by remember(drawable.id.raw) { mutableStateOf(false) }
+	val safeInsertParentId = remember(parentId, state.previewModel, modifierOwnership) {
+		val deformerParents = state.previewModel?.rig?.puppet?.deformers
+			?.associate { it.id.raw to effectiveParent(it.id.raw, it.parent?.raw, state.hierarchyParentOverrides) }
+			.orEmpty()
+		modifierOwnership.nearestEditableParent(parentId, deformerParents)
+	}
 	val self = "mesh:${drawable.id.raw}"
 	val selection = viewModel.selectedObjectTargets()
 	val copyCutTargets = if (self in selection) selection else listOf(self)
@@ -312,7 +352,7 @@ internal fun ArtMeshMenu(
 						onClick = {
 							close()
 							val picked = NativeFilePicker.chooseTransparentImages()
-							if (picked.isNotEmpty()) viewModel.importLayersFromFiles(picked, ImageLayerInsertion(parentId, drawable.id.raw))
+							if (picked.isNotEmpty()) viewModel.importLayersFromFiles(picked, ImageLayerInsertion(safeInsertParentId, drawable.id.raw))
 						},
 						enabled = editable,
 						icon = { IconSelectionBounds(it, Modifier.size(12.dp)) },

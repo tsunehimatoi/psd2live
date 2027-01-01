@@ -865,6 +865,13 @@ class PSD2LiveViewModel : AutoCloseable {
         }, onComplete = onComplete)
     }
 
+    internal fun applyModifierPrefix(instanceId: String, onComplete: (String?) -> Unit = {}) {
+        editModifier("modifier_apply", kotlinx.serialization.json.buildJsonObject {
+            put("id", kotlinx.serialization.json.JsonPrimitive(instanceId))
+            put("scope", kotlinx.serialization.json.JsonPrimitive("prefix"))
+        }, onComplete = onComplete)
+    }
+
     internal fun applyModifierFix(
         fix: io.github.psd2live.core.modifier.ModifierFixAction,
         stack: io.github.psd2live.core.modifier.RigModifierStack? = null,

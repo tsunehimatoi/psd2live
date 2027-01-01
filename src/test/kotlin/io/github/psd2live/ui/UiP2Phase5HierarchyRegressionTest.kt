@@ -716,6 +716,78 @@ class UiP2Phase5HierarchyRegressionTest {
 						)
 						assertEquals(bakesBeforeOverride + 1L, sharedAtlas.bakeCount.get(),
 							"Changing drawOrderOverrides must invalidate cached drawable row when showDrawOrderNumbers = true")
+
+						// Regression: cached triangle-placeholder strip in SkiaShelfAtlas MUST NOT block
+						// scheduling a thumbnail render when the thumbnail cache misses on a later frame.
+						ArtMeshThumbnailCache.clearForTesting()
+						val readyDeferred = kotlinx.coroutines.CompletableDeferred<Unit>()
+						// Pass 1: bake triangle placeholder into sharedAtlas (cache is empty).
+						painter2.drawViewport(
+							canvas = surface.canvas,
+							width = 320f,
+							height = 200f,
+							density = 1f,
+							fontScale = 1f,
+							gpu = null,
+							fillBackground = true,
+							colors = colors,
+							displayModel = displayModel,
+							scrollOffsetPx = 0f,
+							model = previewModel,
+							state = overriddenState,
+							searchFilter = emptyFilter,
+							selectedAncestorDeformerIds = emptySet(),
+							selectedDescendantLabelByAncestor = emptyMap(),
+							skeletonOwnerByDrawableId = skeletonOwners,
+							treeDragState = dragState,
+							fileDrop = null,
+							hoveredRowIndex = -1,
+							hoveredSegmentId = null,
+							thumbGen = 0,
+							onThumbBatchReady = { readyDeferred.complete(Unit) },
+							showDrawOrderNumbers = true,
+							atlasOverride = sharedAtlas,
+						)
+						// Wait for pass 1 async render to settle, then wipe thumbnail cache while keeping
+						// the baked placeholder strip inside sharedAtlas!
+						kotlinx.coroutines.withTimeout(5_000L) { readyDeferred.await() }
+						ArtMeshThumbnailCache.clearForTesting()
+						val secondReady = kotlinx.coroutines.CompletableDeferred<Unit>()
+						val bakesBeforeCachedPlaceholderHit = sharedAtlas.bakeCount.get()
+						// Pass 2: sharedAtlas ALREADY contains the exact placeholder cacheKey (thumbStamp == 0),
+						// yet drawViewport MUST still schedule thumbnail rendering and invoke onThumbBatchReady!
+						painter2.drawViewport(
+							canvas = surface.canvas,
+							width = 320f,
+							height = 200f,
+							density = 1f,
+							fontScale = 1f,
+							gpu = null,
+							fillBackground = true,
+							colors = colors,
+							displayModel = displayModel,
+							scrollOffsetPx = 0f,
+							model = previewModel,
+							state = overriddenState,
+							searchFilter = emptyFilter,
+							selectedAncestorDeformerIds = emptySet(),
+							selectedDescendantLabelByAncestor = emptyMap(),
+							skeletonOwnerByDrawableId = skeletonOwners,
+							treeDragState = dragState,
+							fileDrop = null,
+							hoveredRowIndex = -1,
+							hoveredSegmentId = null,
+							thumbGen = 0,
+							onThumbBatchReady = { secondReady.complete(Unit) },
+							showDrawOrderNumbers = true,
+							atlasOverride = sharedAtlas,
+						)
+						assertEquals(bakesBeforeCachedPlaceholderHit, sharedAtlas.bakeCount.get(),
+							"Placeholder strip should hit sharedAtlas without rebaking")
+						kotlinx.coroutines.withTimeout(5_000L) { secondReady.await() }
+						val reqAfter = assertNotNull(ArtMeshThumbnailCache.buildRequest(previewModel, drawable, ArtMeshThumbnailCache.tier(14)))
+						assertTrue(ArtMeshThumbnailCache.cachedExact(reqAfter) is ArtMeshThumbOutcome.Ready,
+							"Thumbnail must render and populate cache even when SkiaShelfAtlas hit a cached placeholder strip")
 					} finally {
 						painter2.close()
 					}

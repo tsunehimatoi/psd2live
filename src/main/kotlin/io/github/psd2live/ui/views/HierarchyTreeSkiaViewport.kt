@@ -71,6 +71,7 @@ import io.github.psd2live.ui.components.ArtMeshThumbnailCache
 import io.github.psd2live.ui.components.DrawOrderPopover
 import io.github.psd2live.ui.components.IconMoveToRoot
 import io.github.psd2live.ui.state.FileDropIntent
+import io.github.psd2live.ui.state.HierarchyModifierOwnership
 import io.github.psd2live.ui.state.PSD2LiveState
 import io.github.psd2live.ui.state.PSD2LiveViewModel
 import io.github.psd2live.ui.state.ReferenceTarget
@@ -483,6 +484,16 @@ internal class HierarchySkiaPainter : AutoCloseable {
 		if (atlas != null && (skia != null || atlasOverride != null)) {
 			for (idx in visible) {
 				val item = rows[idx]
+				val thumbStamp = if (item is HierarchyDisplayRow.DrawableItem) {
+					ensureVisibleDrawableThumbnail(
+						item = item,
+						model = model,
+						state = state,
+						density = density,
+						gpu = gpu,
+						onThumbBatchReady = onThumbBatchReady,
+					)
+				} else 0L
 				val stateHash = computeRowStateHash(
 					item = item,
 					model = model,
@@ -492,9 +503,7 @@ internal class HierarchySkiaPainter : AutoCloseable {
 					selectedDescendantLabelByAncestor = selectedDescendantLabelByAncestor,
 					skeletonOwnerByDrawableId = skeletonOwnerByDrawableId,
 					treeDragState = treeDragState,
-					thumbGen = thumbGen,
-					density = density,
-					gpu = gpu,
+					thumbStamp = thumbStamp,
 					showDrawOrderNumbers = showDrawOrderNumbers,
 				)
 				val cacheKey = HierarchyRowCacheKey(
@@ -612,12 +621,15 @@ internal class HierarchySkiaPainter : AutoCloseable {
 			}
 		}
 
-		// Drag insertion line & external file-drop markers.
+		// Drag insertion line (indented to target nesting depth with leading dot) & external file-drop markers.
 		val linePx = 2f * density
 		val insertY = treeDragState.hoverInsertLineY
 		if (treeDragState.isDragging && insertY != null) {
+			val indentX = ((TREE_BASE_PADDING_DP + treeDragState.hoverInsertDepth * TREE_INDENT_STEP_DP) * density)
+				.coerceIn(4f * density, (width - 24f * density).coerceAtLeast(4f * density))
 			fillPaint.color = colors.accent.toSkiaArgb()
-			canvas.drawRect(SkiaRect.makeXYWH(0f, insertY - linePx * 0.5f, width, linePx), fillPaint)
+			canvas.drawCircle(indentX, insertY, 3f * density, fillPaint)
+			canvas.drawRect(SkiaRect.makeXYWH(indentX, insertY - linePx * 0.5f, (width - indentX - 4f * density).coerceAtLeast(1f), linePx), fillPaint)
 		}
 		if (fileDrop != null) {
 			when (fileDrop.mark) {
@@ -672,6 +684,66 @@ internal class HierarchySkiaPainter : AutoCloseable {
 		is HierarchyDisplayRow.SurfaceSliceItem -> false
 	}
 
+	/**
+	 * Checks thumbnail availability for a visible drawable row and ALWAYS schedules async GPU/CPU
+	 * rendering whenever the thumbnail is missing — independent of whether [SkiaShelfAtlas] already
+	 * holds a cached triangle-placeholder strip for this row's `stateHash`.
+	 *
+	 * Returns a non-zero content stamp when a thumbnail is ready (distinct between progressive fallback
+	 * and exact/GPU ready, and sensitive to thumbnail key changes), or `0L` while placeholder is shown.
+	 */
+	private fun ensureVisibleDrawableThumbnail(
+		item: HierarchyDisplayRow.DrawableItem,
+		model: RigPreviewModel,
+		state: PSD2LiveState,
+		density: Float,
+		gpu: WindowGpu?,
+		onThumbBatchReady: () -> Unit,
+	): Long {
+		val d = item.row.drawable
+		val isCopy = d.id.raw in model.rig.seeThroughCopies
+		val layerId = if (isCopy) null else model.rig.ownLayerIdByDrawableId[d.id.raw]
+		if (layerId != null && layerId in state.layout.referenceLayerIds) return 0L
+		if (gpu != null && GpuThumbnailService.isEnabled(gpu)) {
+			val key = ArtMeshThumbnailCache.buildGpuKey(model, d) ?: return 0L
+			val slot = GpuThumbnailService.peek(gpu, key)
+			if (slot != null && !slot.image.isClosed) {
+				val stamp = (2L shl 32) or (key.hashCode().toLong() and 0xFFFFFFFFL)
+				return if (stamp == 0L) 1L else stamp
+			}
+			ArtMeshThumbnailCache.buildGpuRequest(model, d, key)?.let { req ->
+				GpuThumbnailService.request(gpu, req, onThumbBatchReady)
+			}
+			return 0L
+		}
+		val tier = ArtMeshThumbnailCache.tier(ceil(14f * density).toInt().coerceAtLeast(1))
+		val req = ArtMeshThumbnailCache.buildRequest(model, d, tier) ?: return 0L
+		return when (ArtMeshThumbnailCache.cachedExact(req)) {
+			is ArtMeshThumbOutcome.Ready -> {
+				val stamp = (2L shl 32) or (req.key.hashCode().toLong() and 0xFFFFFFFFL)
+				if (stamp == 0L) 1L else stamp
+			}
+			ArtMeshThumbOutcome.Empty -> 0L
+			null -> {
+				if (cpuThumbInFlight.add(req)) {
+					cpuThumbScope.launch {
+						try {
+							ArtMeshThumbnailCache.getOrRender(req)
+							UiThreadDispatch.post { onThumbBatchReady() }
+						} finally {
+							cpuThumbInFlight.remove(req)
+						}
+					}
+				}
+				val fallback = ArtMeshThumbnailCache.bestCachedImage(req)
+				if (fallback != null) {
+					val stamp = (1L shl 32) or (req.key.hashCode().toLong() and 0xFFFFFFFFL)
+					if (stamp == 0L) 1L else stamp
+				} else 0L
+			}
+		}
+	}
+
 	private fun computeRowStateHash(
 		item: HierarchyDisplayRow,
 		model: RigPreviewModel,
@@ -681,9 +753,7 @@ internal class HierarchySkiaPainter : AutoCloseable {
 		selectedDescendantLabelByAncestor: Map<String, String>,
 		skeletonOwnerByDrawableId: Map<String, Pair<String, String>>,
 		treeDragState: TreeDragState,
-		thumbGen: Int,
-		density: Float,
-		gpu: WindowGpu?,
+		thumbStamp: Long,
 		showDrawOrderNumbers: Boolean,
 	): Int = when (item) {
 		is HierarchyDisplayRow.ReferenceItem -> {
@@ -707,11 +777,12 @@ internal class HierarchySkiaPainter : AutoCloseable {
 			val isVis = chain.deformers.all { state.isDeformerVisible(it.id.raw) }
 			val isDragged = treeDragState.isDragging && treeDragState.draggedId == headId
 			val isDropTarget = treeDragState.isDragging && treeDragState.hoverTargetId == tailId
+			val isBlockedTarget = treeDragState.isDragging && treeDragState.hoverBlockedTargetId == tailId
 			var h = chain.displayName.hashCode()
 			h = 31 * h + r.depth
 			h = 31 * h + (if (r.isLastChild) 1 else 0) + (if (r.isExpanded) 2 else 0) + (if (r.hasChildren) 4 else 0) +
 				(if (r.hasSelectedSiblingBelow) 8 else 0) + (if (isAncestor) 16 else 0) + (if (isVis) 32 else 0) +
-				(if (isDragged) 64 else 0) + (if (isDropTarget) 128 else 0)
+				(if (isDragged) 64 else 0) + (if (isDropTarget) 128 else 0) + (if (isBlockedTarget) 256 else 0)
 			h = 31 * h + (selSeg?.hashCode() ?: 0)
 			h = 31 * h + (collapsedLabel?.hashCode() ?: 0)
 			h = 31 * h + r.ancestorHasNextSibling.hashCode()
@@ -750,18 +821,10 @@ internal class HierarchySkiaPainter : AutoCloseable {
 			val isClipTarget = treeDragState.isDragging &&
 				treeDragState.hoverDropKind == TreeDropKind.CLIP_MASK &&
 				treeDragState.hoverTargetId == d.id.raw
+			val isBlockedTarget = treeDragState.isDragging && treeDragState.hoverBlockedTargetId == d.id.raw
 			val invertClip = isClipTarget && treeDragState.hoverInvertMask
 			val ownerName = skeletonOwnerByDrawableId[d.id.raw]?.second
-			val thumbReady = if (!isRef) {
-				if (gpu != null && GpuThumbnailService.isEnabled(gpu)) {
-					val tk = ArtMeshThumbnailCache.buildGpuKey(model, d)
-					if (tk != null && GpuThumbnailService.peek(gpu, tk) != null) 1 else 0
-				} else {
-					val tier = ArtMeshThumbnailCache.tier(ceil(14f * density).toInt().coerceAtLeast(1))
-					val req = ArtMeshThumbnailCache.buildRequest(model, d, tier)
-					if (req != null && (ArtMeshThumbnailCache.cachedExact(req) is ArtMeshThumbOutcome.Ready || ArtMeshThumbnailCache.bestCachedImage(req) != null)) 1 else 0
-				}
-			} else 0
+			val thumbReady = if (thumbStamp != 0L) 1 else 0
 			val showOrder = showDrawOrderNumbers && !isRef
 			val effectiveOrderInt = if (showOrder) {
 				state.getEffectiveDrawOrder(d.id.raw, ownLayerId ?: d.id.raw, d.drawOrder).roundToInt()
@@ -776,9 +839,9 @@ internal class HierarchySkiaPainter : AutoCloseable {
 				(if (sel) 4 else 0) + (if (selfVis) 8 else 0) + (if (effVis) 16 else 0) +
 				(if (isRef) 32 else 0) + (if (pinned) 64 else 0) + (if (isDragged) 128 else 0) +
 				(if (isClipTarget) 256 else 0) + (if (invertClip) 512 else 0) + (thumbReady shl 10) +
-				(if (showOrder) 1 shl 11 else 0) + (if (isOrderOverridden) 1 shl 12 else 0)
+				(if (showOrder) 1 shl 11 else 0) + (if (isOrderOverridden) 1 shl 12 else 0) + (if (isBlockedTarget) 1 shl 13 else 0)
 			if (showOrder) h = 31 * h + effectiveOrderInt
-			if (thumbReady != 0) h = 31 * h + thumbGen
+			if (thumbStamp != 0L) h = 31 * h + thumbStamp.hashCode()
 			h = 31 * h + (ownerName?.hashCode() ?: 0)
 			h = 31 * h + r.ancestorHasNextSibling.hashCode()
 			h = 31 * h + r.ancestorPathActive.hashCode()
@@ -1174,9 +1237,11 @@ internal class HierarchySkiaPainter : AutoCloseable {
 		val isAncestorOfSelected = !isSelected && chain.deformers.any { it.id.raw in selectedAncestorDeformerIds }
 		val isCurrentDragged = treeDragState.isDragging && treeDragState.draggedId == headId
 		val isHoverTarget = treeDragState.isDragging && treeDragState.hoverTargetId == tailId
+		val isBlockedTarget = treeDragState.isDragging && treeDragState.hoverBlockedTargetId == tailId
 
 		val bgColor = when {
-			isHoverTarget -> colors.accent.copy(alpha = 0.28f)
+			isBlockedTarget -> colors.error.copy(alpha = 0.16f)
+			isHoverTarget -> colors.accent.copy(alpha = 0.24f)
 			isSelected -> colors.selection
 			isCurrentDragged -> colors.panelElevated.copy(alpha = 0.45f)
 			isAncestorOfSelected -> colors.accent.copy(alpha = 0.06f)
@@ -1186,10 +1251,10 @@ internal class HierarchySkiaPainter : AutoCloseable {
 			fillPaint.color = bgColor.toSkiaArgb()
 			canvas.drawRect(SkiaRect.makeWH(width, height), fillPaint)
 		}
-		if (isHoverTarget) {
-			strokePaint.color = colors.accent.toSkiaArgb()
-			strokePaint.strokeWidth = 1.2f * density
-			canvas.drawRRect(SkiaRRect.makeXYWH(0.6f * density, 0.6f * density, width - 1.2f * density, height - 1.2f * density, 2f * density), strokePaint)
+		if (isHoverTarget || isBlockedTarget) {
+			strokePaint.color = (if (isBlockedTarget) colors.error else colors.accent).toSkiaArgb()
+			strokePaint.strokeWidth = 1.4f * density
+			canvas.drawRRect(SkiaRRect.makeXYWH(0.7f * density, 0.7f * density, width - 1.4f * density, height - 1.4f * density, 2.5f * density), strokePaint)
 		}
 
 		paintGuideLines(
@@ -1461,8 +1526,10 @@ internal class HierarchySkiaPainter : AutoCloseable {
 		val isClipDropTarget = treeDragState.isDragging &&
 			treeDragState.hoverDropKind == TreeDropKind.CLIP_MASK &&
 			treeDragState.hoverTargetId == drawable.id.raw
+		val isBlockedTarget = treeDragState.isDragging && treeDragState.hoverBlockedTargetId == drawable.id.raw
 
 		val bgColor = when {
+			isBlockedTarget -> colors.error.copy(alpha = 0.16f)
 			isClipDropTarget -> (if (treeDragState.hoverInvertMask) colors.warning else colors.accent).copy(alpha = 0.26f)
 			isSelected -> colors.selection
 			isCurrentDragged -> colors.panelElevated.copy(alpha = 0.45f)
@@ -1472,10 +1539,10 @@ internal class HierarchySkiaPainter : AutoCloseable {
 			fillPaint.color = bgColor.toSkiaArgb()
 			canvas.drawRect(SkiaRect.makeWH(width, height), fillPaint)
 		}
-		if (isClipDropTarget) {
-			strokePaint.color = (if (treeDragState.hoverInvertMask) colors.warning else colors.accent).toSkiaArgb()
-			strokePaint.strokeWidth = 1f * density
-			canvas.drawRect(SkiaRect.makeXYWH(0.5f * density, 0.5f * density, width - density, height - density), strokePaint)
+		if (isClipDropTarget || isBlockedTarget) {
+			strokePaint.color = (if (isBlockedTarget) colors.error else if (treeDragState.hoverInvertMask) colors.warning else colors.accent).toSkiaArgb()
+			strokePaint.strokeWidth = 1.2f * density
+			canvas.drawRect(SkiaRect.makeXYWH(0.6f * density, 0.6f * density, width - 1.2f * density, height - 1.2f * density), strokePaint)
 		}
 
 		paintGuideLines(
@@ -2032,6 +2099,7 @@ internal fun HierarchyTreeSkiaViewport(
 	treeDrop: FileDropIntent.InsertLayers?,
 	treeDropZone: Modifier,
 	showDrawOrderNumbers: Boolean = true,
+	modifierOwnership: HierarchyModifierOwnership = HierarchyModifierOwnership.Empty,
 	onRequestOpenDeformPaths: ((String) -> Unit)?,
 	onRequestCreate: ((CreatePlacementKind, CreateRelation, Boolean, String) -> Unit)?,
 	onPendingClipDrop: (PendingClipDrop) -> Unit,
@@ -2128,7 +2196,20 @@ internal fun HierarchyTreeSkiaViewport(
 	val selectedDescLabelNow by rememberUpdatedState(selectedDescendantLabelByAncestor)
 	val treeDropNow by rememberUpdatedState(treeDrop)
 	val showDrawOrderNumbersNow by rememberUpdatedState(showDrawOrderNumbers)
+	val modifierOwnershipNow by rememberUpdatedState(modifierOwnership)
 	val colorsNow by rememberUpdatedState(colors)
+	val rowDepthByObjectId = remember(displayModel) {
+		buildMap<String, Int>(displayModel.rows.size) {
+			for (r in displayModel.rows) {
+				when (r) {
+					is HierarchyDisplayRow.DeformerItem -> put(r.row.chain.tail.id.raw, r.row.depth)
+					is HierarchyDisplayRow.DrawableItem -> put(r.row.drawable.id.raw, r.row.depth)
+					else -> Unit
+				}
+			}
+		}
+	}
+	val rowDepthByObjectIdNow by rememberUpdatedState(rowDepthByObjectId)
 
 	fun currentRowVisibility(row: HierarchyDisplayRow): Boolean? = when (row) {
 		is HierarchyDisplayRow.ReferenceItem -> row.reference.visible
@@ -2281,9 +2362,11 @@ internal fun HierarchyTreeSkiaViewport(
 		treeDragState.isDragging,
 		treeDragState.draggedId,
 		treeDragState.hoverTargetId,
+		treeDragState.hoverBlockedTargetId,
 		treeDragState.hoverDropKind,
 		treeDragState.hoverInvertMask,
 		treeDragState.hoverInsertLineY,
+		treeDragState.hoverInsertDepth,
 		treeDrop,
 	) { Any() }
 
@@ -2362,8 +2445,12 @@ internal fun HierarchyTreeSkiaViewport(
 						canClipTarget = { id ->
 							val d = drawableById[id]
 							val lId = modelNow.rig.layerIdByDrawableId[id]
-							d != null && d.mesh != null && (lId == null || lId !in stateNow.layout.referenceLayerIds)
+							d != null && d.mesh != null &&
+								!modifierOwnershipNow.isModifierGeneratedMesh(id) &&
+								(lId == null || lId !in stateNow.layout.referenceLayerIds)
 						},
+						modifierOwnership = modifierOwnershipNow,
+						rowDepthByObjectId = rowDepthByObjectIdNow,
 					)
 					requestViewportRedraw()
 					return@onPointerEvent
@@ -2374,6 +2461,7 @@ internal fun HierarchyTreeSkiaViewport(
 				val row = displayModelNow.rows.getOrNull(idx)
 				val hoverHit = row?.let { painter.hitMetricsOf(it.key) }
 				val onOrderNum = editable && row is HierarchyDisplayRow.DrawableItem &&
+					!modifierOwnershipNow.isModifierGeneratedMesh(row.row.drawable.id.raw) &&
 					hoverHit != null && hoverHit.drawOrderLeft >= 0f && pos.x in hoverHit.drawOrderLeft..hoverHit.drawOrderRight
 				if (hoveringOrderNumber != onOrderNum) hoveringOrderNumber = onOrderNum
 				val segId = if (row is HierarchyDisplayRow.DeformerItem) {
@@ -2458,7 +2546,8 @@ internal fun HierarchyTreeSkiaViewport(
 							val ownLayerId = modelNow.rig.ownLayerIdByDrawableId[d.id.raw]
 							val layerId = if (isCopy) null else ownLayerId
 							val ref = layerId?.takeIf { it in stateNow.layout.referenceLayerIds }?.let { referenceLayerRow(stateNow, it, d.name) }
-							if (ref != null || layerId != null) {
+							val isModMesh = modifierOwnershipNow.isModifierGeneratedMesh(d.id.raw)
+							if (ref != null || layerId != null || isModMesh) {
 								val isSel = layerId != null && (layerId == stateNow.selectedLayerId || layerId in stateNow.selectedLayerIds)
 								if (layerId != null && !isSel) viewModel.selectLayer(layerId)
 								val selCount = if (layerId != null && layerId in stateNow.selectedLayerIds) stateNow.selectedLayerIds.size else 1
@@ -2506,7 +2595,8 @@ internal fun HierarchyTreeSkiaViewport(
 							return@onPointerEvent
 						}
 						if (hit.drawOrderLeft >= 0f && pos.x in hit.drawOrderLeft..hit.drawOrderRight &&
-							row is HierarchyDisplayRow.DrawableItem && editable
+							row is HierarchyDisplayRow.DrawableItem && editable &&
+							!modifierOwnershipNow.isModifierGeneratedMesh(row.row.drawable.id.raw)
 						) {
 							treeDragState.clear()
 							val d = row.row.drawable
@@ -2810,6 +2900,7 @@ internal fun HierarchyTreeSkiaViewport(
 						},
 						collapseBranch = { chain.deformers.forEach { expandedMap[it.id.raw] = false } },
 						onRequestCreate = onRequestCreate,
+						modifierOwnership = modifierOwnership,
 					)
 				}
 			}
@@ -2830,6 +2921,7 @@ internal fun HierarchyTreeSkiaViewport(
 							onOpenMaskPopover = {
 								activeOverlay = ActiveTreeOverlay.MaskPopover(overlay.drawable, overlay.offset)
 							},
+							modifierOwnership = modifierOwnership,
 						)
 					}
 				}

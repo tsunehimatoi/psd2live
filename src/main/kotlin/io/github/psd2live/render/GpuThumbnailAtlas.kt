@@ -109,9 +109,9 @@ object GpuThumbnailService {
 		val slots = ConcurrentHashMap<GpuThumbKey, GpuThumbSlot>()
 		val pending = ConcurrentLinkedQueue<GpuThumbRequest>()
 		val pendingKeys = ConcurrentHashMap<GpuThumbKey, Boolean>()
+		val batchListeners: MutableSet<() -> Unit> = ConcurrentHashMap.newKeySet()
 		val scheduled = AtomicBoolean(false)
 		val notifyPending = AtomicBoolean(false)
-		@Volatile var onBatchReady: (() -> Unit)? = null
 	}
 
 	private fun stateFor(gpu: WindowGpu): WindowThumbState = synchronized(queueLock) {
@@ -140,23 +140,53 @@ object GpuThumbnailService {
 
 	/**
 	 * Enqueues [request] for batched GPU rendering on [gpu]'s render thread.
-	 * [onBatchReady] is invoked at most once per completed GPU turn on the EDT.
+	 * Every distinct [onBatchReady] listener registered across callers (e.g. hierarchy viewport and
+	 * Compose [ArtMeshPreview] icons) is notified on the EDT once a batch completes.
 	 */
 	fun request(gpu: WindowGpu, request: GpuThumbRequest, onBatchReady: () -> Unit) {
 		if (!isEnabled(gpu)) return
 		val state = stateFor(gpu)
-		state.onBatchReady = onBatchReady
+		state.batchListeners.add(onBatchReady)
 		val existing = state.slots[request.key]
-		if (existing != null && !existing.image.isClosed) return
-		if (state.pendingKeys.putIfAbsent(request.key, java.lang.Boolean.TRUE) != null) return
+		if (existing != null && !existing.image.isClosed) {
+			notifyBatchListeners(state)
+			return
+		}
+		if (state.pendingKeys.putIfAbsent(request.key, java.lang.Boolean.TRUE) != null) {
+			scheduleDrain(gpu, state)
+			return
+		}
 		state.pending.offer(request)
 		scheduleDrain(gpu, state)
+	}
+
+	private fun notifyBatchListeners(state: WindowThumbState) {
+		if (state.batchListeners.isEmpty()) return
+		if (!state.notifyPending.compareAndSet(false, true)) return
+		UiThreadDispatch.post {
+			state.notifyPending.set(false)
+			val listeners = if (state.pending.isEmpty()) {
+				val out = ArrayList<() -> Unit>(state.batchListeners.size)
+				val iter = state.batchListeners.iterator()
+				while (iter.hasNext()) {
+					out.add(iter.next())
+					iter.remove()
+				}
+				out
+			} else {
+				state.batchListeners.toList()
+			}
+			for (listener in listeners) {
+				runCatching { listener() }
+			}
+		}
 	}
 
 	private fun scheduleDrain(gpu: WindowGpu, state: WindowThumbState) {
 		if (!isEnabled(gpu)) {
 			state.pending.clear()
 			state.pendingKeys.clear()
+			state.batchListeners.clear()
 			return
 		}
 		if (!state.scheduled.compareAndSet(false, true)) return
@@ -165,15 +195,13 @@ object GpuThumbnailService {
 				if (!isEnabled(gpu)) {
 					state.pending.clear()
 					state.pendingKeys.clear()
+					state.batchListeners.clear()
 					return@post
 				}
 				val atlas = resources.service(serviceKey) { GpuThumbnailAtlas(resources, state.slots) }
-				val rendered = atlas.drainBatch(state, gpu.renderTurnCount.get())
-				if (rendered > 0 && state.notifyPending.compareAndSet(false, true)) {
-					UiThreadDispatch.post {
-						state.notifyPending.set(false)
-						state.onBatchReady?.invoke()
-					}
+				val resolved = atlas.drainBatch(state, gpu.renderTurnCount.get())
+				if (resolved > 0) {
+					notifyBatchListeners(state)
 				}
 			} finally {
 				state.scheduled.set(false)
@@ -199,6 +227,7 @@ object GpuThumbnailService {
 				st.slots.clear()
 				st.pending.clear()
 				st.pendingKeys.clear()
+				st.batchListeners.clear()
 			}
 			windowStates.clear()
 		}
@@ -245,17 +274,24 @@ object GpuThumbnailService {
 		fun drainBatch(state: WindowThumbState, frameId: Long = Long.MIN_VALUE): Int {
 			advanceTurn(frameId)
 			var rendered = 0
+			var resolved = 0
 			while (rendered < BATCH_PER_TURN) {
 				val req = state.pending.poll() ?: break
 				state.pendingKeys.remove(req.key)
 				val existing = publishedSlots[req.key]
-				if (existing != null && !existing.image.isClosed) continue
-				if (renderOne(req)) rendered++
+				if (existing != null && !existing.image.isClosed) {
+					resolved++
+					continue
+				}
+				if (renderOne(req)) {
+					rendered++
+					resolved++
+				}
 			}
 			if (rendered > 0) {
 				publishDirtyPages()
 			}
-			return rendered
+			return resolved
 		}
 
 		private fun renderOne(req: GpuThumbRequest): Boolean {
