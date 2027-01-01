@@ -3,14 +3,15 @@
 use super::types::{
     build_mip_pyramid_into, contains_rect, convert_to_bgra8_premul, cull_for_transform,
     decode_scene_commands, hw_blend_for, intersect_rect, is_fixed_function,
-    project_bounds_to_scissor, sanitize_alpha_mode, sanitize_color_mode, union_rect, CullMode,
-    FrameScratch, GpuBackend, HwBlend, LowOp, MaskSampling, MeshShaderMode, MipLevel, PassTarget,
-    SceneCmd, StencilMode, TriSource, FILTER_TRILINEAR, GROUP_FLAG_INVERT_MASK,
+    project_bounds_to_scissor, sanitize_alpha_mode, sanitize_color_mode, scene_map, union_rect,
+    CullMode, FrameScratch, GpuBackend, HwBlend, LowOp, MaskSampling, MeshShaderMode, MipLevel,
+    PassTarget, RigView, SceneCmd, StencilMode, TriSource, FILTER_TRILINEAR, GROUP_FLAG_INVERT_MASK,
     LEAF_FLAG_CULL_BACKFACES, LEAF_FLAG_INVERT_MASK, LEAF_FLAG_NEAREST_MAG, PIXEL_BGRA8_PREMUL,
     PIXEL_RGBA8_STRAIGHT, QUAD_FLAG_NEAREST_MAG,
 };
 use crate::eval::{render_group_part, RENDER_END_GROUP};
 use crate::ffi::Handle;
+use crate::render::Affine;
 use crate::rig::TextureKind;
 use std::collections::HashMap;
 
@@ -20,7 +21,7 @@ pub(crate) struct GpuEngine<B: GpuBackend> {
     mip_arena: Vec<u8>,
     mip_ranges: Vec<(u32, u32, usize, usize)>,
     mesh_bounds: HashMap<u32, [f32; 4]>,
-    frame_scratch: FrameScratch,
+    pub(super) frame_scratch: FrameScratch,
     pub(super) ops: Vec<LowOp>,
     group_ends: Vec<usize>,
     group_stack: Vec<usize>,
@@ -175,7 +176,8 @@ impl<B: GpuBackend> GpuEngine<B> {
         self.backend.free_mesh(mesh_id);
     }
 
-    /// Pathway A: Zero-copy direct GPU rendering of an evaluated `P2lRig` (`ffi::Handle`).
+    /// Pathway A: Zero-copy direct GPU rendering of an evaluated `P2lRig` (`ffi::Handle`); `map` takes canvas pixels to
+    /// image pixels, `width` x `height` of them.
     #[allow(clippy::too_many_arguments)]
     pub fn draw_rig(
         &mut self,
@@ -185,9 +187,7 @@ impl<B: GpuBackend> GpuEngine<B> {
         page_textures: &[u32],
         width: u32,
         height: u32,
-        scale: f32,
-        offset_x: f32,
-        offset_y: f32,
+        map: Affine,
     ) -> bool {
         let ssaa = target_scale.max(1);
         let (Some(draw_w), Some(draw_h)) =
@@ -196,8 +196,7 @@ impl<B: GpuBackend> GpuEngine<B> {
             return false;
         };
         let full_scissor = [0, 0, draw_w, draw_h];
-        let s_f = ssaa as f32;
-        let view_tr = [scale * s_f, offset_x * s_f, scale * s_f, offset_y * s_f];
+        let view = RigView::new(map, ssaa as f32);
 
         // Reclaim cached embedded textures whose owning `Model` has been dropped.
         let mut stale_tids: Vec<u32> = Vec::new();
@@ -309,7 +308,7 @@ impl<B: GpuBackend> GpuEngine<B> {
             PassTarget::Root,
             0,
             full_scissor,
-            view_tr,
+            &view,
             draw_w,
             draw_h,
         );
@@ -339,7 +338,7 @@ impl<B: GpuBackend> GpuEngine<B> {
         surface: PassTarget,
         depth: u32,
         active_scissor: [u32; 4],
-        view_tr: [f32; 4],
+        view: &RigView,
         draw_w: u32,
         draw_h: u32,
     ) {
@@ -354,7 +353,7 @@ impl<B: GpuBackend> GpuEngine<B> {
                     surface,
                     depth,
                     active_scissor,
-                    view_tr,
+                    view,
                     draw_w,
                     draw_h,
                 );
@@ -372,7 +371,7 @@ impl<B: GpuBackend> GpuEngine<B> {
                     surface,
                     depth,
                     active_scissor,
-                    view_tr,
+                    view,
                     draw_w,
                     draw_h,
                 );
@@ -388,7 +387,7 @@ impl<B: GpuBackend> GpuEngine<B> {
         cmds: &[i32],
         from: usize,
         to: usize,
-        view_tr: [f32; 4],
+        view: &RigView,
         draw_w: u32,
         draw_h: u32,
     ) -> Option<[u32; 4]> {
@@ -399,7 +398,7 @@ impl<B: GpuBackend> GpuEngine<B> {
                 let opacity = handle.evaluator.pose.opacity.get(m).copied().unwrap_or(0.0);
                 if opacity > 0.0 {
                     if let Some(b) = crate::hit::mesh_bounds_for(&handle.model.rig, &handle.evaluator.pose, m) {
-                        acc = union_rect(acc, project_bounds_to_scissor(b, view_tr, draw_w, draw_h));
+                        acc = union_rect(acc, project_bounds_to_scissor(b, view.map, draw_w, draw_h));
                     }
                 }
             }
@@ -459,7 +458,7 @@ impl<B: GpuBackend> GpuEngine<B> {
         mask_meshes: &[u32],
         return_pass: PassTarget,
         scissor: [u32; 4],
-        view_tr: [f32; 4],
+        view: &RigView,
     ) -> bool {
         let mut key = Vec::with_capacity(mask_meshes.len());
         for &mid in mask_meshes {
@@ -490,7 +489,7 @@ impl<B: GpuBackend> GpuEngine<B> {
             if g.indices.is_empty() || pos.is_empty() {
                 continue;
             }
-            let (po, pl) = self.frame_scratch.push_floats(pos);
+            let (po, pl) = self.frame_scratch.push_positions(pos, view);
             let (uo, ul) = self.frame_scratch.push_floats(&g.uvs);
             let (io, il) = self.frame_scratch.push_indices(&g.indices);
             self.ops.push(LowOp::DrawTriangles {
@@ -502,7 +501,7 @@ impl<B: GpuBackend> GpuEngine<B> {
                     idx_offset: io,
                     idx_len: il,
                 },
-                transform: view_tr,
+                transform: view.backend_transform,
                 texture_id: tid,
                 shader: MeshShaderMode::MaskAlpha,
                 blend: HwBlend::SourceOver,
@@ -510,7 +509,7 @@ impl<B: GpuBackend> GpuEngine<B> {
                 screen: [0.0; 3],
                 opacity: 1.0,
                 mask: MaskSampling::None,
-                cull: cull_for_transform(mesh.culling, view_tr),
+                cull: cull_for_transform(mesh.culling, view.map),
                 nearest_mag: false,
                 stencil: StencilMode::Disabled,
                 color_write: true,
@@ -536,7 +535,7 @@ impl<B: GpuBackend> GpuEngine<B> {
         surface: PassTarget,
         depth: u32,
         active_scissor: [u32; 4],
-        view_tr: [f32; 4],
+        view: &RigView,
         draw_w: u32,
         draw_h: u32,
     ) {
@@ -565,7 +564,7 @@ impl<B: GpuBackend> GpuEngine<B> {
             return;
         }
         let Some(bounds) = crate::hit::mesh_bounds_for(&handle.model.rig, &handle.evaluator.pose, m) else { return };
-        let Some(mesh_sc) = project_bounds_to_scissor(bounds, view_tr, draw_w, draw_h) else {
+        let Some(mesh_sc) = project_bounds_to_scissor(bounds, view.map, draw_w, draw_h) else {
             return;
         };
         let Some(scissor) = intersect_rect(mesh_sc, active_scissor) else { return };
@@ -600,11 +599,15 @@ impl<B: GpuBackend> GpuEngine<B> {
                     return None;
                 }
                 let surf = handle.model.rig.extensions.surfaces.get(si as usize)?;
-                let corners = crate::surface::surface_canvas_corners(
+                let mut corners = crate::surface::surface_canvas_corners(
                     &handle.model.rig,
                     &handle.evaluator.pose,
                     surf,
                 )?;
+                // Shaders look the texture up by the vertex positions they are given.
+                if view.places_vertices {
+                    view.map.apply_all(corners.as_flattened_mut());
+                }
                 let mat = crate::surface::unit_square_to_quad_homography(corners)?;
                 let inv = crate::surface::invert_mat3(mat)?;
                 Some(MeshShaderMode::DynamicSurface {
@@ -624,7 +627,7 @@ impl<B: GpuBackend> GpuEngine<B> {
             MaskSampling::Normal
         };
 
-        let (po, pl) = self.frame_scratch.push_floats(pos);
+        let (po, pl) = self.frame_scratch.push_positions(pos, view);
         let (uo, ul) = self.frame_scratch.push_floats(&g.uvs);
         let (io, il) = self.frame_scratch.push_indices(&g.indices);
         let tri_src = TriSource::Inline {
@@ -638,11 +641,11 @@ impl<B: GpuBackend> GpuEngine<B> {
 
         if is_fixed_function(color_mode, alpha_mode) {
             if !mask_ids.is_empty() {
-                self.emit_rig_mask_pass(handle, pages, &mask_ids, surface, scissor, view_tr);
+                self.emit_rig_mask_pass(handle, pages, &mask_ids, surface, scissor, view);
             }
             self.ops.push(LowOp::DrawTriangles {
                 source: tri_src,
-                transform: view_tr,
+                transform: view.backend_transform,
                 texture_id: tid,
                 shader,
                 blend: hw_blend_for(color_mode),
@@ -650,7 +653,7 @@ impl<B: GpuBackend> GpuEngine<B> {
                 screen,
                 opacity,
                 mask: mask_sampling,
-                cull: cull_for_transform(mesh.culling, view_tr),
+                cull: cull_for_transform(mesh.culling, view.map),
                 nearest_mag: false,
                 stencil: StencilMode::Disabled,
                 color_write: true,
@@ -664,7 +667,7 @@ impl<B: GpuBackend> GpuEngine<B> {
                     &mask_ids,
                     PassTarget::Layer(depth),
                     scissor,
-                    view_tr,
+                    view,
                 );
                 // Clear `Layer(depth)` within `scissor` right after mask pass.
                 self.ops.push(LowOp::BeginPass {
@@ -681,7 +684,7 @@ impl<B: GpuBackend> GpuEngine<B> {
             }
             self.ops.push(LowOp::DrawTriangles {
                 source: tri_src,
-                transform: view_tr,
+                transform: view.backend_transform,
                 texture_id: tid,
                 shader,
                 blend: HwBlend::SourceOver,
@@ -689,7 +692,7 @@ impl<B: GpuBackend> GpuEngine<B> {
                 screen,
                 opacity,
                 mask: mask_sampling,
-                cull: cull_for_transform(mesh.culling, view_tr),
+                cull: cull_for_transform(mesh.culling, view.map),
                 nearest_mag: false,
                 stencil: StencilMode::Disabled,
                 color_write: true,
@@ -722,7 +725,7 @@ impl<B: GpuBackend> GpuEngine<B> {
         surface: PassTarget,
         depth: u32,
         active_scissor: [u32; 4],
-        view_tr: [f32; 4],
+        view: &RigView,
         draw_w: u32,
         draw_h: u32,
     ) {
@@ -737,7 +740,7 @@ impl<B: GpuBackend> GpuEngine<B> {
                 surface,
                 depth,
                 active_scissor,
-                view_tr,
+                view,
                 draw_w,
                 draw_h,
             );
@@ -784,7 +787,7 @@ impl<B: GpuBackend> GpuEngine<B> {
                 surface,
                 depth,
                 active_scissor,
-                view_tr,
+                view,
                 draw_w,
                 draw_h,
             );
@@ -792,7 +795,7 @@ impl<B: GpuBackend> GpuEngine<B> {
         }
 
         let Some(raw_sc) =
-            Self::rig_span_scissor(handle, cmds, from, to, view_tr, draw_w, draw_h)
+            Self::rig_span_scissor(handle, cmds, from, to, view, draw_w, draw_h)
         else {
             return;
         };
@@ -813,7 +816,7 @@ impl<B: GpuBackend> GpuEngine<B> {
             PassTarget::Layer(depth),
             depth + 1,
             scissor,
-            view_tr,
+            view,
             draw_w,
             draw_h,
         );
@@ -827,7 +830,7 @@ impl<B: GpuBackend> GpuEngine<B> {
                 &group.masks,
                 PassTarget::Layer(depth),
                 scissor,
-                view_tr,
+                view,
             );
             if group.invert_mask {
                 MaskSampling::Inverted
@@ -936,7 +939,7 @@ impl<B: GpuBackend> GpuEngine<B> {
             if let SceneCmd::DrawLeaf { mesh_id, opacity, .. } = *cmd {
                 if opacity > 0.0 {
                     if let Some(&b) = self.mesh_bounds.get(&mesh_id) {
-                        acc = union_rect(acc, project_bounds_to_scissor(b, view_tr, draw_w, draw_h));
+                        acc = union_rect(acc, project_bounds_to_scissor(b, scene_map(view_tr), draw_w, draw_h));
                     } else {
                         return Some([0, 0, draw_w, draw_h]);
                     }
@@ -1022,7 +1025,7 @@ impl<B: GpuBackend> GpuEngine<B> {
                     let leaf_sc = self
                         .mesh_bounds
                         .get(&mesh_id)
-                        .and_then(|&b| project_bounds_to_scissor(b, view_tr, draw_w, draw_h))
+                        .and_then(|&b| project_bounds_to_scissor(b, scene_map(view_tr), draw_w, draw_h))
                         .unwrap_or(active_scissor);
                     let Some(scissor) = intersect_rect(leaf_sc, active_scissor) else {
                         continue;
@@ -1054,7 +1057,7 @@ impl<B: GpuBackend> GpuEngine<B> {
                             screen,
                             opacity,
                             mask: mask_sampling,
-                            cull: cull_for_transform(cull_back, view_tr),
+                            cull: cull_for_transform(cull_back, scene_map(view_tr)),
                             nearest_mag,
                             stencil: StencilMode::Disabled,
                             color_write: true,
@@ -1072,7 +1075,7 @@ impl<B: GpuBackend> GpuEngine<B> {
                                 screen: [0.0; 3],
                                 opacity: 1.0,
                                 mask: MaskSampling::None,
-                                cull: cull_for_transform(cull_back, view_tr),
+                                cull: cull_for_transform(cull_back, scene_map(view_tr)),
                                 nearest_mag: false,
                                 stencil: StencilMode::Disabled,
                                 color_write: true,
@@ -1095,7 +1098,7 @@ impl<B: GpuBackend> GpuEngine<B> {
                             screen,
                             opacity,
                             mask: MaskSampling::None,
-                            cull: cull_for_transform(cull_back, view_tr),
+                            cull: cull_for_transform(cull_back, scene_map(view_tr)),
                             nearest_mag,
                             stencil: StencilMode::Disabled,
                             color_write: true,
@@ -1112,7 +1115,7 @@ impl<B: GpuBackend> GpuEngine<B> {
                                 screen: [0.0; 3],
                                 opacity: 1.0,
                                 mask: MaskSampling::None,
-                                cull: cull_for_transform(cull_back, view_tr),
+                                cull: cull_for_transform(cull_back, scene_map(view_tr)),
                                 nearest_mag: false,
                                 stencil: StencilMode::Disabled,
                                 color_write: true,

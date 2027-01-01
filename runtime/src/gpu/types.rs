@@ -1,5 +1,7 @@
 //! Shared GPU C ABI constants, backend-agnostic frame IR, pixel/mip helpers, and binary scene decoder.
 
+#[cfg(p2l_has_gpu_backend)]
+use crate::render::Affine;
 use std::ffi::{c_char, c_void, CStr};
 
 // Public C ABI constants (`include/p2l_runtime.h`).
@@ -202,6 +204,49 @@ impl FrameScratch {
         self.indices.extend_from_slice(slice);
         (start, slice.len())
     }
+
+    /// Copies a mesh's canvas positions as `view` has backends read them.
+    pub(super) fn push_positions(&mut self, positions: &[f32], view: &RigView) -> (usize, usize) {
+        let (start, len) = self.push_floats(positions);
+        if view.places_vertices {
+            view.map.apply_all(&mut self.floats[start..]);
+        }
+        (start, len)
+    }
+}
+
+/// How a rig's frame maps canvas pixels to target pixels. Backends scale and offset vertices but cannot turn them, so
+/// for a view that rotates or skews, the vertices are placed in target pixels while they are copied into the frame,
+/// and backends leave them where they are.
+#[cfg(p2l_has_gpu_backend)]
+#[derive(Clone, Copy, Debug)]
+pub(super) struct RigView {
+    pub(super) map: Affine,
+    pub(super) places_vertices: bool,
+    /// What backends apply to the copied vertices: `[scale_x, offset_x, scale_y, offset_y]`.
+    pub(super) backend_transform: [f32; 4],
+}
+
+#[cfg(p2l_has_gpu_backend)]
+impl RigView {
+    /// `map` gives image pixels; the target has `supersampling` pixels for each of them on both axes.
+    pub(super) fn new(map: Affine, supersampling: f32) -> Self {
+        let s = supersampling;
+        let map = Affine { a: map.a * s, b: map.b * s, c: map.c * s, d: map.d * s, tx: map.tx * s, ty: map.ty * s };
+        let places_vertices = map.b != 0.0 || map.c != 0.0;
+        Self {
+            map,
+            places_vertices,
+            backend_transform: if places_vertices { [1.0, 0.0, 1.0, 0.0] } else { [map.a, map.tx, map.d, map.ty] },
+        }
+    }
+}
+
+/// A canvas scene's `[scale_x, offset_x, scale_y, offset_y]` as a matrix.
+#[cfg(p2l_has_gpu_backend)]
+#[inline]
+pub(super) fn scene_map([a, tx, d, ty]: [f32; 4]) -> Affine {
+    Affine { a, b: 0.0, c: 0.0, d, tx, ty }
 }
 
 #[cfg(p2l_has_gpu_backend)]
@@ -295,10 +340,11 @@ pub(super) fn sanitize_alpha_mode(m: i32) -> u8 {
 
 #[cfg(p2l_has_gpu_backend)]
 #[inline]
-pub(super) fn cull_for_transform(cull_backfaces: bool, transform: [f32; 4]) -> CullMode {
+pub(super) fn cull_for_transform(cull_backfaces: bool, map: Affine) -> CullMode {
+    // `p2l_render` works this out for itself: the tests compare with it, and shared code would hide its own mistakes.
     if !cull_backfaces {
         CullMode::None
-    } else if transform[0] * transform[2] < 0.0 {
+    } else if map.a * map.d - map.b * map.c < 0.0 {
         CullMode::FrontCwFront
     } else {
         CullMode::BackCcwFront
@@ -345,7 +391,7 @@ pub(super) fn contains_rect(outer: [u32; 4], inner: [u32; 4]) -> bool {
 #[inline]
 pub(super) fn project_bounds_to_scissor(
     bounds: [f32; 4],
-    transform: [f32; 4],
+    map: Affine,
     draw_w: u32,
     draw_h: u32,
 ) -> Option<[u32; 4]> {
@@ -353,14 +399,18 @@ pub(super) fn project_bounds_to_scissor(
     if !min_x.is_finite() || !min_y.is_finite() || !max_x.is_finite() || !max_y.is_finite() {
         return None;
     }
-    let px0 = transform[0] * min_x + transform[1];
-    let px1 = transform[0] * max_x + transform[1];
-    let py0 = transform[2] * min_y + transform[3];
-    let py1 = transform[2] * max_y + transform[3];
-    let left = (px0.min(px1).floor() as i64 - 2).clamp(0, draw_w as i64) as u32;
-    let top = (py0.min(py1).floor() as i64 - 2).clamp(0, draw_h as i64) as u32;
-    let right = (px0.max(px1).ceil() as i64 + 2).clamp(0, draw_w as i64) as u32;
-    let bottom = (py0.max(py1).ceil() as i64 + 2).clamp(0, draw_h as i64) as u32;
+    // The extremes over all four corners, any of which can hold them once turned: x and y add to them independently.
+    let span = |kx: f32, ky: f32, offset: f32| {
+        let (x0, x1, y0, y1) = (kx * min_x, kx * max_x, ky * min_y, ky * max_y);
+        (x0.min(x1) + y0.min(y1) + offset, x0.max(x1) + y0.max(y1) + offset)
+    };
+    let (x_min, x_max) = span(map.a, map.b, map.tx);
+    let (y_min, y_max) = span(map.c, map.d, map.ty);
+    // Coordinates past the range of i64 end up at its limits, where the margin must not wrap around.
+    let left = (x_min.floor() as i64).saturating_sub(2).clamp(0, draw_w as i64) as u32;
+    let top = (y_min.floor() as i64).saturating_sub(2).clamp(0, draw_h as i64) as u32;
+    let right = (x_max.ceil() as i64).saturating_add(2).clamp(0, draw_w as i64) as u32;
+    let bottom = (y_max.ceil() as i64).saturating_add(2).clamp(0, draw_h as i64) as u32;
     if right <= left || bottom <= top {
         None
     } else {

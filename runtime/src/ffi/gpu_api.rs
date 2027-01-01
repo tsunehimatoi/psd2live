@@ -376,7 +376,8 @@ pub unsafe extern "C" fn p2l_gpu_draw_rig(
         } else {
             std::slice::from_raw_parts(page_textures, page_count as usize)
         };
-        (*gpu).draw_rig(&mut *target, &*rig, pages, width, height, scale, offset_x, offset_y)
+        let map = crate::render::Affine::scale_and_offset(scale, offset_x, offset_y);
+        (*gpu).draw_rig(&mut *target, &*rig, pages, width, height, map)
     })
 }
 
