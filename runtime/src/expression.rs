@@ -44,7 +44,7 @@ pub struct ExpressionPlayer {
     entries: Vec<Entry>,
     /// Per expression, playing or not; those past the end have priority 0.
     priorities: Vec<u32>,
-    /// The entries as [update] last applied them, kept for its memory.
+    /// Reusable scratch of [update]: the entries in the order they apply, rebuilt by every call.
     order: Vec<usize>,
 }
 
