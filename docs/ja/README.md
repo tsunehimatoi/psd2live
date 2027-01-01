@@ -15,7 +15,7 @@
 | **Cubism 経験者** | [用語集](./guide/GLOSSARY.md) → [操作クイックガイド](./guide/USER_GUIDE.md) → [プリセットとモディファイア](./guide/MODIFIERS.md) |
 | **AI / MCP ユーザー・エージェント** | [MCP オーサリング](./agent/MCP_AUTHORING.md) → [ワークフローガイド](./guide/WORKFLOWS.md) → [エージェント設計](./agent/AGENT_DESIGN.md) |
 | **プラグイン開発者** | [プラグイン開発とホットリロード](./guide/PLUGIN_DEVELOPMENT.md) → [アルゴリズムプラグインプロトコル](./spec/ALGORITHM_PLUGIN_PROTOCOL.md) → [アルゴリズムプラグイン](./guide/ALGORITHM_PLUGINS.md) |
-| **本体コントリビューター / Coding Agent** | [コントリビューションガイド（1分リポジトリ地図付き）](../../CONTRIBUTING.md) → [開発とコマンドライン](./guide/DEVELOPMENT.md) → [セキュリティポリシー](../../SECURITY.md) |
+| **本体コントリビューター / Coding Agent** | [コントリビューションガイド（1分リポジトリ地図付き）](../../.github/CONTRIBUTING.md) → [開発とコマンドライン](./guide/DEVELOPMENT.md) → [セキュリティポリシー](../../.github/SECURITY.md) |
 
 ## ディレクトリ構成
 
@@ -66,8 +66,8 @@ docs/
 | --- | --- |
 | [開発とコマンドライン](./guide/DEVELOPMENT.md) | ソースからの起動、CLI 引数、開発レシピ、テストとパッケージ作成、コード構成 |
 | [プラグイン開発とホットリロード](./guide/PLUGIN_DEVELOPMENT.md) | ランタイム選定、多言語開発、MCP/GUI ホットリロード、配布 |
-| [コントリビューションガイド](../../CONTRIBUTING.md) | コミット規約、MIT/GPL 境界、PR チェックリスト、Coding Agent 向け地図 |
-| [セキュリティポリシー](../../SECURITY.md) | 脆弱性報告、ローカル MCP、プラグイン信頼境界 |
+| [コントリビューションガイド](../../.github/CONTRIBUTING.md) | コミット規約、MIT/GPL 境界、PR チェックリスト、Coding Agent 向け地図 |
+| [セキュリティポリシー](../../.github/SECURITY.md) | 脆弱性報告、ローカル MCP、プラグイン信頼境界 |
 | [外部ランタイムと Host 設定](./guide/EXTERNAL_SDK_SETUP.md) | ローカル `.moc3` ランタイム設定と `p2lrt` Host ビルドオプション |
 | [CI とリリース](./guide/CI_RELEASE.md) | GitHub Actions CI テストとマルチプラットフォームリリース手順 |
 
@@ -98,8 +98,8 @@ docs/
 ## サブモジュールと補助ドキュメント
 
 - [サンプル素材と出力](../../examples/readme.md)
-- [アルゴリズムプラグインサンプル](../../examples/plugins/README.md)
-- [独立プラグイン SDK](../../plugin-sdk/README.md)
+- [アルゴリズムプラグインサンプル](../../extensions/examples/README.md)
+- [独立プラグイン SDK](../../extensions/plugin-sdk/README.md)
 - [ネイティブブリッジビルドスクリプト](../../native/README.md)
 - [ランタイム多言語・プラットフォームバインディング](../../runtime/bindings/README.md)
 - [Godot 4 ランタイムノード](../../runtime/godot/README.md)

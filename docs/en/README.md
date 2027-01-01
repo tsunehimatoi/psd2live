@@ -15,7 +15,7 @@ To learn the UI hands-on, start with the in-app **Tutorial** under Help (`F1`): 
 | **Cubism Editor User** | [Glossary](./guide/GLOSSARY.md) → [User Guide](./guide/USER_GUIDE.md) → [Presets & Modifiers](./guide/MODIFIERS.md) |
 | **AI / MCP User & Agent** | [MCP Authoring](./agent/MCP_AUTHORING.md) → [Workflow Guides](./guide/WORKFLOWS.md) → [Agent Design](./agent/AGENT_DESIGN.md) |
 | **Plugin Author** | [Plugin Development & Hot Reload](./guide/PLUGIN_DEVELOPMENT.md) → [Algorithm Plugin Protocol](./spec/ALGORITHM_PLUGIN_PROTOCOL.md) → [Algorithm Plugins](./guide/ALGORITHM_PLUGINS.md) |
-| **Core Contributor / Coding Agent** | [Contributing (with 1-Min Repo Map)](../../CONTRIBUTING.md) → [Development & CLI](./guide/DEVELOPMENT.md) → [Security Policy](../../SECURITY.md) |
+| **Core Contributor / Coding Agent** | [Contributing (with 1-Min Repo Map)](../../.github/CONTRIBUTING.md) → [Development & CLI](./guide/DEVELOPMENT.md) → [Security Policy](../../.github/SECURITY.md) |
 
 ## Directory Layout
 
@@ -66,8 +66,8 @@ docs/
 | --- | --- |
 | [Development & CLI](./guide/DEVELOPMENT.md) | Running from source, CLI flags, module layout, feature recipes, testing, and packaging |
 | [Plugin Development & Hot Reload](./guide/PLUGIN_DEVELOPMENT.md) | Runtime modes, multi-language authoring, MCP/GUI hot-reload loop, and packaging |
-| [Contributing Guide](../../CONTRIBUTING.md) | Branch/commit conventions, MIT/GPL boundaries, PR checklist, and Coding Agent repo map |
-| [Security Policy](../../SECURITY.md) | Vulnerability reporting, local MCP auth, and plugin trust boundaries |
+| [Contributing Guide](../../.github/CONTRIBUTING.md) | Branch/commit conventions, MIT/GPL boundaries, PR checklist, and Coding Agent repo map |
+| [Security Policy](../../.github/SECURITY.md) | Vulnerability reporting, local MCP auth, and plugin trust boundaries |
 | [External Runtime & Host Setup](./guide/EXTERNAL_SDK_SETUP.md) | Local `.moc3` runtime setup and `p2lrt` Host build options |
 | [CI & Release](./guide/CI_RELEASE.md) | GitHub Actions continuous integration and multi-platform release pipeline |
 
@@ -98,8 +98,8 @@ docs/
 ## Submodules & Supporting Docs
 
 - [Example Artwork & Outputs](../../examples/readme.md)
-- [Algorithm Plugin Examples](../../examples/plugins/README.md)
-- [Standalone Plugin SDK](../../plugin-sdk/README.md)
+- [Algorithm Plugin Examples](../../extensions/examples/README.md)
+- [Standalone Plugin SDK](../../extensions/plugin-sdk/README.md)
 - [Native Bridge Build Scripts](../../native/README.md)
 - [Runtime Language & Platform Bindings](../../runtime/bindings/README.md)
 - [Godot 4 Runtime Node](../../runtime/godot/README.md)

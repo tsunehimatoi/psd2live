@@ -6,8 +6,8 @@ on:
     paths:
       - 'docs/**'
       - 'README*.md'
-      - 'CONTRIBUTING.md'
-      - 'SECURITY.md'
+      - '.github/CONTRIBUTING.md'
+      - '.github/SECURITY.md'
       - 'packaging/runtime-dist/README.md.in'
       - 'runtime/bindings/README.md'
       - '.github/scripts/check_docs.py'
@@ -16,8 +16,8 @@ on:
     paths:
       - 'docs/**'
       - 'README*.md'
-      - 'CONTRIBUTING.md'
-      - 'SECURITY.md'
+      - '.github/CONTRIBUTING.md'
+      - '.github/SECURITY.md'
       - 'packaging/runtime-dist/README.md.in'
       - 'runtime/bindings/README.md'
       - '.github/scripts/check_docs.py'

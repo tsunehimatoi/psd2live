@@ -129,7 +129,7 @@ MCP エンドポイントでは「**ツール公開形態（Shape）**」と「*
 
 ## 4. インテントツール
 
-インテントツールは [WorkspaceIntentOperations.kt](../../../src/main/kotlin/io/github/psd2live/application/WorkspaceIntentOperations.kt) で定義されており、どちらのツールセットでも直接呼び出せます。書き込み系はキャプチャした `state` 上で標準の一括編集メンバーへコンパイルされ、`workspace_apply_edits` と同じ隔離再構築・ジオメトリ検査・CAS を通じて単一の履歴ノードとしてコミットされます。
+インテントツールは [WorkspaceIntentOperations.kt](../../../modules/app-core/src/main/kotlin/io/github/psd2live/application/WorkspaceIntentOperations.kt) で定義されており、どちらのツールセットでも直接呼び出せます。書き込み系はキャプチャした `state` 上で標準の一括編集メンバーへコンパイルされ、`workspace_apply_edits` と同じ隔離再構築・ジオメトリ検査・CAS を通じて単一の履歴ノードとしてコミットされます。
 
 | ツール | 種別 | 説明 |
 | --- | --- | --- |
@@ -357,12 +357,12 @@ View 系操作はキャプチャしたコミット済みモデルから直接 PN
 
 ## 8. 関連実装
 
-- [アプリケーション層操作総登録](../../../src/main/kotlin/io/github/psd2live/application/WorkspaceOperations.kt)
-- [オーサリング操作とスキーマ](../../../src/main/kotlin/io/github/psd2live/application/WorkspaceAuthoringOperations.kt)
-- [アトミック一括とドライラン](../../../src/main/kotlin/io/github/psd2live/application/WorkspaceDocumentBatch.kt)
-- [インテント操作](../../../src/main/kotlin/io/github/psd2live/application/WorkspaceIntentOperations.kt)
-- [補助状態操作](../../../src/main/kotlin/io/github/psd2live/application/WorkspaceAuxiliaryOperations.kt)
-- [MCP ツールカタログとファミリー定義](../../../src/main/kotlin/io/github/psd2live/agent/AgentToolCatalog.kt)
-- [コンパニオンステージウィンドウ操作](../../../src/main/kotlin/io/github/psd2live/application/WorkspaceStageOperations.kt)
-- [Git 履歴とストレージメンテナンス操作](../../../src/main/kotlin/io/github/psd2live/application/WorkspaceHistoryGitOperations.kt)
-- [プロジェクトストレージ](../../../src/main/kotlin/io/github/psd2live/project/WorkspaceStore.kt)
+- [アプリケーション層操作総登録](../../../modules/app-core/src/main/kotlin/io/github/psd2live/application/WorkspaceOperations.kt)
+- [オーサリング操作とスキーマ](../../../modules/app-core/src/main/kotlin/io/github/psd2live/application/WorkspaceAuthoringOperations.kt)
+- [アトミック一括とドライラン](../../../modules/app-core/src/main/kotlin/io/github/psd2live/application/WorkspaceDocumentBatch.kt)
+- [インテント操作](../../../modules/app-core/src/main/kotlin/io/github/psd2live/application/WorkspaceIntentOperations.kt)
+- [補助状態操作](../../../modules/app-core/src/main/kotlin/io/github/psd2live/application/WorkspaceAuxiliaryOperations.kt)
+- [MCP ツールカタログとファミリー定義](../../../modules/app-core/src/main/kotlin/io/github/psd2live/agent/AgentToolCatalog.kt)
+- [コンパニオンステージウィンドウ操作](../../../modules/app-core/src/main/kotlin/io/github/psd2live/application/WorkspaceStageOperations.kt)
+- [Git 履歴とストレージメンテナンス操作](../../../modules/app-core/src/main/kotlin/io/github/psd2live/application/WorkspaceHistoryGitOperations.kt)
+- [プロジェクトストレージ](../../../modules/app-core/src/main/kotlin/io/github/psd2live/project/WorkspaceStore.kt)

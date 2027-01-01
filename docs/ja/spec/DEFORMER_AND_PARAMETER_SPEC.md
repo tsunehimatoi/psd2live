@@ -92,4 +92,4 @@
 
 キーフォームのコピー/貼り付け、リセット、補間、複数キー編集、ミラーはコミット時にすべて通常の `set` に展開され（リプレイは他キーに依存しません）、GUI と MCP で `keyform_apply` を共用します。ジェネレータ所有キーフォーム上のジオメトリ編集は `generated_override` として記録されます。
 
-ソース入口：[RigBuilder / StandardParameters](../../../src/main/kotlin/io/github/psd2live/core/RigBuilder.kt) · [PSD2LivePipeline](../../../src/main/kotlin/io/github/psd2live/core/PSD2LivePipeline.kt)
+ソース入口：[RigBuilder / StandardParameters](../../../modules/app-core/src/main/kotlin/io/github/psd2live/core/RigBuilder.kt) · [PSD2LivePipeline](../../../modules/app-core/src/main/kotlin/io/github/psd2live/core/PSD2LivePipeline.kt)

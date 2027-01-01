@@ -166,7 +166,7 @@ psd2live/
 │  ├─ help/              # 离线可检索帮助与手册索引
 │  ├─ render/            # 编辑画布与 p2lrt 原生 GPU 渲染
 │  ├─ ui/                # Compose Desktop 界面、ViewModel、主题、快捷键与交互教程
-│  ├─ i18n/              # 四语文案加载（src/main/resources/i18n/）
+│  ├─ i18n/              # 四语文案加载（modules/app-core/src/main/resources/i18n/）
 │  └─ util/              # 通用工具
 ├─ format-model/         # 中立绑定 IR（MIT）
 ├─ format-compile/       # 导出编译框架与损失报告（MIT）
@@ -175,7 +175,7 @@ psd2live/
 ├─ algorithm-worker/     # 外部算法常驻工作进程宿主机
 ├─ algorithms/           # 内置算法（binding / geometry / motion / physics / shadow / simulation / swing）
 ├─ targets/              # 导出目标（cubism / raster / psd / spine / runtime / web / gltf / unity / dragonbones）
-├─ plugin-sdk/           # Python / Rust 插件 SDK 与打包脚本
+├─ extensions/plugin-sdk/           # Python / Rust 插件 SDK 与打包脚本
 ├─ plugins/              # 原生插件（native-core）
 ├─ runtime/              # 纯净 Rust 运行时（p2l-runtime，MIT，支持细粒度 gpu-* 裁剪）、Web / Godot 绑定
 ├─ native/               # 桌面 GUI 独立原生宿主库（native/desktop-host -> psd2live_desktop_host，不进无头包与 MIT 运行时）及可选参考工具
@@ -205,4 +205,4 @@ flowchart LR
 
 ---
 
-相关：[贡献指南](../../../CONTRIBUTING.md) · [插件开发与热重载](PLUGIN_DEVELOPMENT.md) · [外部运行库与 Host 配置](EXTERNAL_SDK_SETUP.md) · [CI 与发行](CI_RELEASE.md) · [`build.gradle.kts`](../../../build.gradle.kts)
+相关：[贡献指南](../../../.github/CONTRIBUTING.md) · [插件开发与热重载](PLUGIN_DEVELOPMENT.md) · [外部运行库与 Host 配置](EXTERNAL_SDK_SETUP.md) · [CI 与发行](CI_RELEASE.md) · [`build.gradle.kts`](../../../build.gradle.kts)

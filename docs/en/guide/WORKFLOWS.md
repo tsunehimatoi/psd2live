@@ -90,7 +90,7 @@ flowchart LR
    - Kotlin managed build: `plugin_dev(op=scaffold)` → `plugin_dev(op=register, mode=managed_build)`;
    - Rust / Python / WASM / custom build: `plugin_dev(op=register, mode=built_package)`.
 3. **Build & hot-reload cycle**: Edit code → `plugin_dev(op=build)` (`CANDIDATE` artifact) → `modifier(op=code_plan)` (`plan_token`) → `modifier(op=code_apply)` (atomic single-node swap; or click **Update Code…** in the GUI Modifier Stack).
-4. **Package & share**: `plugin_dev(op=export)` or `python plugin-sdk/pack.py` to produce a SHA-256 verified `.zip`.
+4. **Package & share**: `plugin_dev(op=export)` or `python extensions/plugin-sdk/pack.py` to produce a SHA-256 verified `.zip`.
 
 See [Plugin Development & Hot Reload](PLUGIN_DEVELOPMENT.md) for full details.
 
@@ -98,7 +98,7 @@ See [Plugin Development & Hot Reload](PLUGIN_DEVELOPMENT.md) for full details.
 
 ## 6. Main-App Contributor Loop
 
-1. **Check modules & boundaries**: Read [`CONTRIBUTING.md`](../../../CONTRIBUTING.md) and [Development & CLI](DEVELOPMENT.md) to confirm MIT / GPL and `application` / `ui` dependency boundaries.
+1. **Check modules & boundaries**: Read [`CONTRIBUTING.md`](../../../.github/CONTRIBUTING.md) and [Development & CLI](DEVELOPMENT.md) to confirm MIT / GPL and `application` / `ui` dependency boundaries.
 2. **Implement & test**: Run targeted `./gradlew :test --tests "..."` and fast regression `./gradlew unitTest`; for editing features, verify undo/redo replay, save/reopen, and export readback.
 3. **Sync 4 languages**: Keep `Messages{,_zh_CN,_ja,_ko}.properties`, in-app `manual/`, and formal docs `docs/{zh,en,ja,ko}/` in parity.
 4. **Open PR**: Write commits as `type(scope): summary` and complete the checklist in `.github/PULL_REQUEST_TEMPLATE.md`.

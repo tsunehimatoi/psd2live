@@ -13,7 +13,7 @@
 | **`jvm-inprocess-v1`** | Kotlin / Java 지오메트리·수치 알고리즘 | 호스트 인프로세스 자식 우선 `URLClassLoader` + Windows Shadow Copy(파일 잠금 회피) | 예 | 최저 지연, `:algorithm-api`·`:format-model` 직접 재사용 |
 | **`wasm-inprocess-v1`** | Rust / C / C++ / AssemblyScript `.wasm` | 순수 JVM Chicory 인터프리터 메모리 실행(호스트 임포트·파일 잠금 없음) | 예 | 크로스 플랫폼 배포, 고격리 경량 알고리즘 |
 | **`external-service-v1`** | Python / PyTorch / ONNX / GPU 추론 | 독립 자식 프로세스 격리(충돌·VRAM OOM이 호스트에 영향 없음) | 아니오(보통 `external-only`) | 중량 AI 추론 또는 독립 Python/네이티브 환경 |
-| **기존 외부 워커**(생략 또는 `jvm-worker`) | Rust / Python / C / C++ / C# / Kotlin 프로세스 | 상주 자식 프로세스 풀(`protocol: 2` 바이너리 프레임 / `protocol: 1` NDJSON) | 크기별 상이 | `plugin-sdk/` 기반 빠른 다국어 프로토타입 |
+| **기존 외부 워커**(생략 또는 `jvm-worker`) | Rust / Python / C / C++ / C# / Kotlin 프로세스 | 상주 자식 프로세스 풀(`protocol: 2` 바이너리 프레임 / `protocol: 1` NDJSON) | 크기별 상이 | `extensions/plugin-sdk/` 기반 빠른 다국어 프로토타입 |
 
 ---
 
@@ -25,7 +25,7 @@ MCP `plugin_dev(op=contract)`로 다음을 한 번에 조회합니다:
 
 - `host_api_version`, 지원 `protocol`(`1..2`), `context_version`(`1..2`);
 - 로컬 JDK 25+ / Gradle 감지 상태;
-- 호스트 SDK JAR 스테이징 경로(`~/.psd2live/plugin-sdk/<host_api_version>/`, `-Dpsd2live.sdkDir` / `PSD2LIVE_SDK_DIR`로 변경 가능);
+- 호스트 SDK JAR 스테이징 경로(`~/.psd2live/extensions/plugin-sdk/<host_api_version>/`, `-Dpsd2live.sdkDir` / `PSD2LIVE_SDK_DIR`로 변경 가능);
 - 지원 `targets`, `components`, `config_schema_keywords`, `ui_field_types`, `minimal_example`.
 
 ### 2.2 경로 A: Kotlin 관리 빌드(`managed_build`)
@@ -37,9 +37,9 @@ MCP `plugin_dev(op=contract)`로 다음을 한 번에 조회합니다:
 
 ### 2.3 경로 B: 다국어 사전 빌드 패키지(`built_package`: Rust / Python / WASM / C / C++ / C#)
 
-1. **SDK 및 예제**: [`plugin-sdk/`](../../../plugin-sdk/README.md)(Python / Rust SDK 및 `pack.py`), [`examples/plugins/`](../../../examples/plugins/README.md)(6개 언어 예제 및 테스트 하니스), `plugins/native-core/`(Rust 멀티 알고리즘 참조 구현).
-2. **패키징**: `python plugin-sdk/pack.py <dir>`로 SHA-256 맵이 포함된 `plugin.json`과 `.zip` 생성.
-3. **로컬 프로토콜 테스트**: `python examples/plugins/test_fade.py -- <cmd>`로 프레임 및 출력 명령 검증.
+1. **SDK 및 예제**: [`extensions/plugin-sdk/`](../../../extensions/plugin-sdk/README.md)(Python / Rust SDK 및 `pack.py`), [`extensions/examples/`](../../../extensions/examples/README.md)(6개 언어 예제 및 테스트 하니스), `extensions/native-core/`(Rust 멀티 알고리즘 참조 구현).
+2. **패키징**: `python extensions/plugin-sdk/pack.py <dir>`로 SHA-256 맵이 포함된 `plugin.json`과 `.zip` 생성.
+3. **로컬 프로토콜 테스트**: `python extensions/examples/test_fade.py -- <cmd>`로 프레임 및 출력 명령 검증.
 4. **개발 소스 등록**: `plugin_dev(op=register, mode="built_package", path="<dir-or-zip>")`로 아래 핫 리로드 루프에 연결.
 
 ---
@@ -84,11 +84,11 @@ flowchart LR
 
 ## 4. 배포·신뢰 모델·테스트
 
-1. **배포용 `.zip` 내보내기**: `plugin_dev(op=export, ...)` 또는 `python plugin-sdk/pack.py <dir>`.
+1. **배포용 `.zip` 내보내기**: `plugin_dev(op=export, ...)` 또는 `python extensions/plugin-sdk/pack.py <dir>`.
 2. **설치 전 검사**: `plugin_inspect`로 코드 실행 없이 매니페스트·SHA-256·의존성/충돌 검증.
 3. **신뢰 및 v3 내장**: 로컬 개발 빌드는 `DEV_LOCAL`(타 환경에서는 `UNTRUSTED`). ≤10 MB 비내장 플러그인은 v3 프로젝트에 자동 내장되며 수신자는 **구체화 모드**로 안전하게 연 뒤 명시적으로 **신뢰 및 활성화**를 선택합니다.
 4. **저장소 수락 테스트**: `./gradlew test pluginBuildTest`.
 
 ---
 
-관련: [알고리즘 플러그인](ALGORITHM_PLUGINS.md) · [알고리즘 플러그인 프로토콜](../spec/ALGORITHM_PLUGIN_PROTOCOL.md) · [MCP 저작 가이드](../agent/MCP_AUTHORING.md) · [`plugin-sdk/README.md`](../../../plugin-sdk/README.md)
+관련: [알고리즘 플러그인](ALGORITHM_PLUGINS.md) · [알고리즘 플러그인 프로토콜](../spec/ALGORITHM_PLUGIN_PROTOCOL.md) · [MCP 저작 가이드](../agent/MCP_AUTHORING.md) · [`extensions/plugin-sdk/README.md`](../../../extensions/plugin-sdk/README.md)

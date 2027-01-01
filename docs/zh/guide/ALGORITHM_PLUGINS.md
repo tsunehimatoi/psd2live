@@ -60,11 +60,11 @@
 
 ### 练习构建与安装多语言示例包
 
-仓库在 [examples/plugins/](../../../examples/plugins/README.md) 提供了六语言 Fade 示例（版本 `1.0.1`）以及 [Ribbon Curl 示例](../../../examples/plugins/ribbon-curl/README.md)。以 Kotlin 示例为例：
+仓库在 [extensions/examples/](../../../extensions/examples/README.md) 提供了六语言 Fade 示例（版本 `1.0.1`）以及 [Ribbon Curl 示例](../../../extensions/examples/ribbon-curl/README.md)。以 Kotlin 示例为例：
 
 ```bash
 ./gradlew buildPluginExample
-python3 examples/plugins/package.py --payload build/plugin-example --output build/plugins/kotlin.zip --language kotlin --platform jvm -- '$JAVA' -jar worker.jar
+python3 extensions/examples/package.py --payload build/plugin-example --output build/plugins/kotlin.zip --language kotlin --platform jvm -- '$JAVA' -jar worker.jar
 ```
 
 Windows 使用 `.\gradlew.bat` 与 `python`，并保留 `$JAVA` 的字面值（由 PSD2Live 自动填入内置 Java 路径）。随后在 **设置 → 算法插件** 安装 `build/plugins/kotlin.zip` 即可。
@@ -140,5 +140,5 @@ GUI 与 MCP 共用同一套插件管理服务，常用操作如下（无需打�
 ## 6. 进阶开发入口
 
 - **JVM 契约模块（MIT）**：`:algorithm-api`（当前版本 `1.10.0`）仅依赖 `:format-model` 与序列化库，可通过 `./gradlew :algorithm-api:build` 构建 API 与源码 JAR；`:algorithm-worker` 提供常驻 JVM 工作进程壳。
-- **多语言 SDK**：[plugin-sdk/](../../../plugin-sdk/README.md) 提供 Python / Rust SDK 与打包脚本，[examples/plugins/](../../../examples/plugins/README.md) 提供六语言完整示例。
+- **多语言 SDK**：[extensions/plugin-sdk/](../../../extensions/plugin-sdk/README.md) 提供 Python / Rust SDK 与打包脚本，[extensions/examples/](../../../extensions/examples/README.md) 提供六语言完整示例。
 - **完整协议与契约**：清单字段、`protocol: 1` / `protocol: 2` 通信帧、结构化变更、上下文、读取跟踪与图像输出边界见 [插件协议与契约](../spec/ALGORITHM_PLUGIN_PROTOCOL.md)。

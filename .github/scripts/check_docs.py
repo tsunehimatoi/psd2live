@@ -40,7 +40,7 @@ def check_parity() -> list[str]:
 def check_links() -> list[str]:
     errors: list[str] = []
     targets: list[pathlib.Path] = []
-    for pattern in ("README*.md", "CONTRIBUTING.md", "SECURITY.md"):
+    for pattern in ("README*.md", ".github/CONTRIBUTING.md", ".github/SECURITY.md", ".github/CODE_OF_CONDUCT.md"):
         targets.extend(sorted(ROOT.glob(pattern)))
     targets.extend(sorted(DOCS.rglob("*.md")))
 

@@ -12,13 +12,17 @@ import kotlin.test.assertTrue
 class ModuleDependencyTest {
     private val root = Path.of("").toAbsolutePath().normalize()
     private val dependency = Regex("""project\(\s*(?:path\s*=\s*)?"(:[^\"]+)"""")
+    private val includeAt = Regex("""includeAt\(\s*"(:[^"]+)"\s*,\s*"([^"]+)"\s*\)""")
+    private val moduleDirs: Map<String, Path> by lazy {
+        val settings = root.resolve("settings.gradle.kts").readText()
+        includeAt.findAll(settings).associate { it.groupValues[1] to root.resolve(it.groupValues[2]) }
+    }
+
+    private fun moduleDir(module: String): Path =
+        if (module == ":") root else moduleDirs[module] ?: root.resolve(module.removePrefix(":").replace(':', '/'))
 
     private fun dependencies(module: String): Set<String> {
-        val build = if (module == ":") {
-            root.resolve("build.gradle.kts")
-        } else {
-            root.resolve(module.removePrefix(":").replace(':', '/')).resolve("build.gradle.kts")
-        }
+        val build = moduleDir(module).resolve("build.gradle.kts")
         return dependency.findAll(build.readText()).map { it.groupValues[1] }.toSet()
     }
 
@@ -41,7 +45,7 @@ class ModuleDependencyTest {
         val allowed = setOf(":format-model", ":format-compile", ":algorithm-api", ":format-eval")
         for (module in allowed) {
             assertTrue(closure(module).all { it in allowed }, "$module: ${closure(module)}")
-            val sources = root.resolve(module.removePrefix(":")).resolve("src/main/kotlin")
+            val sources = moduleDir(module).resolve("src/main/kotlin")
             val forbidden = Regex("""org\.umamo|io\.github\.psd2live\.(bridge|targets|core|project|application|algorithms)\b""")
             Files.walk(sources).use { paths ->
                 paths.filter { it.extension == "kt" }.forEach { file ->
@@ -54,7 +58,7 @@ class ModuleDependencyTest {
     }
 
     @Test fun appCoreRemainsPureJvmWithoutComposeSkikoOrLwjgl() {
-        val build = root.resolve("app-core/build.gradle.kts").readText()
+        val build = moduleDir(":app-core").resolve("build.gradle.kts").readText()
         val forbidden = listOf(
             "org.jetbrains.compose",
             "org.jetbrains.kotlin.plugin.compose",

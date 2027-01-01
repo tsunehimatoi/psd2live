@@ -166,7 +166,7 @@ psd2live/
 │  ├─ help/              # 오프라인 검색 도움말 및 매뉴얼 색인
 │  ├─ render/            # 편집 캔버스 및 p2lrt 네이티브 GPU 렌더링
 │  ├─ ui/                # Compose Desktop UI, ViewModel, 테마, 단축키, 인터랙티브 튜토리얼
-│  ├─ i18n/              # 4개 언어 문구 로더(src/main/resources/i18n/)
+│  ├─ i18n/              # 4개 언어 문구 로더(modules/app-core/src/main/resources/i18n/)
 │  └─ util/              # 공용 유틸리티
 ├─ format-model/         # 중립 리깅 IR(MIT)
 ├─ format-compile/       # 내보내기 컴파일 프레임워크 및 손실 리포트(MIT)
@@ -175,7 +175,7 @@ psd2live/
 ├─ algorithm-worker/     # 외부 알고리즘 상주 워커 프로세스 호스트
 ├─ algorithms/           # 내장 알고리즘(binding / geometry / motion / physics / shadow / simulation / swing)
 ├─ targets/              # 내보내기 대상(cubism / raster / psd / spine / runtime / web / gltf / unity / dragonbones)
-├─ plugin-sdk/           # Python / Rust 플러그인 SDK 및 패키징 스크립트
+├─ extensions/plugin-sdk/           # Python / Rust 플러그인 SDK 및 패키징 스크립트
 ├─ plugins/              # 네이티브 플러그인(native-core)
 ├─ runtime/              # 순수 Rust 런타임(p2l-runtime, MIT, 세분화된 gpu-* 경량화 지원), Web / Godot 바인딩
 ├─ native/               # 데스크톱 GUI 전용 독립 네이티브 호스트 크레이트(native/desktop-host -> psd2live_desktop_host; 헤드리스 및 MIT 런타임 제외) 및 선택적 참조 도구
@@ -205,4 +205,4 @@ flowchart LR
 
 ---
 
-관련 문서: [기여 가이드](../../../CONTRIBUTING.md) · [플러그인 개발 및 핫 리로드](PLUGIN_DEVELOPMENT.md) · [외부 런타임 및 Host 설정](EXTERNAL_SDK_SETUP.md) · [CI 및 릴리스](CI_RELEASE.md) · [`build.gradle.kts`](../../../build.gradle.kts)
+관련 문서: [기여 가이드](../../../.github/CONTRIBUTING.md) · [플러그인 개발 및 핫 리로드](PLUGIN_DEVELOPMENT.md) · [외부 런타임 및 Host 설정](EXTERNAL_SDK_SETUP.md) · [CI 및 릴리스](CI_RELEASE.md) · [`build.gradle.kts`](../../../build.gradle.kts)

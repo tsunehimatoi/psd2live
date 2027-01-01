@@ -8,11 +8,14 @@ on:
       - 'README*.md'
       - 'LICENSE'
       - 'THIRD_PARTY_NOTICES.md'
-      - 'licenses/**'
+      - 'docs/licenses/**'
+      - '.github/CONTRIBUTING.md'
+      - '.github/SECURITY.md'
+      - '.github/CODE_OF_CONDUCT.md'
       - '.github/release-notes.md'
       - 'packaging/winget/**'
       - 'packaging/runtime-dist/**'
-      - 'src/main/resources/whatsnew/**'
+      - 'modules/app-core/src/main/resources/whatsnew/**'
       - '.github/ISSUE_TEMPLATE/**'
       - '.github/PULL_REQUEST_TEMPLATE.md'
       - '.github/FUNDING.yml'
@@ -27,11 +30,14 @@ on:
       - 'README*.md'
       - 'LICENSE'
       - 'THIRD_PARTY_NOTICES.md'
-      - 'licenses/**'
+      - 'docs/licenses/**'
+      - '.github/CONTRIBUTING.md'
+      - '.github/SECURITY.md'
+      - '.github/CODE_OF_CONDUCT.md'
       - '.github/release-notes.md'
       - 'packaging/winget/**'
       - 'packaging/runtime-dist/**'
-      - 'src/main/resources/whatsnew/**'
+      - 'modules/app-core/src/main/resources/whatsnew/**'
       - '.github/ISSUE_TEMPLATE/**'
       - '.github/PULL_REQUEST_TEMPLATE.md'
       - '.github/FUNDING.yml'
@@ -183,7 +189,7 @@ jobs:
             **/build/test-results/
             **/build/reports/configuration-cache/
             !runtime/**
-            !plugins/*/target/**
+            !extensions/*/target/**
 
   macos-arm64-check:
     name: Test macOS ARM64 (Metal & Render)
@@ -233,7 +239,7 @@ jobs:
             **/build/reports/tests/
             **/build/test-results/
             !runtime/**
-            !plugins/*/target/**
+            !extensions/*/target/**
 
   macos:
     name: Test and package (${{ matrix.arch }})
@@ -273,4 +279,4 @@ jobs:
             **/build/test-results/
             **/build/reports/configuration-cache/
             !runtime/**
-            !plugins/*/target/**
+            !extensions/*/target/**

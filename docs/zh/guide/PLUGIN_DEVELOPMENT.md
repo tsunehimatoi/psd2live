@@ -13,7 +13,7 @@
 | **`jvm-inprocess-v1`** | Kotlin / Java 高频几何与数值算法 | 宿主进程内执行 + 子优先 `URLClassLoader` + Windows Shadow Copy（无文件锁） | 是 | 追求最低延迟、复用 `:algorithm-api` 与 `:format-model` |
 | **`wasm-inprocess-v1`** | Rust / C / C++ / AssemblyScript 编译的 `.wasm` | 纯 JVM 解释器（Chicory）内存加载，零宿主导入、零文件锁 | 是 | 跨平台分发、安全隔离要求高的轻量算法 |
 | **`external-service-v1`** | Python / PyTorch / ONNX / GPU 推理服务 | 独立子进程隔离，崩溃或显存 OOM 不影响宿主；支持 `externalArtifacts` 共享模型池 | 否（通常 `external-only`） | 重型 AI 推理或需要独立 Python/原生环境 |
-| **传统外部 Worker**（`runtimeMode` 省略或 `jvm-worker`） | Rust / Python / C / C++ / C# / Kotlin 独立进程 | 常驻子进程池（`protocol: 2` 二进制帧或 `protocol: 1` NDJSON） | 视体积而定 | 多语言快速原型、与 `plugin-sdk/` 配套 |
+| **传统外部 Worker**（`runtimeMode` 省略或 `jvm-worker`） | Rust / Python / C / C++ / C# / Kotlin 独立进程 | 常驻子进程池（`protocol: 2` 二进制帧或 `protocol: 1` NDJSON） | 视体积而定 | 多语言快速原型、与 `extensions/plugin-sdk/` 配套 |
 
 ---
 
@@ -25,7 +25,7 @@
 
 - 当前 `host_api_version`、支持的 `protocol`（`1..2`）与 `context_version`（`1..2`）；
 - 本机 JDK 25+ 与 Gradle 检测结果；
-- 自动释放到 `~/.psd2live/plugin-sdk/<host_api_version>/` 的宿主 SDK JAR 路径（可用 `-Dpsd2live.sdkDir` 或 `PSD2LIVE_SDK_DIR` 覆盖）；
+- 自动释放到 `~/.psd2live/extensions/plugin-sdk/<host_api_version>/` 的宿主 SDK JAR 路径（可用 `-Dpsd2live.sdkDir` 或 `PSD2LIVE_SDK_DIR` 覆盖）；
 - 支持的 `targets`、`components`、`config_schema_keywords`、`ui_field_types` 与最小示例。
 
 ### 2.2 方式 A：Kotlin 托管构建（`managed_build`）
@@ -39,14 +39,14 @@
 
 ### 2.3 方式 B：多语言预构建包（`built_package`：Rust / Python / WASM / C / C++ / C#）
 
-适合使用 `plugin-sdk/`（Python / Rust）或自建工具链的插件：
+适合使用 `extensions/plugin-sdk/`（Python / Rust）或自建工具链的插件：
 
 1. **参考模板与 SDK**：
-   - Python / Rust SDK 与通用打包器位于 [`plugin-sdk/`](../../../plugin-sdk/README.md)（`python/psd2live_plugin.py`、`rust/psd2live_plugin_sdk/`、`pack.py`）；
-   - 六语言示例与测试脚本位于 [`examples/plugins/`](../../../examples/plugins/README.md)；
-   - Rust 原生多算法参考实现位于 `plugins/native-core/`。
-2. **本地打包**：运行 `python plugin-sdk/pack.py <插件目录>` 生成含 SHA-256 校验映射的 `plugin.json` 与 `.zip`。
-3. **协议联调（外部 Worker）**：运行 `python examples/plugins/test_fade.py -- <启动命令>` 发送标准探测请求，快速验证帧格式与输出命令。
+   - Python / Rust SDK 与通用打包器位于 [`extensions/plugin-sdk/`](../../../extensions/plugin-sdk/README.md)（`python/psd2live_plugin.py`、`rust/psd2live_plugin_sdk/`、`pack.py`）；
+   - 六语言示例与测试脚本位于 [`extensions/examples/`](../../../extensions/examples/README.md)；
+   - Rust 原生多算法参考实现位于 `extensions/native-core/`。
+2. **本地打包**：运行 `python extensions/plugin-sdk/pack.py <插件目录>` 生成含 SHA-256 校验映射的 `plugin.json` 与 `.zip`。
+3. **协议联调（外部 Worker）**：运行 `python extensions/examples/test_fade.py -- <启动命令>` 发送标准探测请求，快速验证帧格式与输出命令。
 4. **注册为开发源**：调用 `plugin_dev(op=register, mode="built_package", path="<构建目录或.zip>")`，即可无缝接入下节的热重载闭环。
 
 ---
@@ -96,7 +96,7 @@ flowchart LR
 
 1. **导出可分发 `.zip`**：
    - 托管开发制品：调用 `plugin_dev(op=export, artifact_id="...", output_path="...")`，原样保留 `plugin.json`、摘要与依赖锁；
-   - 外部 SDK 插件：运行 `python plugin-sdk/pack.py <插件目录>`。
+   - 外部 SDK 插件：运行 `python extensions/plugin-sdk/pack.py <插件目录>`。
 2. **安装前检查**：使用 `plugin_inspect` 验证清单字段、文件 SHA-256、依赖与冲突，不执行任何安装脚本。
 3. **信任与 v3 工程嵌入**：
    - 本地开发制品处于 `DEV_LOCAL` 信任级，仅在本机执行；导出后在他人机器上默认为 `UNTRUSTED`。
@@ -105,4 +105,4 @@ flowchart LR
 
 ---
 
-相关：[算法插件使用指南](ALGORITHM_PLUGINS.md) · [算法插件协议规范](../spec/ALGORITHM_PLUGIN_PROTOCOL.md) · [MCP 协作指南](../agent/MCP_AUTHORING.md) · [`plugin-sdk/README.md`](../../../plugin-sdk/README.md)
+相关：[算法插件使用指南](ALGORITHM_PLUGINS.md) · [算法插件协议规范](../spec/ALGORITHM_PLUGIN_PROTOCOL.md) · [MCP 协作指南](../agent/MCP_AUTHORING.md) · [`extensions/plugin-sdk/README.md`](../../../extensions/plugin-sdk/README.md)

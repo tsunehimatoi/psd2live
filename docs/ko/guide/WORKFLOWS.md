@@ -90,7 +90,7 @@ flowchart LR
    - Kotlin 관리 빌드: `plugin_dev(op=scaffold)` → `plugin_dev(op=register, mode=managed_build)`;
    - Rust / Python / WASM / 커스텀 빌드: `plugin_dev(op=register, mode=built_package)`.
 3. **빌드 및 핫 리로드 순환**: 코드 수정 → `plugin_dev(op=build)`(`CANDIDATE`) → `modifier(op=code_plan)`(`plan_token`) → `modifier(op=code_apply)`(단일 히스토리 노드 원자 전환; GUI는 **코드 업데이트…**).
-4. **패키징 및 공유**: `plugin_dev(op=export)` 또는 `python plugin-sdk/pack.py`로 SHA-256 검증 `.zip` 생성.
+4. **패키징 및 공유**: `plugin_dev(op=export)` 또는 `python extensions/plugin-sdk/pack.py`로 SHA-256 검증 `.zip` 생성.
 
 자세한 내용은 [플러그인 개발 및 핫 리로드](PLUGIN_DEVELOPMENT.md)를 참고하세요.
 
@@ -98,7 +98,7 @@ flowchart LR
 
 ## 6. 메인 앱 기여 루프
 
-1. **아키텍처 및 경계 확인**: [`CONTRIBUTING.md`](../../../CONTRIBUTING.md)와 [개발 가이드](DEVELOPMENT.md)(MIT/GPL 및 `application`/`ui` 경계) 숙지.
+1. **아키텍처 및 경계 확인**: [`CONTRIBUTING.md`](../../../.github/CONTRIBUTING.md)와 [개발 가이드](DEVELOPMENT.md)(MIT/GPL 및 `application`/`ui` 경계) 숙지.
 2. **구현 및 테스트**: `./gradlew :test --tests "..."` 및 `./gradlew unitTest` 실행; 편집 기능은 실행취소/다시실행 재생·저장 후 재오픈·내보내기 역검증 수행.
 3. **4개 언어 동기화**: `Messages{,_zh_CN,_ja,_ko}.properties`, `manual/`, `docs/{zh,en,ja,ko}/` 동기화.
 4. **PR 제출**: `type(scope): summary` 커밋 형식과 `.github/PULL_REQUEST_TEMPLATE.md` 체크리스트 준수.

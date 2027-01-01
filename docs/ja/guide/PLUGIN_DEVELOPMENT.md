@@ -13,7 +13,7 @@
 | **`jvm-inprocess-v1`** | Kotlin / Java 幾何・数値アルゴリズム | ホスト内子優先 `URLClassLoader` + Windows Shadow Copy（ファイルロック回避） | 可 | 低遅延・`:algorithm-api` / `:format-model` の直接活用 |
 | **`wasm-inprocess-v1`** | Rust / C / C++ / AssemblyScript の `.wasm` | 純 JVM Chicory インタープリタでメモリ実行（ホストインポート・ファイルロックなし） | 可 | クロスプラットフォーム配布・高隔離の軽量アルゴリズム |
 | **`external-service-v1`** | Python / PyTorch / ONNX / GPU 推論 | 独立子プロセス隔離（クラッシュや VRAM OOM がホストに影響しない） | 不可（通常 `external-only`） | 重量級 AI 推論や独立 Python/ネイティブ環境 |
-| **従来型外部ワーカー**（省略または `jvm-worker`） | Rust / Python / C / C++ / C# / Kotlin プロセス | 常駐子プロセスプール（`protocol: 2` バイナリフレーム / `protocol: 1` NDJSON） | サイズ依存 | `plugin-sdk/` を使った多言語プロトタイプ |
+| **従来型外部ワーカー**（省略または `jvm-worker`） | Rust / Python / C / C++ / C# / Kotlin プロセス | 常駐子プロセスプール（`protocol: 2` バイナリフレーム / `protocol: 1` NDJSON） | サイズ依存 | `extensions/plugin-sdk/` を使った多言語プロトタイプ |
 
 ---
 
@@ -25,7 +25,7 @@ MCP `plugin_dev(op=contract)` で以下を取得できます：
 
 - `host_api_version`、対応 `protocol`（`1..2`）、`context_version`（`1..2`）；
 - ローカル JDK 25+ / Gradle 検出結果；
-- ホスト SDK JAR 展開先（`~/.psd2live/plugin-sdk/<host_api_version>/`、`-Dpsd2live.sdkDir` / `PSD2LIVE_SDK_DIR` で上書き可）；
+- ホスト SDK JAR 展開先（`~/.psd2live/extensions/plugin-sdk/<host_api_version>/`、`-Dpsd2live.sdkDir` / `PSD2LIVE_SDK_DIR` で上書き可）；
 - 対応 `targets`、`components`、`config_schema_keywords`、`ui_field_types`、`minimal_example`。
 
 ### 2.2 パターン A：Kotlin マネージドビルド（`managed_build`）
@@ -37,9 +37,9 @@ MCP `plugin_dev(op=contract)` で以下を取得できます：
 
 ### 2.3 パターン B：多言語ビルド済みパッケージ（`built_package`：Rust / Python / WASM / C / C++ / C#）
 
-1. **SDK とサンプル**：[`plugin-sdk/`](../../../plugin-sdk/README.md)（Python / Rust SDK と `pack.py`）、[`examples/plugins/`](../../../examples/plugins/README.md)（6 言語サンプルとテストハーネス）、`plugins/native-core/`（Rust マルチアルゴリズム実装）。
-2. **パッケージ化**：`python plugin-sdk/pack.py <dir>` で SHA-256 マップ付き `plugin.json` と `.zip` を生成。
-3. **ローカルプロトコル検証**：`python examples/plugins/test_fade.py -- <cmd>` でフレームとコマンド出力を確認。
+1. **SDK とサンプル**：[`extensions/plugin-sdk/`](../../../extensions/plugin-sdk/README.md)（Python / Rust SDK と `pack.py`）、[`extensions/examples/`](../../../extensions/examples/README.md)（6 言語サンプルとテストハーネス）、`extensions/native-core/`（Rust マルチアルゴリズム実装）。
+2. **パッケージ化**：`python extensions/plugin-sdk/pack.py <dir>` で SHA-256 マップ付き `plugin.json` と `.zip` を生成。
+3. **ローカルプロトコル検証**：`python extensions/examples/test_fade.py -- <cmd>` でフレームとコマンド出力を確認。
 4. **開発ソース登録**：`plugin_dev(op=register, mode="built_package", path="<dir-or-zip>")` で以下のホットリロード循環に組み込み。
 
 ---
@@ -84,11 +84,11 @@ flowchart LR
 
 ## 4. 配布・信頼モデル・テスト
 
-1. **配布用 `.zip` 出力**：`plugin_dev(op=export, ...)` または `python plugin-sdk/pack.py <dir>`。
+1. **配布用 `.zip` 出力**：`plugin_dev(op=export, ...)` または `python extensions/plugin-sdk/pack.py <dir>`。
 2. **導入前検査**：`plugin_inspect` でコード実行なしにマニフェスト・SHA-256・依存/競合を検査。
 3. **信頼と v3 埋め込み**：ローカル開発ビルドは `DEV_LOCAL`（他環境へ渡すと `UNTRUSTED`）。≤10 MB の非組み込みプラグインは v3 工程へ自動埋め込みされ、受取側は **マテリアライズドモード** で安全に開いた後、明示的に **信頼して有効化** を選択します。
 4. **リポジトリ受け入れテスト**：`./gradlew test pluginBuildTest`。
 
 ---
 
-関連：[アルゴリズムプラグイン](ALGORITHM_PLUGINS.md) · [アルゴリズムプラグインプロトコル](../spec/ALGORITHM_PLUGIN_PROTOCOL.md) · [MCP オーサリング](../agent/MCP_AUTHORING.md) · [`plugin-sdk/README.md`](../../../plugin-sdk/README.md)
+関連：[アルゴリズムプラグイン](ALGORITHM_PLUGINS.md) · [アルゴリズムプラグインプロトコル](../spec/ALGORITHM_PLUGIN_PROTOCOL.md) · [MCP オーサリング](../agent/MCP_AUTHORING.md) · [`extensions/plugin-sdk/README.md`](../../../extensions/plugin-sdk/README.md)

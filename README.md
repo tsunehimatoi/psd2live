@@ -21,7 +21,7 @@
 | **Creators** | Author 2D rigs, cloth simulation, logic graphs, and animations in `p2l-desktop`, optionally assisted by lightweight auto-rigging | [Download](#download) · [Quick Start](#quick-start) · [Desktop Editor](#desktop-editor) · [Demos](#demos-and-conformance) |
 | **App & Engine Developers** | Embed MIT-licensed `p2l-runtime`, inspect models in `p2l-player`, or compile multi-target bundles from neutral `RigIR` | [Overview](#overview-and-architecture) · [Runtime and Viewer](#runtime-and-viewer) · [Import and Export](#import-and-export) · [Bindings](runtime/bindings/README.md) |
 | **AI & Batch Automation** | Drive the headless core engine and rollback-capable history via `p2l-cli`, `p2l-mcp`, or `p2l companion` | [Headless Engine and Agents](#headless-engine-and-agents) · [**README4AGENT.md**](README4AGENT.md) |
-| **Plugin Authors & Contributors** | Build algorithm/modifier plugins on `plugin-sdk`, bridge external image pipelines, or build from source | [Modifiers and Plugins](#modifiers-and-plugins) · [`plugin-sdk/`](plugin-sdk/) · [Build from Source](#build-from-source) |
+| **Plugin Authors & Contributors** | Build algorithm/modifier plugins on `plugin-sdk`, bridge external image pipelines, or build from source | [Modifiers and Plugins](#modifiers-and-plugins) · [`extensions/plugin-sdk/`](extensions/plugin-sdk/) · [Build from Source](#build-from-source) |
 
 ---
 
@@ -81,7 +81,7 @@ flowchart LR
 | --- | --- | --- | --- |
 | **Editor Core** | Headless core managing unified asset/scene/atlas state, deformation primitives, legacy migration, and branching history | `src/.../{document,rig,core,project,migration,history,application}` | GPL-3.0 |
 | **Neutral IR & Compiler** | `RigIR` model, evaluation bridge, and multi-target export framework with structured loss reports | `format-model` · `format-compile` · `format-eval` · `targets/*` | MIT (`targets/{cubism,psd}` code is GPL-3.0; workflows touching Cubism formats must also comply with the [Third-Party Notice](#third-party-formats-and-components-notice)) |
-| **Modifiers & Plugins** | Non-destructive modifier stack, built-in algorithm modules, and multi-language plugin SDK / bridges | `core/modifier` · `algorithms/*` · [`plugin-sdk/`](plugin-sdk/) · [`bridges/`](bridges/comfyui-psd2live-bridge/README.md) | MIT (SDK/API) / GPL-3.0 |
+| **Modifiers & Plugins** | Non-destructive modifier stack, built-in algorithm modules, and multi-language plugin SDK / bridges | `core/modifier` · `algorithms/*` · [`extensions/plugin-sdk/`](extensions/plugin-sdk/) · [`bridges/`](extensions/comfyui-bridge/README.md) | MIT (SDK/API) / GPL-3.0 |
 | **`p2l-desktop`** | Modular desktop 2D rigging & animation editor; includes `p2l companion` single-panel tray mode | `p2l` / `p2l-desktop` / `p2l companion` | GPL-3.0 |
 | **`p2l-cli`** | Headless CLI engine: daemon (`server`), parameterized calls (`call`), offline manual (`help`), and batch export | `p2l` / `p2l-cli` | GPL-3.0 |
 | **`p2l-mcp`** | Local MCP interface for AI Agents sharing the desktop operation contract and atomic commits | `p2l mcp` / `p2l-mcp` ([README4AGENT](README4AGENT.md)) | GPL-3.0 |
@@ -108,7 +108,7 @@ A standalone 2D rigging and animation workbench (`p2l` / `p2l-desktop`) organizi
 ## Modifiers and Plugins
 
 - **Non-Destructive Modifiers Coexisting with Manual Edits**: Streamline meshing, auto-rigging, swing generation, and cloth simulation run as modifier nodes; manual vertex edits made on top of modifier outputs persist across parameter updates, and **Clean Apply** flattens modifiers into ordinary deformers and keyforms on finalization.
-- **Multi-Language Plugin Extensions**: Built-in algorithms and external plugins share the same public contract via [`plugin-sdk/`](plugin-sdk/) (Rust / Python / JVM / WebAssembly) or external processes for custom rigging, geometry, physics, and pipeline tools (including the [ComfyUI bridge](bridges/comfyui-psd2live-bridge/README.md)).
+- **Multi-Language Plugin Extensions**: Built-in algorithms and external plugins share the same public contract via [`extensions/plugin-sdk/`](extensions/plugin-sdk/) (Rust / Python / JVM / WebAssembly) or external processes for custom rigging, geometry, physics, and pipeline tools (including the [ComfyUI bridge](extensions/comfyui-bridge/README.md)).
 - **Untrusted Code Isolation**: Opening external projects carrying embedded plugins displays saved materialized outputs by default without automatically executing untrusted plugin code.
 
 ---
@@ -373,7 +373,7 @@ Browse the full [Documentation Index](docs/en/README.md), public [Examples Repos
 - **[GitHub Issues](https://github.com/tsunehimatoi/psd2live/issues)**: Report reproducible defects or export/rigging regressions (include OS, reproduction steps, and logs).
 - **[GitHub Discussions](https://github.com/tsunehimatoi/psd2live/discussions)**: Usage help (`Q&A`), works (`Showcase`), plugin exchange (`Plugins & Modifiers`), and proposals (`RFCs`).
 - **Ways to Contribute**: Build standalone algorithm/modifier plugins on `plugin-sdk`; write lightweight host integrations on `p2l-runtime`; submit open-licensed artwork or topology benchmarks to the [examples repository](https://github.com/tsunehimatoi/psd2live-examples/issues/new/choose), or improve four-language docs.
-- **Submitting Code**: Read [CONTRIBUTING.md](CONTRIBUTING.md) and confirm `./gradlew test` passes; new editing capabilities must support project persistence and replay.
+- **Submitting Code**: Read [CONTRIBUTING.md](.github/CONTRIBUTING.md) and confirm `./gradlew test` passes; new editing capabilities must support project persistence and replay.
 - **Sponsorship & Donations**: If this tool helps your work, see [Sponsorship & Donations](docs/en/SPONSOR.md).
 
 ## License
@@ -381,7 +381,7 @@ Browse the full [Documentation Index](docs/en/README.md), public [Examples Repos
 | Repository Code Scope | Open-Source License |
 | --- | --- |
 | Desktop & headless main application (incl. desktop GUI native bridge `native/desktop-host`), external worker & built-in algorithm modules (`algorithm-worker`, `algorithms/*`), Cubism and PSD target modules (`targets/cubism`, `targets/psd`) | [GPL-3.0](LICENSE) |
-| Neutral rig IR (`format-model`), evaluation bridge (`format-eval`), compilation framework (`format-compile`), algorithm API (`algorithm-api`), plugin SDK (`plugin-sdk/`), open export targets (`targets/runtime`, `targets/web`, `targets/raster`, and other MIT target modules), Rust runtime `runtime/` (incl. `runtime/godot/`) | MIT, reusable standalone |
+| Neutral rig IR (`format-model`), evaluation bridge (`format-eval`), compilation framework (`format-compile`), algorithm API (`algorithm-api`), plugin SDK (`extensions/plugin-sdk/`), open export targets (`targets/runtime`, `targets/web`, `targets/raster`, and other MIT target modules), Rust runtime `runtime/` (incl. `runtime/godot/`) | MIT, reusable standalone |
 
 The combined application source is released under GPL-3.0; see each module's `LICENSE`, [Export Targets](docs/en/spec/EXPORT_TARGETS.md), and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Note: the table above covers only the open-source licenses of code in this repository; any workflow involving third-party proprietary formats, the official editor, or official SDKs is additionally subject to the third-party terms below.
 

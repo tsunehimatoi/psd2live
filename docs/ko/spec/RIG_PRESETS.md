@@ -22,7 +22,7 @@
 
 ## 레지스트리와 레시피 규칙
 
-`src/main/kotlin/io/github/psd2live/core/recipe/RigModules.kt`가 유일한 권위 레지스트리입니다.
+`modules/app-core/src/main/kotlin/io/github/psd2live/core/recipe/RigModules.kt`가 유일한 권위 레지스트리입니다.
 
 - **기본 알고리즘**: 각 부위의 첫 번째 항목은 항상 `<부위>/legacy`이며, 새 알고리즘은 그 뒤에 등록되고 마지막 항목이 신규 프로젝트의 기본값이 됩니다.
 - **모듈 메타데이터**: 각 모듈은 중요도(`CORE` / `MAJOR` / `MINOR`), 의존성(`requires`), 소재 적용 조건(`applies`), 추가 파라미터, 비활성 시 예상 비용, 물리 그룹, 선택적 구버전 스위치 매핑을 선언합니다.

@@ -90,7 +90,7 @@ flowchart LR
    - Kotlin マネージドビルド：`plugin_dev(op=scaffold)` → `plugin_dev(op=register, mode=managed_build)`；
    - Rust / Python / WASM / カスタムビルド：`plugin_dev(op=register, mode=built_package)`。
 3. **ビルド＆ホットリロード循環**：コード編集 → `plugin_dev(op=build)` で `CANDIDATE` 成果物を生成 → `modifier(op=code_plan)` で検証し `plan_token` を発行 → `modifier(op=code_apply)` で単一履歴ノードとしてシームレス切替（GUI ではモディファイアスタックの **コードを更新…** をクリック）。
-4. **パッケージングと配布**：`plugin_dev(op=export)` または `python plugin-sdk/pack.py` で SHA-256 マニフェスト付き `.zip` を生成。
+4. **パッケージングと配布**：`plugin_dev(op=export)` または `python extensions/plugin-sdk/pack.py` で SHA-256 マニフェスト付き `.zip` を生成。
 
 詳細は [プラグイン開発とホットリロード](PLUGIN_DEVELOPMENT.md) を参照してください。
 
@@ -98,7 +98,7 @@ flowchart LR
 
 ## 6. 本体ソースコードへのコントリビューション
 
-1. **モジュールと境界を確認**：[`CONTRIBUTING.md`](../../../CONTRIBUTING.md) と [開発ガイド](DEVELOPMENT.md) を読み、MIT / GPL および `application` / `ui` の依存境界を確認。
+1. **モジュールと境界を確認**：[`CONTRIBUTING.md`](../../../.github/CONTRIBUTING.md) と [開発ガイド](DEVELOPMENT.md) を読み、MIT / GPL および `application` / `ui` の依存境界を確認。
 2. **実装とセルフテスト**：変更後にターゲットテスト `./gradlew :test --tests "..."` と高速回帰 `./gradlew unitTest` を実行。編集機能に関わる変更はアンドゥ / リドゥ、保存再オープン、書き出し読戻しを検証。
 3. **4 言語同期**：`Messages{,_zh_CN,_ja,_ko}.properties`、内蔵マニュアル `manual/`、正式ドキュメント `docs/{zh,en,ja,ko}/` を同期。
 4. **PR 提出**：`type(scope): summary` 形式でコミットメッセージを記述し、`.github/PULL_REQUEST_TEMPLATE.md` のチェックリストを完了。

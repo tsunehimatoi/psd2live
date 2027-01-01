@@ -37,7 +37,7 @@ class TestHygieneContractTest {
 	}
 
 	@Test fun buildGradleTaskClosuresDoNotCaptureScriptProperties() {
-		val gradleFiles = listOf("build.gradle.kts", "app-core/build.gradle.kts")
+		val gradleFiles = listOf("build.gradle.kts", "modules/app-core/build.gradle.kts")
 			.map { it to SourceScanCache.repoRoot.resolve(it) }
 			.filter { Files.isRegularFile(it.second) }
 		val offenders = ArrayList<String>()

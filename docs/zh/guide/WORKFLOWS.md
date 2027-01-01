@@ -90,7 +90,7 @@ flowchart LR
    - Kotlin 托管构建：`plugin_dev(op=scaffold)` → `plugin_dev(op=register, mode=managed_build)`；
    - Rust / Python / WASM / 自定义构建：`plugin_dev(op=register, mode=built_package)`。
 3. **构建与热重载循环**：修改代码 → `plugin_dev(op=build)` 生成 `CANDIDATE` 制品 → `modifier(op=code_plan)` 校验并签发 `plan_token` → `modifier(op=code_apply)` 单历史节点无缝切换（或在 GUI 修改器栈点击 **更新代码…**）。
-4. **打包与分发**：`plugin_dev(op=export)` 或 `python plugin-sdk/pack.py` 生成带 SHA-256 清单的 `.zip`。
+4. **打包与分发**：`plugin_dev(op=export)` 或 `python extensions/plugin-sdk/pack.py` 生成带 SHA-256 清单的 `.zip`。
 
 详见 [插件开发与热重载指南](PLUGIN_DEVELOPMENT.md)。
 
@@ -98,7 +98,7 @@ flowchart LR
 
 ## 6. 主程序源码贡献闭环
 
-1. **定位模块与边界**：阅读 [`CONTRIBUTING.md`](../../../CONTRIBUTING.md) 与 [开发指南](DEVELOPMENT.md)，确认 MIT / GPL 与 `application` / `ui` 依赖边界。
+1. **定位模块与边界**：阅读 [`CONTRIBUTING.md`](../../../.github/CONTRIBUTING.md) 与 [开发指南](DEVELOPMENT.md)，确认 MIT / GPL 与 `application` / `ui` 依赖边界。
 2. **实现与自测**：改动后运行定向测试 `./gradlew :test --tests "..."` 与快速回归 `./gradlew unitTest`；涉及编辑功能须验证撤销/重做、保存重开与导出读回。
 3. **四语同步**：同步 `Messages{,_zh_CN,_ja,_ko}.properties`、内置手册 `manual/` 与正式文档 `docs/{zh,en,ja,ko}/`。
 4. **提交 PR**：按 `type(scope): summary` 书写提交信息，对照 `.github/PULL_REQUEST_TEMPLATE.md` 完成检查项。

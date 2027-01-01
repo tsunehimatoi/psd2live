@@ -60,11 +60,11 @@
 
 ### 다국어 예제 패키지 빌드 및 설치 연습
 
-저장소의 [examples/plugins/](../../../examples/plugins/README.md)에 6개 언어용 Fade 예제(버전 `1.0.1`)와 [Ribbon Curl 예제](../../../examples/plugins/ribbon-curl/README.md)가 제공됩니다. Kotlin 예제 기준:
+저장소의 [extensions/examples/](../../../extensions/examples/README.md)에 6개 언어용 Fade 예제(버전 `1.0.1`)와 [Ribbon Curl 예제](../../../extensions/examples/ribbon-curl/README.md)가 제공됩니다. Kotlin 예제 기준:
 
 ```bash
 ./gradlew buildPluginExample
-python3 examples/plugins/package.py --payload build/plugin-example --output build/plugins/kotlin.zip --language kotlin --platform jvm -- '$JAVA' -jar worker.jar
+python3 extensions/examples/package.py --payload build/plugin-example --output build/plugins/kotlin.zip --language kotlin --platform jvm -- '$JAVA' -jar worker.jar
 ```
 
 Windows에서는 `.\gradlew.bat`와 `python`을 사용하며 `$JAVA`는 문자열 그대로 유지하세요(PSD2Live가 내장 Java 경로로 자동 치환합니다). 그다음 **설정 → 알고리즘 플러그인**에서 `build/plugins/kotlin.zip`을 설치하면 됩니다.
@@ -140,5 +140,5 @@ GUI와 MCP는 동일한 플러그인 관리 서비스를 공유합니다. 주요
 ## 6. 심화 개발 안내
 
 - **JVM 계약 모듈(MIT)**: `:algorithm-api`(현재 버전 `1.10.0`)는 `:format-model`과 직렬화 라이브러리만 의존하며 `./gradlew :algorithm-api:build`로 API 및 소스 JAR을 빌드할 수 있습니다. `:algorithm-worker`는 상주 JVM 워커 프로세스 셸을 제공합니다.
-- **다국어 SDK**: [plugin-sdk/](../../../plugin-sdk/README.md)에 Python / Rust SDK와 패키징 스크립트가 있으며, [examples/plugins/](../../../examples/plugins/README.md)에 6개 언어 전체 예제가 있습니다.
+- **다국어 SDK**: [extensions/plugin-sdk/](../../../extensions/plugin-sdk/README.md)에 Python / Rust SDK와 패키징 스크립트가 있으며, [extensions/examples/](../../../extensions/examples/README.md)에 6개 언어 전체 예제가 있습니다.
 - **전체 프로토콜 및 계약**: 매니페스트 필드, `protocol: 1` / `protocol: 2` 통신 프레임, 구조화 변경, 컨텍스트, 읽기 추적, 이미지 출력 경계는 [플러그인 프로토콜 및 계약](../spec/ALGORITHM_PLUGIN_PROTOCOL.md)을 참고하세요.

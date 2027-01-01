@@ -36,7 +36,7 @@ PSD2Live does not bundle or redistribute FFmpeg in release packages. Video and a
 `src/main/resources/skinning/mhr-joints.tsv` contains modified, sampled sagittal surface cages
 derived from Meta's [MHR v1.0.1 model assets](https://github.com/facebookresearch/MHR/releases/tag/v1.0.1).
 The model and its assets are licensed under Apache-2.0; the asset license is reproduced in
-`licenses/MHR.txt`. The original model is not distributed with PSD2Live.
+`docs/licenses/MHR.txt`. The original model is not distributed with PSD2Live.
 `tools/research/extract_mhr_joint_templates.py` records the sampling procedure. These small
 pose references guide local knee and elbow deformation; they do not constitute a biomechanical model.
 

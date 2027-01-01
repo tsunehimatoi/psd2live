@@ -15,7 +15,7 @@
 | **既有 2D 绑定经验者** | [术语表](zh/guide/GLOSSARY.md) → [操作速查](zh/guide/USER_GUIDE.md) → [预设与修改器](zh/guide/MODIFIERS.md) |
 | **AI / MCP 协作用户与 Agent** | [MCP 协作指南](zh/agent/MCP_AUTHORING.md) → [端到端流程指引](zh/guide/WORKFLOWS.md) → [Agent 协作边界](zh/agent/AGENT_DESIGN.md) |
 | **算法插件开发者** | [插件开发与热重载](zh/guide/PLUGIN_DEVELOPMENT.md) → [算法插件协议规范](zh/spec/ALGORITHM_PLUGIN_PROTOCOL.md) → [算法插件](zh/guide/ALGORITHM_PLUGINS.md) |
-| **主程序贡献者 / Coding Agent** | [贡献指南（含 1 分钟仓库地图）](../CONTRIBUTING.md) → [开发与命令行](zh/guide/DEVELOPMENT.md) → [安全策略](../SECURITY.md) |
+| **主程序贡献者 / Coding Agent** | [贡献指南（含 1 分钟仓库地图）](../.github/CONTRIBUTING.md) → [开发与命令行](zh/guide/DEVELOPMENT.md) → [安全策略](../.github/SECURITY.md) |
 
 ## 目录结构
 
@@ -65,8 +65,8 @@ docs/
 | --- | --- |
 | [开发与命令行](zh/guide/DEVELOPMENT.md) | 源码运行、CLI 参数、模块结构、开发配方、测试与打包 |
 | [插件开发与热重载](zh/guide/PLUGIN_DEVELOPMENT.md) | 运行时选型、多语言开发、MCP/GUI 热重载闭环与打包分发 |
-| [贡献指南](../CONTRIBUTING.md) | 分支/提交规范、MIT/GPL 红线、Issue/PR 检查清单与 Agent 仓库地图 |
-| [安全策略](../SECURITY.md) | 漏洞反馈渠道、本地 MCP 与插件信任隔离边界 |
+| [贡献指南](../.github/CONTRIBUTING.md) | 分支/提交规范、MIT/GPL 红线、Issue/PR 检查清单与 Agent 仓库地图 |
+| [安全策略](../.github/SECURITY.md) | 漏洞反馈渠道、本地 MCP 与插件信任隔离边界 |
 | [外部运行库与 Host 配置](zh/guide/EXTERNAL_SDK_SETUP.md) | 本地 `.moc3` 运行库配置与 `p2lrt` Host 编译选项 |
 | [CI 与发行](zh/guide/CI_RELEASE.md) | GitHub Actions 持续集成与多平台发行打包流程 |
 
@@ -97,8 +97,8 @@ docs/
 ## 子模块与辅助说明
 
 - [示例素材与输出](../examples/readme.md)
-- [算法插件示例](../examples/plugins/README.md)
-- [独立插件 SDK](../plugin-sdk/README.md)
+- [算法插件示例](../extensions/examples/README.md)
+- [独立插件 SDK](../extensions/plugin-sdk/README.md)
 - [原生桥接构建脚本](../native/README.md)
 - [运行时多语言与平台绑定](../runtime/bindings/README.md)
 - [Godot 4 运行时节点](../runtime/godot/README.md)

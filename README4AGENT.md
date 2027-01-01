@@ -16,7 +16,7 @@ The PSD2Live suite splits cleanly across authoring, headless automation, embedda
 | **`p2l-mcp`** | Local MCP server (Streamable HTTP) and native `stdio` bridge sharing the exact same commands and branching history | `p2l mcp` / `p2l-mcp` (this repo) | GPL-3.0 |
 | **`p2l-runtime`** | Pure-Rust embeddable runtime (C ABI 1.8, pure 2D layered mesh scene + `p2l_gpu_target_gl_framebuffer`, granular `gpu-*` features / `-lite` C SDKs / `strip = "symbols"`, zero desktop GUI hooks) for `.p2lrt` and optional `.moc3` host loading | [`runtime/`](runtime/) · [`tsunehimatoi/p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime) | MIT |
 | **`p2l-player`** | Standalone lightweight cross-platform model viewer built on `p2l-runtime` (`.p2lrt` & Cubism models, transparent desktop, pin, parameters, animation) | [`tsunehimatoi/p2l-player`](https://github.com/tsunehimatoi/p2l-player) | MIT |
-| **`plugin-sdk` & Bridges** | External algorithm/modifier plugin SDK ([`plugin-sdk/`](plugin-sdk/)), ComfyUI bridge ([`bridges/`](bridges/comfyui-psd2live-bridge/README.md)), and examples | [`psd2live-examples`](https://github.com/tsunehimatoi/psd2live-examples) | MIT / GPL-3.0 |
+| **`plugin-sdk` & Bridges** | External algorithm/modifier plugin SDK ([`extensions/plugin-sdk/`](extensions/plugin-sdk/)), ComfyUI bridge ([`bridges/`](extensions/comfyui-bridge/README.md)), and examples | [`psd2live-examples`](https://github.com/tsunehimatoi/psd2live-examples) | MIT / GPL-3.0 |
 
 PSD2Live provides **complete, deterministic 2D rigging & animation infrastructure**—not bundled modeling skills, character-design prompts, or aesthetic judgment.
 
@@ -230,7 +230,7 @@ If you hit a genuine, reproducible bug in PSD2Live (crash, unexpected `output_co
      - PSD2Live version, OS/arch, and release variant (Desktop / Headless Portable / Fat JAR / source).
      - Exact CLI or MCP command, sanitized request payload, exit code / `error.code`, and expected vs. actual behavior.
      - Minimal synthetic reproduction steps.
-   - Or open a Pull Request following [`CONTRIBUTING.md`](CONTRIBUTING.md) (respecting MIT/GPL module boundaries, single-source authoritative state and history persistence, deterministic IDs, 4-language parity where applicable, and passing `./gradlew test`).
+   - Or open a Pull Request following [`CONTRIBUTING.md`](.github/CONTRIBUTING.md) (respecting MIT/GPL module boundaries, single-source authoritative state and history persistence, deterministic IDs, 4-language parity where applicable, and passing `./gradlew test`).
 3. **Never share or upload** private user artwork, `.psd` / `.psd2live` files, local paths, access tokens, or third-party proprietary SDK binaries without explicit user consent.
 
 ---
@@ -241,4 +241,4 @@ If you hit a genuine, reproducible bug in PSD2Live (crash, unexpected `output_co
 - Agent architecture & safety boundaries: [`docs/en/agent/AGENT_DESIGN.md`](docs/en/agent/AGENT_DESIGN.md)
 - End-to-end GUI / CLI / MCP workflows: [`docs/en/guide/WORKFLOWS.md`](docs/en/guide/WORKFLOWS.md)
 - Plugin development & hot reload: [`docs/en/guide/PLUGIN_DEVELOPMENT.md`](docs/en/guide/PLUGIN_DEVELOPMENT.md)
-- Repository map & contributor invariants: [`CONTRIBUTING.md`](CONTRIBUTING.md)
+- Repository map & contributor invariants: [`CONTRIBUTING.md`](.github/CONTRIBUTING.md)

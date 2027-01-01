@@ -29,4 +29,4 @@
    - **macOS**：`PSD2Live-<version>-macos-{x86_64,arm64}.dmg`、`PSD2Live-<version>-macos-{x86_64,arm64}-headless.tar.gz`
    - **跨平台无头包**：`PSD2Live-<version>-headless.jar`
 
-第三方组件、安全与签名说明详见 [THIRD_PARTY_NOTICES.md](../../../THIRD_PARTY_NOTICES.md) 与 [SECURITY.md](../../../SECURITY.md)。
+第三方组件、安全与签名说明详见 [THIRD_PARTY_NOTICES.md](../../../THIRD_PARTY_NOTICES.md) 与 [SECURITY.md](../../../.github/SECURITY.md)。

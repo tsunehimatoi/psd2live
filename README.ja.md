@@ -21,7 +21,7 @@
 | **クリエイター** | `p2l-desktop` で 2D リギング、クロス模擬、ロジック図、アニメーションを作り込み、必要時に軽量な自動セットアップを併用 | [ダウンロード](#ダウンロード) · [クイックスタート](#クイックスタート) · [デスクトップエディター](#デスクトップエディター) · [機能デモ](#機能デモと一致性検証) |
 | **アプリ・エンジン開発者** | MIT ライセンスの `p2l-runtime` を組み込む、`p2l-player` でモデルを確認する、または中立 `RigIR` から各ターゲットへ出力 | [全体構成](#全体構成とアーキテクチャ) · [ランタイムとビューアー](#ランタイムとビューアー) · [読み込みと書き出し](#読み込みと書き出し) · [バインディング](runtime/bindings/README.ja.md) |
 | **AI・バッチ自動化** | `p2l-cli`、`p2l-mcp`、または `p2l companion` からヘッドレスコアと巻き戻し可能な編集履歴を操作 | [ヘッドレスエンジンと Agent](#ヘッドレスエンジンと-agent) · [**README4AGENT.md**](README4AGENT.md) |
-| **プラグイン開発・コントリビュート** | `plugin-sdk` でアルゴリズム／モディファイアを開発、外部画像パイプラインを接続、またはソースからビルド | [モディファイアとプラグイン](#モディファイアとプラグイン) · [`plugin-sdk/`](plugin-sdk/) · [ソースからビルド](#ソースからビルド) |
+| **プラグイン開発・コントリビュート** | `plugin-sdk` でアルゴリズム／モディファイアを開発、外部画像パイプラインを接続、またはソースからビルド | [モディファイアとプラグイン](#モディファイアとプラグイン) · [`extensions/plugin-sdk/`](extensions/plugin-sdk/) · [ソースからビルド](#ソースからビルド) |
 
 ---
 
@@ -81,7 +81,7 @@ flowchart LR
 | --- | --- | --- | --- |
 | **Editor Core** | ヘッドレス核：統一素材／シーン／アトラス状態、変形原語、旧形式移行、ブランチ履歴を管理 | `src/.../{document,rig,core,project,migration,history,application}` | GPL-3.0 |
 | **中立 IR とコンパイル層** | `RigIR` モデル、評価ブリッジ、構造化損失レポート付きマルチターゲット書き出し基盤 | `format-model` · `format-compile` · `format-eval` · `targets/*` | MIT（`targets/{cubism,psd}` のコードは GPL-3.0。Cubism 形式に関わる利用は[サードパーティ注記](#サードパーティ形式とコンポーネントに関する注記notice)も要遵守） |
-| **モディファイアとプラグイン** | 非破壊モディファイアスタック、内蔵アルゴリズム群、多言語プラグイン SDK／外部ブリッジ | `core/modifier` · `algorithms/*` · [`plugin-sdk/`](plugin-sdk/) · [`bridges/`](bridges/comfyui-psd2live-bridge/README.md) | MIT（SDK/API）/ GPL-3.0 |
+| **モディファイアとプラグイン** | 非破壊モディファイアスタック、内蔵アルゴリズム群、多言語プラグイン SDK／外部ブリッジ | `core/modifier` · `algorithms/*` · [`extensions/plugin-sdk/`](extensions/plugin-sdk/) · [`bridges/`](extensions/comfyui-bridge/README.md) | MIT（SDK/API）/ GPL-3.0 |
 | **`p2l-desktop`** | モジュラー型デスクトップ 2D リギング＆アニメーションエディター。`p2l companion` 単一パネル展開に対応 | `p2l` / `p2l-desktop` / `p2l companion` | GPL-3.0 |
 | **`p2l-cli`** | ヘッドレス CLI エンジン：デーモン（`server`）、引数呼び出し（`call`）、オフライン検索（`help`）、一括出力 | `p2l` / `p2l-cli` | GPL-3.0 |
 | **`p2l-mcp`** | AI Agent 向けローカル MCP 層。デスクトップと同一の操作契約・アトミックコミットを共有 | `p2l mcp` / `p2l-mcp`（[README4AGENT](README4AGENT.md)） | GPL-3.0 |
@@ -108,7 +108,7 @@ flowchart LR
 ## モディファイアとプラグイン
 
 - **非破壊モディファイアと手作業の共存**：流線メッシュ、自動セットアップ、揺れ生成、クロスシミュレーションはすべてモディファイアノードとして動作します。生成結果の上から直接頂点を手直しでき（パラメータ再調整後も手動修正を保持）、仕上げ時には「クリーン適用」で通常のデフォーマとキーフォームへ確定できます。
-- **多言語プラグイン拡張**：内蔵アルゴリズムと外部プラグインは同一の公開契約を共有し、[`plugin-sdk/`](plugin-sdk/)（Rust / Python / JVM / WebAssembly）や独立プロセスで独自のリギング・幾何・物理・パイプライン拡張（[ComfyUI ブリッジ](bridges/comfyui-psd2live-bridge/README.md)を含む）を作成できます。
+- **多言語プラグイン拡張**：内蔵アルゴリズムと外部プラグインは同一の公開契約を共有し、[`extensions/plugin-sdk/`](extensions/plugin-sdk/)（Rust / Python / JVM / WebAssembly）や独立プロセスで独自のリギング・幾何・物理・パイプライン拡張（[ComfyUI ブリッジ](extensions/comfyui-bridge/README.md)を含む）を作成できます。
 - **未信頼コードの隔離**：プラグインを同梱した外部プロジェクトを開く際、既定では保存済みの静的結果のみを表示し、未信頼のプラグインコードを自動実行しません。
 
 ---
@@ -373,7 +373,7 @@ python tools/examples/fetch.py --case tml
 - **[GitHub Issues](https://github.com/tsunehimatoi/psd2live/issues)**：再現可能な不具合や書き出し・リギング回帰の報告（OS・再現手順・ログを添付）。
 - **[GitHub Discussions](https://github.com/tsunehimatoi/psd2live/discussions)**：質問相談（`Q&A`）、作品共有（`Showcase`）、プラグイン交流（`Plugins & Modifiers`）、設計提案（`RFCs`）。
 - **歓迎する貢献**：`plugin-sdk` を用いた独立アルゴリズム／モディファイア開発、`p2l-runtime` の軽量ホスト組み込み作例、[サンプルリポジトリ](https://github.com/tsunehimatoi/psd2live-examples/issues/new/choose)へのオープンライセンス立ち絵やトポロジー基準データの投稿、4 言語ドキュメントの改善。
-- **コードの提出**：[CONTRIBUTING.md](CONTRIBUTING.md) を読み `./gradlew test` の通過を確認してください。新しい編集機能はプロジェクトへの保存とリプレイに対応する必要があります。
+- **コードの提出**：[CONTRIBUTING.md](.github/CONTRIBUTING.md) を読み `./gradlew test` の通過を確認してください。新しい編集機能はプロジェクトへの保存とリプレイに対応する必要があります。
 - **スポンサーと寄付**：本ツールが役立ちましたら、[スポンサーと寄付](docs/ja/SPONSOR.md)もぜひご覧ください。
 
 ## ライセンス
@@ -381,7 +381,7 @@ python tools/examples/fetch.py --case tml
 | 本リポジトリのコード範囲 | オープンソースライセンス |
 | --- | --- |
 | デスクトップ＆ヘッドレス本体（デスクトップ GUI 専用ネイティブブリッジ `native/desktop-host` 含む）、外部ワーカーと内蔵アルゴリズムモジュール（`algorithm-worker`、`algorithms/*`）、Cubism・PSD ターゲット実装モジュール（`targets/cubism`、`targets/psd`） | [GPL-3.0](LICENSE) |
-| 中立リグ IR（`format-model`）、評価ブリッジ（`format-eval`）、コンパイル基盤（`format-compile`）、アルゴリズム契約（`algorithm-api`）、プラグイン SDK（`plugin-sdk/`）、オープン書き出しターゲット（`targets/runtime`、`targets/web`、`targets/raster` などの MIT ターゲットモジュール）、Rust ランタイム `runtime/`（`runtime/godot/` 含む） | MIT（単独再利用可） |
+| 中立リグ IR（`format-model`）、評価ブリッジ（`format-eval`）、コンパイル基盤（`format-compile`）、アルゴリズム契約（`algorithm-api`）、プラグイン SDK（`extensions/plugin-sdk/`）、オープン書き出しターゲット（`targets/runtime`、`targets/web`、`targets/raster` などの MIT ターゲットモジュール）、Rust ランタイム `runtime/`（`runtime/godot/` 含む） | MIT（単独再利用可） |
 
 アプリケーション全体のソースコードは GPL-3.0 で公開されています。各モジュールの境界は対応する `LICENSE`、[書き出しターゲット仕様](docs/ja/spec/EXPORT_TARGETS.md)、[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) を参照してください。なお上表は本リポジトリ自身のコードに対するオープンソースライセンスのみを示しており、ワークフロー内でサードパーティの専有形式・公式エディター・公式 SDK を扱う場合は、以下の第三者規約も別途遵守する必要があります。
 

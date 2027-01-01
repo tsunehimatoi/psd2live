@@ -29,4 +29,4 @@
    - **macOS**：`PSD2Live-<version>-macos-{x86_64,arm64}.dmg`、`PSD2Live-<version>-macos-{x86_64,arm64}-headless.tar.gz`
    - **クロスプラットフォーム用ヘッドレス版**：`PSD2Live-<version>-headless.jar`
 
-サードパーティ製コンポーネント、セキュリティ、署名に関する注意事項は [THIRD_PARTY_NOTICES.md](../../../THIRD_PARTY_NOTICES.md) および [SECURITY.md](../../../SECURITY.md) を参照してください。
+サードパーティ製コンポーネント、セキュリティ、署名に関する注意事項は [THIRD_PARTY_NOTICES.md](../../../THIRD_PARTY_NOTICES.md) および [SECURITY.md](../../../.github/SECURITY.md) を参照してください。

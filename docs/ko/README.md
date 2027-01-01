@@ -15,7 +15,7 @@
 | **Cubism 사용자** | [용어집](guide/GLOSSARY.md) → [사용 빠른 안내](guide/USER_GUIDE.md) → [프리셋과 모디파이어](guide/MODIFIERS.md) |
 | **AI / MCP 사용자·에이전트** | [MCP 저작 가이드](agent/MCP_AUTHORING.md) → [워크플로 가이드](guide/WORKFLOWS.md) → [에이전트 설계](agent/AGENT_DESIGN.md) |
 | **플러그인 개발자** | [플러그인 개발 및 핫 리로드](guide/PLUGIN_DEVELOPMENT.md) → [알고리즘 플러그인 프로토콜](spec/ALGORITHM_PLUGIN_PROTOCOL.md) → [알고리즘 플러그인](guide/ALGORITHM_PLUGINS.md) |
-| **메인 앱 기여자 / Coding Agent** | [기여 가이드(1분 저장소 지도 포함)](../../CONTRIBUTING.md) → [개발과 명령줄](guide/DEVELOPMENT.md) → [보안 정책](../../SECURITY.md) |
+| **메인 앱 기여자 / Coding Agent** | [기여 가이드(1분 저장소 지도 포함)](../../.github/CONTRIBUTING.md) → [개발과 명령줄](guide/DEVELOPMENT.md) → [보안 정책](../../.github/SECURITY.md) |
 
 ## 디렉터리 구조
 
@@ -66,8 +66,8 @@ docs/
 | --- | --- |
 | [개발과 명령줄](guide/DEVELOPMENT.md) | 소스 실행, CLI 옵션, 개발 레시피, 테스트와 패키징, 코드 구조 |
 | [플러그인 개발 및 핫 리로드](guide/PLUGIN_DEVELOPMENT.md) | 런타임 선택, 다국어 개발, MCP/GUI 핫 리로드, 패키징 배포 |
-| [기여 가이드](../../CONTRIBUTING.md) | 브랜치/커밋 규칙, MIT/GPL 경계, PR 체크리스트, Coding Agent 지도 |
-| [보안 정책](../../SECURITY.md) | 취약점 제보, 로컬 MCP 인증 및 플러그인 신뢰 경계 |
+| [기여 가이드](../../.github/CONTRIBUTING.md) | 브랜치/커밋 규칙, MIT/GPL 경계, PR 체크리스트, Coding Agent 지도 |
+| [보안 정책](../../.github/SECURITY.md) | 취약점 제보, 로컬 MCP 인증 및 플러그인 신뢰 경계 |
 | [외부 런타임 및 Host 설정](guide/EXTERNAL_SDK_SETUP.md) | 로컬 `.moc3` 런타임 설정 및 `p2lrt` Host 빌드 옵션 |
 | [CI와 릴리스](guide/CI_RELEASE.md) | GitHub Actions 지속적 통합 테스트와 멀티플랫폼 릴리스 절차 |
 
@@ -98,8 +98,8 @@ docs/
 ## 하위 모듈 및 보조 문서
 
 - [예제 소재와 출력](../../examples/readme.md)
-- [알고리즘 플러그인 예제](../../examples/plugins/README.md)
-- [독립 플러그인 SDK](../../plugin-sdk/README.md)
+- [알고리즘 플러그인 예제](../../extensions/examples/README.md)
+- [독립 플러그인 SDK](../../extensions/plugin-sdk/README.md)
 - [네이티브 브리지 빌드 스크립트](../../native/README.md)
 - [런타임 다국어 및 플랫폼 바인딩](../../runtime/bindings/README.md)
 - [Godot 4 런타임 노드](../../runtime/godot/README.md)

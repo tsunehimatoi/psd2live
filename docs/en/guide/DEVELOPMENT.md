@@ -166,7 +166,7 @@ psd2live/
 │  ├─ help/              # Offline searchable help & manual index
 │  ├─ render/            # Edit canvas & p2lrt native GPU rendering
 │  ├─ ui/                # Compose Desktop UI, ViewModel, theme, shortcuts & interactive tutorial
-│  ├─ i18n/              # 4-language message loader (src/main/resources/i18n/)
+│  ├─ i18n/              # 4-language message loader (modules/app-core/src/main/resources/i18n/)
 │  └─ util/              # Shared utilities
 ├─ format-model/         # Neutral rig IR (MIT)
 ├─ format-compile/       # Export compiler framework & loss reports (MIT)
@@ -175,7 +175,7 @@ psd2live/
 ├─ algorithm-worker/     # External algorithm persistent worker host
 ├─ algorithms/           # Built-in algorithms (binding / geometry / motion / physics / shadow / simulation / swing)
 ├─ targets/              # Export targets (cubism / raster / psd / spine / runtime / web / gltf / unity / dragonbones)
-├─ plugin-sdk/           # Python / Rust plugin SDKs & packaging scripts
+├─ extensions/plugin-sdk/           # Python / Rust plugin SDKs & packaging scripts
 ├─ plugins/              # Native plugins (native-core)
 ├─ runtime/              # Pure Rust runtime (p2l-runtime, MIT, granular gpu-* pruning), Web / Godot bindings
 ├─ native/               # Standalone desktop GUI native host crate (native/desktop-host -> psd2live_desktop_host; excluded from headless & MIT runtime) and optional reference harnesses
@@ -205,4 +205,4 @@ flowchart LR
 
 ---
 
-Related: [Contributing](../../../CONTRIBUTING.md) · [Plugin Development & Hot Reload](PLUGIN_DEVELOPMENT.md) · [External Runtime & Host Setup](EXTERNAL_SDK_SETUP.md) · [CI & Release](CI_RELEASE.md) · [`build.gradle.kts`](../../../build.gradle.kts)
+Related: [Contributing](../../../.github/CONTRIBUTING.md) · [Plugin Development & Hot Reload](PLUGIN_DEVELOPMENT.md) · [External Runtime & Host Setup](EXTERNAL_SDK_SETUP.md) · [CI & Release](CI_RELEASE.md) · [`build.gradle.kts`](../../../build.gradle.kts)

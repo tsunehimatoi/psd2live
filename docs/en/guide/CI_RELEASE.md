@@ -29,4 +29,4 @@ This page documents the repository's continuous integration tests, documentation
    - **macOS**: `PSD2Live-<version>-macos-{x86_64,arm64}.dmg`, `PSD2Live-<version>-macos-{x86_64,arm64}-headless.tar.gz`
    - **Cross-platform headless**: `PSD2Live-<version>-headless.jar`
 
-See [THIRD_PARTY_NOTICES.md](../../../THIRD_PARTY_NOTICES.md) and [SECURITY.md](../../../SECURITY.md) for third-party component, security, and signing details.
+See [THIRD_PARTY_NOTICES.md](../../../THIRD_PARTY_NOTICES.md) and [SECURITY.md](../../../.github/SECURITY.md) for third-party component, security, and signing details.

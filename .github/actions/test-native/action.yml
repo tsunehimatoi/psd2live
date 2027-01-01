@@ -9,7 +9,7 @@ runs:
         workspaces: |
           runtime -> target
           native/desktop-host -> target
-          plugins/native-core -> target
+          extensions/native-core -> target
     - shell: bash
       run: |
         extra_test_args=()
@@ -36,5 +36,5 @@ runs:
         cargo build --locked --release --lib --manifest-path runtime/Cargo.toml --features cubism-host
         cargo test --locked --manifest-path native/desktop-host/Cargo.toml "${extra_test_args[@]}"
         cargo build --locked --release --lib --manifest-path native/desktop-host/Cargo.toml
-        cargo test --locked --release --manifest-path plugins/native-core/Cargo.toml
-        cargo build --locked --release --manifest-path plugins/native-core/Cargo.toml
+        cargo test --locked --release --manifest-path extensions/native-core/Cargo.toml
+        cargo build --locked --release --manifest-path extensions/native-core/Cargo.toml

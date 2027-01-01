@@ -22,7 +22,7 @@
 
 ## 注册表与配方规则
 
-`src/main/kotlin/io/github/psd2live/core/recipe/RigModules.kt` 是唯一的权威注册表。
+`modules/app-core/src/main/kotlin/io/github/psd2live/core/recipe/RigModules.kt` 是唯一的权威注册表。
 
 - **基础算法**：每个部位第一项固定为 `<部位>/legacy`；新算法登记在其后，最后一项为新工程默认。
 - **模块元数据**：每个模块声明重要程度（`CORE` / `MAJOR` / `MINOR`）、依赖（`requires`）、素材适用条件（`applies`）、新增参数、关闭时成本估计、物理组与可选旧开关映射。

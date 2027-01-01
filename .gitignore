@@ -15,8 +15,8 @@ native/**/CMakeCache.txt
 src/main/resources/cubism/
 cubism/
 # Our own clean-room source modules are tracked, never proprietary SDK archives or binaries.
-!/targets/cubism/
-!/targets/cubism/src/**/
+!/modules/targets/cubism/
+!/modules/targets/cubism/src/**/
 !/runtime/src/cubism/
 !/runtime/src/cubism/**
 *CubismSdk*
@@ -51,9 +51,9 @@ examples/star_lan/webp-output/
 /log_md/
 
 # Developer-built algorithm plugin examples
-/examples/plugins/csharp/bin/
-/examples/plugins/csharp/obj/
-/examples/plugins/rust/target/
+/extensions/examples/csharp/bin/
+/extensions/examples/csharp/obj/
+/extensions/examples/rust/target/
 
 # Agent paste dumps
 /pastes/

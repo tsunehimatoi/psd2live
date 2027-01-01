@@ -21,7 +21,7 @@
 | **创作者** | 使用 `p2l-desktop` 完成 2D 建模绑定、布料模拟、逻辑图与动画精修，按需辅以轻量自动起手 | [下载](#下载) · [快速开始](#快速开始) · [桌面编辑器](#桌面编辑器) · [能力演示](#能力演示与一致性验证) |
 | **应用与引擎开发者** | 嵌入 MIT 许可的 `p2l-runtime`、使用 `p2l-player` 预览模型，或基于中立 `RigIR` 编译多端产物 | [体系总览](#体系总览) · [运行时与预览器](#运行时与预览器) · [导入与导出](#导入与导出) · [多语言绑定](runtime/bindings/README.zh.md) |
 | **AI 与批处理自动化** | 通过 `p2l-cli`、`p2l-mcp` 或 `p2l companion` 调用无界面核心引擎与可回退编辑历史 | [无头引擎与 Agent](#无头引擎与-agent) · [**README4AGENT.md**](README4AGENT.md) |
-| **插件开发与源码贡献** | 基于 `plugin-sdk` 编写算法/修改器插件、接入外部图像管线，或从源码构建与参与开发 | [修改器与插件](#修改器与插件) · [`plugin-sdk/`](plugin-sdk/) · [从源码构建](#从源码构建) |
+| **插件开发与源码贡献** | 基于 `plugin-sdk` 编写算法/修改器插件、接入外部图像管线，或从源码构建与参与开发 | [修改器与插件](#修改器与插件) · [`extensions/plugin-sdk/`](extensions/plugin-sdk/) · [从源码构建](#从源码构建) |
 
 ---
 
@@ -81,7 +81,7 @@ flowchart LR
 | --- | --- | --- | --- |
 | **编辑器 Core** | 无界面核心：统一管理素材/场景/图集权威状态、变形原语、旧档迁移与分支历史 | `src/.../{document,rig,core,project,migration,history,application}` | GPL-3.0 |
 | **中立 IR 与编译层** | `RigIR` 模型、求值桥接与多目标导出编译框架（含结构化损失报告） | `format-model` · `format-compile` · `format-eval` · `targets/*` | MIT（`targets/{cubism,psd}` 代码为 GPL-3.0；涉 Cubism 格式须另遵守[第三方声明](#第三方格式与组件说明notice)） |
-| **修改器与插件** | 非破坏性修改器栈、内置算法模块与多语言插件 SDK / 外部桥接 | `core/modifier` · `algorithms/*` · [`plugin-sdk/`](plugin-sdk/) · [`bridges/`](bridges/comfyui-psd2live-bridge/README.md) | MIT（SDK/API）/ GPL-3.0 |
+| **修改器与插件** | 非破坏性修改器栈、内置算法模块与多语言插件 SDK / 外部桥接 | `core/modifier` · `algorithms/*` · [`extensions/plugin-sdk/`](extensions/plugin-sdk/) · [`bridges/`](extensions/comfyui-bridge/README.md) | MIT（SDK/API）/ GPL-3.0 |
 | **`p2l-desktop`** | 模块化桌面 2D 绑定与动画编辑器；支持 `p2l companion` 托盘单面板弹窗模式 | `p2l` / `p2l-desktop` / `p2l companion` | GPL-3.0 |
 | **`p2l-cli`** | 无界面命令行引擎：守护进程（`server`）、参数化调用（`call`）、离线检索（`help`）与批量导出 | `p2l` / `p2l-cli` | GPL-3.0 |
 | **`p2l-mcp`** | 面向 AI Agent 的本地 MCP 接入层，与桌面端共享操作接口与原子事务提交 | `p2l mcp` / `p2l-mcp`（[README4AGENT](README4AGENT.md)） | GPL-3.0 |
@@ -108,7 +108,7 @@ flowchart LR
 ## 修改器与插件
 
 - **非破坏性修改器与手工共存**：内置流线网格、自动起手、摇摆与布料模拟均作为修改器节点运行；支持在生成结果上直接手工修点（调参重算后手工修正仍保留），定稿时可通过「整洁应用」固化为普通变形器与关键形。
-- **多语言插件扩展**：内置算法与外部插件共用同一套公开契约，支持通过 [`plugin-sdk/`](plugin-sdk/)（Rust / Python / JVM / WebAssembly）或独立进程编写绑定、几何、物理与管线插件（含 [ComfyUI 桥接](bridges/comfyui-psd2live-bridge/README.md)）。
+- **多语言插件扩展**：内置算法与外部插件共用同一套公开契约，支持通过 [`extensions/plugin-sdk/`](extensions/plugin-sdk/)（Rust / Python / JVM / WebAssembly）或独立进程编写绑定、几何、物理与管线插件（含 [ComfyUI 桥接](extensions/comfyui-bridge/README.md)）。
 - **未授信代码隔离**：打开携带内嵌插件的外部工程时，默认仅展示已保存的静态物化结果，不自动执行未获信任的插件代码。
 
 ---
@@ -373,7 +373,7 @@ python tools/examples/fetch.py --case tml
 - **[GitHub Issues](https://github.com/tsunehimatoi/psd2live/issues)**：反馈可复现的软件缺陷、导出或绑定回归（请附系统、复现步骤与日志）。
 - **[GitHub Discussions](https://github.com/tsunehimatoi/psd2live/discussions)**：使用答疑（`Q&A`）、作品展示（`Showcase`）、插件交流（`Plugins & Modifiers`）与方案讨论（`RFCs`）。
 - **推荐贡献方向**：基于 `plugin-sdk` 开发独立算法 / 修改器插件；基于 `p2l-runtime` 编写轻量宿主集成示例；向[示例仓库](https://github.com/tsunehimatoi/psd2live-examples/issues/new/choose)投稿开放授权立绘、拓扑基准或改进四语文档。
-- **提交代码**：请先阅读 [CONTRIBUTING.md](CONTRIBUTING.md) 并确认 `./gradlew test` 通过；新编辑能力须支持随工程保存与重放。
+- **提交代码**：请先阅读 [CONTRIBUTING.md](.github/CONTRIBUTING.md) 并确认 `./gradlew test` 通过；新编辑能力须支持随工程保存与重放。
 - **赞助与捐赠**：如果这个工具帮到了你，欢迎查看[赞助与捐赠](docs/zh/SPONSOR.md)。
 
 ## 许可
@@ -381,7 +381,7 @@ python tools/examples/fetch.py --case tml
 | 本仓库代码范围 | 开源许可 |
 | --- | --- |
 | 桌面与无头主程序（含桌面 GUI 原生桥接 `native/desktop-host`）、外部工作进程与内置算法模块（`algorithm-worker`、`algorithms/*`）、Cubism 与 PSD 目标实现模块（`targets/cubism`、`targets/psd`） | [GPL-3.0](LICENSE) |
-| 中立绑定 IR（`format-model`）、求值桥接（`format-eval`）、编译框架（`format-compile`）、算法契约（`algorithm-api`）、插件 SDK（`plugin-sdk/`）、开放导出目标（`targets/runtime`、`targets/web`、`targets/raster` 等 MIT 目标模块）、Rust 运行时 `runtime/`（含 `runtime/godot/`） | MIT，可独立复用 |
+| 中立绑定 IR（`format-model`）、求值桥接（`format-eval`）、编译框架（`format-compile`）、算法契约（`algorithm-api`）、插件 SDK（`extensions/plugin-sdk/`）、开放导出目标（`targets/runtime`、`targets/web`、`targets/raster` 等 MIT 目标模块）、Rust 运行时 `runtime/`（含 `runtime/godot/`） | MIT，可独立复用 |
 
 应用整体源码以 GPL-3.0 发布，各模块边界详见对应 `LICENSE`、[导出目标规范](docs/zh/spec/EXPORT_TARGETS.md)与 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。请注意：上表仅代表本仓库自身代码的开源许可；凡工作流中涉及第三方专有格式、官方编辑器或官方 SDK 的，须另行遵守下述第三方条款。
 

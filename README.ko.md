@@ -21,7 +21,7 @@
 | **창작자** | `p2l-desktop`으로 2D 리깅, 천 시뮬레이션, 로직 그래프, 애니메이션을 다듬고 필요 시 가벼운 자동 초기 세팅 보조 활용 | [다운로드](#다운로드) · [빠른 시작](#빠른-시작) · [데스크톱 편집기](#데스크톱-편집기) · [기능 데모](#기능-데모-및-일치성-검증) |
 | **앱 · 엔진 개발자** | MIT 라이선스 `p2l-runtime` 임베드, `p2l-player`로 모델 확인, 또는 중립 `RigIR`에서 다중 대상 컴파일 | [전체 구성](#전체-구성-및-아키텍처) · [런타임 및 뷰어](#런타임-및-뷰어) · [가져오기 및 내보내기](#가져오기-및-내보내기) · [바인딩](runtime/bindings/README.ko.md) |
 | **AI · 배치 자동화** | `p2l-cli`, `p2l-mcp` 또는 `p2l companion`으로 헤드리스 코어 엔진과 롤백 가능한 편집 히스토리 구동 | [헤드리스 엔진 및 Agent](#헤드리스-엔진-및-agent) · [**README4AGENT.md**](README4AGENT.md) |
-| **플러그인 개발 · 기여** | `plugin-sdk` 기반 알고리즘/모디파이어 플러그인 작성, 외부 이미지 파이프라인 연결 또는 소스 빌드 | [모디파이어 및 플러그인](#모디파이어-및-플러그인) · [`plugin-sdk/`](plugin-sdk/) · [소스에서 빌드](#소스에서-빌드) |
+| **플러그인 개발 · 기여** | `plugin-sdk` 기반 알고리즘/모디파이어 플러그인 작성, 외부 이미지 파이프라인 연결 또는 소스 빌드 | [모디파이어 및 플러그인](#모디파이어-및-플러그인) · [`extensions/plugin-sdk/`](extensions/plugin-sdk/) · [소스에서 빌드](#소스에서-빌드) |
 
 ---
 
@@ -81,7 +81,7 @@ flowchart LR
 | --- | --- | --- | --- |
 | **편집기 Core** | 헤드리스 코어: 통합 소재/씬/아틀라스 권위 상태, 변형 원시 객체, 구버전 마이그레이션 및 분기 히스토리 관리 | `src/.../{document,rig,core,project,migration,history,application}` | GPL-3.0 |
 | **중립 IR 및 컴파일 계층** | `RigIR` 모델, 평가 브리지 및 구조화 손실 리포트를 포함한 다중 대상 내보내기 프레임워크 | `format-model` · `format-compile` · `format-eval` · `targets/*` | MIT (`targets/{cubism,psd}` 코드는 GPL-3.0; Cubism 포맷 관련 사용 시 [제3자 안내](#제3자-포맷-및-구성-요소-안내-notice) 별도 준수 필요) |
-| **모디파이어 및 플러그인** | 비파괴 모디파이어 스택, 내장 알고리즘 모듈 및 다국어 플러그인 SDK / 외부 브리지 | `core/modifier` · `algorithms/*` · [`plugin-sdk/`](plugin-sdk/) · [`bridges/`](bridges/comfyui-psd2live-bridge/README.md) | MIT (SDK/API) / GPL-3.0 |
+| **모디파이어 및 플러그인** | 비파괴 모디파이어 스택, 내장 알고리즘 모듈 및 다국어 플러그인 SDK / 외부 브리지 | `core/modifier` · `algorithms/*` · [`extensions/plugin-sdk/`](extensions/plugin-sdk/) · [`bridges/`](extensions/comfyui-bridge/README.md) | MIT (SDK/API) / GPL-3.0 |
 | **`p2l-desktop`** | 모듈형 데스크톱 2D 리깅 & 애니메이션 편집기; `p2l companion` 트레이 단일 패널 팝아웃 지원 | `p2l` / `p2l-desktop` / `p2l companion` | GPL-3.0 |
 | **`p2l-cli`** | 헤드리스 CLI 엔진: 데몬(`server`), 파라미터 호출(`call`), 오프라인 매뉴얼(`help`), 일괄 내보내기 | `p2l` / `p2l-cli` | GPL-3.0 |
 | **`p2l-mcp`** | AI Agent용 로컬 MCP 계층. 데스크톱과 동일한 작업 계약 및 원자적 커밋 공유 | `p2l mcp` / `p2l-mcp` ([README4AGENT](README4AGENT.md)) | GPL-3.0 |
@@ -108,7 +108,7 @@ flowchart LR
 ## 모디파이어 및 플러그인
 
 - **비파괴 모디파이어와 수동 작업 공존**: 유선형 메시, 자동 초기 세팅, 스윙 생성, 천 시뮬레이션이 모두 모디파이어 노드로 실행되며 생성 결과 위에서 정점을 직접 수동 수정할 수 있고(파라미터 재조정 후에도 수동 수정 유지) 마무리 시 「클린 적용」으로 일반 디포머와 키폼으로 확정할 수 있습니다.
-- **다국어 플러그인 확장**: 내장 알고리즘과 외부 플러그인이 동일한 공개 계약을 사용하며 [`plugin-sdk/`](plugin-sdk/)(Rust / Python / JVM / WebAssembly) 또는 독립 프로세스로 커스텀 리깅, 기하, 물리, 파이프라인 플러그인([ComfyUI 브리지](bridges/comfyui-psd2live-bridge/README.md) 포함)을 작성할 수 있습니다.
+- **다국어 플러그인 확장**: 내장 알고리즘과 외부 플러그인이 동일한 공개 계약을 사용하며 [`extensions/plugin-sdk/`](extensions/plugin-sdk/)(Rust / Python / JVM / WebAssembly) 또는 독립 프로세스로 커스텀 리깅, 기하, 물리, 파이프라인 플러그인([ComfyUI 브리지](extensions/comfyui-bridge/README.md) 포함)을 작성할 수 있습니다.
 - **미신뢰 코드 격리**: 내장 플러그인이 포함된 외부 프로젝트를 열 때 기본적으로 저장된 정적 결과만 표시하며 신뢰되지 않은 플러그인 코드를 자동 실행하지 않습니다.
 
 ---
@@ -373,7 +373,7 @@ python tools/examples/fetch.py --case tml
 - **[GitHub Issues](https://github.com/tsunehimatoi/psd2live/issues)**: 재현 가능한 소프트웨어 결함이나 내보내기/리깅 회귀 제보(OS, 재현 단계, 로그 첨부).
 - **[GitHub Discussions](https://github.com/tsunehimatoi/psd2live/discussions)**: 사용 질의응답(`Q&A`), 작품 공유(`Showcase`), 플러그인 교류(`Plugins & Modifiers`), 설계 논의(`RFCs`).
 - **권장 기여 방향**: `plugin-sdk` 기반 독립 알고리즘/모디파이어 플러그인 개발; `p2l-runtime` 경량 호스트 연동 예제 작성; [예제 저장소](https://github.com/tsunehimatoi/psd2live-examples/issues/new/choose)에 오픈 라이선스 일러스트나 토폴로지 벤치마크 투고 또는 4개 국어 문서 개선.
-- **코드 제출**: [CONTRIBUTING.md](CONTRIBUTING.md)를 읽고 `./gradlew test` 통과를 확인해 주세요. 새로운 편집 기능은 프로젝트 저장 및 리플레이를 지원해야 합니다.
+- **코드 제출**: [CONTRIBUTING.md](.github/CONTRIBUTING.md)를 읽고 `./gradlew test` 통과를 확인해 주세요. 새로운 편집 기능은 프로젝트 저장 및 리플레이를 지원해야 합니다.
 - **후원 및 기부**: 이 도구가 도움이 되었다면 [후원 및 기부](docs/ko/SPONSOR.md)를 확인해 보세요.
 
 ## 라이선스
@@ -381,7 +381,7 @@ python tools/examples/fetch.py --case tml
 | 본 저장소 코드 범위 | 오픈소스 라이선스 |
 | --- | --- |
 | 데스크톱 및 헤드리스 주 애플리케이션(데스크톱 GUI 네이티브 브리지 `native/desktop-host` 포함), 외부 워커 및 내장 알고리즘 모듈(`algorithm-worker`, `algorithms/*`), Cubism 및 PSD 대상 구현 모듈(`targets/cubism`, `targets/psd`) | [GPL-3.0](LICENSE) |
-| 중립 리그 IR(`format-model`), 평가 브리지(`format-eval`), 컴파일 프레임워크(`format-compile`), 알고리즘 계약(`algorithm-api`), 플러그인 SDK(`plugin-sdk/`), 오픈 내보내기 대상(`targets/runtime`, `targets/web`, `targets/raster` 등 MIT 대상 모듈), Rust 런타임 `runtime/`(`runtime/godot/` 포함) | MIT (단독 재사용 가능) |
+| 중립 리그 IR(`format-model`), 평가 브리지(`format-eval`), 컴파일 프레임워크(`format-compile`), 알고리즘 계약(`algorithm-api`), 플러그인 SDK(`extensions/plugin-sdk/`), 오픈 내보내기 대상(`targets/runtime`, `targets/web`, `targets/raster` 등 MIT 대상 모듈), Rust 런타임 `runtime/`(`runtime/godot/` 포함) | MIT (단독 재사용 가능) |
 
 애플리케이션 전체 소스는 GPL-3.0으로 배포되며 각 모듈 경계는 해당 `LICENSE`, [내보내기 대상 명세](docs/ko/spec/EXPORT_TARGETS.md), [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)를 참고하세요. 참고: 위 표는 본 저장소 자체 코드의 오픈소스 라이선스만을 나타내며 워크플로에서 제3자 독점 포맷, 공식 편집기 또는 공식 SDK가 사용되는 경우 아래 제3자 약관을 별도로 준수해야 합니다.
 

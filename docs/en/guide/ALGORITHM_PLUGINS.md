@@ -60,11 +60,11 @@ The built-in MCP dev tools let you scaffold, build, and hot-reload Kotlin plugin
 
 ### Building and Installing Multi-Language Examples
 
-The repository provides six-language Fade examples (version `1.0.1`) in [examples/plugins/](../../../examples/plugins/README.md) as well as the [Ribbon Curl example](../../../examples/plugins/ribbon-curl/README.md). Using the Kotlin example:
+The repository provides six-language Fade examples (version `1.0.1`) in [extensions/examples/](../../../extensions/examples/README.md) as well as the [Ribbon Curl example](../../../extensions/examples/ribbon-curl/README.md). Using the Kotlin example:
 
 ```bash
 ./gradlew buildPluginExample
-python3 examples/plugins/package.py --payload build/plugin-example --output build/plugins/kotlin.zip --language kotlin --platform jvm -- '$JAVA' -jar worker.jar
+python3 extensions/examples/package.py --payload build/plugin-example --output build/plugins/kotlin.zip --language kotlin --platform jvm -- '$JAVA' -jar worker.jar
 ```
 
 On Windows, use `.\gradlew.bat` and `python`, keeping `$JAVA` literal (PSD2Live substitutes the bundled Java path automatically). Then install `build/plugins/kotlin.zip` in **Settings → Algorithm Plugins**.
@@ -140,5 +140,5 @@ Adding and editing external modifiers uses standard operations such as `modifier
 ## 6. Further Development
 
 - **JVM Contract Module (MIT)**: `:algorithm-api` (currently `1.10.0`) depends only on `:format-model` and serialization libraries; build its API and sources JARs with `./gradlew :algorithm-api:build`. `:algorithm-worker` provides the persistent JVM worker host shell.
-- **Multi-Language SDKs**: [plugin-sdk/](../../../plugin-sdk/README.md) provides Python and Rust SDKs along with packaging scripts; [examples/plugins/](../../../examples/plugins/README.md) provides complete six-language examples.
+- **Multi-Language SDKs**: [extensions/plugin-sdk/](../../../extensions/plugin-sdk/README.md) provides Python and Rust SDKs along with packaging scripts; [extensions/examples/](../../../extensions/examples/README.md) provides complete six-language examples.
 - **Full Protocol & Contract**: See [Plugin Protocol & Contract](../spec/ALGORITHM_PLUGIN_PROTOCOL.md) for manifest fields, `protocol: 1` / `protocol: 2` wire frames, structured mutations, context, read tracking, and image output boundaries.

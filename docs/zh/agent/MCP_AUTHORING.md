@@ -129,7 +129,7 @@ MCP 端点将「**工具暴露形态（Shape）**」与「**能力范围（Scope
 
 ## 4. 意图工具
 
-意图工具定义在 [WorkspaceIntentOperations.kt](../../../src/main/kotlin/io/github/psd2live/application/WorkspaceIntentOperations.kt)，在两种工具集下均可直接调用。写操作在捕获的 `state` 上编译为标准批量成员，走与 `workspace_apply_edits` 相同的隔离重建、几何检查与 CAS，一次提交仅产生一个历史节点。
+意图工具定义在 [WorkspaceIntentOperations.kt](../../../modules/app-core/src/main/kotlin/io/github/psd2live/application/WorkspaceIntentOperations.kt)，在两种工具集下均可直接调用。写操作在捕获的 `state` 上编译为标准批量成员，走与 `workspace_apply_edits` 相同的隔离重建、几何检查与 CAS，一次提交仅产生一个历史节点。
 
 | 工具 | 类型 | 说明 |
 | --- | --- | --- |
@@ -357,12 +357,12 @@ View 系列直接从捕获的已提交模型渲染 PNG，不依赖桌面截图�
 
 ## 8. 相关实现
 
-- [应用层操作总注册](../../../src/main/kotlin/io/github/psd2live/application/WorkspaceOperations.kt)
-- [作者操作与 Schema](../../../src/main/kotlin/io/github/psd2live/application/WorkspaceAuthoringOperations.kt)
-- [原子批量与试运行](../../../src/main/kotlin/io/github/psd2live/application/WorkspaceDocumentBatch.kt)
-- [意图操作](../../../src/main/kotlin/io/github/psd2live/application/WorkspaceIntentOperations.kt)
-- [辅助状态操作](../../../src/main/kotlin/io/github/psd2live/application/WorkspaceAuxiliaryOperations.kt)
-- [MCP 工具目录与族定义](../../../src/main/kotlin/io/github/psd2live/agent/AgentToolCatalog.kt)
-- [伴侣舞台窗口契约与操作](../../../src/main/kotlin/io/github/psd2live/application/WorkspaceStageOperations.kt)
-- [Git 历史与存储维护操作](../../../src/main/kotlin/io/github/psd2live/application/WorkspaceHistoryGitOperations.kt)
-- [工程存储](../../../src/main/kotlin/io/github/psd2live/project/WorkspaceStore.kt)
+- [应用层操作总注册](../../../modules/app-core/src/main/kotlin/io/github/psd2live/application/WorkspaceOperations.kt)
+- [作者操作与 Schema](../../../modules/app-core/src/main/kotlin/io/github/psd2live/application/WorkspaceAuthoringOperations.kt)
+- [原子批量与试运行](../../../modules/app-core/src/main/kotlin/io/github/psd2live/application/WorkspaceDocumentBatch.kt)
+- [意图操作](../../../modules/app-core/src/main/kotlin/io/github/psd2live/application/WorkspaceIntentOperations.kt)
+- [辅助状态操作](../../../modules/app-core/src/main/kotlin/io/github/psd2live/application/WorkspaceAuxiliaryOperations.kt)
+- [MCP 工具目录与族定义](../../../modules/app-core/src/main/kotlin/io/github/psd2live/agent/AgentToolCatalog.kt)
+- [伴侣舞台窗口契约与操作](../../../modules/app-core/src/main/kotlin/io/github/psd2live/application/WorkspaceStageOperations.kt)
+- [Git 历史与存储维护操作](../../../modules/app-core/src/main/kotlin/io/github/psd2live/application/WorkspaceHistoryGitOperations.kt)
+- [工程存储](../../../modules/app-core/src/main/kotlin/io/github/psd2live/project/WorkspaceStore.kt)

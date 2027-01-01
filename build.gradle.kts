@@ -295,8 +295,8 @@ tasks.test {
 	useJUnitPlatform { excludeTags("plugin-build") }
 	inputs.property("nativeRequired", providers.environmentVariable("PSD2LIVE_NATIVE_REQUIRED").orElse("0"))
 	inputs.property("gitPluginTest", providers.environmentVariable("PSD2LIVE_PLUGIN_GIT_TEST").orElse("0"))
-	inputs.file("plugins/native-core/plugin.manifest.json")
-	inputs.files(fileTree("plugins/native-core/target/release") { include("psd2live-native-core", "psd2live-native-core.exe") })
+	inputs.file("extensions/native-core/plugin.manifest.json")
+	inputs.files(fileTree("extensions/native-core/target/release") { include("psd2live-native-core", "psd2live-native-core.exe") })
 	inputs.files(fileTree("runtime/target/release") { include(System.mapLibraryName("p2l_runtime")) })
 	inputs.files(fileTree("native/desktop-host/target/release") { include(System.mapLibraryName("psd2live_desktop_host")) })
 }
@@ -325,8 +325,8 @@ val integrationTest = tasks.register<Test>("integrationTest") {
 	}
 	inputs.property("nativeRequired", providers.environmentVariable("PSD2LIVE_NATIVE_REQUIRED").orElse("0"))
 	inputs.property("gitPluginTest", providers.environmentVariable("PSD2LIVE_PLUGIN_GIT_TEST").orElse("0"))
-	inputs.file("plugins/native-core/plugin.manifest.json")
-	inputs.files(fileTree("plugins/native-core/target/release") { include("psd2live-native-core", "psd2live-native-core.exe") })
+	inputs.file("extensions/native-core/plugin.manifest.json")
+	inputs.files(fileTree("extensions/native-core/target/release") { include("psd2live-native-core", "psd2live-native-core.exe") })
 	inputs.files(fileTree("runtime/target/release") { include(System.mapLibraryName("p2l_runtime")) })
 	inputs.files(fileTree("native/desktop-host/target/release") { include(System.mapLibraryName("psd2live_desktop_host")) })
 }
@@ -1409,7 +1409,7 @@ afterEvaluate {
 
 // A standalone worker example; only the explicit task builds/distributes this source set.
 val pluginExample = sourceSets.create("pluginExample")
-kotlin.sourceSets.getByName("pluginExample").kotlin.srcDir("examples/plugins/kotlin")
+kotlin.sourceSets.getByName("pluginExample").kotlin.srcDir("extensions/examples/kotlin")
 configurations[pluginExample.implementationConfigurationName].extendsFrom(configurations["implementation"])
 tasks.register<Jar>("buildPluginExample") {
     dependsOn(tasks.named(pluginExample.classesTaskName))

@@ -13,7 +13,7 @@ This guide is for **plugin authors** and **AI coding agents**. It covers runtime
 | **`jvm-inprocess-v1`** | Kotlin / Java geometry & numeric algorithms | In-process child-first `URLClassLoader` + Windows Shadow Copy (no file locks) | Yes | Lowest latency; direct `:algorithm-api` & `:format-model` reuse |
 | **`wasm-inprocess-v1`** | Rust / C / C++ / AssemblyScript `.wasm` | Pure-JVM Chicory interpreter loaded in memory; zero host imports, zero file locks | Yes | Portable, isolated lightweight algorithms |
 | **`external-service-v1`** | Python / PyTorch / ONNX / GPU inference | Isolated child process (crashes/OOM never crash host); SHA-256 `externalArtifacts` cache | No (typically `external-only`) | Heavy AI/ML or custom Python/native runtimes |
-| **Legacy External Worker** (omitted or `jvm-worker`) | Rust / Python / C / C++ / C# / Kotlin process | Pooled persistent child process (`protocol: 2` binary frames or `protocol: 1` NDJSON) | Size-dependent | Fast multi-language prototypes with `plugin-sdk/` |
+| **Legacy External Worker** (omitted or `jvm-worker`) | Rust / Python / C / C++ / C# / Kotlin process | Pooled persistent child process (`protocol: 2` binary frames or `protocol: 1` NDJSON) | Size-dependent | Fast multi-language prototypes with `extensions/plugin-sdk/` |
 
 ---
 
@@ -25,7 +25,7 @@ Call MCP `plugin_dev(op=contract)` (or `plugin_dev_contract`) to retrieve:
 
 - Current `host_api_version`, supported `protocol` (`1..2`), and `context_version` (`1..2`);
 - Local JDK 25+ and Gradle detection status;
-- Host SDK JAR staging directory (`~/.psd2live/plugin-sdk/<host_api_version>/`, overridable via `-Dpsd2live.sdkDir` or `PSD2LIVE_SDK_DIR`);
+- Host SDK JAR staging directory (`~/.psd2live/extensions/plugin-sdk/<host_api_version>/`, overridable via `-Dpsd2live.sdkDir` or `PSD2LIVE_SDK_DIR`);
 - Supported `targets`, `components`, `config_schema_keywords`, `ui_field_types`, and a `minimal_example`.
 
 ### 2.2 Path A: Managed Kotlin Build (`managed_build`)
@@ -38,11 +38,11 @@ Call MCP `plugin_dev(op=contract)` (or `plugin_dev_contract`) to retrieve:
 ### 2.3 Path B: Pre-Built Multi-Language Package (`built_package`: Rust / Python / WASM / C / C++ / C#)
 
 1. **SDKs & examples**:
-   - Python / Rust SDK and packager: [`plugin-sdk/`](../../../plugin-sdk/README.md) (`python/psd2live_plugin.py`, `rust/psd2live_plugin_sdk/`, `pack.py`);
-   - 6-language examples & protocol harness: [`examples/plugins/`](../../../examples/plugins/README.md);
-   - Native Rust multi-algorithm reference: `plugins/native-core/`.
-2. **Package**: Run `python plugin-sdk/pack.py <plugin-dir>` to generate `plugin.json` (with SHA-256 `files` map) and a `.zip`.
-3. **Local protocol test (external workers)**: Run `python examples/plugins/test_fade.py -- <command>` to verify framing and command output.
+   - Python / Rust SDK and packager: [`extensions/plugin-sdk/`](../../../extensions/plugin-sdk/README.md) (`python/psd2live_plugin.py`, `rust/psd2live_plugin_sdk/`, `pack.py`);
+   - 6-language examples & protocol harness: [`extensions/examples/`](../../../extensions/examples/README.md);
+   - Native Rust multi-algorithm reference: `extensions/native-core/`.
+2. **Package**: Run `python extensions/plugin-sdk/pack.py <plugin-dir>` to generate `plugin.json` (with SHA-256 `files` map) and a `.zip`.
+3. **Local protocol test (external workers)**: Run `python extensions/examples/test_fade.py -- <command>` to verify framing and command output.
 4. **Register dev source**: Call `plugin_dev(op=register, mode="built_package", path="<dir-or-zip>")` to plug directly into the hot-reload loop below.
 
 ---
@@ -92,7 +92,7 @@ flowchart LR
 
 1. **Export shareable `.zip`**:
    - Managed dev artifacts: `plugin_dev(op=export, artifact_id="...", output_path="...")` preserves `plugin.json`, digest, and dependency lock;
-   - SDK plugins: `python plugin-sdk/pack.py <plugin-dir>`.
+   - SDK plugins: `python extensions/plugin-sdk/pack.py <plugin-dir>`.
 2. **Pre-install inspection**: Run `plugin_inspect` to validate manifest, SHA-256s, dependencies, and conflicts without executing code.
 3. **Trust & v3 embedding**:
    - Local dev builds have `DEV_LOCAL` trust (local-only; treated as `UNTRUSTED` on other machines).
@@ -101,4 +101,4 @@ flowchart LR
 
 ---
 
-Related: [Algorithm Plugins](ALGORITHM_PLUGINS.md) · [Algorithm Plugin Protocol](../spec/ALGORITHM_PLUGIN_PROTOCOL.md) · [MCP Authoring](../agent/MCP_AUTHORING.md) · [`plugin-sdk/README.md`](../../../plugin-sdk/README.md)
+Related: [Algorithm Plugins](ALGORITHM_PLUGINS.md) · [Algorithm Plugin Protocol](../spec/ALGORITHM_PLUGIN_PROTOCOL.md) · [MCP Authoring](../agent/MCP_AUTHORING.md) · [`extensions/plugin-sdk/README.md`](../../../extensions/plugin-sdk/README.md)

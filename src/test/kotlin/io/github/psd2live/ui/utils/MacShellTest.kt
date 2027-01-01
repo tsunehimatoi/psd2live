@@ -18,7 +18,7 @@ class MacShellTest {
 	@TempDir lateinit var temp: Path
 
 	@Test fun cliCommandsAreNeverFilesAndDirectoriesAreRejected() {
-		assertNull(MacShell.guiFiles(listOf("targets"))) // The source tree has a targets/ directory.
+		assertNull(MacShell.guiFiles(listOf("modules"))) // The source tree has a modules/ directory.
 		assertNull(MacShell.guiFiles(listOf("mcp")))
 		assertNull(MacShell.guiFiles(listOf("export")))
 		assertNull(MacShell.guiFiles(listOf(Files.createDirectory(temp.resolve("folder.psd")).toString())))

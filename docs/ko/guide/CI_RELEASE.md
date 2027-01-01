@@ -29,4 +29,4 @@
    - **macOS**: `PSD2Live-<version>-macos-{x86_64,arm64}.dmg`, `PSD2Live-<version>-macos-{x86_64,arm64}-headless.tar.gz`
    - **크로스 플랫폼 헤드리스 패키지**: `PSD2Live-<version>-headless.jar`
 
-서드파티 구성 요소, 보안 및 서명 안내는 [THIRD_PARTY_NOTICES.md](../../../THIRD_PARTY_NOTICES.md)와 [SECURITY.md](../../../SECURITY.md)를 참고하세요.
+서드파티 구성 요소, 보안 및 서명 안내는 [THIRD_PARTY_NOTICES.md](../../../THIRD_PARTY_NOTICES.md)와 [SECURITY.md](../../../.github/SECURITY.md)를 참고하세요.

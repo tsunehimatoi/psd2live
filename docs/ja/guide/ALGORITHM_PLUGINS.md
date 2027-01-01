@@ -60,11 +60,11 @@
 
 ### 多言語サンプルパッケージのビルドとインストール
 
-リポジトリの [examples/plugins/](../../../examples/plugins/README.md) には 6 言語の Fade サンプル（バージョン `1.0.1`）と [Ribbon Curl サンプル](../../../examples/plugins/ribbon-curl/README.md) があります。Kotlin サンプルの例：
+リポジトリの [extensions/examples/](../../../extensions/examples/README.md) には 6 言語の Fade サンプル（バージョン `1.0.1`）と [Ribbon Curl サンプル](../../../extensions/examples/ribbon-curl/README.md) があります。Kotlin サンプルの例：
 
 ```bash
 ./gradlew buildPluginExample
-python3 examples/plugins/package.py --payload build/plugin-example --output build/plugins/kotlin.zip --language kotlin --platform jvm -- '$JAVA' -jar worker.jar
+python3 extensions/examples/package.py --payload build/plugin-example --output build/plugins/kotlin.zip --language kotlin --platform jvm -- '$JAVA' -jar worker.jar
 ```
 
 Windows では `.\gradlew.bat` と `python` を使い、`$JAVA` は文字列そのまま渡してください（PSD2Live が内蔵 Java パスを自動補完します）。その後 **設定 → アルゴリズムプラグイン** から `build/plugins/kotlin.zip` をインストールします。
@@ -140,5 +140,5 @@ GUI と MCP は共通のプラグイン管理サービスを使用します。�
 ## 6. 高度な開発リソース
 
 - **JVM 契約モジュール（MIT）**：`:algorithm-api`（現行バージョン `1.10.0`）は `:format-model` とシリアライズライブラリのみに依存し、`./gradlew :algorithm-api:build` で API JAR とソース JAR をビルドできます。`:algorithm-worker` は常駐 JVM ワーカーのシェルを提供します。
-- **多言語 SDK**：[plugin-sdk/](../../../plugin-sdk/README.md) で Python / Rust SDK とパッケージングスクリプトを、[examples/plugins/](../../../examples/plugins/README.md) で 6 言語の完全なサンプルを提供しています。
+- **多言語 SDK**：[extensions/plugin-sdk/](../../../extensions/plugin-sdk/README.md) で Python / Rust SDK とパッケージングスクリプトを、[extensions/examples/](../../../extensions/examples/README.md) で 6 言語の完全なサンプルを提供しています。
 - **完全なプロトコルと契約**：マニフェスト項目、`protocol: 1` / `protocol: 2` の通信フレーム、構造化変更、コンテキスト、読み取り追跡、画像出力境界については [プラグインプロトコルと契約](../spec/ALGORITHM_PLUGIN_PROTOCOL.md) を参照してください。

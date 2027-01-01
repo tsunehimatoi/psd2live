@@ -166,7 +166,7 @@ psd2live/
 │  ├─ help/              # オフライン検索ヘルプとマニュアル索引
 │  ├─ render/            # 編集キャンバスと p2lrt ネイティブ GPU レンダリング
 │  ├─ ui/                # Compose Desktop UI・ViewModel・テーマ・ショートカット・対話型チュートリアル
-│  ├─ i18n/              # 4 言語メッセージ読み込み（src/main/resources/i18n/）
+│  ├─ i18n/              # 4 言語メッセージ読み込み（modules/app-core/src/main/resources/i18n/）
 │  └─ util/              # 汎用ユーティリティ
 ├─ format-model/         # 中立リグ IR（MIT）
 ├─ format-compile/       # 書き出しコンパイル基盤と損失レポート（MIT）
@@ -175,7 +175,7 @@ psd2live/
 ├─ algorithm-worker/     # 外部アルゴリズム常駐ワーカーホスト
 ├─ algorithms/           # 組み込みアルゴリズム（binding / geometry / motion / physics / shadow / simulation / swing）
 ├─ targets/              # 書き出しターゲット（cubism / raster / psd / spine / runtime / web / gltf / unity / dragonbones）
-├─ plugin-sdk/           # Python / Rust プラグイン SDK とパッケージングスクリプト
+├─ extensions/plugin-sdk/           # Python / Rust プラグイン SDK とパッケージングスクリプト
 ├─ plugins/              # ネイティブプラグイン（native-core）
 ├─ runtime/              # 純粋 Rust ランタイム（p2l-runtime、MIT、細粒度 gpu-* 削減対応）、Web / Godot バインディング
 ├─ native/               # デスクトップ GUI 専用独立ホストクレート（native/desktop-host -> psd2live_desktop_host、ヘッドレス・MIT ランタイム除外）および任意参照ハーネス
@@ -205,4 +205,4 @@ flowchart LR
 
 ---
 
-関連：[コントリビューションガイド](../../../CONTRIBUTING.md) · [プラグイン開発とホットリロード](PLUGIN_DEVELOPMENT.md) · [外部ランタイムと Host 設定](EXTERNAL_SDK_SETUP.md) · [CI とリリース](CI_RELEASE.md) · [`build.gradle.kts`](../../../build.gradle.kts)
+関連：[コントリビューションガイド](../../../.github/CONTRIBUTING.md) · [プラグイン開発とホットリロード](PLUGIN_DEVELOPMENT.md) · [外部ランタイムと Host 設定](EXTERNAL_SDK_SETUP.md) · [CI とリリース](CI_RELEASE.md) · [`build.gradle.kts`](../../../build.gradle.kts)
