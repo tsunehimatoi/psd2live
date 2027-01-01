@@ -1,3 +1,6 @@
+//! Simulation modifier handler that bakes secondary-motion modes into mesh keyforms or blend shapes.
+//! Also registers generated output parameters and pendulum physics groups onto the RigIR frame.
+
 use crate::rig_ir::{
     BlendBinding, KeyAxis, KeyCell, KeyGrid, Mesh, MeshShape, ObjectCache,
     PhysicsGroup, PhysicsInput, PhysicsNormalization, PhysicsOutput, PhysicsSegment,

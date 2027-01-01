@@ -1,3 +1,6 @@
+//! Mood expression modifier handlers (`cheek` and `gloom`).
+//! Generates residual multiply-color and opacity channel grids for facial mood parameters.
+
 use crate::standard_folder_id;
 use crate::rig_ir::{
     channel_static, decode_object_frame, decode_object_mesh, decode_rig_binary, encode_object_frame,

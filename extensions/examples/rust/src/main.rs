@@ -1,3 +1,5 @@
+//! Example PSD2Live plugin that scales target mesh opacity by a configured factor over JSONL stdio.
+
 use std::collections::HashSet;
 use std::io::{self, BufRead, Write};
 use serde_json::{json, Value};

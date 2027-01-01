@@ -1,3 +1,6 @@
+//! Deformer coordinate-space transforms, warp/rotation world evaluation, and linearized inverse mapping.
+//! Used to preserve authored mesh geometry in world space across deformer generation migrations.
+
 use crate::rig_ir::{
     decode_object_deformer, eval_floats_grid, eval_grid_flag, grid_corners, grid_ref,
     linear_cell_map, Deformer, KeyAxis, KeyCell, KeyGrid, Mesh, ObjectCache, Pivot,

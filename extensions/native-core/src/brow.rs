@@ -1,3 +1,5 @@
+//! Native brow rigging handlers for shape, spring physics, and blink-coupled deformation.
+
 use crate::{output_id, standard_folder_id};
 use crate::rig_ir::{
     decode_object_deformer, decode_object_frame, decode_object_mesh, decode_rig_binary,

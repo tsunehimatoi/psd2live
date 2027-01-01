@@ -1,3 +1,6 @@
+//! Swing motion modifier for RigIR Warp deformers and meshes.
+//! Wraps mesh targets into Warp deformers, synthesizes lateral/vertical keyframe grids, and attaches physics groups.
+
 use crate::rig_ir::{
     Deformer, KeyAxis, KeyCell, KeyGrid, Mesh, ObjectCache, Parameter, ParameterNode,
     PhysicsGroup, PhysicsInput, PhysicsNormalization, PhysicsOutput, PhysicsSegment, Rgb,

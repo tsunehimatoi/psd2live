@@ -1,3 +1,6 @@
+//! Eye lid-fade modifier handler.
+//! Fades eyelid-related mesh opacity against eye opening parameters using residual channel grids.
+
 use crate::rig_ir::{
     decode_object_frame, decode_object_mesh, encode_object_mesh, eval_scalar_channel, grid_ref,
     objects_response, residual_channel_grid, set_channel, ChannelValue, KeyAxis, KeyCell, KeyGrid,

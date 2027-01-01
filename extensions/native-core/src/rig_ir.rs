@@ -1,3 +1,6 @@
+//! Binary RigIR data structures, object-cache serialization, and keyframe grid evaluation helpers.
+//! Supports both full PRIR rig frames and split PRIO object payloads with planar float encoding.
+
 #![allow(dead_code)]
 
 use psd2live_plugin_sdk::{Json, Request, Response};

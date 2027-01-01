@@ -1,3 +1,6 @@
+//! Entry point and core command-based handlers for the `psd2live-native-core` plugin.
+//! Dispatches modifier requests for physics, motion, skin clipping, see-through, expressions, and rig modules.
+
 mod brow;
 mod eye_modules;
 mod eye_rig;

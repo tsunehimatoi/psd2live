@@ -1,3 +1,6 @@
+//! RigIR blend-binding lowering pass.
+//! Retypes eligible ordinary bindings or folds them into keyframe grids and fitted warp carriers.
+
 use crate::rig_ir::{
     eval_color_channel, eval_floats_grid, eval_grid_color, eval_grid_scalar, eval_scalar_channel,
     grid_ref, set_channel, BlendBinding, ChannelValue, Channels, Deformer, KeyAxis, KeyCell,

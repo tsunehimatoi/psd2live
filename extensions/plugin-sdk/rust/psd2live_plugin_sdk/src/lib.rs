@@ -1,3 +1,6 @@
+//! Lightweight Rust SDK for PSD2Live external plugins.
+//! Provides a minimal JSON parser/serializer, dependency manifest loader, and protocol v1/v2 stdio framing loop.
+
 use std::collections::HashMap;
 use std::env;
 use std::fs;

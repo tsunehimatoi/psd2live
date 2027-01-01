@@ -1,3 +1,6 @@
+//! Native eye modifier handlers (wide, smile, emotion, aftershock, gaze-lid, and brow-lid coupling).
+//! Computes residual geometry, opacity channels, blend shapes, and physics bindings against RigIR object caches.
+
 use crate::eye_rig::{
     closed_line_grid, decode_eye_inputs, decode_eye_inputs_from, drawing_opacity,
     eye_artwork_fitting_fit, eye_fitting_fit, form_param, iris_grid, lid_grid, lid_shapes,

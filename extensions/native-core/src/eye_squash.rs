@@ -1,3 +1,6 @@
+//! Eye squash/jelly modifier handler.
+//! Computes iris squash/stretch keyframe grids and writes residual mesh offsets.
+
 use crate::rig_ir::{
     decode_object_frame, decode_object_mesh, decode_rig_binary, encode_object_mesh,
     objects_response, KeyAxis, KeyCell, KeyGrid, MeshGeometry, ObjectCache,

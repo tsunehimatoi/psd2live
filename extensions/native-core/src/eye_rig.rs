@@ -1,3 +1,6 @@
+//! Eye contour fitting, artwork stroke/branch decomposition, and eyelid/iris rigging.
+//! Decodes eye measurement inputs and generates keyframe grids and blend shapes.
+
 #![allow(dead_code, non_camel_case_types)]
 
 use crate::rig_ir::{
