@@ -8,9 +8,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.semantics.SemanticsNode
@@ -78,6 +82,7 @@ import io.github.psd2live.ui.views.ModifierCountTier
 import io.github.psd2live.ui.views.ModifierPresetCategory
 import io.github.psd2live.ui.views.ModifierPresetSelection
 import io.github.psd2live.ui.views.ModifierSimulationMode
+import io.github.psd2live.ui.views.SplitGuidePreview
 import io.github.psd2live.ui.views.guidePointer
 import io.github.psd2live.ui.views.guideRigFrame
 import io.github.psd2live.ui.views.hitTestMeshLayers
@@ -625,6 +630,83 @@ class PsdGuideTest {
 		}
 	}
 
+	/** The canvases of the split and the mesh step, around [middle] of a scene of 840 by 600, and the eyes as their selection. */
+	private class CanvasStep(
+		val name: String,
+		val middle: Offset,
+		val preview: @Composable () -> Unit,
+		val select: () -> Unit,
+		val hasSelection: () -> Boolean,
+	)
+
+	private suspend fun canvasSteps(vm: PSD2LiveViewModel): List<CanvasStep> {
+		vm.openExternalFile(Characters.eyesPsd(temp).toString())
+		val guide = vm.psdGuide
+		settled(guide)
+		if (!guide.splitScanned) { guide.scan(); settled(guide) }
+		val source = assertNotNull(guide.source)
+		val keymap = vm.state.value.keymap
+		val eyes = guide.splitItems.single().offer.layerId
+		return listOf(
+			CanvasStep("Split", Offset(420f, 300f), { SplitGuidePreview(guide, source, keymap) },
+				{ guide.showSplitPreview(eyes) }, { guide.splitFocus == eyes }),
+			// Right of its layer list.
+			CanvasStep("Mesh", Offset(530f, 300f), { MeshGuidePreview(guide, source, keymap) },
+				{ guide.selectMeshLayer(eyes) }, { guide.meshFocus == eyes }),
+		)
+	}
+
+	@Test fun theSplitAndTheMeshStepZoomAndPanUnderTheMouse() = editor { vm, _ ->
+		for (step in canvasSteps(vm)) SceneProbe(840, 600, currentCoroutineContext(), step.preview).use { probe ->
+			// On the top, the skirt and the end of a leg, clear of the eyes the steps mark.
+			fun onArtwork(by: Offset) = listOf(Offset(0f, -40f), Offset(20f, 60f), Offset(-30f, 250f))
+				.map { step.middle + it + by }.map { it.x.toInt() to it.y.toInt() }.toTypedArray()
+			val artwork = probe.pixels(*onArtwork(Offset.Zero))
+			val background = setOf(ToolColors.Dark.checkerLight.toArgb(), ToolColors.Dark.checkerDark.toArgb())
+			assertTrue(artwork.none { it in background }, step.name)
+
+			val by = Offset(70f, -30f)
+			for (button in listOf(PointerButton.Primary, PointerButton.Tertiary)) {
+				probe.drag(step.middle, by, button)
+				assertEquals(artwork, probe.pixels(*onArtwork(by)), "${step.name}, $button")
+				probe.drag(step.middle, -by, button)
+				assertEquals(artwork, probe.pixels(*onArtwork(Offset.Zero)), "${step.name}, $button")
+			}
+			assertFalse(step.hasSelection(), "A drag in ${step.name} must not select")
+
+			probe.wheel(step.middle, 3f)
+			assertTrue(probe.pixels(*onArtwork(Offset.Zero)).last() in background, "${step.name} must zoom out")
+			probe.move(step.middle + Offset(250f, -200f)) // Beside the artwork, where nothing lights up.
+			probe.key(Key.MoveHome)
+			probe.until("${step.name} must show everything again") { probe.pixels(*onArtwork(Offset.Zero)) == artwork }
+		}
+	}
+
+	@Test fun onlyTheSplitStepDropsASelectionThatLeavesTheView() = editor { vm, _ ->
+		for (step in canvasSteps(vm)) SceneProbe(840, 600, currentCoroutineContext(), step.preview).use { probe ->
+			probe.pixels()
+			step.select()
+			repeat(3) { probe.pixels() } // The camera glides to the eyes.
+			fun belowTheEyes(draggedBy: Int) = 420 + draggedBy to 450
+			val face = probe.pixels(belowTheEyes(0))
+
+			probe.drag(step.middle, Offset(-220f, 0f))
+			probe.pixels()
+			assertTrue(step.hasSelection(), step.name)
+			probe.key(Key.F)
+			probe.until("${step.name} must frame the selection again") { probe.pixels(belowTheEyes(0)) == face }
+			probe.drag(step.middle, Offset(-220f, 0f))
+			probe.drag(step.middle, Offset(-170f, 0f))
+			repeat(3) { probe.pixels() }
+			if (step.name == "Split") {
+				assertFalse(step.hasSelection())
+				assertEquals(face, probe.pixels(belowTheEyes(-390)), "The view must stay where it was dragged")
+			} else {
+				assertTrue(step.hasSelection(), step.name)
+			}
+		}
+	}
+
 	@Test fun tuningTheMeshLeavesAMovedViewAlone() = editor { vm, _ ->
 		// A glow beside the figure that only a low alpha threshold counts as artwork.
 		val figure = Characters.figure().source
@@ -888,6 +970,12 @@ class PsdGuideTest {
 		fun wheel(at: Offset, notches: Float) {
 			move(at)
 			scene.sendPointerEvent(PointerEventType.Scroll, at, scrollDelta = Offset(0f, notches))
+		}
+
+		@OptIn(InternalComposeUiApi::class)
+		fun key(key: Key) {
+			scene.sendKeyEvent(KeyEvent(key, KeyEventType.KeyDown))
+			scene.sendKeyEvent(KeyEvent(key, KeyEventType.KeyUp))
 		}
 
 		fun click(text: String) {
