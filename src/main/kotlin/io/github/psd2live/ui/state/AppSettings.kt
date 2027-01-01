@@ -699,6 +699,7 @@ object AppSettings {
 	private const val KEY_HIERARCHY_SORT = "hierarchy_sort"
 	private const val KEY_SHOW_HIERARCHY_RELATIONS = "hierarchy_show_relations"
 	private const val KEY_SHOW_DRAW_ORDER_RULER = "hierarchy_show_draw_order_ruler"
+	private const val KEY_SHOW_DRAW_ORDER_NUMBERS = "hierarchy_show_draw_order_numbers"
 
 	/** The hierarchy tree's sibling order, as the tree encodes it; null for the model's order. */
 	var hierarchySort: String?
@@ -726,6 +727,16 @@ object AppSettings {
 		set(value) {
 			runCatching {
 				preferences.putBoolean(KEY_SHOW_DRAW_ORDER_RULER, value)
+				preferences.flush()
+			}
+		}
+
+	/** Whether the hierarchy tree displays draw order numbers beside each drawable's visibility toggle. */
+	var showDrawOrderNumbers: Boolean
+		get() = runCatching { preferences.getBoolean(KEY_SHOW_DRAW_ORDER_NUMBERS, true) }.getOrDefault(true)
+		set(value) {
+			runCatching {
+				preferences.putBoolean(KEY_SHOW_DRAW_ORDER_NUMBERS, value)
 				preferences.flush()
 			}
 		}

@@ -131,6 +131,10 @@ internal fun canInitiateHierarchyDrag(row: HierarchyDisplayRow): Boolean = when 
 internal fun resolveBoneToggleSelection(selectedDeformerId: String?, boneId: String): String? =
 	if (selectedDeformerId == boneId) null else boneId
 
+/** Formats a drawable's effective draw order integer shown to the left of its eye icon. */
+internal fun drawableOrderText(drawable: Drawable, ownLayerId: String?, state: PSD2LiveState): String =
+	state.getEffectiveDrawOrder(drawable.id.raw, ownLayerId ?: drawable.id.raw, drawable.drawOrder).roundToInt().toString()
+
 /** Unified fixed-height (`TREE_ROW_HEIGHT_DP = 20.dp`) display row for O(1) virtualized tree rendering & hit-testing. */
 internal sealed class HierarchyDisplayRow {
 	abstract val key: String
@@ -222,6 +226,8 @@ internal class HierarchyRowHitMetrics {
 	var chevronRight: Float = -1f
 	var eyeLeft: Float = -1f
 	var eyeRight: Float = -1f
+	var drawOrderLeft: Float = -1f
+	var drawOrderRight: Float = -1f
 	var skeletonLeft: Float = -1f
 	var skeletonRight: Float = -1f
 	var skeletonOwnerId: String? = null
@@ -430,6 +436,7 @@ internal class HierarchySkiaPainter : AutoCloseable {
 		hoveredSegmentId: String?,
 		thumbGen: Int,
 		onThumbBatchReady: () -> Unit,
+		showDrawOrderNumbers: Boolean = true,
 		atlasOverride: SkiaShelfAtlas? = null,
 	) {
 		val panelBgArgb = colors.panelBackground.toSkiaArgb()
@@ -479,6 +486,7 @@ internal class HierarchySkiaPainter : AutoCloseable {
 					thumbGen = thumbGen,
 					density = density,
 					gpu = gpu,
+					showDrawOrderNumbers = showDrawOrderNumbers,
 				)
 				val cacheKey = HierarchyRowCacheKey(
 					rowKey = item.key,
@@ -508,6 +516,7 @@ internal class HierarchySkiaPainter : AutoCloseable {
 							skeletonOwnerByDrawableId = skeletonOwnerByDrawableId,
 							treeDragState = treeDragState,
 							gpu = gpu,
+							showDrawOrderNumbers = showDrawOrderNumbers,
 							onThumbBatchReady = onThumbBatchReady,
 						)
 						hitMetricsKeyByRowKey[item.key] = cacheKey
@@ -527,6 +536,7 @@ internal class HierarchySkiaPainter : AutoCloseable {
 						selectedAncestorDeformerIds = selectedAncestorDeformerIds,
 						selectedDescendantLabelByAncestor = selectedDescendantLabelByAncestor,
 						skeletonOwnerByDrawableId = skeletonOwnerByDrawableId,
+						showDrawOrderNumbers = showDrawOrderNumbers,
 					)
 					hitMetricsKeyByRowKey[item.key] = cacheKey
 				}
@@ -564,6 +574,7 @@ internal class HierarchySkiaPainter : AutoCloseable {
 						skeletonOwnerByDrawableId = skeletonOwnerByDrawableId,
 						treeDragState = treeDragState,
 						gpu = gpu,
+						showDrawOrderNumbers = showDrawOrderNumbers,
 						onThumbBatchReady = onThumbBatchReady,
 					)
 				} finally {
@@ -664,6 +675,7 @@ internal class HierarchySkiaPainter : AutoCloseable {
 		thumbGen: Int,
 		density: Float,
 		gpu: WindowGpu?,
+		showDrawOrderNumbers: Boolean,
 	): Int = when (item) {
 		is HierarchyDisplayRow.ReferenceItem -> {
 			val r = item.reference
@@ -741,12 +753,22 @@ internal class HierarchySkiaPainter : AutoCloseable {
 					if (req != null && (ArtMeshThumbnailCache.cachedExact(req) is ArtMeshThumbOutcome.Ready || ArtMeshThumbnailCache.bestCachedImage(req) != null)) 1 else 0
 				}
 			} else 0
+			val showOrder = showDrawOrderNumbers && !isRef
+			val effectiveOrderInt = if (showOrder) {
+				state.getEffectiveDrawOrder(d.id.raw, ownLayerId ?: d.id.raw, d.drawOrder).roundToInt()
+			} else 0
+			val isOrderOverridden = showOrder && (
+				(layerId != null && layerId in state.drawOrderOverrides) ||
+					d.id.raw in state.drawOrderOverrides
+				)
 			var h = d.name.hashCode()
 			h = 31 * h + r.depth
 			h = 31 * h + (if (r.isLastChild) 1 else 0) + (if (r.hasSelectedSiblingBelow) 2 else 0) +
 				(if (sel) 4 else 0) + (if (selfVis) 8 else 0) + (if (effVis) 16 else 0) +
 				(if (isRef) 32 else 0) + (if (pinned) 64 else 0) + (if (isDragged) 128 else 0) +
-				(if (isClipTarget) 256 else 0) + (if (invertClip) 512 else 0) + (thumbReady shl 10)
+				(if (isClipTarget) 256 else 0) + (if (invertClip) 512 else 0) + (thumbReady shl 10) +
+				(if (showOrder) 1 shl 11 else 0) + (if (isOrderOverridden) 1 shl 12 else 0)
+			if (showOrder) h = 31 * h + effectiveOrderInt
 			if (thumbReady != 0) h = 31 * h + thumbGen
 			h = 31 * h + (ownerName?.hashCode() ?: 0)
 			h = 31 * h + r.ancestorHasNextSibling.hashCode()
@@ -778,6 +800,7 @@ internal class HierarchySkiaPainter : AutoCloseable {
 		skeletonOwnerByDrawableId: Map<String, Pair<String, String>>,
 		treeDragState: TreeDragState,
 		gpu: WindowGpu?,
+		showDrawOrderNumbers: Boolean,
 		onThumbBatchReady: () -> Unit,
 	) {
 		val metrics = hitMetricsByKey.getOrPut(item.key) { HierarchyRowHitMetrics() }
@@ -792,7 +815,7 @@ internal class HierarchySkiaPainter : AutoCloseable {
 			is HierarchyDisplayRow.BoneItem -> paintBoneRow(canvas, width, height, density, fontScale, colors, item.row, state, searchFilter, treeDragState, metrics)
 			is HierarchyDisplayRow.DrawableItem -> paintDrawableRow(
 				canvas, width, height, density, fontScale, colors, item.row, model, state, searchFilter,
-				skeletonOwnerByDrawableId, treeDragState, gpu, onThumbBatchReady, metrics,
+				skeletonOwnerByDrawableId, treeDragState, gpu, showDrawOrderNumbers, onThumbBatchReady, metrics,
 			)
 			is HierarchyDisplayRow.SurfaceSliceItem -> paintSurfaceSliceRow(canvas, width, height, density, fontScale, colors, item)
 		}
@@ -803,6 +826,8 @@ internal class HierarchySkiaPainter : AutoCloseable {
 		metrics.chevronRight = -1f
 		metrics.eyeLeft = -1f
 		metrics.eyeRight = -1f
+		metrics.drawOrderLeft = -1f
+		metrics.drawOrderRight = -1f
 		metrics.skeletonLeft = -1f
 		metrics.skeletonRight = -1f
 		metrics.skeletonOwnerId = null
@@ -826,6 +851,7 @@ internal class HierarchySkiaPainter : AutoCloseable {
 		selectedAncestorDeformerIds: Set<String>,
 		selectedDescendantLabelByAncestor: Map<String, String>,
 		skeletonOwnerByDrawableId: Map<String, Pair<String, String>>,
+		showDrawOrderNumbers: Boolean,
 	) {
 		val metrics = hitMetricsByKey.getOrPut(item.key) { HierarchyRowHitMetrics() }
 		resetHitMetrics(metrics)
@@ -938,11 +964,25 @@ internal class HierarchySkiaPainter : AutoCloseable {
 				val isRef = layerId != null && layerId in state.layout.referenceLayerIds
 				val isPinned = isRef && layerId in state.layout.referencePins
 				var rightCursor = width - 6f * density
+				val eyeSize = 16f * density
 				if (layerId != null) {
-					val eyeSize = 16f * density
 					metrics.eyeLeft = rightCursor - eyeSize
 					metrics.eyeRight = rightCursor
 					rightCursor = metrics.eyeLeft - 4f * density
+				} else if (showDrawOrderNumbers && !isRef) {
+					rightCursor -= eyeSize + 4f * density
+				}
+				if (showDrawOrderNumbers && !isRef) {
+					val orderText = drawableOrderText(drawable, ownLayerId, state)
+					val orderPara = buildParagraph(orderText, "", 0, 0, 9.5f * density * fontScale, false, max(1f, width * 0.25f))
+					try {
+						val ow = orderPara.maxIntrinsicWidth
+						metrics.drawOrderLeft = rightCursor - ow
+						metrics.drawOrderRight = rightCursor
+						rightCursor = metrics.drawOrderLeft - 4f * density
+					} finally {
+						orderPara.close()
+					}
 				}
 				if (isPinned) {
 					rightCursor -= 11f * density + 4f * density
@@ -1393,6 +1433,7 @@ internal class HierarchySkiaPainter : AutoCloseable {
 		skeletonOwnerByDrawableId: Map<String, Pair<String, String>>,
 		treeDragState: TreeDragState,
 		gpu: WindowGpu?,
+		showDrawOrderNumbers: Boolean,
 		onThumbBatchReady: () -> Unit,
 		metrics: HierarchyRowHitMetrics,
 	) {
@@ -1446,10 +1487,10 @@ internal class HierarchySkiaPainter : AutoCloseable {
 
 		val midY = height * 0.5f
 		var rightCursor = width - 6f * density
+		val eyeSize = 16f * density
 
 		// Eye icon
 		if (layerId != null) {
-			val eyeSize = 16f * density
 			val eyeLeft = rightCursor - eyeSize
 			metrics.eyeLeft = eyeLeft
 			metrics.eyeRight = rightCursor
@@ -1458,6 +1499,40 @@ internal class HierarchySkiaPainter : AutoCloseable {
 			} else colors.textDisabled.copy(alpha = 0.5f)
 			drawEyeIcon(canvas, eyeLeft + eyeSize * 0.5f, midY, 12f * density, isSelfVisible, eyeTint.toSkiaArgb(), density)
 			rightCursor = eyeLeft - 4f * density
+		} else if (showDrawOrderNumbers && !isRef) {
+			rightCursor -= eyeSize + 4f * density
+		}
+
+		// Draw order number (to the left of the eye icon)
+		if (showDrawOrderNumbers && !isRef) {
+			val orderText = drawableOrderText(drawable, ownLayerId, state)
+			val isOrderOverridden = (layerId != null && layerId in state.drawOrderOverrides) ||
+				drawable.id.raw in state.drawOrderOverrides
+			val orderArgb = when {
+				!isEffectiveVisible -> colors.textDisabled.toSkiaArgb()
+				isSelected -> colors.selectionText.copy(alpha = if (isOrderOverridden) 1f else 0.78f).toSkiaArgb()
+				isOrderOverridden -> colors.accent.toSkiaArgb()
+				else -> colors.textMuted.toSkiaArgb()
+			}
+			val orderPara = buildParagraph(
+				text = orderText,
+				query = "",
+				baseArgb = orderArgb,
+				highlightArgb = colors.accent.toSkiaArgb(),
+				fontSizePx = 9.5f * density * fontScale,
+				bold = false,
+				maxWidth = max(1f, width * 0.25f),
+			)
+			try {
+				val ow = orderPara.maxIntrinsicWidth
+				val orderLeft = rightCursor - ow
+				metrics.drawOrderLeft = orderLeft
+				metrics.drawOrderRight = rightCursor
+				orderPara.paint(canvas, orderLeft, midY - orderPara.height * 0.5f)
+				rightCursor = orderLeft - 4f * density
+			} finally {
+				orderPara.close()
+			}
 		}
 
 		if (isPinned) {
@@ -1946,6 +2021,7 @@ internal fun HierarchyTreeSkiaViewport(
 	scrollController: HierarchyScrollController,
 	treeDrop: FileDropIntent.InsertLayers?,
 	treeDropZone: Modifier,
+	showDrawOrderNumbers: Boolean = true,
 	onRequestSetOrder: ((targetId: String, name: String, currentOrder: Float, defaultOrder: Float, isOverridden: Boolean) -> Unit)?,
 	onRequestOpenDeformPaths: ((String) -> Unit)?,
 	onRequestCreate: ((CreatePlacementKind, CreateRelation, Boolean, String) -> Unit)?,
@@ -2027,6 +2103,7 @@ internal fun HierarchyTreeSkiaViewport(
 	val selectedAncNow by rememberUpdatedState(selectedAncestorDeformerIds)
 	val selectedDescLabelNow by rememberUpdatedState(selectedDescendantLabelByAncestor)
 	val treeDropNow by rememberUpdatedState(treeDrop)
+	val showDrawOrderNumbersNow by rememberUpdatedState(showDrawOrderNumbers)
 	val colorsNow by rememberUpdatedState(colors)
 
 	fun itemLayoutForRow(
@@ -2126,8 +2203,10 @@ internal fun HierarchyTreeSkiaViewport(
 		state.deformerVisibility,
 		state.effectiveVisibleLayerIds,
 		state.hierarchyParentOverrides,
+		state.drawOrderOverrides,
 		state.layout.referenceLayerIds,
 		state.layout.referencePins,
+		showDrawOrderNumbers,
 		searchFilter,
 		colors,
 		treeDragState.isDragging,
@@ -2492,6 +2571,7 @@ internal fun HierarchyTreeSkiaViewport(
 				hoveredSegmentId = hoverBox.segmentId,
 				thumbGen = thumbBox.version,
 				onThumbBatchReady = onThumbReady,
+				showDrawOrderNumbers = showDrawOrderNumbersNow,
 			)
 		}
 

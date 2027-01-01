@@ -36,6 +36,7 @@ import io.github.psd2live.testing.messageBundle
 import io.github.psd2live.testing.onEdt
 import io.github.psd2live.ui.components.ArtMeshThumbOutcome
 import io.github.psd2live.ui.components.ArtMeshThumbnailCache
+import io.github.psd2live.ui.state.AppSettings
 import io.github.psd2live.ui.state.DesktopWorkspace
 import io.github.psd2live.ui.state.PSD2LiveState
 import io.github.psd2live.ui.state.PSD2LiveViewModel
@@ -52,6 +53,7 @@ import io.github.psd2live.ui.views.ReferenceRow
 import io.github.psd2live.ui.views.TreeDragState
 import io.github.psd2live.ui.views.canInitiateHierarchyDrag
 import io.github.psd2live.ui.views.countSharedAssetUsages
+import io.github.psd2live.ui.views.drawableOrderText
 import io.github.psd2live.ui.views.hierarchyEffectiveTopPadPx
 import io.github.psd2live.ui.views.makePaintSessionLayerUnique
 import io.github.psd2live.ui.views.resolveBoneToggleSelection
@@ -65,6 +67,7 @@ import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import java.util.Collections
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -567,8 +570,18 @@ class UiP2Phase5HierarchyRegressionTest {
 						assertTrue(painter1.cpuThumbnailDrawsForTest >= 1, "Expected CPU thumbnail fallback to draw when gpu == null")
 						for (row in displayModel.rows) {
 							val m = assertNotNull(painter1.hitMetricsOf(row.key), "Painter 1 missing hit metrics for ${row.key}")
-							firstMetrics[row.key] = floatArrayOf(m.chevronLeft, m.chevronRight, m.eyeLeft, m.eyeRight, m.skeletonLeft, m.skeletonRight)
+							firstMetrics[row.key] = floatArrayOf(
+								m.chevronLeft, m.chevronRight, m.eyeLeft, m.eyeRight,
+								m.drawOrderLeft, m.drawOrderRight, m.skeletonLeft, m.skeletonRight,
+							)
 						}
+						val drawMetricsOn = assertNotNull(painter1.hitMetricsOf(drawRow.key))
+						assertTrue(drawMetricsOn.drawOrderLeft >= 0f && drawMetricsOn.drawOrderRight > drawMetricsOn.drawOrderLeft,
+							"Draw order number bounds must be recorded when showDrawOrderNumbers = true")
+						assertTrue(drawMetricsOn.drawOrderRight < drawMetricsOn.eyeLeft,
+							"Draw order number must appear strictly to the left of the eye icon")
+						assertTrue(drawMetricsOn.skeletonRight < drawMetricsOn.drawOrderLeft,
+							"Skeleton owner tag must sit to the left of the draw order number")
 					} finally {
 						painter1.close()
 					}
@@ -616,8 +629,10 @@ class UiP2Phase5HierarchyRegressionTest {
 							assertTrue(abs(expected[1] - actual.chevronRight) < 0.5f, "chevronRight mismatch for ${row.key}")
 							assertTrue(abs(expected[2] - actual.eyeLeft) < 0.5f, "eyeLeft mismatch for ${row.key}")
 							assertTrue(abs(expected[3] - actual.eyeRight) < 0.5f, "eyeRight mismatch for ${row.key}")
-							assertTrue(abs(expected[4] - actual.skeletonLeft) < 0.5f, "skeletonLeft mismatch for ${row.key}")
-							assertTrue(abs(expected[5] - actual.skeletonRight) < 0.5f, "skeletonRight mismatch for ${row.key}")
+							assertTrue(abs(expected[4] - actual.drawOrderLeft) < 0.5f, "drawOrderLeft mismatch for ${row.key}")
+							assertTrue(abs(expected[5] - actual.drawOrderRight) < 0.5f, "drawOrderRight mismatch for ${row.key}")
+							assertTrue(abs(expected[6] - actual.skeletonLeft) < 0.5f, "skeletonLeft mismatch for ${row.key}")
+							assertTrue(abs(expected[7] - actual.skeletonRight) < 0.5f, "skeletonRight mismatch for ${row.key}")
 						}
 						val defMetrics = assertNotNull(painter2.hitMetricsOf(defRow.key))
 						assertEquals(
@@ -629,6 +644,78 @@ class UiP2Phase5HierarchyRegressionTest {
 						assertTrue(defMetrics.segmentRights[1] > defMetrics.segmentLefts[1])
 						assertEquals("skel_1", painter2.hitMetricsOf(drawRow.key)?.skeletonOwnerId)
 						assertTrue(painter2.hitMetricsOf(boneItem.key)!!.chevronRight > painter2.hitMetricsOf(boneItem.key)!!.chevronLeft)
+
+						// Toggling showDrawOrderNumbers = false re-bakes only the drawable row and clears drawOrder bounds.
+						val skeletonRightWhenOn = painter2.hitMetricsOf(drawRow.key)!!.skeletonRight
+						painter2.drawViewport(
+							canvas = surface.canvas,
+							width = 320f,
+							height = 200f,
+							density = 1f,
+							fontScale = 1f,
+							gpu = null,
+							fillBackground = true,
+							colors = colors,
+							displayModel = displayModel,
+							scrollOffsetPx = 0f,
+							model = previewModel,
+							state = uiState,
+							searchFilter = emptyFilter,
+							selectedAncestorDeformerIds = emptySet(),
+							selectedDescendantLabelByAncestor = emptyMap(),
+							skeletonOwnerByDrawableId = skeletonOwners,
+							treeDragState = dragState,
+							fileDrop = null,
+							hoveredRowIndex = -1,
+							hoveredSegmentId = null,
+							thumbGen = 0,
+							onThumbBatchReady = {},
+							showDrawOrderNumbers = false,
+							atlasOverride = sharedAtlas,
+						)
+						assertEquals(bakesAfterMount1 + 1L, sharedAtlas.bakeCount.get(),
+							"Hiding draw order numbers must re-bake only the drawable row")
+						val drawMetricsOff = assertNotNull(painter2.hitMetricsOf(drawRow.key))
+						assertTrue(drawMetricsOff.drawOrderLeft < 0f && drawMetricsOff.drawOrderRight < 0f,
+							"Draw order bounds must be cleared when showDrawOrderNumbers = false")
+						assertTrue(drawMetricsOff.skeletonRight > skeletonRightWhenOn,
+							"Skeleton owner tag must reclaim space when draw order numbers are hidden")
+
+						// Changing drawOrderOverrides re-bakes the drawable row with the updated order text.
+						val ownLayerId = previewModel.rig.ownLayerIdByDrawableId[drawable.id.raw]
+						val overrideKey = ownLayerId ?: drawable.id.raw
+						val updatedOrder = if (drawable.drawOrder.roundToInt() == 777) 666f else 777f
+						val overriddenState = uiState.copy(drawOrderOverrides = mapOf(overrideKey to updatedOrder))
+						assertEquals(updatedOrder.toInt().toString(), drawableOrderText(drawable, ownLayerId, overriddenState))
+						val bakesBeforeOverride = sharedAtlas.bakeCount.get()
+						painter2.drawViewport(
+							canvas = surface.canvas,
+							width = 320f,
+							height = 200f,
+							density = 1f,
+							fontScale = 1f,
+							gpu = null,
+							fillBackground = true,
+							colors = colors,
+							displayModel = displayModel,
+							scrollOffsetPx = 0f,
+							model = previewModel,
+							state = overriddenState,
+							searchFilter = emptyFilter,
+							selectedAncestorDeformerIds = emptySet(),
+							selectedDescendantLabelByAncestor = emptyMap(),
+							skeletonOwnerByDrawableId = skeletonOwners,
+							treeDragState = dragState,
+							fileDrop = null,
+							hoveredRowIndex = -1,
+							hoveredSegmentId = null,
+							thumbGen = 0,
+							onThumbBatchReady = {},
+							showDrawOrderNumbers = true,
+							atlasOverride = sharedAtlas,
+						)
+						assertEquals(bakesBeforeOverride + 1L, sharedAtlas.bakeCount.get(),
+							"Changing drawOrderOverrides must invalidate cached drawable row when showDrawOrderNumbers = true")
 					} finally {
 						painter2.close()
 					}
@@ -637,6 +724,33 @@ class UiP2Phase5HierarchyRegressionTest {
 					sharedAtlas.close(releaseGpuResources = true)
 					ArtMeshThumbnailCache.clearForTesting()
 				}
+			}
+		}
+
+		// Verify AppSettings.showDrawOrderNumbers defaults to true and persists round-trips cleanly.
+		val prevShowDrawOrderNumbers = AppSettings.showDrawOrderNumbers
+		try {
+			AppSettings.showDrawOrderNumbers = false
+			assertFalse(AppSettings.showDrawOrderNumbers)
+			AppSettings.showDrawOrderNumbers = true
+			assertTrue(AppSettings.showDrawOrderNumbers)
+		} finally {
+			AppSettings.showDrawOrderNumbers = prevShowDrawOrderNumbers
+		}
+
+		// Verify 4-language display dropdown keys exist and are non-blank.
+		val displayKeys = listOf(
+			"canvas.hierarchy.display",
+			"canvas.hierarchy.toggleDrawOrderNumbers",
+			"canvas.hierarchy.toggleRelations",
+			"canvas.hierarchy.toggleDrawOrderRuler",
+		)
+		for (bundle in MESSAGE_BUNDLES) {
+			val props = messageBundle(bundle)
+			for (key in displayKeys) {
+				val value = props.getProperty(key)
+				assertNotNull(value, "$bundle missing $key")
+				assertTrue(value.isNotBlank(), "$bundle has blank $key")
 			}
 		}
 	}

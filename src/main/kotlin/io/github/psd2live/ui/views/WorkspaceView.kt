@@ -73,7 +73,6 @@ import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.CreatePlacementKind
 import io.github.psd2live.ui.CreateRelation
 import io.github.psd2live.ui.components.IconBone
-import io.github.psd2live.ui.components.IconDrawOrder
 import io.github.psd2live.ui.components.IconRotationDeformer
 import io.github.psd2live.ui.components.IconWarpDeformer
 import io.github.psd2live.ui.components.DrawOrderRuler
@@ -1011,6 +1010,7 @@ private fun HierarchyTreeList(
 	val parentOverrides = state.hierarchyParentOverrides
 
 	var sort by remember { mutableStateOf(HierarchySort.decode(AppSettings.hierarchySort)) }
+	var showDrawOrderNumbers by remember { mutableStateOf(AppSettings.showDrawOrderNumbers) }
 	var showRelations by remember { mutableStateOf(AppSettings.showHierarchyRelations) }
 	var showDrawOrderRuler by remember { mutableStateOf(AppSettings.showDrawOrderRuler) }
 	var pendingClipDrop by remember { mutableStateOf<PendingClipDrop?>(null) }
@@ -1300,35 +1300,23 @@ private fun HierarchyTreeList(
 			// A reference joins the hierarchy as one of its members, in front of the model at first.
 			io.github.psd2live.ui.components.CompactIconButton(onClick = { viewModel.addReferenceImage() },
 				enabled = state.analysis != null, tooltip = tr("references.add"), size = 22.dp) { IconReferenceImage(tint = colors.textMuted, size = 13.dp) }
-			PanelToolButton(
-				label = tr("canvas.hierarchy.toggleRelations"),
-				showLabel = false,
-				onClick = {
-					showRelations = !showRelations
-					AppSettings.showHierarchyRelations = showRelations
+			HierarchyDisplayMenu(
+				showDrawOrderNumbers = showDrawOrderNumbers,
+				showRelations = showRelations,
+				showDrawOrderRuler = showDrawOrderRuler,
+				onToggleDrawOrderNumbers = { next ->
+					showDrawOrderNumbers = next
+					AppSettings.showDrawOrderNumbers = next
 				},
-				enabled = true,
-				active = showRelations,
-				tooltip = tr("canvas.hierarchy.toggleRelations"),
-			) {
-				IconRelationTraces(tint = if (showRelations) colors.accent else colors.textMuted)
-			}
-			PanelToolButton(
-				label = tr("canvas.hierarchy.toggleDrawOrderRuler"),
-				showLabel = false,
-				onClick = {
-					showDrawOrderRuler = !showDrawOrderRuler
-					AppSettings.showDrawOrderRuler = showDrawOrderRuler
+				onToggleRelations = { next ->
+					showRelations = next
+					AppSettings.showHierarchyRelations = next
 				},
-				enabled = true,
-				active = showDrawOrderRuler,
-				tooltip = tr("canvas.hierarchy.toggleDrawOrderRuler"),
-			) {
-				IconDrawOrder(
-					modifier = Modifier.size(13.dp),
-					tint = if (showDrawOrderRuler) colors.accent else colors.textMuted,
-				)
-			}
+				onToggleDrawOrderRuler = { next ->
+					showDrawOrderRuler = next
+					AppSettings.showDrawOrderRuler = next
+				},
+			)
 			HierarchySortMenu(sort) { next ->
 				sort = next
 				AppSettings.hierarchySort = next.takeUnless { it.isDefault }?.encode()
@@ -1416,6 +1404,7 @@ private fun HierarchyTreeList(
 							scrollController = scrollController,
 							treeDrop = treeDrop,
 							treeDropZone = treeDropZone,
+							showDrawOrderNumbers = showDrawOrderNumbers,
 							onRequestSetOrder = onRequestSetOrder,
 							onRequestOpenDeformPaths = onRequestOpenDeformPaths,
 							onRequestCreate = onRequestCreate,
