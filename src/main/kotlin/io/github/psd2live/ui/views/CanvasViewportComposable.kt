@@ -1231,51 +1231,21 @@ fun CanvasViewportComposable(
 				else if (editor.isRigMode && editor.editable) { viewModel.deleteSelectedObjects() }
 				else false
 			}
-			ShortcutAction.TOOL_PAINT_BRUSH -> {
-				if (editor.hierarchyMode != EditHierarchyMode.PAINT) editor.setHierarchyMode(EditHierarchyMode.PAINT)
-				editor.activateTool(CanvasTool.PAINT_BRUSH); true
-			}
-			ShortcutAction.TOOL_PAINT_PENCIL -> {
-				if (editor.hierarchyMode != EditHierarchyMode.PAINT) editor.setHierarchyMode(EditHierarchyMode.PAINT)
-				editor.activateTool(CanvasTool.PAINT_PENCIL); true
-			}
-			ShortcutAction.TOOL_PAINT_ERASER -> {
-				if (editor.hierarchyMode != EditHierarchyMode.PAINT) editor.setHierarchyMode(EditHierarchyMode.PAINT)
-				editor.activateTool(CanvasTool.PAINT_ERASER); true
-			}
-			ShortcutAction.TOOL_PAINT_BUCKET -> {
-				if (editor.hierarchyMode != EditHierarchyMode.PAINT) editor.setHierarchyMode(EditHierarchyMode.PAINT)
-				editor.activateTool(CanvasTool.PAINT_BUCKET); true
-			}
-			ShortcutAction.TOOL_PAINT_EYEDROPPER -> {
-				if (editor.hierarchyMode != EditHierarchyMode.PAINT) editor.setHierarchyMode(EditHierarchyMode.PAINT)
-				editor.activateTool(CanvasTool.PAINT_EYEDROPPER); true
-			}
+			ShortcutAction.TOOL_PAINT_BRUSH -> { ensurePaintMode(editor); editor.activateTool(CanvasTool.PAINT_BRUSH); true }
+			ShortcutAction.TOOL_PAINT_PENCIL -> { ensurePaintMode(editor); editor.activateTool(CanvasTool.PAINT_PENCIL); true }
+			ShortcutAction.TOOL_PAINT_ERASER -> { ensurePaintMode(editor); editor.activateTool(CanvasTool.PAINT_ERASER); true }
+			ShortcutAction.TOOL_PAINT_BUCKET -> { ensurePaintMode(editor); editor.activateTool(CanvasTool.PAINT_BUCKET); true }
+			ShortcutAction.TOOL_PAINT_EYEDROPPER -> { ensurePaintMode(editor); editor.activateTool(CanvasTool.PAINT_EYEDROPPER); true }
 			// The shape chords pick a shape, and with it the shape tool: the three are one tool
 			// with three faces, so a chord is enough to start drawing with the face it names.
-			ShortcutAction.TOOL_PAINT_LINE -> {
-				if (editor.hierarchyMode != EditHierarchyMode.PAINT) editor.setHierarchyMode(EditHierarchyMode.PAINT)
-				editor.selectPaintShape(PaintShape.LINE); true
-			}
-			ShortcutAction.TOOL_PAINT_RECT -> {
-				if (editor.hierarchyMode != EditHierarchyMode.PAINT) editor.setHierarchyMode(EditHierarchyMode.PAINT)
-				editor.selectPaintShape(PaintShape.RECTANGLE); true
-			}
-			ShortcutAction.TOOL_PAINT_ELLIPSE -> {
-				if (editor.hierarchyMode != EditHierarchyMode.PAINT) editor.setHierarchyMode(EditHierarchyMode.PAINT)
-				editor.selectPaintShape(PaintShape.ELLIPSE); true
-			}
+			ShortcutAction.TOOL_PAINT_LINE -> { ensurePaintMode(editor); editor.selectPaintShape(PaintShape.LINE); true }
+			ShortcutAction.TOOL_PAINT_RECT -> { ensurePaintMode(editor); editor.selectPaintShape(PaintShape.RECTANGLE); true }
+			ShortcutAction.TOOL_PAINT_ELLIPSE -> { ensurePaintMode(editor); editor.selectPaintShape(PaintShape.ELLIPSE); true }
 			ShortcutAction.TOOL_PAINT_SELECT, ShortcutAction.TOOL_PAINT_GRADIENT, ShortcutAction.TOOL_PAINT_BLUR,
-			ShortcutAction.TOOL_PAINT_TRANSFORM -> {
-				if (editor.hierarchyMode != EditHierarchyMode.PAINT) editor.setHierarchyMode(EditHierarchyMode.PAINT)
-				editor.paintShortcut(action)
-			}
+			ShortcutAction.TOOL_PAINT_TRANSFORM -> { ensurePaintMode(editor); editor.paintShortcut(action) }
 			ShortcutAction.PAINT_DESELECT, ShortcutAction.PAINT_FILL_SELECTION, ShortcutAction.PAINT_RESET_COLORS,
 			ShortcutAction.PAINT_LOCK_ALPHA -> editor.hierarchyMode == EditHierarchyMode.PAINT && editor.paintShortcut(action)
-			ShortcutAction.PAINT_SHAPE_CYCLE -> {
-				if (editor.hierarchyMode != EditHierarchyMode.PAINT) editor.setHierarchyMode(EditHierarchyMode.PAINT)
-				editor.cyclePaintShape(); true
-			}
+			ShortcutAction.PAINT_SHAPE_CYCLE -> { ensurePaintMode(editor); editor.cyclePaintShape(); true }
 			// The brush keys drive whichever brush is in hand - the deform, weight or skeleton weight brush, the paint
 			// tip, the shape's line, or Preview Interactive's grab brush - through one unified standard.
 			ShortcutAction.BRUSH_RADIUS_DOWN -> if (interactiveActive) {
@@ -1566,12 +1536,7 @@ fun CanvasViewportComposable(
 					editor.altHeld = event.type == KeyEventType.KeyDown
 					return@onKeyEvent false
 				}
-				val modeScope = when (editor.hierarchyMode) {
-					EditHierarchyMode.SIMULATE -> ShortcutScope.CANVAS_SIMULATE
-					EditHierarchyMode.SKELETON -> ShortcutScope.CANVAS_SKELETON
-					EditHierarchyMode.PAINT -> ShortcutScope.CANVAS_PAINT
-					else -> ShortcutScope.CANVAS_RIG_MESH
-				}
+				val modeScope = editor.hierarchyMode.shortcutScope()
 				val action = canvasState.keymap.match(event, modeScope)
 					?: canvasState.keymap.match(event, ShortcutScope.CANVAS)
 					?: return@onKeyEvent false
@@ -1710,12 +1675,7 @@ fun CanvasViewportComposable(
                 // A button bound to a canvas command fires it before the right press can open a menu: the binding
                 // wins and the menu below is only the fallback, as on the atlas page. A held temporary selection
                 // lasts until that button's release.
-                val mouseScope = when (editor.hierarchyMode) {
-                    EditHierarchyMode.SIMULATE -> ShortcutScope.CANVAS_SIMULATE
-                    EditHierarchyMode.SKELETON -> ShortcutScope.CANVAS_SKELETON
-                    EditHierarchyMode.PAINT -> ShortcutScope.CANVAS_PAINT
-                    else -> ShortcutScope.CANVAS_RIG_MESH
-                }
+                val mouseScope = editor.hierarchyMode.shortcutScope()
                 val command = if (canvasState.keyCapture == null) {
                     canvasState.keymap.mouseCommand(pressed, mouseScope)
                         ?: canvasState.keymap.mouseCommand(pressed, ShortcutScope.CANVAS)
@@ -2081,12 +2041,7 @@ fun CanvasViewportComposable(
 				// A wheel notch bound to a canvas command (Alt + wheel turns the brush by default) fires it; one
 				// the command does not take keeps zooming below.
 				val notch = wheelBindingOf(change.scrollDelta, event.keyboardModifiers)
-				val wheelScope = when (editor.hierarchyMode) {
-					EditHierarchyMode.SIMULATE -> ShortcutScope.CANVAS_SIMULATE
-					EditHierarchyMode.SKELETON -> ShortcutScope.CANVAS_SKELETON
-					EditHierarchyMode.PAINT -> ShortcutScope.CANVAS_PAINT
-					else -> ShortcutScope.CANVAS_RIG_MESH
-				}
+				val wheelScope = editor.hierarchyMode.shortcutScope()
 				val command = if (canvasState.keyCapture == null) {
 					canvasState.keymap.mouseCommand(notch, wheelScope)
 						?: canvasState.keymap.mouseCommand(notch, ShortcutScope.CANVAS)
@@ -3646,231 +3601,9 @@ private fun PreviewPhysicsFpsChip(
 	}
 }
 
-/** Caches a [RigPreviewModel] copy wrapping a live dragged [io.github.psd2live.rig.model.PuppetModel]. */
-private class LiveModelMemo {
-	private var base: RigPreviewModel? = null
-	private var puppet: io.github.psd2live.rig.model.PuppetModel? = null
-	private var cached: RigPreviewModel? = null
-
-	fun model(base: RigPreviewModel, livePuppet: io.github.psd2live.rig.model.PuppetModel): RigPreviewModel {
-		val existing = cached
-		if (existing != null && this.base === base && this.puppet === livePuppet) return existing
-		val next = base.copy(rig = base.rig.copy(puppet = livePuppet))
-		this.base = base
-		this.puppet = livePuppet
-		this.cached = next
-		return next
-	}
-}
-
-/** Caches [descendantLayerIds] across redraws when model, deformer id, and parent overrides stay identical. */
-private class DescendantLayersMemo {
-	private var model: RigPreviewModel? = null
-	private var parentOverrides: Map<String, String?>? = null
-	private val byDeformer = HashMap<String, Set<String>>(8)
-
-	fun get(model: RigPreviewModel, deformerId: String, parentOverrides: Map<String, String?>): Set<String> {
-		if (this.model !== model || this.parentOverrides != parentOverrides) {
-			this.model = model
-			this.parentOverrides = parentOverrides
-			byDeformer.clear()
-		}
-		return byDeformer.getOrPut(deformerId) { descendantLayerIds(model, deformerId, parentOverrides) }
-	}
-}
-
-/** Caches drawable and deformer selection bounds across camera pan/zoom. */
-private class SelectionBoundsMemo {
-	private var model: RigPreviewModel? = null
-	private var geometry: RigDeformedGeometry? = null
-	private var cached: Pair<Map<String, Bounds>, Map<String, Bounds>> = emptyMap<String, Bounds>() to emptyMap()
-
-	fun bounds(model: RigPreviewModel, geometry: RigDeformedGeometry): Pair<Map<String, Bounds>, Map<String, Bounds>> {
-		if (this.model === model && this.geometry === geometry) return cached
-		val drawable = RigCanvasSupport.boundsByDrawable(geometry)
-		val deformer = RigCanvasSupport.boundsByDeformer(model, drawable)
-		this.model = model
-		this.geometry = geometry
-		this.cached = drawable to deformer
-		return cached
-	}
-}
-
-/** Caches evaluated warp control points across camera pan/zoom. */
-private class WarpPointsMemo {
-	private var puppet: io.github.psd2live.rig.model.PuppetModel? = null
-	private var pose: Map<ParameterId, Float>? = null
-	private var warpIds: Set<String>? = null
-	private var points: Map<String, FloatArray> = emptyMap()
-
-	fun points(
-		puppet: io.github.psd2live.rig.model.PuppetModel,
-		pose: Map<ParameterId, Float>,
-		warpIds: Set<String>,
-	): Map<String, FloatArray> {
-		if (warpIds.isEmpty()) return emptyMap()
-		if (this.puppet === puppet && this.warpIds == warpIds && this.pose == pose) return points
-		val next = runCatching {
-			io.github.psd2live.core.RigInformationOverlay.warpPoints(puppet, pose, warpIds)
-		}.getOrDefault(emptyMap())
-		this.puppet = puppet
-		this.pose = pose
-		this.warpIds = warpIds
-		this.points = next
-		return next
-	}
-}
-
-/** O(1) reference-identity wrapper so draw cache keys never invoke deep `PuppetModel`/`RigPreviewModel` equality on EDT. */
-private class IdentityKey(val value: Any?) {
-	override fun equals(other: Any?): Boolean = other is IdentityKey && value === other.value
-	override fun hashCode(): Int = System.identityHashCode(value)
-}
-
-/** Caches [RigPreviewModel.toRenderSnapshot] and GPU-native [DirectSourceRenderBinding] across pan/zoom/pose frames. */
-private class RenderSnapshotMemo {
-	private var model: RigPreviewModel? = null
-	private var snapshot: io.github.psd2live.render.RenderRigSnapshot? = null
-	private var directModel: RigPreviewModel? = null
-	private var directBinding: DirectSourceRenderBinding? = null
-
-	private fun direct(model: RigPreviewModel): DirectSourceRenderBinding {
-		val existing = directBinding
-		if (existing != null && directModel === model) return existing
-		val next = model.toDirectSourceRenderBinding()
-		directModel = model
-		directBinding = next
-		return next
-	}
-
-	fun snapshot(model: RigPreviewModel, sourcePixels: Boolean = false): io.github.psd2live.render.RenderRigSnapshot {
-		if (sourcePixels) return direct(model).snapshot
-		val existing = snapshot
-		if (existing != null && this.model === model) return existing
-		val next = model.toRenderSnapshot()
-		this.model = model
-		this.snapshot = next
-		return next
-	}
-
-	fun pageOverride(model: RigPreviewModel, sourcePixels: Boolean): Map<String, Int>? =
-		if (sourcePixels) direct(model).pageByDrawableId else null
-}
-
-/** Caches [ArtworkDrawList.buildPlan] across pan/zoom frames. */
-private class ArtworkDrawListMemo {
-	private var model: RigPreviewModel? = null
-	private var geometry: RigDeformedGeometry? = null
-	private var options: ArtworkOptions? = null
-	private var pageOverride: Map<String, Int>? = null
-	private var plan: ArtworkPlan = ArtworkPlan.EMPTY
-
-	fun build(
-		model: RigPreviewModel,
-		geometry: RigDeformedGeometry,
-		options: ArtworkOptions,
-		pageOverride: Map<String, Int>? = null,
-	): ArtworkPlan {
-		if (this.model === model && this.geometry === geometry && this.options == options && this.pageOverride === pageOverride) return plan
-		val next = ArtworkDrawList.buildPlan(model, geometry, options, pageOverride)
-		this.model = model
-		this.geometry = geometry
-		this.options = options
-		this.pageOverride = pageOverride
-		this.plan = next
-		return next
-	}
-}
-
-/** Caches [MeshWireframe.overlay] items across pan/zoom frames. */
-private class MeshWireframeMemo {
-	private var geometry: RigDeformedGeometry? = null
-	private var wireKey: Any? = null
-	private var showTexture: Boolean = false
-	private var items: List<OverlayItem> = emptyList()
-
-	fun items(
-		geometry: RigDeformedGeometry,
-		wireItems: List<WireItem>,
-		wireKey: Any,
-		showTexture: Boolean,
-	): List<OverlayItem> {
-		if (wireItems.isEmpty()) return emptyList()
-		if (this.geometry === geometry && this.wireKey == wireKey && this.showTexture == showTexture) return items
-		val next = MeshWireframe.overlay(geometry, wireItems, showTexture).items
-		this.geometry = geometry
-		this.wireKey = wireKey
-		this.showTexture = showTexture
-		this.items = next
-		return next
-	}
-}
-
-/** Caches pan-invariant GPU rig guide [OverlayItem]s keyed by `(guideContentKey, geometry, pathIds, viewport.scale)`. */
-private class RigGuidesMemo {
-	private var key: List<Any?>? = null
-	private var cached: List<OverlayItem> = emptyList()
-
-	fun items(key: List<Any?>, build: () -> List<OverlayItem>): List<OverlayItem> {
-		if (this.key == key) return cached
-		val next = build()
-		this.key = key
-		this.cached = next
-		return next
-	}
-}
-
-/** One guide's name or point index, drawn as text over the GPU frame; [baseline] as Java2D's drawString takes it. */
-private class GuideLabel(val text: String, val x: Float, val baseline: Float, val argb: Int, val plate: Boolean)
-
-/** The onion skin's ghosts and the rig they were evaluated from, which is the one they are drawn with. */
-private class OnionFrame(val model: RigPreviewModel,
-	val ghosts: List<Pair<io.github.psd2live.ui.OnionGhost, RigDeformedGeometry>>)
-
-
-/** The guide labels laid out for one set of guide inputs, kept across redraws that change nothing they show. */
-private class GuideLabelMemo {
-    private var key: List<Any?>? = null
-    private var labels: List<GuideLabel> = emptyList()
-    fun labels(key: List<Any?>, build: () -> List<GuideLabel>): List<GuideLabel> {
-        if (this.key != key) { labels = build(); this.key = key }
-        return labels
-    }
-}
-
-
-/**
- * The geometry the canvas draws, kept while its inputs stay the same: the edit tab's own, or the pose evaluated
- * here, with a live simulation's vertices laid over it.
- */
-private class DrawnGeometryMemo {
-    private var puppet: io.github.psd2live.rig.model.PuppetModel? = null
-    private var edit: io.github.psd2live.rig.model.RigDeformedGeometry? = null
-    private var pose: Map<io.github.psd2live.rig.model.ParameterId, Float>? = null
-    private var simulation: Any? = null
-    private var geometry: io.github.psd2live.rig.model.RigDeformedGeometry? = null
-
-    fun geometry(
-        model: RigPreviewModel,
-        editGeometry: io.github.psd2live.rig.model.RigDeformedGeometry?,
-        pose: Map<io.github.psd2live.rig.model.ParameterId, Float>,
-        simulated: io.github.psd2live.core.sim.SimulatedFrame?,
-        transient: Boolean = false,
-    ): io.github.psd2live.rig.model.RigDeformedGeometry {
-        val cached = geometry
-        if (cached != null && puppet === model.rig.puppet && edit === editGeometry && simulation === simulated &&
-            (editGeometry != null || this.pose == pose)) return cached
-        val evaluated = editGeometry ?: RigCanvasSupport.evaluate(model, pose, transient = transient)
-        val next = if (simulated == null) evaluated else evaluated.withWorldPositions(
-            evaluated.worldPositions + simulated.positions.filterKeys { it in evaluated.worldPositions },
-        )
-        puppet = model.rig.puppet
-        edit = editGeometry
-        this.pose = pose
-        simulation = simulated
-        geometry = next
-        return next
-    }
+/** Switches the canvas into [EditHierarchyMode.PAINT] when a paint tool shortcut fires outside paint mode. */
+private fun ensurePaintMode(editor: CanvasEditor) {
+	if (editor.hierarchyMode != EditHierarchyMode.PAINT) editor.setHierarchyMode(EditHierarchyMode.PAINT)
 }
 
 /**
@@ -3961,85 +3694,6 @@ private const val HIT_HIGHLIGHT_ALPHA = 0.30f
 
 /** How strongly the reference simulation shows over the export. */
 private const val SIMULATION_GHOST_ALPHA = 0.55f
-
-/** The export's geometry with a simulation frame's vertices in place of its meshes', kept while both stay the same. */
-private class SimulationGhostMemo {
-    private var exported: io.github.psd2live.rig.model.RigDeformedGeometry? = null
-    private var frame: io.github.psd2live.core.sim.SimulatedFrame? = null
-    private var geometry: io.github.psd2live.rig.model.RigDeformedGeometry? = null
-
-    fun geometry(exported: io.github.psd2live.rig.model.RigDeformedGeometry, frame: io.github.psd2live.core.sim.SimulatedFrame): io.github.psd2live.rig.model.RigDeformedGeometry {
-        val cached = geometry
-        if (cached != null && this.exported === exported && this.frame === frame) return cached
-        val next = exported.withWorldPositions(exported.worldPositions + frame.positions.filterKeys { it in exported.worldPositions })
-        this.exported = exported; this.frame = frame; geometry = next
-        return next
-    }
-}
-
-/** The Java2D guide pass is rebuilt only when this canvas's visible inputs change. */
-private class CanvasGuideImageCache {
-    private var key: List<Any?>? = null
-    private var image: ImageBitmap? = null
-    private var built = false
-    /** Reused between rebuilds: a canvas-sized allocation per hover change or pan step adds up. */
-    private var buffer: BufferedImage? = null
-    private var shift: PanShift? = null
-    /** Where the last image goes this frame: shifted by the pan since it was drawn, or in place. */
-    var offset: Offset = Offset.Zero
-        private set
-
-    /** The guides for [key], or null when [paint] drew nothing, so there is nothing to composite. */
-    fun imageFor(key: List<Any?>, width: Int, height: Int, pan: PanShift? = null, paint: (Graphics2D) -> Boolean): ImageBitmap? {
-        val cached = shift
-        if (pan != null && pan.panning && cached != null && built && cached.stableKey == pan.stableKey) {
-            offset = Offset((pan.offsetX - cached.offsetX).toFloat(), (pan.offsetY - cached.offsetY).toFloat())
-            return image
-        }
-        offset = Offset.Zero
-        if (!built || this.key != key) {
-            val buffer = buffer?.takeIf { it.width == width && it.height == height }
-                ?: BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB_PRE).also { buffer = it }
-            java.util.Arrays.fill((buffer.raster.dataBuffer as java.awt.image.DataBufferInt).data, 0)
-            val graphics = buffer.createGraphics()
-            try {
-                image = if (paint(graphics)) buffer.toImageBitmapFast() else null
-                this.key = key
-                shift = pan
-                built = true
-            } catch (_: Exception) {
-                // A bad guide frame must not escape into composition and stop this canvas.
-            } finally {
-                graphics.dispose()
-            }
-        }
-        return image
-    }
-}
-
-private class ActualFpsCounter {
-	private var windowStartNanos = 0L
-	private var frames = 0
-
-	fun record(nowNanos: Long): Float? {
-		if (windowStartNanos == 0L) {
-			windowStartNanos = nowNanos
-			return null
-		}
-		frames++
-		val elapsed = nowNanos - windowStartNanos
-		if (elapsed < 250_000_000L) return null
-		val measured = (frames * 1_000_000_000.0 / elapsed).toFloat()
-		windowStartNanos = nowNanos
-		frames = 0
-		return measured
-	}
-
-	fun reset() {
-		windowStartNanos = 0L
-		frames = 0
-	}
-}
 
 private val TransparentCanvasFill = Color(0f, 0f, 0f, 1f / 255f)
 

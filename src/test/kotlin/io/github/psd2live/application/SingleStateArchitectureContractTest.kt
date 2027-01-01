@@ -292,6 +292,22 @@ class SingleStateArchitectureContractTest {
 		val hostLines = Files.readAllLines(hostPath).size
 		if (hostLines >= 1500) exceeded += "application/WorkspaceHost.kt has $hostLines lines (limit < 1500)"
 
+		val canvasEditorPath = requireNotNull(SourceScanCache.resolveProductPath("ui/CanvasEditor.kt"))
+		val canvasEditorLines = Files.readAllLines(canvasEditorPath).size
+		if (canvasEditorLines >= 1800) exceeded += "ui/CanvasEditor.kt has $canvasEditorLines lines (limit < 1800)"
+
+		val splitCanvasFiles = SourceScanCache.productKotlinFiles.filter { file ->
+			val r = rel(file)
+			(r.startsWith("ui/Canvas") && r != "ui/CanvasEditor.kt" && !r.substringAfter("ui/").contains('/')) ||
+				r == "ui/views/CanvasOverlayPrimitives.kt" ||
+				r == "ui/views/CanvasViewportMemos.kt"
+		}
+		assertTrue(splitCanvasFiles.size >= 15, "ui/Canvas*.kt must stay split into cohesive domain modules")
+		for (file in splitCanvasFiles) {
+			val lines = Files.readAllLines(file).size
+			if (lines >= 900) exceeded += "${rel(file)} has $lines lines (limit < 900)"
+		}
+
 		for (dirRel in listOf("ui/views/texture", "core/atlas")) {
 			val prefix = "$dirRel/"
 			val files = SourceScanCache.productKotlinFiles.filter { rel(it).startsWith(prefix) }

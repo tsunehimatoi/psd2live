@@ -160,31 +160,8 @@ internal fun BoxScope.CanvasEditorOverlay(
     val chosenWireScratch = remember { ArrayList<Offset>(64) }
     val unselectedPointScratch = remember { ArrayList<Offset>(256) }
     val selectedPointScratch = remember { ArrayList<Offset>(256) }
-    val hoverPillCache = remember {
-        object {
-            var label: String? = null
-            var colorArgb: Int = 0
-            var layout: androidx.compose.ui.text.TextLayoutResult? = null
-        }
-    }
-    val contourCache = remember {
-        object {
-            var lastViewport: CanvasViewport? = null
-            val paths = HashMap<String, Pair<FloatArray, Path>>()
-            fun meshPath(id: String, points: FloatArray, indices: IntArray, screenPts: List<Offset>, vp: CanvasViewport): Path {
-                if (lastViewport != vp) {
-                    lastViewport = vp
-                    paths.clear()
-                }
-                val existing = paths[id]
-                if (existing != null && existing.first === points) return existing.second
-                val built = buildMeshBoundaryPath(indices, screenPts)
-                if (paths.size >= 32) paths.clear()
-                paths[id] = points to built
-                return built
-            }
-        }
-    }
+    val hoverPillCache = remember { HoverPillLayoutCache() }
+    val contourCache = remember { MeshContourCache() }
 
     // The drag guide, press point to pointer, is drawn while points are carried. On the release it stays
     // where the drag ended and fades, rather than blinking out the moment the pointer stops.
@@ -294,7 +271,7 @@ internal fun BoxScope.CanvasEditorOverlay(
             // Preview exactly the edges the brush collected and the reducer will split.
             if (primaryMesh != null && editor.tool == CanvasTool.SUBDIVIDE && editor.subdivideEdges.isNotEmpty()) {
                 val pts = screens[primaryMesh.id].orEmpty()
-                MeshTopology.uniqueEdges(primaryMesh.indices)
+                cachedUniqueEdges(primaryMesh.indices)
                     .filter { it in editor.subdivideEdges }
                     .forEach { edge ->
                         val a = pts.getOrNull(edge.endpointLow)
@@ -723,12 +700,16 @@ internal fun BoxScope.CanvasEditorOverlay(
             val cur = editor.cursor
             if (readout != null && cur != null) {
                 val layout = textMeasurer.measure(readout, TextStyle(color = colors.textPrimary, fontSize = 11.sp, fontFamily = FontFamily.Monospace))
-                val origin = Offset(cur.x + 18f, cur.y + 14f)
-                val extent = Size(layout.size.width + 14f, layout.size.height + 6f)
-                drawRoundRect(Color.Black.copy(alpha = 0.3f), origin + Offset(0f, 1f), extent, CornerRadius(5f))
-                drawRoundRect(colors.panelElevated.copy(alpha = 0.94f), origin, extent, CornerRadius(5f))
-                drawRoundRect(colors.divider, origin, extent, CornerRadius(5f), style = Stroke(1f))
-                drawText(layout, topLeft = Offset(origin.x + 7f, origin.y + 3f))
+                drawCursorPill(
+                    layout = layout,
+                    origin = Offset(cur.x + 18f, cur.y + 14f),
+                    padX = 7f,
+                    padY = 3f,
+                    cornerRadius = 5f,
+                    backgroundColor = colors.panelElevated.copy(alpha = 0.94f),
+                    borderColor = colors.divider,
+                    shadowAlpha = 0.3f,
+                )
             }
         }
 
@@ -768,32 +749,19 @@ internal fun BoxScope.CanvasEditorOverlay(
                 val strokeW = if (isPrimary) 1.5f else 1.25f
                 val haloA = if (isPrimary) 0.26f else 0.18f
                 val glowA = if (isPrimary) 0.18f else 0.10f
-                when (item.kind) {
-                    "mesh" -> {
-                        val contour = contourCache.meshPath(item.id, item.geometry.points, item.indices, points, viewport)
-                        contour.fillType = androidx.compose.ui.graphics.PathFillType.EvenOdd
-                        drawPath(contour, fillTone)
-                        drawSmoothContourPath(contour, strokeTone, strokeWidth = strokeW, haloAlpha = haloA, glowAlpha = glowA)
-                    }
-                    "warp" -> {
-                        val cols = (item.geometry.columns ?: 1) + 1
-                        val rows = if (cols > 0) points.size / cols else 0
-                        if (cols >= 2 && rows >= 2) {
-                            val contour = buildWarpPerimeterPath(points, cols, rows)
-                            drawPath(contour, fillTone)
-                            drawSmoothContourPath(contour, strokeTone, strokeWidth = strokeW, haloAlpha = haloA, glowAlpha = glowA)
-                        }
-                    }
-                    else -> {
-                        val left = points.minOf { it.x }; val top = points.minOf { it.y }
-                        val right = points.maxOf { it.x }; val bottom = points.maxOf { it.y }
-                        val rectPath = Path().apply {
-                            moveTo(left, top); lineTo(right, top); lineTo(right, bottom); lineTo(left, bottom); close()
-                        }
-                        drawPath(rectPath, fillTone)
-                        drawSmoothContourPath(rectPath, strokeTone, strokeWidth = strokeW, haloAlpha = haloA, glowAlpha = glowA)
-                    }
-                }
+                drawTargetContour(
+                    target = item,
+                    points = points,
+                    viewport = viewport,
+                    editor = editor,
+                    contourCache = contourCache,
+                    strokeColor = strokeTone,
+                    fillColor = fillTone,
+                    strokeWidth = strokeW,
+                    haloAlpha = haloA,
+                    glowAlpha = glowA,
+                    includeFallbackRect = true,
+                )
             }
         }
 
@@ -808,34 +776,20 @@ internal fun BoxScope.CanvasEditorOverlay(
                 if (previewTarget != null) {
                     val pts = editor.screen(previewTarget.geometry.points, previewTarget, viewport)
                     val tone = if (fromMenu) colors.accent.copy(alpha = 0.90f) else colors.accent.copy(alpha = 0.72f)
-                    val hoverFill = if (fromMenu) colors.accent.copy(alpha = 0.05f) else Color.Transparent
+                    val hoverFill = if (fromMenu) colors.accent.copy(alpha = 0.05f) else null
                     val strokeW = if (fromMenu) 1.5f else 1.25f
-                    when (previewTarget.kind) {
-                        "mesh" -> {
-                            val contour = contourCache.meshPath(previewTarget.id, previewTarget.geometry.points, previewTarget.indices, pts, viewport)
-                            if (fromMenu) {
-                                contour.fillType = androidx.compose.ui.graphics.PathFillType.EvenOdd
-                                drawPath(contour, hoverFill)
-                            }
-                            drawSmoothContourPath(contour, tone, strokeWidth = strokeW, haloAlpha = 0.24f, glowAlpha = if (fromMenu) 0.16f else 0f)
-                        }
-                        "warp" -> {
-                            val cols = (previewTarget.geometry.columns ?: 1) + 1
-                            val rows = if (cols > 0) pts.size / cols else 0
-                            if (cols >= 2 && rows >= 2) {
-                                val contour = buildWarpPerimeterPath(pts, cols, rows)
-                                if (fromMenu) drawPath(contour, hoverFill)
-                                drawSmoothContourPath(contour, tone, strokeWidth = strokeW, haloAlpha = 0.24f, glowAlpha = if (fromMenu) 0.16f else 0f)
-                            }
-                        }
-                        "rotation" -> {
-                            val guide = editor.rotationGuideScreen(previewTarget, viewport)
-                            if (guide.size >= 2) {
-                                val linePath = Path().apply { moveTo(guide[0].x, guide[0].y); lineTo(guide[1].x, guide[1].y) }
-                                drawSmoothContourPath(linePath, tone, strokeWidth = strokeW, haloAlpha = 0.24f)
-                            }
-                        }
-                    }
+                    drawTargetContour(
+                        target = previewTarget,
+                        points = pts,
+                        viewport = viewport,
+                        editor = editor,
+                        contourCache = contourCache,
+                        strokeColor = tone,
+                        fillColor = hoverFill,
+                        strokeWidth = strokeW,
+                        haloAlpha = 0.24f,
+                        glowAlpha = if (fromMenu) 0.16f else 0f,
+                    )
                 }
                 val cur = editor.cursor
                 val hoverInfo = if (!fromMenu && editor.pickMenu == null) editor.hoveredObjectInfo() else null
@@ -846,30 +800,25 @@ internal fun BoxScope.CanvasEditorOverlay(
                         PickCandidateKind.WARP -> tr("editor.pickKind.warp")
                         PickCandidateKind.ROTATION -> tr("editor.pickKind.rotation")
                     }
-                    val label = "$objName · $kindLabel"
-                    val textArgb = colors.textPrimary.toArgb()
-                    val layout = if (hoverPillCache.label == label && hoverPillCache.colorArgb == textArgb && hoverPillCache.layout != null) {
-                        hoverPillCache.layout!!
-                    } else {
-                        textMeasurer.measure(
-                            label,
-                            TextStyle(color = colors.textPrimary, fontSize = 10.5.sp),
-                        ).also {
-                            hoverPillCache.label = label
-                            hoverPillCache.colorArgb = textArgb
-                            hoverPillCache.layout = it
-                        }
-                    }
-                    val padX = 7f
-                    val padY = 3f
+                    val layout = hoverPillCache.measure(
+                        textMeasurer,
+                        "$objName · $kindLabel",
+                        TextStyle(color = colors.textPrimary, fontSize = 10.5.sp),
+                    )
+                    val padX = 7f; val padY = 3f
                     val extent = Size(layout.size.width + padX * 2f, layout.size.height + padY * 2f)
                     val ox = (cur.x + 14f).coerceIn(8f, (size.width - extent.width - 8f).coerceAtLeast(8f))
                     val oy = (cur.y - extent.height - 10f).coerceIn(8f, (size.height - extent.height - 8f).coerceAtLeast(8f))
-                    val origin = Offset(ox, oy)
-                    drawRoundRect(Color.Black.copy(alpha = 0.25f), origin + Offset(0f, 1f), extent, CornerRadius(4f))
-                    drawRoundRect(colors.panelElevated.copy(alpha = 0.92f), origin, extent, CornerRadius(4f))
-                    drawRoundRect(colors.divider, origin, extent, CornerRadius(4f), style = Stroke(1f))
-                    drawText(layout, topLeft = Offset(origin.x + padX, origin.y + padY))
+                    drawCursorPill(
+                        layout = layout,
+                        origin = Offset(ox, oy),
+                        padX = padX,
+                        padY = padY,
+                        cornerRadius = 4f,
+                        backgroundColor = colors.panelElevated.copy(alpha = 0.92f),
+                        borderColor = colors.divider,
+                        shadowAlpha = 0.25f,
+                    )
                 }
             }
         }
@@ -900,19 +849,11 @@ internal fun BoxScope.CanvasEditorOverlay(
                             val cur = editor.cursor
                             val name = previewTarget.geometry.name.ifBlank { previewTarget.id }
                             if (cur != null && name.isNotBlank()) {
-                                val textArgb = colors.textPrimary.toArgb()
-                                val layout = if (hoverPillCache.label == name && hoverPillCache.colorArgb == textArgb && hoverPillCache.layout != null) {
-                                    hoverPillCache.layout!!
-                                } else {
-                                    textMeasurer.measure(
-                                        name,
-                                        TextStyle(color = colors.textPrimary, fontSize = 10.sp),
-                                    ).also {
-                                        hoverPillCache.label = name
-                                        hoverPillCache.colorArgb = textArgb
-                                        hoverPillCache.layout = it
-                                    }
-                                }
+                                val layout = hoverPillCache.measure(
+                                    textMeasurer,
+                                    name,
+                                    TextStyle(color = colors.textPrimary, fontSize = 10.sp),
+                                )
                                 val brushScreenR = when {
                                     editor.hierarchyMode == EditHierarchyMode.PAINT -> (editor.paintSize * 0.5f * viewport.scale).toFloat()
                                     else -> (editor.radius * viewport.scale).toFloat()
@@ -921,11 +862,16 @@ internal fun BoxScope.CanvasEditorOverlay(
                                 val extent = Size(layout.size.width + padX * 2f, layout.size.height + padY * 2f)
                                 val ox = (cur.x + brushScreenR + 10f).coerceIn(8f, (size.width - extent.width - 8f).coerceAtLeast(8f))
                                 val oy = (cur.y - extent.height * 0.5f).coerceIn(8f, (size.height - extent.height - 8f).coerceAtLeast(8f))
-                                val origin = Offset(ox, oy)
-                                drawRoundRect(Color.Black.copy(alpha = 0.22f), origin + Offset(0f, 1f), extent, CornerRadius(4f))
-                                drawRoundRect(colors.panelElevated.copy(alpha = 0.88f), origin, extent, CornerRadius(4f))
-                                drawRoundRect(colors.accent.copy(alpha = 0.45f), origin, extent, CornerRadius(4f), style = Stroke(1f))
-                                drawText(layout, topLeft = Offset(origin.x + padX, origin.y + padY))
+                                drawCursorPill(
+                                    layout = layout,
+                                    origin = Offset(ox, oy),
+                                    padX = padX,
+                                    padY = padY,
+                                    cornerRadius = 4f,
+                                    backgroundColor = colors.panelElevated.copy(alpha = 0.88f),
+                                    borderColor = colors.accent.copy(alpha = 0.45f),
+                                    shadowAlpha = 0.22f,
+                                )
                             }
                         }
                     }
@@ -4192,85 +4138,4 @@ private fun CanvasPickMenuOverlay(
             }
         }
     }
-}
-
-/**
- * Builds continuous closed [Path] contours from a mesh's boundary edges so Compose strokes
- * smooth, anti-aliased silhouettes with round joins instead of jagged disconnected segments.
- */
-private fun buildMeshBoundaryPath(indices: IntArray, pts: List<Offset>): Path {
-    val path = Path()
-    if (pts.isEmpty() || indices.isEmpty()) return path
-    val chains = io.github.psd2live.render.MeshWireframe.boundaryChains(indices)
-    for (chain in chains) {
-        var moved = false
-        for (v in chain.vertices) {
-            val p = pts.getOrNull(v) ?: continue
-            if (!moved) {
-                path.moveTo(p.x, p.y)
-                moved = true
-            } else {
-                path.lineTo(p.x, p.y)
-            }
-        }
-        if (moved && chain.closed) path.close()
-    }
-    return path
-}
-
-/** Builds a continuous closed perimeter [Path] around a [rows] × [cols] Warp lattice. */
-private fun buildWarpPerimeterPath(pts: List<Offset>, cols: Int, rows: Int): Path {
-    val path = Path()
-    if (cols < 2 || rows < 2 || pts.size < cols * rows) return path
-    path.moveTo(pts[0].x, pts[0].y)
-    for (c in 1 until cols) {
-        val p = pts[c]
-        path.lineTo(p.x, p.y)
-    }
-    for (r in 1 until rows) {
-        val p = pts[r * cols + (cols - 1)]
-        path.lineTo(p.x, p.y)
-    }
-    for (c in cols - 2 downTo 0) {
-        val p = pts[(rows - 1) * cols + c]
-        path.lineTo(p.x, p.y)
-    }
-    for (r in rows - 2 downTo 1) {
-        val p = pts[r * cols]
-        path.lineTo(p.x, p.y)
-    }
-    path.close()
-    return path
-}
-
-/**
- * Strokes [path] as a smooth anti-aliased solid outline with round caps/joins, optional soft outer glow,
- * and a subtle contrast halo so edges stay crisp on both light and dark artwork.
- */
-private fun DrawScope.drawSmoothContourPath(
-    path: Path,
-    color: Color,
-    strokeWidth: Float,
-    haloAlpha: Float = 0.24f,
-    glowAlpha: Float = 0f,
-) {
-    if (glowAlpha > 0f) {
-        drawPath(
-            path,
-            color.copy(alpha = glowAlpha),
-            style = Stroke(width = strokeWidth + 2.2f, cap = StrokeCap.Round, join = StrokeJoin.Round),
-        )
-    }
-    if (haloAlpha > 0f) {
-        drawPath(
-            path,
-            MeshLook.Halo.copy(alpha = haloAlpha),
-            style = Stroke(width = strokeWidth + 1.0f, cap = StrokeCap.Round, join = StrokeJoin.Round),
-        )
-    }
-    drawPath(
-        path,
-        color,
-        style = Stroke(width = strokeWidth, cap = StrokeCap.Round, join = StrokeJoin.Round),
-    )
 }
