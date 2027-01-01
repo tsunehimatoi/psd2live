@@ -20,7 +20,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.*
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import io.github.psd2live.rig.model.Deformer
 import io.github.psd2live.rig.model.PuppetModel
 import io.github.psd2live.application.atlas.WorkspaceTextureEdits
@@ -121,7 +130,7 @@ class WorkspaceDocumentCommands(private val runtime: WorkspaceRuntime<RigPreview
             "Placement preview requires parent_deformer_id or anchor_layer_id"
         }
         require(edits.filter { it.operation in setOf("canvas_warp", "canvas_rotation", "canvas_glue") }
-            .all { !it.request["id"]?.jsonPrimitive?.contentOrNull.isNullOrBlank() }) { "Preview creation requires an explicit id; reuse it when committing" }
+            .all { !it.request.optString("id").isNullOrBlank() }) { "Preview creation requires an explicit id; reuse it when committing" }
         val prepared = prepare(projectId, state, edits, null)
         return try {
             val report = checkGeometry(prepared)
@@ -191,7 +200,7 @@ class WorkspaceDocumentCommands(private val runtime: WorkspaceRuntime<RigPreview
             "settings_update" -> {
                 val builder = WorkspacePreviewBuilder(deferRuntimeBundles = true)
                 val document = runInterruptible(Dispatchers.Default) {
-                    val settings = WorkspaceSettingsIntent.parse(before.document, before.model, operation.request.getValue("changes").jsonObject).settings
+                    val settings = WorkspaceSettingsIntent.parse(before.document, before.model, operation.request.reqObject("changes")).settings
                     val overlay = before.document.rigEdits
                     before.document.copy(settings = settings, rigEdits = overlay.copy(simEdits = overlay.simEdits.map { it.copy(enabled = false) }))
                 }
@@ -201,7 +210,7 @@ class WorkspaceDocumentCommands(private val runtime: WorkspaceRuntime<RigPreview
         }
         try {
             if (operation.operation == "modifier_update") {
-                val id = operation.request.getValue("id").jsonPrimitive.content
+                val id = operation.request.reqString("id")
                 val entry = model.modifierEvaluation?.entries?.firstOrNull { it.instance.id == id }
                 require(entry?.status == ModifierStatus.ACTIVE) { entry?.error ?: "Modifier $id is inactive" }
             }
@@ -254,7 +263,7 @@ class WorkspaceDocumentCommands(private val runtime: WorkspaceRuntime<RigPreview
                 if (operation.operation == "settings_update") {
                     // Settings also release authored poses; both stay in this member's private candidate.
                     val next = runInterruptible(Dispatchers.Default) {
-                        val changes = operation.request.getValue("changes").jsonObject
+                        val changes = operation.request.reqObject("changes")
                         val updated = WorkspaceSettingsIntent.parse(draft.document, model, changes).apply(draft, model)
                         updated.copy(document = WorkspaceDocumentEdits.applyRecipeSettings(updated.document, changes))
                     }
@@ -268,7 +277,7 @@ class WorkspaceDocumentCommands(private val runtime: WorkspaceRuntime<RigPreview
                 }, rasterWork.cancellable(context) { fraction, message ->
                     batch?.painting(index, fraction, message) ?: context[WorkspaceJobContext]?.progress(0.05f + 0.75f * fraction, message)
                 }, resources, draftInputs) }
-                val paintOnly = operation.operation == "vertex_group_paint" && operation.request["auto_bake"]?.jsonPrimitive?.boolean != true
+                val paintOnly = operation.operation == "vertex_group_paint" && !operation.request.optBool("auto_bake")
                 val bonePaint = paintOnly && document.rigEdits.skeleton != candidate.rigEdits.skeleton
                 val skipSimulationBake = (paintOnly && !bonePaint) || operation.operation in WorkspaceModifierEdits.supported ||
                     operation.operation == "modifier_rebind" ||
@@ -330,9 +339,9 @@ class WorkspaceDocumentCommands(private val runtime: WorkspaceRuntime<RigPreview
                 WorkspaceModifierEdits.validateAppliedContent(prepared.before.model, prepared.model)
                 val strokeOp = finalResolved.singleOrNull()?.takeIf { it.operation in WorkspaceCanvasDeformEdits.supported }
                 if (strokeOp != null) {
-                    val stage = strokeOp.request[io.github.psd2live.core.GeometryEditStages.FIELD]?.jsonPrimitive?.contentOrNull ?: "auto"
-                    val targets = strokeOp.request["stroke"]?.jsonObject?.get("targets")?.jsonArray.orEmpty().mapNotNull { raw ->
-                        val handle = raw.jsonObject["target"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                    val stage = strokeOp.request.optString(io.github.psd2live.core.GeometryEditStages.FIELD) ?: "auto"
+                    val targets = strokeOp.request.optObject("stroke")?.optArray("targets").orEmpty().mapNotNull { raw ->
+                        val handle = raw.jsonObject.optString("target") ?: return@mapNotNull null
                         val kind = handle.substringBefore(':', "")
                         val id = handle.substringAfter(':', "")
                         if (kind.isEmpty() || id.isEmpty()) null else buildJsonObject {
@@ -471,9 +480,10 @@ class WorkspaceDocumentCommands(private val runtime: WorkspaceRuntime<RigPreview
         }
         /** The authored poses a commit changes, read against the committed model as every later reader will. */
         fun changedPoses(before: WorkspaceCapture<RigPreviewModel>, draft: WorkspaceDraft, model: RigPreviewModel): Map<String, WorkspacePose> {
-            val records = draft.auxiliary["posesByWorkspace"]?.jsonObject.orEmpty()
-            if (records == before.auxiliary["posesByWorkspace"]?.jsonObject.orEmpty()) return emptyMap()
-            return records.keys.filter { records[it] != before.auxiliary["posesByWorkspace"]?.jsonObject?.get(it) }
+            val records = draft.auxiliary.optObject("posesByWorkspace").orEmpty()
+            val beforeRecords = before.auxiliary.optObject("posesByWorkspace").orEmpty()
+            if (records == beforeRecords) return emptyMap()
+            return records.keys.filter { records[it] != beforeRecords[it] }
                 .associateWith { PreviewSessions.read(model.rig.puppet.parameters, draft.auxiliary, it) }
         }
 

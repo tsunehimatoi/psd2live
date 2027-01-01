@@ -3,16 +3,33 @@
  */
 package io.github.psd2live.application
 
-import io.github.psd2live.core.*
+import io.github.psd2live.core.CanvasBrushFalloff
+import io.github.psd2live.core.CanvasBrushPoint
+import io.github.psd2live.core.CanvasBrushShape
+import io.github.psd2live.core.CanvasBrushTip
+import io.github.psd2live.core.CanvasDeformStroke
+import io.github.psd2live.core.GeometryEditIntent
+import io.github.psd2live.core.GeometryEditStages
+import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.project.WorkspaceDocument
-import kotlinx.serialization.json.*
 import io.github.psd2live.rig.model.PuppetModel
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.float
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 
 /** Both public strokes and completed GUI sessions materialize against the isolated document candidate. */
 object WorkspaceCanvasDeformEdits {
     val supported = setOf("canvas_deform_stroke")
     fun apply(operation: WorkspaceDocumentOperation, document: WorkspaceDocument, model: RigPreviewModel): WorkspaceDocument {
-        val stage = operation.request[GeometryEditStages.FIELD]?.jsonPrimitive?.content ?: "auto"
+        val stage = operation.request.optString(GeometryEditStages.FIELD) ?: "auto"
         val source = GeometryEditStages.resolve(model, stage).puppet
         val edits = JsonArray(commands(source, operation).map { GeometryEditStages.withStage(it.jsonObject, stage) })
         return if (edits.isEmpty()) document else WorkspaceDocumentEdits.journal(document, model, edits)
@@ -21,32 +38,32 @@ object WorkspaceCanvasDeformEdits {
     fun commands(model: PuppetModel, operation: WorkspaceDocumentOperation): JsonArray {
         require(operation.operation in supported)
         validateOperationSchema(operation.request, WorkspaceCanvasDeformSchemas.request)
-        val (request, samples) = decode(operation.request.getValue("stroke").jsonObject)
+        val (request, samples) = decode(operation.request.reqObject("stroke"))
         val session = CanvasDeformStroke.begin(model, request, samples.first())
         for (sample in samples.drop(1)) session.step(sample)
         return JsonArray(session.commands.map { GeometryEditIntent.withMode(it.jsonObject, GeometryEditIntent.mode(operation.request)) })
     }
 
     private fun decode(value: JsonObject): Pair<CanvasDeformStroke.Request, List<CanvasDeformStroke.Sample>> {
-        fun coordinates(field: String, objectValue: JsonObject = value) = objectValue[field]?.jsonObject.orEmpty().mapValues { it.value.jsonPrimitive.float }
-        val targets = value.getValue("targets").jsonArray.map { raw ->
+        fun coordinates(field: String, objectValue: JsonObject = value) = objectValue.optObject(field).orEmpty().mapValues { it.value.jsonPrimitive.float }
+        val targets = value.reqArray("targets").map { raw ->
             val target = raw.jsonObject
-            val handle = target.getValue("target").jsonPrimitive.content
+            val handle = target.reqString("target")
             CanvasDeformStroke.Target(handle.substringBefore(':'), handle.substringAfter(':'), coordinates("key", target),
-                target["vertices"]?.jsonArray?.map { it.jsonPrimitive.int }?.toSet())
+                target.optArray("vertices")?.map { it.jsonPrimitive.int }?.toSet())
         }
-        val tip = CanvasBrushTip(value.getValue("radius").jsonPrimitive.float, value["hardness"]?.jsonPrimitive?.float ?: 0.5f,
-            value["shape"]?.jsonPrimitive?.content?.uppercase()?.let(CanvasBrushShape::valueOf) ?: CanvasBrushShape.CIRCLE,
-            value["angle"]?.jsonPrimitive?.float ?: 0f, value["aspect"]?.jsonPrimitive?.float ?: 1f,
-            value["falloff"]?.jsonPrimitive?.content?.uppercase()?.let(CanvasBrushFalloff::valueOf) ?: CanvasBrushFalloff.SMOOTH)
-        val request = CanvasDeformStroke.Request(CanvasDeformStroke.Action.valueOf(value.getValue("action").jsonPrimitive.content.uppercase()),
-            CanvasDeformStroke.Mode.valueOf(value.getValue("mode").jsonPrimitive.content.uppercase()), targets, coordinates("pose"), tip,
-            value["strength"]?.jsonPrimitive?.float ?: 1f, value["connected_only"]?.jsonPrimitive?.boolean ?: false,
-            value["shrink"]?.jsonPrimitive?.boolean ?: false)
-        val samples = value.getValue("samples").jsonArray.map { raw ->
-            val sample = raw.jsonObject; val point = sample.getValue("point").jsonArray
+        val tip = CanvasBrushTip(value.reqFloat("radius"), value.optFloat("hardness") ?: 0.5f,
+            value.optString("shape")?.uppercase()?.let(CanvasBrushShape::valueOf) ?: CanvasBrushShape.CIRCLE,
+            value.optFloat("angle") ?: 0f, value.optFloat("aspect") ?: 1f,
+            value.optString("falloff")?.uppercase()?.let(CanvasBrushFalloff::valueOf) ?: CanvasBrushFalloff.SMOOTH)
+        val request = CanvasDeformStroke.Request(CanvasDeformStroke.Action.valueOf(value.reqString("action").uppercase()),
+            CanvasDeformStroke.Mode.valueOf(value.reqString("mode").uppercase()), targets, coordinates("pose"), tip,
+            value.optFloat("strength") ?: 1f, value.optBool("connected_only"),
+            value.optBool("shrink"))
+        val samples = value.reqArray("samples").map { raw ->
+            val sample = raw.jsonObject; val point = sample.reqArray("point")
             CanvasDeformStroke.Sample(CanvasBrushPoint(point[0].jsonPrimitive.float, point[1].jsonPrimitive.float),
-                sample["smooth"]?.jsonPrimitive?.boolean ?: false, sample["preserve_children"]?.jsonPrimitive?.boolean ?: false)
+                sample.optBool("smooth"), sample.optBool("preserve_children"))
         }
         return request to samples
     }

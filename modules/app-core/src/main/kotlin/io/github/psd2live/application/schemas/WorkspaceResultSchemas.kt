@@ -1,30 +1,33 @@
 /** Core JSON schema builders, failure envelopes, and auxiliary/visibility result schemas. */
 package io.github.psd2live.application
 
-import kotlinx.serialization.json.*
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
 
 object WorkspaceResultSchema {
-    fun string() = buildJsonObject { put("type", "string") }
-    fun handle() = buildJsonObject { put("type", "string"); put("minLength", 1) }
-    fun boolean() = buildJsonObject { put("type", "boolean") }
+    fun string() = schemaString()
+    fun handle() = schemaNonEmptyString()
+    fun boolean() = schemaBool()
     fun number(minimum: Number? = null, maximum: Number? = null) = buildJsonObject {
         put("type", "number"); minimum?.let { put("minimum", it) }; maximum?.let { put("maximum", it) }
     }
-    fun integer(minimum: Int? = null, maximum: Int? = null) = buildJsonObject {
-        put("type", "integer"); minimum?.let { put("minimum", it) }; maximum?.let { put("maximum", it) }
-    }
+    fun integer(minimum: Int? = null, maximum: Int? = null) = schemaInt(minimum, maximum)
     fun constant(value: Boolean) = buildJsonObject { put("type", "boolean"); put("const", value) }
-    fun constant(value: String) = buildJsonObject { put("type", "string"); put("const", value) }
-    fun choices(vararg values: String) = buildJsonObject { put("type", "string"); put("enum", JsonArray(values.map(::JsonPrimitive))) }
-    fun array(item: JsonObject) = buildJsonObject { put("type", "array"); put("items", item) }
-    fun array(item: JsonObject, minimum: Int, maximum: Int) = JsonObject(array(item) + mapOf("minItems" to JsonPrimitive(minimum), "maxItems" to JsonPrimitive(maximum)))
-    fun vector(size: Int) = array(number(), size, size)
-    fun dictionary(value: JsonObject) = buildJsonObject { put("type", "object"); put("additionalProperties", value) }
-    fun nullable(value: JsonObject) = buildJsonObject { put("oneOf", JsonArray(listOf(value, buildJsonObject { put("type", "null") }))) }
-    fun obj(fields: Map<String, JsonObject>, required: Set<String> = fields.keys) = buildJsonObject {
-        put("type", "object"); put("additionalProperties", false); put("properties", JsonObject(fields))
-        put("required", JsonArray(required.map(::JsonPrimitive)))
-    }
+    fun constant(value: String) = schemaConst(value)
+    fun choices(vararg values: String) = schemaEnum(values.asList())
+    fun array(item: JsonObject) = schemaArray(item)
+    fun array(item: JsonObject, minimum: Int, maximum: Int) = schemaArray(item, minItems = minimum, maxItems = maximum)
+    fun vector(size: Int) = schemaArray(number(), minItems = size, maxItems = size)
+    fun dictionary(value: JsonObject) = schemaMap(value)
+    fun nullable(value: JsonObject) = schemaNullable(value)
+    fun obj(fields: Map<String, JsonObject>, required: Set<String> = fields.keys) =
+        schemaObject(fields, required).let {
+            if (required.isEmpty()) JsonObject(it + ("required" to JsonArray(emptyList()))) else it
+        }
     fun union(branches: List<JsonObject>) = buildJsonObject {
         put("type", "object"); put("additionalProperties", false)
         // Only branch schemas constrain values: merging discriminator consts would invalidate other branches.
@@ -124,10 +127,8 @@ fun validateWorkspaceResult(operation: String, schema: JsonObject, result: JsonO
 fun WorkspaceOperationDefinition.responseEnvelope(): JsonObject {
     val result = resultSchema
     val operation = WorkspaceResultSchema.constant(id)
-    val success = WorkspaceResultSchema.obj(mapOf(
-        "ok" to buildJsonObject { put("type", "boolean"); put("const", true) }, "operation" to operation, "data" to result))
-    val failure = WorkspaceResultSchema.obj(mapOf(
-        "ok" to buildJsonObject { put("type", "boolean"); put("const", false) }, "operation" to operation, "error" to WorkspaceResultSchema.failure))
+    val success = WorkspaceResultSchema.obj(mapOf("ok" to WorkspaceResultSchema.constant(true), "operation" to operation, "data" to result))
+    val failure = WorkspaceResultSchema.obj(mapOf("ok" to WorkspaceResultSchema.constant(false), "operation" to operation, "error" to WorkspaceResultSchema.failure))
     return JsonObject(WorkspaceResultSchema.union(listOf(success, failure)) + buildJsonObject {
         put("required", JsonArray(listOf(JsonPrimitive("ok"), JsonPrimitive("operation"))))
         result["\$defs"]?.let { put("\$defs", it) }

@@ -1,9 +1,17 @@
 /** Registers and hosts process-owned workspace operations, jobs, capabilities, and instance queries. */
 package io.github.psd2live.application
 
-import kotlinx.serialization.json.*
-import kotlinx.coroutines.currentCoroutineContext
 import io.github.psd2live.application.atlas.registerTextureOperations
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
 
 /** Process-owned operations and jobs are shared by all desktop MCP sessions. */
 class WorkspaceOperations(private val workspace: WorkspaceBackend,
@@ -68,21 +76,21 @@ class WorkspaceOperations(private val workspace: WorkspaceBackend,
             "Incompatible canvas or existing layer structure changes are refused without changing the project. The refresh is one undoable step; " +
             "identical images add no step. Does not save automatically or discard unsaved rig edits. Provide an absolute PSD path; no file picker opens. " +
             "Use a fresh request_id for each deliberate refresh after editing the external file, including after a no-op; reuse an ID only to retry that same refresh. Returns a job handle.",
-            schema(mapOf("state" to string(), "path" to string()), listOf("state", "path")),
+            schema(mapOf("state" to schemaNonEmptyString(), "path" to schemaNonEmptyString()), listOf("state", "path")),
             WorkspaceOperationKind.DOCUMENT, jobBacked = true) { request ->
-            val path = absolutePath(request.text("path"))
+            val path = absolutePath(request.reqString("path"))
             start("project_reload_psd") {
-                workspace.reloadPsd(request.text("state"), path.toString()).lifecycleResult()
+                workspace.reloadPsd(request.reqString("state"), path.toString()).lifecycleResult()
             }
         }
         register("project_create", "Create a new empty project of width x height canvas units that is not generated yet: import materials (material_import), " +
             "place them (layer_place), tag them, then generate the rig with rig_generate - and place more and generate again later. Unsaved changes are rejected " +
             "unless discard_unsaved=true. Returns a process-owned job handle.",
-            schema(mapOf("width" to integer(1, 8192), "height" to integer(1, 8192), "discard_unsaved" to buildJsonObject { put("type", "boolean") }),
+            schema(mapOf("width" to schemaInt(1, 8192), "height" to schemaInt(1, 8192), "discard_unsaved" to schemaBool()),
                 listOf("width", "height")), WorkspaceOperationKind.PROJECT, jobBacked = true) { request ->
             start("project_create", allowUnloaded = true) {
-                workspace.createLayoutProject(request.getValue("width").jsonPrimitive.int, request.getValue("height").jsonPrimitive.int,
-                    request["discard_unsaved"]?.jsonPrimitive?.boolean ?: false).lifecycleResult()
+                workspace.createLayoutProject(request.reqInt("width"), request.reqInt("height"),
+                    request.optBool("discard_unsaved")).lifecycleResult()
             }
         }
         register("project_import_layout", "Create a new Layout project, not generated yet, from a PSD2Live layout manifest: an absolute path to the manifest JSON " +
@@ -90,22 +98,21 @@ class WorkspaceOperations(private val workspace: WorkspaceBackend,
             "the manifest gives it; layers keep the manifest's back-to-front order, groups, tags, variants, visibility and opacity, and are also materials. " +
             "Arrange them (layer_place, layer_reorder, layer_tag), then generate with rig_generate. Unsaved changes are rejected unless discard_unsaved=true. " +
             "Returns a process-owned job handle.",
-            schema(mapOf("path" to string(), "discard_unsaved" to buildJsonObject { put("type", "boolean") }), listOf("path")),
+            schema(mapOf("path" to schemaNonEmptyString(), "discard_unsaved" to schemaBool()), listOf("path")),
             WorkspaceOperationKind.PROJECT, jobBacked = true) { request ->
-            val path = absolutePath(request.text("path"))
+            val path = absolutePath(request.reqString("path"))
             start("project_import_layout", allowUnloaded = true) {
-                workspace.importLayout(path.toString(), request["discard_unsaved"]?.jsonPrimitive?.boolean ?: false).lifecycleResult()
+                workspace.importLayout(path.toString(), request.optBool("discard_unsaved")).lifecycleResult()
             }
         }
         register("project_import_cmo3", "Import an authored CMO3 file from an absolute local path. mode=new creates a new project and rejects unsaved changes unless discard_unsaved=true; mode=replace updates matching object IDs and retains absent objects in the current project as one history step. Imported content does not run PSD rig or motion presets. Returns a process-owned job handle.",
-            schema(mapOf("path" to string(), "mode" to buildJsonObject {
-                put("type", "string"); put("enum", JsonArray(listOf("new", "replace").map(::JsonPrimitive)))
-            }, "discard_unsaved" to buildJsonObject { put("type", "boolean") }), listOf("path", "mode")),
+            schema(mapOf("path" to schemaNonEmptyString(), "mode" to schemaEnum(listOf("new", "replace")),
+                "discard_unsaved" to schemaBool()), listOf("path", "mode")),
             WorkspaceOperationKind.PROJECT, jobBacked = true) { request ->
-            val path = absolutePath(request.text("path"))
-            val mode = io.github.psd2live.core.import.Cmo3ImportMode.valueOf(request.text("mode").uppercase())
+            val path = absolutePath(request.reqString("path"))
+            val mode = io.github.psd2live.core.import.Cmo3ImportMode.valueOf(request.reqString("mode").uppercase())
             start("project_import_cmo3", allowUnloaded = true) {
-                workspace.importCmo3(path, mode, request["discard_unsaved"]?.jsonPrimitive?.boolean ?: false).lifecycleResult()
+                workspace.importCmo3(path, mode, request.optBool("discard_unsaved")).lifecycleResult()
             }
         }
         register("project_save", "Save the complete portable project to its current archive. For the first save use project_save_as. Returns a job handle; the result contains the captured state and history node.",
@@ -114,38 +121,35 @@ class WorkspaceOperations(private val workspace: WorkspaceBackend,
         }
         workspace.let { lifecycle ->
             register("project_save_as", "Save the complete portable project to an absolute archive path and select it as the current save location. Returns a job handle; unchanged documents add no history node.",
-                schema(mapOf("path" to string()), listOf("path")), WorkspaceOperationKind.OUTPUT, jobBacked = true) { request ->
-                val path = absolutePath(request.text("path"))
+                schema(mapOf("path" to schemaNonEmptyString()), listOf("path")), WorkspaceOperationKind.OUTPUT, jobBacked = true) { request ->
+                val path = absolutePath(request.reqString("path"))
                 start("project_save_as") { lifecycle.saveProjectAt(path).lifecycleResult() }
             }
             register("project_open", "Open a portable project archive from an absolute path. Unsaved changes are rejected by default: save first, or explicitly set discard_unsaved=true. No GUI dialog is opened. Returns a job handle and, on success, the newly loaded project and opaque state.",
-                schema(mapOf("path" to string(), "discard_unsaved" to buildJsonObject { put("type", "boolean") }), listOf("path")),
+                schema(mapOf("path" to schemaNonEmptyString(), "discard_unsaved" to schemaBool()), listOf("path")),
                 WorkspaceOperationKind.PROJECT, jobBacked = true) { request ->
-                val path = absolutePath(request.text("path"))
+                val path = absolutePath(request.reqString("path"))
                 start("project_open", allowUnloaded = true) {
-                    lifecycle.openProjectAt(path, request["discard_unsaved"]?.jsonPrimitive?.boolean ?: false).lifecycleResult()
+                    lifecycle.openProjectAt(path, request.optBool("discard_unsaved")).lifecycleResult()
                 }
             }
         }
         register("workspace_list_operations", "Discover supported operations and their business kind. Filter by domain, kind, capability or query words and page; items carry the first sentence of each description, and workspace_get_operation returns the whole description with the exact schema.",
-            schema(mapOf("domain" to string(), "kind" to buildJsonObject {
-                put("type", "string"); put("enum", JsonArray(WorkspaceOperationKind.entries.map { JsonPrimitive(it.name.lowercase()) }))
-            }, "capability" to buildJsonObject {
-                put("type", "string"); put("enum", JsonArray(OperationCapability.entries.map { JsonPrimitive(it.key) }))
-            }, "query" to buildJsonObject {
-                put("type", "string"); put("minLength", 1)
-                put("description", "Words that must all occur in the operation ID or description, ignoring case.")
-            }, "offset" to integer(0, Int.MAX_VALUE), "limit" to integer(1, Int.MAX_VALUE))), WorkspaceOperationKind.QUERY) { request ->
-            val domain = request["domain"]?.jsonPrimitive?.content
-            val kind = request["kind"]?.jsonPrimitive?.content
-            val capability = request["capability"]?.jsonPrimitive?.content
-            val words = request["query"]?.jsonPrimitive?.content?.lowercase()?.split(Regex("[\\s_]+"))?.filter(String::isNotEmpty).orEmpty()
+            schema(mapOf("domain" to schemaNonEmptyString(),
+                "kind" to schemaEnum(WorkspaceOperationKind.entries.map { it.name.lowercase() }),
+                "capability" to schemaEnum(OperationCapability.entries.map { it.key }),
+                "query" to schemaNonEmptyString("Words that must all occur in the operation ID or description, ignoring case."),
+                "offset" to schemaInt(0, Int.MAX_VALUE), "limit" to schemaInt(1, Int.MAX_VALUE))), WorkspaceOperationKind.QUERY) { request ->
+            val domain = request.optString("domain")
+            val kind = request.optString("kind")
+            val capability = request.optString("capability")
+            val words = request.optString("query")?.lowercase()?.split(Regex("[\\s_]+"))?.filter(String::isNotEmpty).orEmpty()
             val matching = registry.definitions().filter { (domain == null || it.id.startsWith("${domain}_")) &&
                 (kind == null || it.kind.name.lowercase() == kind) &&
                 (capability == null || it.capability.key == capability) &&
                 words.all { word -> word in it.id.replace('_', ' ') || word in it.description.lowercase() } }
-            val offset = request["offset"]?.jsonPrimitive?.int ?: 0
-            val limit = request["limit"]?.jsonPrimitive?.int ?: 24
+            val offset = request.optInt("offset") ?: 0
+            val limit = request.optInt("limit") ?: 24
             val domains = linkedMapOf<String, Int>()
             registry.definitions().forEach { def ->
                 val prefix = def.id.substringBefore('_')
@@ -163,32 +167,29 @@ class WorkspaceOperations(private val workspace: WorkspaceBackend,
             })
         }
         register("workspace_get_operation", "Read one operation's exact request schema, field help, business kind and execution metadata.",
-            schema(mapOf("id" to string()), listOf("id")), WorkspaceOperationKind.QUERY) { request ->
-            WorkspaceOperationOutput(registry.definition(request.text("id")).toJson(includeSchema = true))
+            schema(mapOf("id" to schemaNonEmptyString()), listOf("id")), WorkspaceOperationKind.QUERY) { request ->
+            WorkspaceOperationOutput(registry.definition(request.reqString("id")).toJson(includeSchema = true))
         }
         register("source_sample_color", "Sample one source layer in canvas pixels, returning RGBA bytes. Pixels outside the layer are transparent. This query does not change the pose, source, or history.",
-            schema(mapOf("layer_id" to string(), "x" to integer(0, Int.MAX_VALUE), "y" to integer(0, Int.MAX_VALUE)), listOf("layer_id", "x", "y")),
+            schema(mapOf("layer_id" to schemaNonEmptyString(), "x" to schemaInt(0, Int.MAX_VALUE), "y" to schemaInt(0, Int.MAX_VALUE)), listOf("layer_id", "x", "y")),
             WorkspaceOperationKind.QUERY) { request ->
             WorkspaceOperationOutput(buildJsonObject {
                 put("layer_id", request.getValue("layer_id"))
-                put("rgba", JsonArray(workspace.sampleSourceColor(request.text("layer_id"),
-                    request.getValue("x").jsonPrimitive.int, request.getValue("y").jsonPrimitive.int).map(::JsonPrimitive)))
+                put("rgba", JsonArray(workspace.sampleSourceColor(request.reqString("layer_id"),
+                    request.reqInt("x"), request.reqInt("y")).map(::JsonPrimitive)))
             })
         }
         register("project_export_model", "Export the model file family to an absolute output directory. Returns a job handle; use job_wait or job_get for the written files and warnings.",
             schema(mapOf(
-                "request_id" to string(),
-                "state" to string(),
-                "output_directory" to string(),
-                "allow_missing_plugins" to buildJsonObject {
-                    put("type", "boolean")
-                    put("description", "Allow read-only re-export when external algorithm plugins in the modifier stack are not installed, keeping existing baked/cached modifier results and updating textures/atlas only.")
-                },
+                "request_id" to schemaNonEmptyString(),
+                "state" to schemaNonEmptyString(),
+                "output_directory" to schemaNonEmptyString(),
+                "allow_missing_plugins" to schemaBool("Allow read-only re-export when external algorithm plugins in the modifier stack are not installed, keeping existing baked/cached modifier results and updating textures/atlas only."),
             ), listOf("request_id", "state", "output_directory")),
             WorkspaceOperationKind.OUTPUT, jobBacked = true) { request ->
-            val allowMissingPlugins = request["allow_missing_plugins"]?.jsonPrimitive?.boolean ?: false
+            val allowMissingPlugins = request.optBool("allow_missing_plugins")
             start("project_export_model") {
-                workspace.exportModel(request.text("state"), request.text("output_directory"), allowMissingPlugins = allowMissingPlugins)
+                workspace.exportModel(request.reqString("state"), request.reqString("output_directory"), allowMissingPlugins = allowMissingPlugins)
             }
         }
         val exportTargets = io.github.psd2live.core.ExportService.registry(io.github.psd2live.document.PipelineConfig()).targets
@@ -201,52 +202,46 @@ class WorkspaceOperations(private val workspace: WorkspaceBackend,
         register("project_export_target", "Export the committed model through one export target into an absolute output directory, as File > Export as does: " +
             "${targets.joinToString(", ")}. settings are the target's own keys (listed on the settings field); unset keys take the target's default " +
             "or the project's export settings. Writes the files and <name>.<target>.report.json; returns a job handle whose result lists the files and what the target could not carry (losses).",
-            schema(mapOf("request_id" to string(), "state" to string(), "target" to buildJsonObject {
-                put("type", "string"); put("enum", JsonArray(targets.map(::JsonPrimitive)))
-            }, "output_directory" to string(), "settings" to buildJsonObject {
-                put("type", "object"); put("additionalProperties", string())
-                put("description", "Values are strings. Keys per target: $targetSettings")
-            }, "allow_missing_plugins" to buildJsonObject {
-                put("type", "boolean")
-                put("description", "Allow read-only re-export when external algorithm plugins in the modifier stack are not installed, keeping existing baked/cached modifier results and updating textures/atlas only. Missing plugins are recorded in losses.")
-            }), listOf("request_id", "state", "target", "output_directory")),
+            schema(mapOf("request_id" to schemaNonEmptyString(), "state" to schemaNonEmptyString(), "target" to schemaEnum(targets),
+                "output_directory" to schemaNonEmptyString(),
+                "settings" to schemaMap(schemaNonEmptyString(), description = "Values are strings. Keys per target: $targetSettings"),
+                "allow_missing_plugins" to schemaBool("Allow read-only re-export when external algorithm plugins in the modifier stack are not installed, keeping existing baked/cached modifier results and updating textures/atlas only. Missing plugins are recorded in losses.")),
+                listOf("request_id", "state", "target", "output_directory")),
             WorkspaceOperationKind.OUTPUT, jobBacked = true) { request ->
-            val directory = absolutePath(request.text("output_directory"))
-            val allowMissingPlugins = request["allow_missing_plugins"]?.jsonPrimitive?.boolean ?: false
+            val directory = absolutePath(request.reqString("output_directory"))
+            val allowMissingPlugins = request.optBool("allow_missing_plugins")
             start("project_export_target") {
                 workspace.exportTarget(
-                    request.text("state"),
-                    request.text("target"),
+                    request.reqString("state"),
+                    request.reqString("target"),
                     directory.toString(),
-                    request["settings"]?.jsonObject?.mapValues { it.value.jsonPrimitive.content }.orEmpty(),
+                    request.optObject("settings")?.mapValues { it.value.jsonPrimitive.content }.orEmpty(),
                     allowMissingPlugins = allowMissingPlugins,
                 )
             }
         }
         register("project_export_psd", "Export editable source layers to an absolute PSD path. Returns a job handle. Scale 1, 2, or 4 exports the canvas at that multiplier.",
-            schema(mapOf("request_id" to string(), "state" to string(), "path" to string(), "scale" to buildJsonObject {
+            schema(mapOf("request_id" to schemaNonEmptyString(), "state" to schemaNonEmptyString(), "path" to schemaNonEmptyString(), "scale" to buildJsonObject {
                 put("type", "integer"); put("enum", JsonArray(listOf(1, 2, 4).map(::JsonPrimitive)))
-            }, "include_generated_layers" to buildJsonObject { put("type", "boolean") }), listOf("request_id", "state", "path")),
+            }, "include_generated_layers" to schemaBool()), listOf("request_id", "state", "path")),
             WorkspaceOperationKind.OUTPUT, jobBacked = true) { request ->
             start("project_export_psd") {
-                workspace.exportPsd(request.text("state"), request.text("path"),
-                    request["scale"]?.jsonPrimitive?.int ?: 1,
-                    request["include_generated_layers"]?.jsonPrimitive?.boolean ?: true)
+                workspace.exportPsd(request.reqString("state"), request.reqString("path"),
+                    request.optInt("scale") ?: 1,
+                    request.optBool("include_generated_layers", default = true))
             }
         }
         register("job_get", "Read a process-local job and its terminal result. Failed jobs retain error.code/message and applicable conflict or edit details, using the same contract as immediate errors. Jobs survive client disconnection and are lost when the application exits.",
-            schema(mapOf("id" to string()), listOf("id")), WorkspaceOperationKind.QUERY) { request ->
-            output(jobs.get(request.text("id")))
+            schema(mapOf("id" to schemaNonEmptyString()), listOf("id")), WorkspaceOperationKind.QUERY) { request ->
+            output(jobs.get(request.reqString("id")))
         }
         register("job_wait", "Wait up to 30000 ms for a job to finish, then return its current status and terminal result. Disconnecting this wait does not cancel the job.",
-            schema(mapOf("id" to string(), "timeout_ms" to buildJsonObject {
-                put("type", "integer"); put("minimum", 0); put("maximum", 30000)
-            }), listOf("id")), WorkspaceOperationKind.QUERY) { request ->
+            schema(mapOf("id" to schemaNonEmptyString(), "timeout_ms" to schemaInt(0, 30000)), listOf("id")), WorkspaceOperationKind.QUERY) { request ->
             val progressSink = currentCoroutineContext()[WorkspaceProgressSink]
             output(
                 jobs.wait(
-                    id = request.text("id"),
-                    timeoutMillis = request["timeout_ms"]?.jsonPrimitive?.long ?: 30000,
+                    id = request.reqString("id"),
+                    timeoutMillis = request.optLong("timeout_ms") ?: 30000,
                     onProgress = progressSink?.let { sink ->
                         { snap ->
                             sink.onProgress(
@@ -261,15 +256,15 @@ class WorkspaceOperations(private val workspace: WorkspaceBackend,
             )
         }
         register("job_cancel", "Request cancellation of a running job. A completed commit stays completed; inspect the returned terminal status before retrying.",
-            schema(mapOf("id" to string()), listOf("id")), WorkspaceOperationKind.SESSION, workspaceBound = false) { request ->
-            output(jobs.cancel(request.text("id")))
+            schema(mapOf("id" to schemaNonEmptyString()), listOf("id")), WorkspaceOperationKind.SESSION, workspaceBound = false) { request ->
+            output(jobs.cancel(request.reqString("id")))
         }
         register("job_list", "List process-local jobs, optionally filtered by project ID. Results are paged in creation order.",
-            schema(mapOf("project_id" to string(), "offset" to integer(0, Int.MAX_VALUE), "limit" to integer(1, Int.MAX_VALUE))),
+            schema(mapOf("project_id" to schemaNonEmptyString(), "offset" to schemaInt(0, Int.MAX_VALUE), "limit" to schemaInt(1, Int.MAX_VALUE))),
             WorkspaceOperationKind.QUERY) { request ->
-            val matching = jobs.list(request["project_id"]?.jsonPrimitive?.content)
-            val offset = request["offset"]?.jsonPrimitive?.int ?: 0
-            val limit = request["limit"]?.jsonPrimitive?.int ?: 24
+            val matching = jobs.list(request.optString("project_id"))
+            val offset = request.optInt("offset") ?: 0
+            val limit = request.optInt("limit") ?: 24
             WorkspaceOperationOutput(buildJsonObject {
                 put("items", JsonArray(matching.drop(offset).take(limit).map { it.toJson(includeResult = false) }))
                 put("total", matching.size)
@@ -279,39 +274,31 @@ class WorkspaceOperations(private val workspace: WorkspaceBackend,
     }
 
     private fun registerInstanceAwarenessOperations() {
-        val instanceItemSchema = buildJsonObject {
-            put("type", "object")
-            put("additionalProperties", false)
-            putJsonObject("properties") {
-                put("instance_id", buildJsonObject { put("type", "string") })
-                put("pid", buildJsonObject { put("type", "integer") })
-                put("is_current", buildJsonObject { put("type", "boolean") })
-                put("kind", buildJsonObject { put("type", "string") })
-                put("project_id", buildJsonObject { put("type", listOf("string", "null").let { JsonArray(it.map(::JsonPrimitive)) }) })
-                put("project_name", buildJsonObject { put("type", listOf("string", "null").let { JsonArray(it.map(::JsonPrimitive)) }) })
-                put("project_file", buildJsonObject { put("type", listOf("string", "null").let { JsonArray(it.map(::JsonPrimitive)) }) })
-                put("dirty", buildJsonObject { put("type", "boolean") })
-                put("mcp_endpoint", buildJsonObject { put("type", listOf("string", "null").let { JsonArray(it.map(::JsonPrimitive)) }) })
-                put("mcp_profile", buildJsonObject { put("type", listOf("string", "null").let { JsonArray(it.map(::JsonPrimitive)) }) })
-                put("started_at", buildJsonObject { put("type", "integer") })
-                put("last_active_at", buildJsonObject { put("type", "integer") })
-            }
-            put("required", JsonArray(listOf(
-                "instance_id", "pid", "is_current", "kind", "dirty", "started_at", "last_active_at"
-            ).map(::JsonPrimitive)))
-        }
-        val resultSchema = buildJsonObject {
-            put("type", "object")
-            put("additionalProperties", false)
-            putJsonObject("properties") {
-                put("instances", buildJsonObject {
-                    put("type", "array")
-                    put("items", instanceItemSchema)
-                })
-                put("total", buildJsonObject { put("type", "integer"); put("minimum", 0) })
-            }
-            put("required", JsonArray(listOf("instances", "total").map(::JsonPrimitive)))
-        }
+        val nullableString = buildJsonObject { put("type", JsonArray(listOf("string", "null").map(::JsonPrimitive))) }
+        val instanceItemSchema = schemaObject(
+            properties = mapOf(
+                "instance_id" to schemaString(),
+                "pid" to schemaInt(),
+                "is_current" to schemaBool(),
+                "kind" to schemaString(),
+                "project_id" to nullableString,
+                "project_name" to nullableString,
+                "project_file" to nullableString,
+                "dirty" to schemaBool(),
+                "mcp_endpoint" to nullableString,
+                "mcp_profile" to nullableString,
+                "started_at" to schemaInt(),
+                "last_active_at" to schemaInt(),
+            ),
+            required = listOf("instance_id", "pid", "is_current", "kind", "dirty", "started_at", "last_active_at"),
+        )
+        val resultSchema = schemaObject(
+            properties = mapOf(
+                "instances" to schemaArray(instanceItemSchema),
+                "total" to schemaInt(minimum = 0),
+            ),
+            required = listOf("instances", "total"),
+        )
         registry.register(
             WorkspaceOperationDefinition(
                 id = "workspace_list_instances",
@@ -426,9 +413,6 @@ class WorkspaceOperations(private val workspace: WorkspaceBackend,
         require(it.isAbsolute) { "Provide an absolute local path" }
     }
     private fun output(job: WorkspaceJobSnapshot) = WorkspaceOperationOutput(job.toJson(), job.result?.images.orEmpty())
-    private fun JsonObject.text(key: String) = getValue(key).jsonPrimitive.content
-    private fun string() = buildJsonObject { put("type", "string"); put("minLength", 1) }
-    private fun integer(min: Int, max: Int) = buildJsonObject { put("type", "integer"); put("minimum", min); put("maximum", max) }
     private fun schema(fields: Map<String, JsonObject>, required: List<String> = emptyList()) = buildJsonObject {
         put("type", "object"); put("properties", JsonObject(fields)); put("additionalProperties", false)
         put("required", JsonArray(required.map(::JsonPrimitive)))

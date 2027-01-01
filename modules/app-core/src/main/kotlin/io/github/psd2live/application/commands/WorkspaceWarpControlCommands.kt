@@ -3,13 +3,19 @@
  */
 package io.github.psd2live.application
 
-import io.github.psd2live.core.*
+import io.github.psd2live.core.RigPreviewModel
+import io.github.psd2live.core.RigWarpTopology
 import io.github.psd2live.core.scene.SceneBezierEdits
-import io.github.psd2live.project.*
+import io.github.psd2live.project.MutationAuthor
+import io.github.psd2live.project.WorkspaceDocument
+import io.github.psd2live.rig.model.Deformer
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.serialization.json.*
-import io.github.psd2live.rig.model.Deformer
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
 
@@ -21,12 +27,12 @@ object WorkspaceWarpControlEdits {
         require(operation.operation in supported)
         val request = operation.request
         validateOperationSchema(request, WorkspaceWarpControlSchemas.request(operation.operation, includeState = false), "request")
-        val target = request.getValue("target").jsonPrimitive.content
+        val target = request.reqString("target")
         require(target.startsWith("warp:") && target.substringAfter(':').isNotBlank()) { "Use a warp:id handle" }
         val id = target.substringAfter(':')
         val command = if (operation.operation == "warp_set_topology") {
             val warp = model.rig.puppet.deformers.singleOrNull { it.id.raw == id } as? Deformer.Warp ?: error("Warp not found: $id")
-            val rows = request.getValue("rows").jsonPrimitive.int; val columns = request.getValue("columns").jsonPrimitive.int
+            val rows = request.reqInt("rows"); val columns = request.reqInt("columns")
             if (rows == warp.rows && columns == warp.columns) return document
             RigWarpTopology.prepare(model.rig.puppet, id, rows, columns)
         } else {
@@ -54,9 +60,9 @@ class WorkspaceWarpControlCommands(private val runtime: WorkspaceRuntime<RigPrev
         val output = JsonObject(mutation.compact() + buildJsonObject {
             put("target", operation.request.getValue("target"))
             if (operation.operation == "warp_set_topology") {
-                val targetId = operation.request.getValue("target").jsonPrimitive.content.substringAfter(':')
-                val rows = operation.request.getValue("rows").jsonPrimitive.int
-                val columns = operation.request.getValue("columns").jsonPrimitive.int
+                val targetId = operation.request.reqString("target").substringAfter(':')
+                val rows = operation.request.reqInt("rows")
+                val columns = operation.request.reqInt("columns")
                 val error = if (result.applied) {
                     runCatching { RigWarpTopology.prepare(before.model.rig.puppet, targetId, rows, columns).getValue("max_surface_error") }
                         .getOrDefault(JsonPrimitive(0f))

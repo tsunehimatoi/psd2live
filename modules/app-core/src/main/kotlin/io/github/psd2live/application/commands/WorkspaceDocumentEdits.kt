@@ -1,19 +1,69 @@
 /** Pure candidate document edit dispatch across direct scene mutations and modifier-stack routing. */
 package io.github.psd2live.application
 
-import io.github.psd2live.document.*
-import io.github.psd2live.algorithms.motion.*
-import io.github.psd2live.algorithms.swing.*
-import io.github.psd2live.core.*
+import io.github.psd2live.algorithms.motion.MotionClip
+import io.github.psd2live.algorithms.swing.RigSwingEdit
+import io.github.psd2live.application.atlas.WorkspaceTextureEdits
+import io.github.psd2live.core.AppliedMotionRecords
+import io.github.psd2live.core.AppliedPhysics
+import io.github.psd2live.core.DocumentGenerators
+import io.github.psd2live.core.GeneratedOverrides
+import io.github.psd2live.core.GeneratedParameterAdoption
+import io.github.psd2live.core.GeometryEditStages
+import io.github.psd2live.core.LayerSemantic
+import io.github.psd2live.core.ModelSidecars
+import io.github.psd2live.core.MotionCatalog
+import io.github.psd2live.core.MotionClips
+import io.github.psd2live.core.MotionLoops
+import io.github.psd2live.core.PSD2LivePipeline
+import io.github.psd2live.core.PhysicsAuthoring
+import io.github.psd2live.core.PhysicsCatalog
+import io.github.psd2live.core.PhysicsGenerator
+import io.github.psd2live.core.PhysicsGroup
+import io.github.psd2live.core.PhysicsOrigin
+import io.github.psd2live.core.PuppetSourceAtlas
+import io.github.psd2live.core.RigGeometryTools
+import io.github.psd2live.core.RigIdConversion
+import io.github.psd2live.core.RigPreviewModel
+import io.github.psd2live.core.SkeletonAutoBuilder
+import io.github.psd2live.core.SkeletonDraftEdits
+import io.github.psd2live.core.SwingAuthoring
+import io.github.psd2live.core.SwingCatalog
+import io.github.psd2live.core.defaultMeshSettings
 import io.github.psd2live.core.modifier.ModifierAuthorEdits
 import io.github.psd2live.core.modifier.ModifierTarget
 import io.github.psd2live.core.modifier.RigModifierStack
-import io.github.psd2live.project.*
-import kotlinx.serialization.json.*
-import io.github.psd2live.rig.model.Parameter
+import io.github.psd2live.document.LayerClassificationOverride
+import io.github.psd2live.document.LayerType
+import io.github.psd2live.document.MeshEdgeMode
+import io.github.psd2live.document.MeshFillAlgorithm
+import io.github.psd2live.document.MeshSettings
 import io.github.psd2live.document.ParameterKind
-import io.github.psd2live.application.atlas.WorkspaceTextureEdits
+import io.github.psd2live.document.PartRole
+import io.github.psd2live.document.RigEditOverlay
+import io.github.psd2live.document.RigParameterEdit
+import io.github.psd2live.document.SemanticTag
+import io.github.psd2live.document.Side
 import io.github.psd2live.document.settings.WorkspaceSettingsCodec
+import io.github.psd2live.project.MutationAuthor
+import io.github.psd2live.project.WorkspaceDocument
+import io.github.psd2live.project.WorkspaceMutationResult
+import io.github.psd2live.project.config
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.float
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 
 /** A request is a pure candidate edit; it has no paths, jobs, UI projection or history effects. */
 data class WorkspaceDocumentOperation(val operation: String, val request: JsonObject, val alias: String? = null)
@@ -90,21 +140,21 @@ object WorkspaceDocumentEdits {
             in WorkspaceRuntimeExtensionEdits.supported -> WorkspaceRuntimeExtensionEdits.apply(operation, document, model)
             in WorkspaceSidecarEdits.supported -> WorkspaceSidecarEdits.apply(operation, document, model)
             in WorkspaceObjectEdits.supported -> WorkspaceObjectEdits.apply(operation, document, model)
-            "settings_update" -> settings(document, model, request.getValue("changes").jsonObject)
-            "layer_mesh_update" -> mesh(document, model, request.text("layer_id"), request["changes"]?.jsonObject,
-                request["reset"]?.jsonPrimitive?.boolean ?: false)
+            "settings_update" -> settings(document, model, request.reqObject("changes"))
+            "layer_mesh_update" -> mesh(document, model, request.text("layer_id"), request.optObject("changes"),
+                request.optBool("reset"))
             "layer_classify" -> {
                 require(listOf("type", "role", "side", "parameter", "switch_id", "part").any { it in request }) { "Provide at least one classification field" }
                 val id = request.text("layer_id")
                 val current = WorkspaceLayoutEdits.classification(document, model, id)
                 classify(document, model, id, LayerClassificationOverride(
-                    request["type"]?.jsonPrimitive?.content?.uppercase()?.let(LayerType::valueOf) ?: current.type,
-                    request["role"]?.jsonPrimitive?.content?.uppercase()?.let(SemanticTag::valueOf) ?: current.tag,
-                    request["side"]?.jsonPrimitive?.content?.uppercase()?.let(Side::valueOf) ?: current.side,
-                    request["parameter"]?.jsonPrimitive?.content ?: current.parameter,
-                    request["switch_id"]?.jsonPrimitive?.int ?: current.switchId,
+                    request.optString("type")?.uppercase()?.let(LayerType::valueOf) ?: current.type,
+                    request.optString("role")?.uppercase()?.let(SemanticTag::valueOf) ?: current.tag,
+                    request.optString("side")?.uppercase()?.let(Side::valueOf) ?: current.side,
+                    request.optString("parameter") ?: current.parameter,
+                    request.optInt("switch_id") ?: current.switchId,
                     // part: a role word, none for no role, auto to let the analysis guess again.
-                    when (val part = request["part"]?.jsonPrimitive?.content) {
+                    when (val part = request.optString("part")) {
                         null -> document.layerOverrides[id]?.role
                         "auto" -> null
                         "none" -> PartRole.PLAIN
@@ -113,19 +163,19 @@ object WorkspaceDocumentEdits {
             }
             "parameter_create", "parameter_update", "parameter_delete" -> parameter(document, model,
                 operation.operation.removePrefix("parameter_"), request)
-            "rig_deform" -> journal(document, model, JsonArray(request.getValue("changes").jsonArray.map {
+            "rig_deform" -> journal(document, model, JsonArray(request.reqArray("changes").map {
                 JsonObject(it.jsonObject + ("op" to JsonPrimitive("deform"))) }))
-            "keyform_apply" -> journal(document, model, request.getValue("changes").jsonArray)
+            "keyform_apply" -> journal(document, model, request.reqArray("changes"))
             "rig_edit_structure", "object_edit_appearance" -> {
-                val edits = request.getValue("edits").jsonArray
+                val edits = request.reqArray("edits")
                 if (operation.operation == "rig_edit_structure") require(edits.none {
-                    it.jsonObject["kind"]?.jsonPrimitive?.content == "parameter" &&
-                        it.jsonObject["action"]?.jsonPrimitive?.content in setOf("create", "update", "delete")
+                    it.jsonObject.optString("kind") == "parameter" &&
+                        it.jsonObject.optString("action") in setOf("create", "update", "delete")
                 }) { "Use parameter operations for parameter definitions" }
                 journal(document, model, buildJsonArray { add(buildJsonObject { put("op", "structure"); put("edits", edits) }) })
             }
             "vertex_group_update" -> {
-                val command = if (request["delete"]?.jsonPrimitive?.boolean == true) buildJsonObject {
+                val command = if (request.optBool("delete")) buildJsonObject {
                     put("op", "vertex_group_delete"); put("target", request.text("target")); put("name", request.text("name"))
                 } else {
                     require("rule" in request) { "rule is required unless delete=true" }
@@ -136,7 +186,7 @@ object WorkspaceDocumentEdits {
             "interior_put" -> document.copy(rigEdits=io.github.psd2live.core.interior.NativeInteriorAuthoring.put(model,document.rigEdits,request))
             "interior_delete" -> document.copy(rigEdits=io.github.psd2live.core.interior.InteriorLifecycle.delete(model, document.rigEdits, request.text("target")))
             "swing_put" -> SwingAuthoring.request(request).let { swing(document, model.rig.puppet, it.edit, it.estimatePhysics) }
-            "swing_delete" -> removeSwing(document, model, request.text("id"), request["bake"]?.jsonPrimitive?.boolean ?: false)
+            "swing_delete" -> removeSwing(document, model, request.text("id"), request.optBool("bake"))
             in WorkspacePhysicsEdits.batchable -> WorkspacePhysicsEdits.apply(operation, document, model, physicsWork)
             "path_put", "path_delete", "path_deform" -> {
                 val command = when (operation.operation) {
@@ -150,7 +200,7 @@ object WorkspaceDocumentEdits {
                 operation.operation.startsWith("canvas_") -> {
                     val command = WorkspaceCanvasCommands.create(model.rig.puppet, operation.operation.removePrefix("canvas_"), request)
                     // A mesh already as Delaunay as it can be is no change, not a refusal.
-                    if (operation.operation == "canvas_topology" && request["action"]?.jsonPrimitive?.content == "retriangulate" &&
+                    if (operation.operation == "canvas_topology" && request.optString("action") == "retriangulate" &&
                         !WorkspaceMeshTopology.changes(model.rig.puppet, command)) document
                     else journal(document, model, JsonArray(listOf(command)))
                 }
@@ -233,19 +283,19 @@ object WorkspaceDocumentEdits {
         val allowed = setOf("outerMargin", "edgeMode", "edgeWidth", "maxEdgeDistance", "interiorDensity", "fillAlgorithm", "suppressBoundaryDiagonals", "fillParameters", "wrap", "alphaCoverage", "alphaThreshold")
         require(change.keys.all { it in allowed }) { "Unknown layer mesh setting" }
         val base = document.meshOverrides[id] ?: document.config().defaultMeshSettings(model.analysis.layers.firstOrNull { it.source.id.raw == id }?.semantic?.tag)
-        fun number(key: String, fallback: Float, range: ClosedFloatingPointRange<Float>) = change[key]?.jsonPrimitive?.float
+        fun number(key: String, fallback: Float, range: ClosedFloatingPointRange<Float>) = change.optFloat(key)
             ?.also { require(it.isFinite() && it in range) { "$key is outside its UI range" } } ?: fallback
-        val alphaThreshold = change["alphaThreshold"]?.jsonPrimitive?.int
+        val alphaThreshold = change.optInt("alphaThreshold")
             ?.also { require(it in 0..255) { "alphaThreshold is outside its UI range" } } ?: base.alphaThreshold
         val settings = MeshSettings(number("outerMargin", base.outerMargin, 0f..32f),
-            change["edgeMode"]?.jsonPrimitive?.content?.let(MeshEdgeMode::valueOf) ?: base.edgeMode,
+            change.optString("edgeMode")?.let(MeshEdgeMode::valueOf) ?: base.edgeMode,
             number("edgeWidth", base.edgeWidth, 0.5f..32f), number("maxEdgeDistance", base.maxEdgeDistance, 1.5f..128f),
             number("interiorDensity", base.interiorDensity, 6f..256f),
-            change["fillAlgorithm"]?.jsonPrimitive?.content?.let(MeshFillAlgorithm::valueOf) ?: base.fillAlgorithm,
-            change["suppressBoundaryDiagonals"]?.jsonPrimitive?.boolean ?: base.suppressBoundaryDiagonals,
-            change["fillParameters"]?.jsonObject?.let { WorkspaceSettingsCodec.mergeFillParameters(base.fillParameters, it) } ?: base.fillParameters,
+            change.optString("fillAlgorithm")?.let(MeshFillAlgorithm::valueOf) ?: base.fillAlgorithm,
+            change.optBool("suppressBoundaryDiagonals", default = base.suppressBoundaryDiagonals),
+            change.optObject("fillParameters")?.let { WorkspaceSettingsCodec.mergeFillParameters(base.fillParameters, it) } ?: base.fillParameters,
             number("wrap", base.wrap, io.github.psd2live.core.MeshWrap.range),
-            change["alphaCoverage"]?.jsonPrimitive?.boolean ?: base.alphaCoverage,
+            change.optBoolOrNull("alphaCoverage") ?: base.alphaCoverage,
             alphaThreshold)
         if (settings == base) return document
         return document.copy(meshOverrides = document.meshOverrides + (id to settings))
@@ -280,14 +330,14 @@ object WorkspaceDocumentEdits {
             io.github.psd2live.core.RigRefusal.found(current != null, "parameter:$id") { "Parameter not found: $id" }
             require(listOf("name", "min", "max", "default", "kind", "repeat").any { it in request }) { "parameter_update requires at least one editable field" }
         }
-        val kind = request["kind"]?.jsonPrimitive?.content?.let { raw ->
+        val kind = request.optString("kind")?.let { raw ->
             runCatching { ParameterKind.valueOf(raw.trim().uppercase()) }.getOrElse { throw IllegalArgumentException("Parameter kind must be normal or blend_shape") }
         } ?: current?.kind ?: ParameterKind.NORMAL
-        val edit = RigParameterEdit(id, request["name"]?.jsonPrimitive?.content?.trim() ?: requireNotNull(current).name,
-            request["min"]?.jsonPrimitive?.float ?: current?.min ?: if (kind == ParameterKind.BLEND_SHAPE) 0f else -1f,
-            request["max"]?.jsonPrimitive?.float ?: current?.max ?: 1f,
-            request["default"]?.jsonPrimitive?.float ?: current?.default ?: 0f, kind,
-            request["repeat"]?.jsonPrimitive?.boolean ?: current?.repeat ?: false,
+        val edit = RigParameterEdit(id, request.optString("name")?.trim() ?: requireNotNull(current).name,
+            request.optFloat("min") ?: current?.min ?: if (kind == ParameterKind.BLEND_SHAPE) 0f else -1f,
+            request.optFloat("max") ?: current?.max ?: 1f,
+            request.optFloat("default") ?: current?.default ?: 0f, kind,
+            request.optBool("repeat", default = current?.repeat ?: false),
             created = mode == "create")
         if (edit.repeat && id in io.github.psd2live.core.RigIrCompiler.effectParameterIds(model)) {
             throw IllegalArgumentException("Repeat cannot be enabled on EyeBlink or LipSync parameter $id")
@@ -372,15 +422,15 @@ object WorkspaceDocumentEdits {
         val remaining = ArrayList<JsonObject>()
         for (raw in clean) {
             val cmd = raw.jsonObject
-            val op = cmd["op"]?.jsonPrimitive?.contentOrNull
+            val op = cmd.optString("op")
             if (op == "structure") {
-                val structEdits = cmd["edits"]?.jsonArray?.map { it.jsonObject }.orEmpty()
+                val structEdits = cmd.optArray("edits")?.map { it.jsonObject }.orEmpty()
                 val nonDelete = ArrayList<JsonObject>()
                 for (se in structEdits) {
-                    if (se["action"]?.jsonPrimitive?.contentOrNull == "delete") {
-                        val kind = se["kind"]?.jsonPrimitive?.contentOrNull
-                        val id = se["id"]?.jsonPrimitive?.contentOrNull ?: continue
-                        val modeStr = se["mode"]?.jsonPrimitive?.contentOrNull?.lowercase()
+                    if (se.optString("action") == "delete") {
+                        val kind = se.optString("kind")
+                        val id = se.optString("id") ?: continue
+                        val modeStr = se.optString("mode")?.lowercase()
                         val target = when (kind) {
                             "warp", "rotation" -> io.github.psd2live.application.scene.SceneDeleteTarget.Deformer(
                                 id,
@@ -418,16 +468,16 @@ object WorkspaceDocumentEdits {
                 continue
             }
             if (op == "canvas_geometry" && remaining.isEmpty()) {
-                val kind = cmd["kind"]?.jsonPrimitive?.contentOrNull
-                val id = cmd["id"]?.jsonPrimitive?.contentOrNull
-                val key = cmd["key"]?.jsonObject
+                val kind = cmd.optString("kind")
+                val id = cmd.optString("id")
+                val key = cmd.optObject("key")
                 val isRest = key == null || key.isEmpty()
-                val pose = cmd["pose"]?.jsonObject
+                val pose = cmd.optObject("pose")
                 val hasPose = pose != null && pose.isNotEmpty()
                 val preserveChildren = cmd["preserve_children"]?.jsonPrimitive?.booleanOrNull == true
                 val preserveImage = cmd["preserve_image"]?.jsonPrimitive?.booleanOrNull
                 val keepScale = cmd["keep_scale"]?.jsonPrimitive?.booleanOrNull == true
-                val pts = cmd["points"]?.jsonArray?.map { it.jsonPrimitive.float }?.toFloatArray()
+                val pts = cmd.optArray("points")?.map { it.jsonPrimitive.float }?.toFloatArray()
                 if (isRest && !hasPose && !preserveChildren && id != null && pts != null) {
                     when (kind) {
                         "mesh" -> {
@@ -775,7 +825,7 @@ object WorkspaceDocumentEdits {
 
     private fun terminalTargetOf(command: JsonObject): ModifierTarget? {
         overrideTargetOf(command)?.let { (k, i) -> modifierTargetFor(k, i)?.let { return it } }
-        val targetStr = command["target"]?.jsonPrimitive?.contentOrNull
+        val targetStr = command.optString("target")
         if (!targetStr.isNullOrBlank()) {
             val raw = targetStr.substringBefore(':', "")
             val id = targetStr.substringAfter(':', "")
@@ -783,7 +833,7 @@ object WorkspaceDocumentEdits {
                 modifierTargetFor(raw, id)?.let { return it }
             }
         }
-        val destStr = command["destination"]?.jsonPrimitive?.contentOrNull
+        val destStr = command.optString("destination")
         if (!destStr.isNullOrBlank()) {
             val raw = destStr.substringBefore(':', "")
             val id = destStr.substringAfter(':', "")
@@ -791,10 +841,10 @@ object WorkspaceDocumentEdits {
                 modifierTargetFor(raw, id)?.let { return it }
             }
         }
-        val meshId = command["mesh_id"]?.jsonPrimitive?.contentOrNull
+        val meshId = command.optString("mesh_id")
         if (!meshId.isNullOrBlank()) return ModifierTarget("mesh", meshId)
-        val kind = command["kind"]?.jsonPrimitive?.contentOrNull
-        val id = command["id"]?.jsonPrimitive?.contentOrNull
+        val kind = command.optString("kind")
+        val id = command.optString("id")
         if (!kind.isNullOrBlank() && !id.isNullOrBlank()) {
             modifierTargetFor(kind, id)?.let { return it }
         }
@@ -803,21 +853,21 @@ object WorkspaceDocumentEdits {
 
     private fun overrideTargetOf(command: JsonObject): Pair<String, String>? {
         if (GeneratedOverrides.isOverride(command)) {
-            val t = command["target"]?.jsonPrimitive?.contentOrNull ?: return null
+            val t = command.optString("target") ?: return null
             val k = t.substringBefore(':', "")
             val i = t.substringAfter(':', "")
             return if (k.isNotEmpty() && i.isNotEmpty()) k to i else null
         }
-        return when (command["op"]?.jsonPrimitive?.contentOrNull) {
+        return when (command.optString("op")) {
             "canvas_geometry" -> {
-                val raw = command["kind"]?.jsonPrimitive?.contentOrNull ?: return null
-                val id = command["id"]?.jsonPrimitive?.contentOrNull ?: return null
+                val raw = command.optString("kind") ?: return null
+                val id = command.optString("id") ?: return null
                 val norm = if (raw in setOf("warp", "rotation")) raw else "mesh"
                 norm to id
             }
-            io.github.psd2live.core.scene.SceneBezierEdits.OP -> command["id"]?.jsonPrimitive?.contentOrNull?.let { "warp" to it }
+            io.github.psd2live.core.scene.SceneBezierEdits.OP -> command.optString("id")?.let { "warp" to it }
             "set" -> if ("geometry" !in command) null else {
-                val t = command["target"]?.jsonPrimitive?.contentOrNull ?: return null
+                val t = command.optString("target") ?: return null
                 val raw = t.substringBefore(':', "")
                 val id = t.substringAfter(':', "")
                 val norm = when (raw) {
@@ -878,7 +928,7 @@ object WorkspaceDocumentEdits {
         }
 
         for (command in recordedCommands) {
-            val owner = command["generator"]?.jsonPrimitive?.contentOrNull
+            val owner = command.optString("generator")
             // Explicit "modifier:<id>" attaches the compiled command directly as an override on <id>.
             if (explicitModifierStageId != null && explicitModifierStageId in currentInstanceIds) {
                 val tagged = if (owner == stage) command else JsonObject(command + ("generator" to JsonPrimitive(stage)))
@@ -903,7 +953,7 @@ object WorkspaceDocumentEdits {
                 continue
             }
             if (owner?.startsWith("modifier:") == true &&
-                (GeneratedOverrides.isOverride(command) || command["op"]?.jsonPrimitive?.content in setOf("structure", "parameter_keys", "delete"))) {
+                (GeneratedOverrides.isOverride(command) || command.optString("op") in setOf("structure", "parameter_keys", "delete"))) {
                 val instance = owner.removePrefix("modifier:")
                 if (evaluation != null && finalIr != null && GeneratedOverrides.isOverride(command)) {
                     val idx = evaluation.stack.instances.indexOfFirst { it.id == instance }
@@ -948,7 +998,7 @@ object WorkspaceDocumentEdits {
             val (updated, authorOwner) = ModifierAuthorEdits.ensureAfter(currentStack, afterStageId, effectiveTargets)
             currentStack = updated
             val rewritten = afterStageCommands.map { cmd ->
-                if (GeneratedOverrides.isOverride(cmd) || cmd["generator"]?.jsonPrimitive?.contentOrNull == "modifier:$afterStageId") {
+                if (GeneratedOverrides.isOverride(cmd) || cmd.optString("generator") == "modifier:$afterStageId") {
                     JsonObject(cmd + ("generator" to JsonPrimitive("modifier:$authorOwner")))
                 } else cmd
             }
@@ -1062,7 +1112,7 @@ object WorkspaceDocumentEdits {
         }
         // The automatic armature binds only what the bake can: meshes under the IDs the generated rig gives them.
         val spec = if (request.text("mode") == "patch") {
-            val edits = request.getValue("edits").jsonArray
+            val edits = request.reqArray("edits")
             require(edits.size in 1..128)
             val intents = edits.map { WorkspaceSkeletonPatchCodec.parse(it.jsonObject) }
             SkeletonDraftEdits.applyAll(requireNotNull(document.rigEdits.skeleton), model, intents).spec
@@ -1085,7 +1135,7 @@ object WorkspaceDocumentEdits {
             MotionLoops.keyLimits(parameters), parameters, emptyMap(),
             reserveBuiltinNames = overlay.modifierStack == null)
         if (bakeSourceClipId != null) {
-            require(request["mode"]?.jsonPrimitive?.content == "put")
+            require(request.optString("mode") == "put")
             val source = current.single { it.id == bakeSourceClipId }
             val baked = clips.last()
             require(current.none { it.id == baked.id }) { "Baking must add a new motion" }
@@ -1097,16 +1147,16 @@ object WorkspaceDocumentEdits {
             return document.copy(rigEdits = next.copy(motionSources = next.motionSources +
                 (baked.id to AppliedMotionRecords.source(baked, written))))
         }
-        if (request["mode"]?.jsonPrimitive?.content == "duplicate") {
+        if (request.optString("mode") == "duplicate") {
             val stack = overlay.modifierStack?.let(RigModifierStack::fromJson)
-            val owner = stack?.instances?.firstOrNull { it.id !in stack.appliedNodes && it.type == "motion" && it.outputId("motion") == request["id"]?.jsonPrimitive?.content }
+            val owner = stack?.instances?.firstOrNull { it.id !in stack.appliedNodes && it.type == "motion" && it.outputId("motion") == request.optString("id") }
             if (owner != null) {
                 val copy = clips.last()
                 val next = stack.add("motion", owner.version, owner.targets, MotionClips.toJson(copy),
                     outputAliases = mapOf("motion" to copy.id))
                 return document.copy(rigEdits = document.rigEdits.copy(modifierStack = next.toJson()))
             }
-            val sourceId = request.getValue("id").jsonPrimitive.content
+            val sourceId = request.reqString("id")
             val record = current.single { it.id == sourceId }
             val appliedOwner = stack?.instances?.asReversed()?.firstOrNull { instance ->
                 stack.appliedNodes[instance.id]?.authoredMotions.orEmpty().any { MotionClips.fromJson(it).id == sourceId }

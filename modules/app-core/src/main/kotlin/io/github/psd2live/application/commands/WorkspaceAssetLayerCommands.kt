@@ -1,21 +1,29 @@
 /** Asset-backed layer addition, placement editing, guard validation, and command execution. */
 package io.github.psd2live.application
 
-import io.github.psd2live.document.*
-import io.github.psd2live.core.*
-import io.github.psd2live.project.*
+import io.github.psd2live.core.RigPreviewModel
+import io.github.psd2live.document.WorkspaceSourceMetadata
+import io.github.psd2live.project.MutationAuthor
+import io.github.psd2live.project.WorkspaceAddLayerRequest
+import io.github.psd2live.project.WorkspaceDocument
+import io.github.psd2live.project.WorkspaceLayerInsertion
+import io.github.psd2live.project.WorkspaceMutationResult
+import io.github.psd2live.project.WorkspacePngAsset
+import io.github.psd2live.rig.model.PuppetModel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.serialization.json.*
-import io.github.psd2live.rig.model.PuppetModel
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
 
 /** Frozen immutable resources are inputs to document candidates, never auxiliary writes. */
 object WorkspaceAssetLayerEdits {
     val supported = setOf("layer_add_from_asset", "layer_set_placement", "layer_finalize_placement")
 
     fun request(a: JsonObject, state: String = ""): WorkspaceAddLayerRequest {
-        val insertionValue = a["insertion"]?.jsonObject
-        val anchor = insertionValue?.get("reference_layer_id")?.jsonPrimitive?.content
+        val insertionValue = a.optObject("insertion")
+        val anchor = insertionValue?.optString("reference_layer_id")
         val mode = if (insertionValue == null) "top" else insertionValue.text("mode")
         val insertion = when (mode) {
             "top" -> WorkspaceLayerInsertion.Top
@@ -24,11 +32,11 @@ object WorkspaceAssetLayerEdits {
             "below" -> WorkspaceLayerInsertion.Below(requireNotNull(anchor) { "reference_layer_id is required" })
             else -> throw IllegalArgumentException("Unknown layer insertion")
         }
-        return WorkspaceAddLayerRequest(a.text("asset_id"), state, a.text("name"), a["layer_id"]?.jsonPrimitive?.content,
-            a["group_path"]?.jsonPrimitive?.content.orEmpty(), insertion, a["semantic_tag"]?.jsonPrimitive?.content ?: "unknown",
-            a["side"]?.jsonPrimitive?.content ?: "none", a["visible"]?.jsonPrimitive?.boolean ?: true,
-            a["opacity"]?.jsonPrimitive?.float ?: 1f, a["trim_transparent"]?.jsonPrimitive?.boolean ?: true,
-            a["registration_id"]?.jsonPrimitive?.content, a["parent_deformer_id"]?.jsonPrimitive?.content)
+        return WorkspaceAddLayerRequest(a.text("asset_id"), state, a.text("name"), a.optString("layer_id"),
+            a.optString("group_path").orEmpty(), insertion, a.optString("semantic_tag") ?: "unknown",
+            a.optString("side") ?: "none", a.optBool("visible", default = true),
+            a.optFloat("opacity") ?: 1f, a.optBool("trim_transparent", default = true),
+            a.optString("registration_id"), a.optString("parent_deformer_id"))
     }
 
     fun apply(document: WorkspaceDocument, model: RigPreviewModel, operation: WorkspaceDocumentOperation,
@@ -54,7 +62,7 @@ object WorkspaceAssetLayerEdits {
         val registration = request.registrationId?.let { resources.record(it, "registration") }
         require(registration?.flag("orientation_conflict") != true) { "Orientation conflict; inspect anchors before adding layer" }
         val reference = registration?.let { resources.record(it.text("reference_id"), "reference") }
-        val parent = request.parentDeformerId ?: reference?.get("source_parent_id")?.jsonPrimitive?.content
+        val parent = request.parentDeformerId ?: reference?.optString("source_parent_id")
         require(parent == null || model.rig.puppet.deformers.any { it.id.raw == parent }) { "Reference parent no longer exists" }
         val (added, id) = document.addLayer(registration?.let { placedAsset(asset, it) } ?: asset, request.copy(parentDeformerId = parent), checkCancelled)
         val placed = if (registration == null) added else placement(added, id, asset, registration, requireNotNull(reference))
@@ -130,7 +138,7 @@ class WorkspaceAssetLayerCommands(private val runtime: WorkspaceRuntime<RigPrevi
             beforeCommit(capture, document, model)
         }
         val added = result.capture.document.source.layers.map { it.id.raw }.filterNot { id -> before.document.source.layers.any { it.id.raw == id } }
-        val affected = if (!result.applied) emptyList() else (added + listOfNotNull(operation.request["layer_id"]?.jsonPrimitive?.content)).distinct()
+        val affected = if (!result.applied) emptyList() else (added + listOfNotNull(operation.request.optString("layer_id"))).distinct()
         val mutation = WorkspaceMutationResult(result.capture.historyHead, result.capture.revision, affected, summary,
             affectedObjectIds = if (result.applied) WorkspaceDocumentCommands.createdObjectIds(before.model.rig.puppet, result.capture.model.rig.puppet) else emptyList(),
             applied = result.applied, state = result.capture.state, projectId = result.capture.projectId)

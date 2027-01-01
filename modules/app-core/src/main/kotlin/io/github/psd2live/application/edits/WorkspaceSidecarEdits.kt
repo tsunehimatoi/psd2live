@@ -1,10 +1,22 @@
 /** Pure candidate edits for model expression and pose sidecar data shared by UI, CLI, and batches. */
 package io.github.psd2live.application
 
-import io.github.psd2live.document.*
-import io.github.psd2live.core.*
+import io.github.psd2live.core.ModelExpressions
+import io.github.psd2live.core.ModelPoses
+import io.github.psd2live.core.RigPreviewModel
+import io.github.psd2live.document.ExpressionBlend
+import io.github.psd2live.document.ExpressionEntry
+import io.github.psd2live.document.ModelExpression
+import io.github.psd2live.document.ModelPose
+import io.github.psd2live.document.PoseGroup
+import io.github.psd2live.document.PosePart
 import io.github.psd2live.project.WorkspaceDocument
-import kotlinx.serialization.json.*
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.float
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 /** A captured document's expressions and pose, as [ModelExpressions] and [ModelPoses] resolve them on its rig. */
 data class WorkspaceSidecars(
@@ -59,7 +71,7 @@ object WorkspaceSidecarEdits {
                 // earlier deletion left it, which export skips and expression_get lists as missing, and a duplicate
                 // those of its source; no other expression takes them on.
                 val before = current.associate { e -> e.id to e.entries.mapTo(HashSet()) { it.parameterId } }
-                val source = if (mode == "duplicate") request.text("id") else null
+                val source = if (mode == "duplicate") request.reqString("id") else null
                 for (expression in next) {
                     val kept = before[expression.id] ?: source?.let(before::get).orEmpty()
                     expression.entries.firstOrNull { it.parameterId !in parameterIds && it.parameterId !in kept }?.let {
@@ -77,7 +89,7 @@ object WorkspaceSidecarEdits {
                 val next = pose(mode, document.rigEdits.pose, request)?.takeIf { it.groups.isNotEmpty() }
                 // As with expressions, only parts this edit writes must exist: a group left as it was keeps its missing
                 // parts, which pose_get reports, and a replaced group those it had; no other group takes them on.
-                val replaced = if (mode == "set_group") old.getOrNull(request.getValue("index").jsonPrimitive.int) else null
+                val replaced = if (mode == "set_group") old.getOrNull(request.reqInt("index")) else null
                 for (group in next?.groups.orEmpty()) {
                     if (group in old) continue
                     val kept = replaced?.parts.orEmpty().flatMapTo(HashSet()) { it.ids }
@@ -93,69 +105,69 @@ object WorkspaceSidecarEdits {
                            parameters: List<io.github.psd2live.rig.model.Parameter>): List<ModelExpression> {
         fun find(id: String) = current.firstOrNull { it.id == id } ?: throw io.github.psd2live.core.RigRefusal(io.github.psd2live.core.RigRefusal.Code.NOT_FOUND, "Expression not found: $id", "expression:$id")
         fun replaced(expression: ModelExpression) = current.map { if (it.id == expression.id) expression else it }
-        fun pose(key: String) = request.getValue(key).jsonObject.mapValues { it.value.jsonPrimitive.float }
+        fun pose(key: String) = request.reqObject(key).mapValues { it.value.jsonPrimitive.float }
         fun fades(expression: ModelExpression) = expression.copy(
-            fadeIn = request["fade_in"]?.jsonPrimitive?.float ?: expression.fadeIn,
-            fadeOut = request["fade_out"]?.jsonPrimitive?.float ?: expression.fadeOut)
+            fadeIn = request.optFloat("fade_in") ?: expression.fadeIn,
+            fadeOut = request.optFloat("fade_out") ?: expression.fadeOut)
         return when (mode) {
             "create" -> {
-                val id = request["id"]?.jsonPrimitive?.content ?: ModelExpressions.newId(current)
+                val id = request.optString("id") ?: ModelExpressions.newId(current)
                 io.github.psd2live.core.RigRefusal.free(current.none { it.id.equals(id, ignoreCase = true) }, "expression:$id") { "Expression ID already exists: $id" }
                 require(!("values" in request && "entries" in request)) { "Give values or entries, not both" }
                 val entries = when {
                     "values" in request -> ModelExpressions.entriesOfPose(pose("values"), parameters)
-                    "entries" in request -> entries(request.getValue("entries").jsonArray, parameters)
+                    "entries" in request -> entries(request.reqArray("entries"), parameters)
                     else -> emptyList()
                 }
-                val name = request["name"]?.jsonPrimitive?.content?.trim()?.takeIf { it.isNotEmpty() } ?: "Expression"
+                val name = request.optString("name")?.trim()?.takeIf { it.isNotEmpty() } ?: "Expression"
                 val created = fades(ModelExpression(id, ModelExpressions.uniqueName(current, name), entries = entries))
-                insert(current, created, request["index"]?.jsonPrimitive?.int)
+                insert(current, created, request.optInt("index"))
             }
             "put" -> {
-                val expression = ModelExpressions.fromJson(request.getValue("expression").jsonObject)
+                val expression = ModelExpressions.fromJson(request.reqObject("expression"))
                 if (current.any { it.id == expression.id }) replaced(expression) else current + expression
             }
             "update" -> {
-                val source = find(request.text("id"))
+                val source = find(request.reqString("id"))
                 require(listOf("name", "fade_in", "fade_out").any { it in request }) { "Provide an expression property" }
-                val name = request["name"]?.jsonPrimitive?.content?.trim()
+                val name = request.optString("name")?.trim()
                 require(name == null || name.isNotEmpty()) { "Expression name must not be blank" }
                 replaced(fades(source.copy(name = name?.let { ModelExpressions.uniqueName(current.filterNot { it.id == source.id }, it) } ?: source.name)))
             }
             "set_entries" -> {
-                val source = find(request.text("id"))
+                val source = find(request.reqString("id"))
                 val defaults = parameters.associate { it.id.raw to it.default }
                 var entries = source.entries
-                for (element in request.getValue("entries").jsonArray) {
+                for (element in request.reqArray("entries")) {
                     val change = element.jsonObject
-                    val parameter = change.text("parameter")
+                    val parameter = change.reqString("parameter")
                     val existing = entries.firstOrNull { it.parameterId == parameter }
-                    if (change["remove"]?.jsonPrimitive?.boolean == true) {
+                    if (change.optBool("remove")) {
                         require(existing != null) { "Expression ${source.id} does not set $parameter" }
                         entries = entries.filterNot { it.parameterId == parameter }
                         continue
                     }
                     val default = requireNotNull(defaults[parameter]) { "Unknown expression parameter: $parameter" }
-                    val blend = change["blend"]?.jsonPrimitive?.content?.let { ExpressionBlend.valueOf(it.uppercase()) }
+                    val blend = change.optString("blend")?.let { ExpressionBlend.valueOf(it.uppercase()) }
                     val base = existing ?: ExpressionEntry(parameter, ExpressionBlend.ADD, 0f)
                     // A changed blend keeps the face the entry made at the default; a given value is taken as it is.
                     val reblended = if (blend == null) base else ModelExpressions.withBlend(base, blend, default)
-                    val entry = change["value"]?.jsonPrimitive?.float?.let { reblended.copy(value = it) } ?: reblended
+                    val entry = change.optFloat("value")?.let { reblended.copy(value = it) } ?: reblended
                     entries = if (existing == null) entries + entry else entries.map { if (it.parameterId == parameter) entry else it }
                 }
                 replaced(source.copy(entries = entries))
             }
-            "capture" -> replaced(find(request.text("id")).copy(entries = ModelExpressions.entriesOfPose(pose("values"), parameters)))
-            "delete" -> current.filterNot { it.id == find(request.text("id")).id }
+            "capture" -> replaced(find(request.reqString("id")).copy(entries = ModelExpressions.entriesOfPose(pose("values"), parameters)))
+            "delete" -> current.filterNot { it.id == find(request.reqString("id")).id }
             "duplicate" -> {
-                val source = find(request.text("id"))
-                val id = request["new_id"]?.jsonPrimitive?.content ?: ModelExpressions.newId(current)
+                val source = find(request.reqString("id"))
+                val id = request.optString("new_id") ?: ModelExpressions.newId(current)
                 io.github.psd2live.core.RigRefusal.free(current.none { it.id.equals(id, ignoreCase = true) }, "expression:$id") { "Expression ID already exists: $id" }
                 insert(current, source.copy(id = id, name = ModelExpressions.uniqueName(current, source.name)), current.indexOf(source) + 1)
             }
             "move" -> {
-                val source = find(request.text("id"))
-                insert(current - source, source, request.getValue("index").jsonPrimitive.int)
+                val source = find(request.reqString("id"))
+                insert(current - source, source, request.reqInt("index"))
             }
             else -> throw IllegalArgumentException("Unknown expression edit: $mode")
         }
@@ -170,9 +182,9 @@ object WorkspaceSidecarEdits {
         val known = parameters.associateBy { it.id.raw }
         return array.map { element ->
             val entry = element.jsonObject
-            val parameter = entry.text("parameter")
+            val parameter = entry.reqString("parameter")
             require(parameter in known) { "Unknown expression parameter: $parameter" }
-            ExpressionEntry(parameter, ExpressionBlend.valueOf(entry.text("blend").uppercase()), entry.getValue("value").jsonPrimitive.float)
+            ExpressionEntry(parameter, ExpressionBlend.valueOf(entry.reqString("blend").uppercase()), entry.reqFloat("value"))
         }
     }
 
@@ -180,32 +192,30 @@ object WorkspaceSidecarEdits {
         fun parts(array: JsonArray) = array.map { element ->
             when (element) {
                 is JsonPrimitive -> PosePart(element.content)
-                else -> PosePart(element.jsonObject.text("part"), element.jsonObject["links"]?.jsonArray.orEmpty().map { it.jsonPrimitive.content })
+                else -> element.jsonObject.let { PosePart(it.reqString("part"), it.optStringList("links").orEmpty()) }
             }
         }
-        fun index(pose: ModelPose): Int = request.getValue("index").jsonPrimitive.int.also {
+        fun index(pose: ModelPose): Int = request.reqInt("index").also {
             io.github.psd2live.core.RigRefusal.found(it in pose.groups.indices, "pose_group:$it") { "Pose group not found: $it" }
         }
         val pose = current ?: ModelPose()
         return when (mode) {
-            "put" -> ModelPoses.fromJson(request.getValue("pose").jsonObject)
+            "put" -> ModelPoses.fromJson(request.reqObject("pose"))
             "add_group" -> {
-                val at = (request["index"]?.jsonPrimitive?.int ?: pose.groups.size).coerceIn(0, pose.groups.size)
-                pose.copy(groups = pose.groups.subList(0, at) + PoseGroup(parts(request.getValue("parts").jsonArray)) + pose.groups.subList(at, pose.groups.size))
+                val at = (request.optInt("index") ?: pose.groups.size).coerceIn(0, pose.groups.size)
+                pose.copy(groups = pose.groups.subList(0, at) + PoseGroup(parts(request.reqArray("parts"))) + pose.groups.subList(at, pose.groups.size))
             }
             "set_group" -> {
                 val at = index(pose)
-                pose.copy(groups = pose.groups.mapIndexed { i, group -> if (i == at) PoseGroup(parts(request.getValue("parts").jsonArray)) else group })
+                pose.copy(groups = pose.groups.mapIndexed { i, group -> if (i == at) PoseGroup(parts(request.reqArray("parts"))) else group })
             }
             "delete_group" -> {
                 val at = index(pose)
                 pose.copy(groups = pose.groups.filterIndexed { i, _ -> i != at })
             }
-            "update" -> pose.copy(fadeIn = request.getValue("fade_in").jsonPrimitive.float)
+            "update" -> pose.copy(fadeIn = request.reqFloat("fade_in"))
             "clear" -> null
             else -> throw IllegalArgumentException("Unknown pose edit: $mode")
         }
     }
-
-    private fun JsonObject.text(key: String): String = getValue(key).jsonPrimitive.content
 }

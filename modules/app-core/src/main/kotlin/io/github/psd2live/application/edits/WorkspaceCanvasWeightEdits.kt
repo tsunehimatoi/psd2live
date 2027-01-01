@@ -3,26 +3,50 @@
  */
 package io.github.psd2live.application
 
-import io.github.psd2live.core.*
-import io.github.psd2live.core.modifier.*
+import io.github.psd2live.core.CanvasBrushFalloff
+import io.github.psd2live.core.CanvasBrushPoint
+import io.github.psd2live.core.CanvasBrushShape
+import io.github.psd2live.core.CanvasBrushTip
+import io.github.psd2live.core.CanvasWeightAuthoring
+import io.github.psd2live.core.CanvasWeightStroke
+import io.github.psd2live.core.MeshSpatialResampler
+import io.github.psd2live.core.RigPreviewModel
+import io.github.psd2live.core.SkeletonManualWeights
+import io.github.psd2live.core.canvasBrushWeights
+import io.github.psd2live.core.canvasWeightCheckpoint
+import io.github.psd2live.core.modifier.BakedWeightInput
+import io.github.psd2live.core.modifier.ModifierStatus
+import io.github.psd2live.core.modifier.ModifierTarget
 import io.github.psd2live.project.WorkspaceDocument
-import kotlinx.serialization.json.*
 import io.github.psd2live.rig.edit.MeshTopology
-import io.github.psd2live.rig.model.*
+import io.github.psd2live.rig.model.DrawableId
+import io.github.psd2live.rig.model.PuppetModel
+import io.github.psd2live.rig.model.VertexGroup
+import io.github.psd2live.rig.model.VertexGroupKind
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.float
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 
 /** Resolve canvas requests against each candidate, then persist materialized replay records. */
 object WorkspaceCanvasWeightEdits {
     val supported = setOf("canvas_glue_edit", "vertex_group_paint")
 
     fun apply(operation: WorkspaceDocumentOperation, document: WorkspaceDocument, model: RigPreviewModel): WorkspaceDocument {
-        val edit = operation.request["edit"] as? JsonObject
-        if (operation.operation == "vertex_group_paint" && edit?.get("kind")?.jsonPrimitive?.content == "bone") {
+        val edit = operation.request.optObject("edit")
+        if (operation.operation == "vertex_group_paint" && edit?.optString("kind") == "bone") {
             val spec = requireNotNull(document.rigEdits.skeleton) { "Create a skeleton before painting a bone" }
-            val bone = requireNotNull(edit["name"]?.jsonPrimitive?.content) { "Select a bone ID as the group name" }
+            val bone = requireNotNull(edit.optString("name")) { "Select a bone ID as the group name" }
             require(spec.bone(bone) != null) { "Unknown bone: $bone" }
             val puppet = model.rig.puppet
-            val maps = edit.getValue("targets").jsonArray.associate { target ->
-                val id = mesh(puppet, target.jsonPrimitive.content)
+            val maps = edit.reqStringList("targets").associate { target ->
+                val id = mesh(puppet, target)
                 require(bone in SkeletonManualWeights.treeIds(spec, id.raw)) { "Bone does not bind mesh ${id.raw}" }
                 id to requireNotNull(SkeletonManualWeights.capture(spec, puppet, id.raw))
             }
@@ -35,8 +59,8 @@ object WorkspaceCanvasWeightEdits {
             val writes = commands(projected, operation)
             val updated = writes.fold(spec) { next, command ->
                 val record = command.jsonObject
-                val id = mesh(puppet, record.getValue("target").jsonPrimitive.content)
-                val weights = record.getValue("weights").jsonArray.map { it.jsonPrimitive.float }
+                val id = mesh(puppet, record.reqString("target"))
+                val weights = record.reqArray("weights").map { it.jsonPrimitive.float }
                 next.withManualWeights(id.raw, SkeletonManualWeights.replaceChannel(next, maps.getValue(id), bone, weights))
             }
             return document.copy(rigEdits = document.rigEdits.copy(skeleton = updated))
@@ -44,7 +68,7 @@ object WorkspaceCanvasWeightEdits {
         val changes = commands(model.rig.puppet, operation)
         if (operation.operation != "vertex_group_paint" || document.rigEdits.modifierStack == null)
             return WorkspaceDocumentEdits.journal(document, model, changes)
-        return recordPaint(document, model, changes, operation.request["auto_bake"]?.jsonPrimitive?.boolean == true)
+        return recordPaint(document, model, changes, operation.request.optBool("auto_bake"))
     }
 
     /** An applied modifier can produce both the mesh and its groups. Writing ahead of that
@@ -119,7 +143,7 @@ object WorkspaceCanvasWeightEdits {
     }
 
     private fun pose(model: PuppetModel, request: JsonObject): Map<String, Float> {
-        val result = request["pose"]?.jsonObject.orEmpty().mapValues { it.value.jsonPrimitive.float }
+        val result = request.optObject("pose").orEmpty().mapValues { it.value.jsonPrimitive.float }
         val parameters = model.parameters.associateBy { it.id.raw }
         require(result.all { (id, value) -> parameters[id]?.let { value.isFinite() && value in it.min..it.max } == true }) {
             "Pose contains an unknown or out-of-range parameter"
@@ -128,19 +152,19 @@ object WorkspaceCanvasWeightEdits {
     }
 
     private fun glue(model: PuppetModel, request: JsonObject): JsonObject {
-        val a = mesh(model, request.getValue("mesh_a").jsonPrimitive.content)
-        val b = mesh(model, request.getValue("mesh_b").jsonPrimitive.content)
+        val a = mesh(model, request.reqString("mesh_a"))
+        val b = mesh(model, request.reqString("mesh_b"))
         require(a != b) { "Glue requires two different meshes" }
         fun hits(field: String, id: DrawableId): Set<Int> {
-            val values = request[field]?.jsonArray.orEmpty().map { it.jsonPrimitive.int }
+            val values = request.optArray(field).orEmpty().map { it.jsonPrimitive.int }
             val count = model.drawables.single { it.id == id }.mesh!!.vertexCount
             require(values.all { it in 0 until count }) { "$field contains an invalid vertex index" }
             return values.toSet()
         }
         val hitsA = hits("hits_a", a); val hitsB = hits("hits_b", b)
-        val action = request.getValue("action").jsonPrimitive.content
+        val action = request.reqString("action")
         require(action == "remerge" || hitsA.isNotEmpty() || hitsB.isNotEmpty()) { "This glue action needs selected vertices" }
-        val requested = request["id"]?.jsonPrimitive?.content
+        val requested = request.optString("id")
         require(requested == null || model.glues.none { it.id == requested &&
             !((it.meshA == a && it.meshB == b) || (it.meshA == b && it.meshB == a)) }) {
             "Glue ID belongs to a different mesh pair"
@@ -166,26 +190,26 @@ object WorkspaceCanvasWeightEdits {
     }
 
     private fun weights(model: PuppetModel, request: JsonObject): JsonArray {
-        val targets = request.getValue("targets").jsonArray.map { mesh(model, it.jsonPrimitive.content) }
+        val targets = request.reqStringList("targets").map { mesh(model, it) }
         require(targets.distinct().size == targets.size) { "Weight targets must be unique" }
-        val kind = VertexGroupKind.parse(request.getValue("kind").jsonPrimitive.content)
-        val name = request["name"]?.jsonPrimitive?.content
-        val action = request.getValue("action").jsonPrimitive.content
+        val kind = VertexGroupKind.parse(request.reqString("kind"))
+        val name = request.optString("name")
+        val action = request.reqString("action")
         val pose = pose(model, request)
-        val connected = request["connected_only"]?.jsonPrimitive?.boolean ?: false
+        val connected = request.optBool("connected_only")
         val surfaces = CanvasWeightAuthoring.surfaces(model, targets, pose, connected)
         val reaches = surfaces.map { FloatArray(it.points.size) }
-        fun point(value: JsonElement): CanvasBrushPoint {
-            val numbers = value.jsonArray.map { it.jsonPrimitive.float }
+        fun point(value: JsonArray): CanvasBrushPoint {
+            val numbers = value.map { it.jsonPrimitive.float }
             require(numbers.size == 2 && numbers.all(Float::isFinite))
             return CanvasBrushPoint(numbers[0], numbers[1])
         }
         if (action == "brush") {
-            val tip = CanvasBrushTip(request.getValue("radius").jsonPrimitive.float,
-                request["hardness"]?.jsonPrimitive?.float ?: 0.5f,
-                request["shape"]?.jsonPrimitive?.content?.uppercase()?.let(CanvasBrushShape::valueOf) ?: CanvasBrushShape.CIRCLE,
-                request["angle"]?.jsonPrimitive?.float ?: 0f, request["aspect"]?.jsonPrimitive?.float ?: 1f,
-                request["falloff"]?.jsonPrimitive?.content?.uppercase()?.let(CanvasBrushFalloff::valueOf) ?: CanvasBrushFalloff.SMOOTH)
+            val tip = CanvasBrushTip(request.reqFloat("radius"),
+                request.optFloat("hardness") ?: 0.5f,
+                request.optString("shape")?.uppercase()?.let(CanvasBrushShape::valueOf) ?: CanvasBrushShape.CIRCLE,
+                request.optFloat("angle") ?: 0f, request.optFloat("aspect") ?: 1f,
+                request.optString("falloff")?.uppercase()?.let(CanvasBrushFalloff::valueOf) ?: CanvasBrushFalloff.SMOOTH)
             require(tip.angleDeg.isFinite()) { "Brush angle must be finite" }
             val segments = CanvasWeightStroke.segments(request)
             for ((from, to) in segments) {
@@ -197,15 +221,15 @@ object WorkspaceCanvasWeightEdits {
                 }
             }
         } else if (action == "gradient") {
-            val from = point(request.getValue("from")); val to = point(request.getValue("to"))
+            val from = point(request.reqArray("from")); val to = point(request.reqArray("to"))
             for (at in surfaces.indices) CanvasWeightAuthoring.gradient(surfaces[at].points, from, to).copyInto(reaches[at])
         } else if (action == "fill" || action == "clear") {
-            val fillVal = if (action == "clear") 0f else (request["value"]?.jsonPrimitive?.floatOrNull ?: 1f).coerceIn(0f, 1f)
+            val fillVal = if (action == "clear") 0f else (request.optFloat("value") ?: 1f).coerceIn(0f, 1f)
             for (at in reaches.indices) reaches[at].fill(fillVal)
         }
-        val mode = request["mode"]?.jsonPrimitive?.contentOrNull?.uppercase()?.let(CanvasWeightAuthoring.Mode::valueOf)
+        val mode = request.optString("mode")?.uppercase()?.let(CanvasWeightAuthoring.Mode::valueOf)
             ?: CanvasWeightAuthoring.Mode.ADD
-        val strength = request["strength"]?.jsonPrimitive?.floatOrNull ?: 1f
+        val strength = request.optFloat("strength") ?: 1f
         return buildJsonArray {
             for ((at, id) in targets.withIndex()) {
                 canvasWeightCheckpoint()

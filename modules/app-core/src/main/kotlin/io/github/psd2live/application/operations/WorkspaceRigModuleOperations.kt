@@ -11,7 +11,11 @@ import io.github.psd2live.document.settings.RigModule
 import io.github.psd2live.document.settings.RigModules
 import io.github.psd2live.project.WorkspaceDocument
 import io.github.psd2live.document.settings.WorkspaceSettingsCodec
-import kotlinx.serialization.json.*
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
 /**
  * The rig's areas, bases and modules as data, and with a project open how its recipe uses them: what `settings.rig`
@@ -90,70 +94,61 @@ object RigModuleCatalog {
 	}
 }
 
-private fun schema(fields: Map<String, JsonObject>, required: List<String> = fields.keys.toList()) = buildJsonObject {
-	put("type", "object"); put("properties", JsonObject(fields)); put("additionalProperties", false)
-	put("required", JsonArray(required.map(::JsonPrimitive)))
-}
+private fun schema(fields: Map<String, JsonObject>, required: List<String> = fields.keys.toList()) =
+	WorkspaceResultSchema.obj(fields, required.toSet())
 
 /** The schemas of the module catalogue and of a project's recipe, derived from the registry. */
 object RigModuleSchemas {
-	private fun type(name: String) = buildJsonObject { put("type", name) }
-	private fun array(items: JsonObject) = buildJsonObject { put("type", "array"); put("items", items) }
-	private fun choice(values: List<String>) = buildJsonObject { put("type", "string"); put("enum", JsonArray(values.map(::JsonPrimitive))) }
-	private fun nullable(value: JsonObject) = buildJsonObject { put("oneOf", JsonArray(listOf(value, type("null")))) }
-	private fun dictionary(value: JsonObject) = buildJsonObject { put("type", "object"); put("additionalProperties", value) }
-	private val eyePoint = buildJsonObject { put("type", "array"); put("items", type("number")); put("minItems", 2); put("maxItems", 2) }
-	private val eyeContact = schema(mapOf("region" to choice(listOf("upper", "lower")), "from" to type("number"),
-		"to" to type("number"), "centre" to eyePoint))
+	private val eyePoint = schemaArray(schemaNumber(), minItems = 2, maxItems = 2)
+	private val eyeContact = schema(mapOf("region" to schemaEnum(listOf("upper", "lower")), "from" to schemaNumber(),
+		"to" to schemaNumber(), "centre" to eyePoint))
 	private fun eyePart(stored: Boolean) = schema(mapOf(
-		"sourceStamp" to type("string"), "side" to nullable(choice(listOf("left", "right"))),
-		"region" to nullable(choice(listOf("upper", "lower"))),
-		"primitive" to nullable(choice(listOf("line", "tuft", "side", "skin", "auto"))),
-		"contacts" to nullable(buildJsonObject { put("type", "array"); put("items", eyeContact); put("maxItems", 64) }),
-		"path" to nullable(buildJsonObject { put("type", "array"); put("items", eyePoint); put("minItems", 2); put("maxItems", 1024) }),
+		"sourceStamp" to schemaString(), "side" to schemaNullable(schemaEnum(listOf("left", "right"))),
+		"region" to schemaNullable(schemaEnum(listOf("upper", "lower"))),
+		"primitive" to schemaNullable(schemaEnum(listOf("line", "tuft", "side", "skin", "auto"))),
+		"contacts" to schemaNullable(schemaArray(eyeContact, maxItems = 64)),
+		"path" to schemaNullable(schemaArray(eyePoint, minItems = 2, maxItems = 1024)),
 	), if (stored) listOf("sourceStamp") else emptyList())
-	private val eyePartsChange = nullable(dictionary(nullable(dictionary(nullable(eyePart(false))))))
-	private val eyePartsStored = dictionary(dictionary(eyePart(true)))
+	private val eyePartsChange = schemaNullable(schemaMap(schemaNullable(schemaMap(schemaNullable(eyePart(false))))))
+	private val eyePartsStored = schemaMap(schemaMap(eyePart(true)))
 
-	private val knob = schema(mapOf("id" to type("string"), "unit" to type("string"), "minimum" to type("number"),
-		"maximum" to type("number"), "default" to type("number"), "advanced" to type("boolean")))
-	private val base = schema(mapOf("id" to type("string"), "version" to type("integer"), "values" to array(knob)))
-	private val cost = schema(mapOf("parameters" to array(type("string")), "keyforms" to type("integer"), "blend_shapes" to type("integer"),
-		"physics_groups" to type("integer"), "estimated" to type("boolean")))
-	private val module = schema(mapOf("id" to type("string"), "tier" to choice(listOf("core", "major", "minor")), "version" to type("integer"),
-		"requires" to array(type("string")), "values" to array(knob), "applies" to type("boolean"), "on" to type("boolean"), "cost" to cost),
+	private val knob = schema(mapOf("id" to schemaString(), "unit" to schemaString(), "minimum" to schemaNumber(),
+		"maximum" to schemaNumber(), "default" to schemaNumber(), "advanced" to schemaBool()))
+	private val base = schema(mapOf("id" to schemaString(), "version" to schemaInt(), "values" to schemaArray(knob)))
+	private val cost = schema(mapOf("parameters" to schemaArray(schemaString()), "keyforms" to schemaInt(), "blend_shapes" to schemaInt(),
+		"physics_groups" to schemaInt(), "estimated" to schemaBool()))
+	private val module = schema(mapOf("id" to schemaString(), "tier" to schemaEnum(listOf("core", "major", "minor")), "version" to schemaInt(),
+		"requires" to schemaArray(schemaString()), "values" to schemaArray(knob), "applies" to schemaBool(), "on" to schemaBool(), "cost" to cost),
 		listOf("id", "tier", "version", "requires", "values"))
-	private val area = schema(mapOf("id" to type("string"), "base" to type("string"), "bases" to array(base), "modules" to array(module)),
+	private val area = schema(mapOf("id" to schemaString(), "base" to schemaString(), "bases" to schemaArray(base), "modules" to schemaArray(module)),
 		listOf("id", "bases", "modules"))
-	private val eyeBranch = schema(mapOf("root" to eyePoint, "tip" to eyePoint, "path" to array(eyePoint)))
-	private val eyeComponent = schema(mapOf("id" to type("string"), "layerId" to type("string"), "sourceStamp" to type("string"),
-		"region" to choice(listOf("upper", "lower")), "primitive" to choice(listOf("line", "tuft", "side", "skin", "auto")),
-		"confidence" to type("number"), "contacts" to array(eyeContact), "branches" to array(eyeBranch)))
-	private val eyeStructure = schema(mapOf("side" to choice(listOf("left", "right")), "width" to type("number"),
-		"origin" to eyePoint, "axis" to eyePoint, "upper" to array(eyePoint), "lower" to array(eyePoint),
-		"openingLayers" to array(type("string")), "components" to array(eyeComponent)))
-	val catalog: JsonObject = schema(mapOf("modern" to type("boolean"), "areas" to array(area), "eye_structure" to array(eyeStructure)), listOf("areas"))
+	private val eyeBranch = schema(mapOf("root" to eyePoint, "tip" to eyePoint, "path" to schemaArray(eyePoint)))
+	private val eyeComponent = schema(mapOf("id" to schemaString(), "layerId" to schemaString(), "sourceStamp" to schemaString(),
+		"region" to schemaEnum(listOf("upper", "lower")), "primitive" to schemaEnum(listOf("line", "tuft", "side", "skin", "auto")),
+		"confidence" to schemaNumber(), "contacts" to schemaArray(eyeContact), "branches" to schemaArray(eyeBranch)))
+	private val eyeStructure = schema(mapOf("side" to schemaEnum(listOf("left", "right")), "width" to schemaNumber(),
+		"origin" to eyePoint, "axis" to eyePoint, "upper" to schemaArray(eyePoint), "lower" to schemaArray(eyePoint),
+		"openingLayers" to schemaArray(schemaString()), "components" to schemaArray(eyeComponent)))
+	val catalog: JsonObject = schema(mapOf("modern" to schemaBool(), "areas" to schemaArray(area), "eye_structure" to schemaArray(eyeStructure)), listOf("areas"))
 
 	private fun values(knobs: List<RecipeKnob>, owner: String) = schema(knobs.associate { knob ->
-		knob.id to buildJsonObject {
-			put("type", "number"); put("minimum", knob.range.start); put("maximum", knob.range.endInclusive)
-			put("description", "$owner: ${knob.unit.name.lowercase().replace('_', ' ')}, default ${knob.default}${if (knob.advanced) " (advanced)" else ""}")
-		}
+		val description = "$owner: ${knob.unit.name.lowercase().replace('_', ' ')}, default ${knob.default}${if (knob.advanced) " (advanced)" else ""}"
+		knob.id to JsonObject(WorkspaceResultSchema.number(knob.range.start, knob.range.endInclusive) + ("description" to JsonPrimitive(description)))
 	}, emptyList())
 
 	/** What `settings` accepts under `changes.rig`: the bases and modules to change, null entries for their defaults; null for legacy. */
-	val change: JsonObject = nullable(schema(mapOf(
+	val change: JsonObject = schemaNullable(schema(mapOf(
 		"eyeParts" to eyePartsChange,
 		"moves" to schema(io.github.psd2live.document.settings.FeatureHandles.features.mapValues { (_, handles) ->
-			nullable(schema(handles.associateWith { nullable(eyePoint) }, emptyList()))
+			schemaNullable(schema(handles.associateWith { schemaNullable(eyePoint) }, emptyList()))
 		}, emptyList()),
 		"bases" to schema(RigModules.areas.associate { area ->
-			area.id to nullable(schema(mapOf("base" to choice(area.bases.map { it.id }), "version" to type("integer"),
+			area.id to schemaNullable(schema(mapOf("base" to schemaEnum(area.bases.map { it.id }), "version" to schemaInt(),
 				"values" to values(area.bases.flatMap { it.knobs }.distinctBy { it.id }, area.id)), emptyList()))
 		}, emptyList()),
 		"modules" to schema(RigModules.modules.associate { module ->
-			module.id to nullable(schema(buildMap {
-				put("on", type("boolean")); put("version", type("integer"))
+			module.id to schemaNullable(schema(buildMap {
+				put("on", schemaBool()); put("version", schemaInt())
 				if (module.setting == null) put("values", values(module.knobs, module.id))
 			}, emptyList()))
 		}, emptyList()),
@@ -163,18 +158,16 @@ object RigModuleSchemas {
 	val stored: JsonObject = schema(mapOf(
 		"eyeParts" to eyePartsStored,
 		"bases" to schema(RigModules.areas.associate { area ->
-			area.id to schema(mapOf("base" to choice(area.bases.map { it.id }), "version" to type("integer"),
-				"values" to buildJsonObject { put("type", "object"); put("additionalProperties", type("number")) }), listOf("base", "version"))
+			area.id to schema(mapOf("base" to schemaEnum(area.bases.map { it.id }), "version" to schemaInt(),
+				"values" to schemaMap(schemaNumber())), listOf("base", "version"))
 		}, emptyList()),
 		"modules" to schema(RigModules.modules.filter { it.setting == null }.associate { module ->
-			module.id to schema(mapOf("on" to type("boolean"), "version" to type("integer"),
-				"values" to buildJsonObject { put("type", "object"); put("additionalProperties", type("number")) }), listOf("version"))
+			module.id to schema(mapOf("on" to schemaBool(), "version" to schemaInt(),
+				"values" to schemaMap(schemaNumber())), listOf("version"))
 		}, emptyList()),
 		// Moved feature handles: [dx, dy] canvas pixels by feature and handle.
 		"moves" to schema(io.github.psd2live.document.settings.FeatureHandles.features.mapValues { (_, handles) ->
-			schema(handles.associateWith {
-				buildJsonObject { put("type", "array"); put("items", type("number")); put("minItems", 2); put("maxItems", 2) }
-			}, emptyList())
+			schema(handles.associateWith { eyePoint }, emptyList())
 		}, emptyList()),
 	), emptyList())
 }

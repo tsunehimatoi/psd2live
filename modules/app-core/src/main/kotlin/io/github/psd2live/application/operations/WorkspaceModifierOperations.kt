@@ -3,10 +3,23 @@
  */
 package io.github.psd2live.application
 
-import io.github.psd2live.core.RigPreviewModel
-import io.github.psd2live.core.modifier.*
 import io.github.psd2live.algorithms.simulation.RigSimEdit
-import kotlinx.serialization.json.*
+import io.github.psd2live.core.RigPreviewModel
+import io.github.psd2live.core.modifier.ModifierPluginReference
+import io.github.psd2live.core.modifier.RigModifierAlgorithms
+import io.github.psd2live.core.modifier.RigModifierOrganization
+import io.github.psd2live.core.modifier.RigModifierStack
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 
 fun registerModifierOperations(registry: WorkspaceOperationRegistry, workspace: WorkspaceBackend, jobs: WorkspaceJobs) {
     for (id in WorkspaceModifierEdits.supported) registry.register(WorkspaceOperationDefinition(id,
@@ -46,17 +59,17 @@ fun registerModifierOperations(registry: WorkspaceOperationRegistry, workspace: 
             WorkspaceModifierUpgrade.OPERATION -> "Upgrade one or all outdated modifier instances to a newer plugin version."
             else -> "Edit explicit modifier stack content in one atomic history commit."
         })) { request, context ->
-        startDocumentBatch(workspace, workspace, jobs, id, request.getValue("state").jsonPrimitive.content,
+        startDocumentBatch(workspace, workspace, jobs, id, request.reqString("state"),
             when (id) {
-                "modifier_convert" -> if (request["mode"]?.jsonPrimitive?.contentOrNull == "bake") "Froze legacy rig to static content" else "Converted model presets"
+                "modifier_convert" -> if (request.optString("mode") == "bake") "Froze legacy rig to static content" else "Converted model presets"
                 "modifier_freeze_ir" -> "Froze evaluated IR to static content"
                 "modifier_extract_overrides" -> "Extracted manual edits to explicit stage"
                 "modifier_prune_orphaned_overrides" -> "Pruned orphaned modifier overrides"
                 WorkspaceMouthArtwork.USE_OPENING -> "Used hidden opening artwork"
-                WorkspaceModifierUpgrade.OPERATION -> if (request["upgrade_all"]?.jsonPrimitive?.booleanOrNull == true) {
+                WorkspaceModifierUpgrade.OPERATION -> if (request.optBoolOrNull("upgrade_all") == true) {
                     "Upgraded all modifiers"
                 } else {
-                    "Upgraded modifier ${request["instance_id"]?.jsonPrimitive?.contentOrNull.orEmpty()}".trim()
+                    "Upgraded modifier ${request.optString("instance_id").orEmpty()}".trim()
                 }
                 else -> "Edited modifier stack"
             }, listOf(WorkspaceDocumentOperation(id, JsonObject(request - "state"))), context.author)
@@ -89,14 +102,14 @@ fun registerModifierOperations(registry: WorkspaceOperationRegistry, workspace: 
     registry.register(WorkspaceOperationDefinition("modifier_apply_plan", "Preview the selected or prefix scope to materialize, disabled entries, retained cross-boundary dependencies, fixed-override warnings and unmatched authored edits. Does not mutate or evaluate a candidate; final application still validates the complete result. Use the returned state with modifier_apply.",
         WorkspaceResultSchema.obj(mapOf("id" to WorkspaceResultSchema.handle(), "scope" to WorkspaceResultSchema.choices("prefix", "selected")), setOf("id")), WorkspaceOperationKind.QUERY,
         workspaceBound = true, resultSchema = WorkspaceModifierSchemas.applyPlan)) { request, _ ->
-        WorkspaceOperationOutput(workspace.captureQueries().modifierApplyPlan(request.getValue("id").jsonPrimitive.content,
-            request["scope"]?.jsonPrimitive?.contentOrNull ?: "prefix"))
+        WorkspaceOperationOutput(workspace.captureQueries().modifierApplyPlan(request.reqString("id"),
+            request.optString("scope") ?: "prefix"))
     }
     registry.register(WorkspaceOperationDefinition("modifier_convert_preview",
         "Dry-run migrating a legacy project (mode=stack or mode=bake) without modifying the document. Returns exact_match, changed fields, and per-object/rest_pose details so callers can inspect differences before committing modifier_convert.",
         WorkspaceModifierSchemas.convertPreviewRequest, WorkspaceOperationKind.QUERY, workspaceBound = true,
         resultSchema = WorkspaceModifierSchemas.convertPreview)) { request, _ ->
-        WorkspaceOperationOutput(workspace.captureQueries().modifierConvertPreview(request["mode"]?.jsonPrimitive?.contentOrNull ?: "stack"))
+        WorkspaceOperationOutput(workspace.captureQueries().modifierConvertPreview(request.optString("mode") ?: "stack"))
     }
     registry.register(WorkspaceOperationDefinition("modifier_stack", "Read the captured stack, editable configurations and actual contributions. " +
         "Simulation bakes are summarized; geometry arrays are not returned. The state token identifies the snapshot to edit.",
@@ -110,7 +123,7 @@ object WorkspaceModifierQueries {
         val raw = capture.document.rigEdits.modifierStack
         val stack = raw?.let(RigModifierStack::fromJson)
         val reports = capture.model.rig.modifierReport?.get("entries")?.jsonArray.orEmpty().associateBy {
-            it.jsonObject.getValue("id").jsonPrimitive.content
+            it.jsonObject.reqString("id")
         }
         put("state", capture.state); put("project_id", capture.projectId); put("history_node_id", capture.historyHead); put("revision", capture.revision)
         put("legacy", stack == null)

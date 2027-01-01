@@ -1,7 +1,10 @@
 /** JSON result schemas for rendered view, pose sheet, motion sample, and coverage observations. */
 package io.github.psd2live.application
 
-import kotlinx.serialization.json.*
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
 
 /** Image bytes use native content; the structured result describes their identity and coordinate mapping. */
 object WorkspaceObservationResultSchemas {

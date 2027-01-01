@@ -1,29 +1,45 @@
 /** Shared plugin management service, schemas, and operation registration for GUI and MCP. */
 package io.github.psd2live.application
 
-import io.github.psd2live.core.modifier.*
+import io.github.psd2live.core.modifier.BuiltinModifierPlugins
+import io.github.psd2live.core.modifier.InstalledModifierPlugin
+import io.github.psd2live.core.modifier.ModifierPluginDependencies
+import io.github.psd2live.core.modifier.ModifierPluginManifest
+import io.github.psd2live.core.modifier.ModifierPluginResolution
+import io.github.psd2live.core.modifier.ModifierPluginStore
+import io.github.psd2live.core.modifier.ReadingModifierAlgorithmPlugin
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
-import kotlinx.serialization.json.*
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonObjectBuilder
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.encodeToJsonElement
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 
 /** Shared GUI/MCP service. Package installation is process state, not an edit of the current document. */
 object WorkspacePluginManagement {
     fun execute(operation: String, request: JsonObject, store: ModifierPluginStore = ModifierPluginStore.shared): JsonObject {
-        if (operation == "plugin_inspect") return buildJsonObject { put("plugins", JsonArray(listOf(describe(store.inspect(request.getValue("source").jsonPrimitive.content, request["ref"]?.jsonPrimitive?.content), store, inspecting = true)))); put("problems", JsonArray(store.problems().map(::JsonPrimitive))) }
+        if (operation == "plugin_inspect") return buildJsonObject { put("plugins", JsonArray(listOf(describe(store.inspect(request.reqString("source"), request.optString("ref")), store, inspecting = true)))); put("problems", JsonArray(store.problems().map(::JsonPrimitive))) }
         when (operation) {
-            "plugin_install" -> store.install(request.getValue("source").jsonPrimitive.content, request["ref"]?.jsonPrimitive?.content)
+            "plugin_install" -> store.install(request.reqString("source"), request.optString("ref"))
             "plugin_enable", "plugin_disable", "plugin_uninstall" -> {
-                val id = request.getValue("id").jsonPrimitive.content
+                val id = request.reqString("id")
                 if (id == "builtin") {
                     require(operation != "plugin_uninstall") { "Bundled plugins can be disabled but cannot be deleted" }
                     store.setBuiltinsEnabled(operation == "plugin_enable")
-                } else if (BuiltinModifierPlugins.entry(id)?.reference?.digest == request.getValue("digest").jsonPrimitive.content) {
+                } else if (BuiltinModifierPlugins.entry(id)?.reference?.digest == request.reqString("digest")) {
                     require(operation != "plugin_uninstall") { "Bundled plugins can be disabled but cannot be deleted" }
                     val reference = BuiltinModifierPlugins.entry(id)!!.reference
-                    require(request.getValue("digest").jsonPrimitive.content == reference.digest) { "Bundled plugin version changed" }
+                    require(request.reqString("digest") == reference.digest) { "Bundled plugin version changed" }
                     store.setBuiltinEnabled(reference, operation == "plugin_enable")
                 } else {
-                    val reference = store.snapshot().singleOrNull { it.reference.id == id && it.reference.digest == request.getValue("digest").jsonPrimitive.content }?.reference
+                    val reference = store.snapshot().singleOrNull { it.reference.id == id && it.reference.digest == request.reqString("digest") }?.reference
                         ?: error("Installed plugin was not found")
                     if (operation == "plugin_uninstall") store.uninstall(reference) else store.setEnabled(reference, operation == "plugin_enable")
                 }
@@ -104,20 +120,19 @@ object WorkspacePluginSchemas {
         "id" to s.handle(), "version" to s.handle(), "digest" to s.handle(), "name" to s.handle(),
         "enabled" to s.boolean(), "builtin" to s.boolean(), "git_commit" to s.nullable(s.handle()), "algorithms" to s.array(algorithm)))
     val result = s.obj(mapOf("plugins" to s.array(plugin), "problems" to s.array(s.string())))
-    private fun described(schema: JsonObject, text: String) = JsonObject(schema + ("description" to JsonPrimitive(text)))
     fun request(id: String) = when (id) {
         "plugin_list" -> s.obj(emptyMap())
         "plugin_inspect", "plugin_install" -> s.obj(
             mapOf(
-                "source" to described(s.handle(), "Local directory, .zip archive path, or HTTPS/SSH/git:// repository URL."),
-                "ref" to described(s.handle(), "Optional Git branch, tag, or commit when source is a Git URL."),
+                "source" to schemaNonEmptyString("Local directory, .zip archive path, or HTTPS/SSH/git:// repository URL."),
+                "ref" to schemaNonEmptyString("Optional Git branch, tag, or commit when source is a Git URL."),
             ),
             setOf("source"),
         )
         else -> s.obj(
             mapOf(
-                "id" to described(s.handle(), "Plugin package ID (or legacy 'builtin' for all bundled algorithms)."),
-                "digest" to described(s.handle(), "Content SHA-256 digest returned by plugin_list."),
+                "id" to schemaNonEmptyString("Plugin package ID (or legacy 'builtin' for all bundled algorithms)."),
+                "digest" to schemaNonEmptyString("Content SHA-256 digest returned by plugin_list."),
             ),
         )
     }

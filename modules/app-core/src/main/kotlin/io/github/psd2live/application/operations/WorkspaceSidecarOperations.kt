@@ -1,54 +1,53 @@
 /** Request/result schemas and registration for expression, pose, and motion-event sidecar operations. */
 package io.github.psd2live.application
 
-import io.github.psd2live.document.*
-import io.github.psd2live.core.*
-import kotlinx.serialization.json.*
+import io.github.psd2live.core.ModelExpressions
+import io.github.psd2live.core.ModelPoses
+import io.github.psd2live.document.ExpressionBlend
+import io.github.psd2live.document.ModelExpression
+import io.github.psd2live.document.ModelPose
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 
 /** Request and result contracts of the expression and pose operations. */
 object WorkspaceSidecarSchemas {
     private val s = WorkspaceResultSchema
-    private fun text() = buildJsonObject { put("type", "string"); put("minLength", 1) }
-    private fun id() = buildJsonObject { put("type", "string"); put("pattern", "^[A-Za-z0-9_-]{1,64}$") }
-    private fun name() = buildJsonObject { put("type", "string"); put("minLength", 1); put("maxLength", ModelExpression.MAX_NAME) }
-    private fun fade() = buildJsonObject { put("type", "number"); put("minimum", 0); put("maximum", ModelExpression.MAX_FADE) }
-    private fun number() = buildJsonObject { put("type", "number") }
-    private fun boolean() = buildJsonObject { put("type", "boolean") }
-    private fun index() = buildJsonObject { put("type", "integer"); put("minimum", 0) }
-    private fun blend() = buildJsonObject { put("type", "string"); put("enum", JsonArray(ExpressionBlend.entries.map { JsonPrimitive(it.name) })) }
-    private fun array(item: JsonObject, min: Int, max: Int) = buildJsonObject {
-        put("type", "array"); put("items", item); put("minItems", min); put("maxItems", max)
-    }
-    private fun obj(fields: Map<String, JsonObject>, required: List<String>) = buildJsonObject {
-        put("type", "object"); put("additionalProperties", false); put("properties", JsonObject(fields))
-        put("required", JsonArray(required.map(::JsonPrimitive)))
-    }
-    private val pose = buildJsonObject { put("type", "object"); put("additionalProperties", number()) }
-    private val entry = obj(mapOf("parameter" to text(), "blend" to blend(), "value" to number()), listOf("parameter", "blend", "value"))
-    private val expression = obj(mapOf("id" to id(), "name" to name(), "fade_in" to fade(), "fade_out" to fade(),
-        "entries" to array(entry, 0, ModelExpression.MAX_ENTRIES)), listOf("id", "name", "entries"))
-    private val entryChange = obj(mapOf("parameter" to text(), "blend" to blend(), "value" to number(), "remove" to boolean()), listOf("parameter"))
-    private val posePart = obj(mapOf("part" to text(), "links" to array(text(), 0, ModelPose.MAX_GROUPS)), listOf("part"))
-    private val group = array(posePart, 1, ModelPose.MAX_GROUPS)
-    private val poseValue = obj(mapOf("fade_in" to fade(), "groups" to array(group, 0, ModelPose.MAX_GROUPS)), listOf("groups"))
-    private val groupParts = array(buildJsonObject { putJsonArray("oneOf") { add(text()); add(posePart) } }, 1, ModelPose.MAX_GROUPS)
+    private fun fade() = s.number(0, ModelExpression.MAX_FADE)
+    private fun obj(fields: Map<String, JsonObject>, required: List<String>) = s.obj(fields, required.toSet())
+    private val pose = schemaMap(schemaNumber())
+    private val entry = obj(mapOf("parameter" to schemaNonEmptyString(), "blend" to schemaEnum(ExpressionBlend.entries.map { it.name }), "value" to schemaNumber()), listOf("parameter", "blend", "value"))
+    private val expression = obj(mapOf("id" to schemaString(pattern = "^[A-Za-z0-9_-]{1,64}$"), "name" to schemaString(minLength = 1, maxLength = ModelExpression.MAX_NAME), "fade_in" to fade(), "fade_out" to fade(),
+        "entries" to schemaArray(entry, minItems = 0, maxItems = ModelExpression.MAX_ENTRIES)), listOf("id", "name", "entries"))
+    private val entryChange = obj(mapOf("parameter" to schemaNonEmptyString(), "blend" to schemaEnum(ExpressionBlend.entries.map { it.name }), "value" to schemaNumber(), "remove" to schemaBool()), listOf("parameter"))
+    private val posePart = obj(mapOf("part" to schemaNonEmptyString(), "links" to schemaArray(schemaNonEmptyString(), minItems = 0, maxItems = ModelPose.MAX_GROUPS)), listOf("part"))
+    private val group = schemaArray(posePart, minItems = 1, maxItems = ModelPose.MAX_GROUPS)
+    private val poseValue = obj(mapOf("fade_in" to fade(), "groups" to schemaArray(group, minItems = 0, maxItems = ModelPose.MAX_GROUPS)), listOf("groups"))
+    private val groupParts = schemaArray(schemaOneOf(schemaNonEmptyString(), posePart), minItems = 1, maxItems = ModelPose.MAX_GROUPS)
+    private fun idSchema() = schemaString(pattern = "^[A-Za-z0-9_-]{1,64}$")
+    private fun nameSchema() = schemaString(minLength = 1, maxLength = ModelExpression.MAX_NAME)
 
     /** The business fields of each edit, without the request context. */
     val requests: Map<String, JsonObject> = mapOf(
-        "expression_create" to obj(mapOf("id" to id(), "name" to name(), "values" to pose, "entries" to array(entry, 0, ModelExpression.MAX_ENTRIES),
-            "fade_in" to fade(), "fade_out" to fade(), "index" to index()), emptyList()),
+        "expression_create" to obj(mapOf("id" to idSchema(), "name" to nameSchema(), "values" to pose, "entries" to schemaArray(entry, minItems = 0, maxItems = ModelExpression.MAX_ENTRIES),
+            "fade_in" to fade(), "fade_out" to fade(), "index" to schemaInt(minimum = 0)), emptyList()),
         "expression_put" to obj(mapOf("expression" to expression), listOf("expression")),
-        "expression_update" to obj(mapOf("id" to text(), "name" to name(), "fade_in" to fade(), "fade_out" to fade()), listOf("id")),
-        "expression_set_entries" to obj(mapOf("id" to text(), "entries" to array(entryChange, 1, ModelExpression.MAX_ENTRIES)), listOf("id", "entries")),
-        "expression_capture" to obj(mapOf("id" to text(), "values" to pose), listOf("id", "values")),
-        "expression_delete" to obj(mapOf("id" to text()), listOf("id")),
-        "expression_duplicate" to obj(mapOf("id" to text(), "new_id" to id()), listOf("id")),
-        "expression_move" to obj(mapOf("id" to text(), "index" to index()), listOf("id", "index")),
+        "expression_update" to obj(mapOf("id" to schemaNonEmptyString(), "name" to nameSchema(), "fade_in" to fade(), "fade_out" to fade()), listOf("id")),
+        "expression_set_entries" to obj(mapOf("id" to schemaNonEmptyString(), "entries" to schemaArray(entryChange, minItems = 1, maxItems = ModelExpression.MAX_ENTRIES)), listOf("id", "entries")),
+        "expression_capture" to obj(mapOf("id" to schemaNonEmptyString(), "values" to pose), listOf("id", "values")),
+        "expression_delete" to obj(mapOf("id" to schemaNonEmptyString()), listOf("id")),
+        "expression_duplicate" to obj(mapOf("id" to schemaNonEmptyString(), "new_id" to idSchema()), listOf("id")),
+        "expression_move" to obj(mapOf("id" to schemaNonEmptyString(), "index" to schemaInt(minimum = 0)), listOf("id", "index")),
         "expression_reset" to obj(emptyMap(), emptyList()),
         "pose_put" to obj(mapOf("pose" to poseValue), listOf("pose")),
-        "pose_add_group" to obj(mapOf("parts" to groupParts, "index" to index()), listOf("parts")),
-        "pose_set_group" to obj(mapOf("index" to index(), "parts" to groupParts), listOf("index", "parts")),
-        "pose_delete_group" to obj(mapOf("index" to index()), listOf("index")),
+        "pose_add_group" to obj(mapOf("parts" to groupParts, "index" to schemaInt(minimum = 0)), listOf("parts")),
+        "pose_set_group" to obj(mapOf("index" to schemaInt(minimum = 0), "parts" to groupParts), listOf("index", "parts")),
+        "pose_delete_group" to obj(mapOf("index" to schemaInt(minimum = 0)), listOf("index")),
         "pose_update" to obj(mapOf("fade_in" to fade()), listOf("fade_in")),
         "pose_clear" to obj(emptyMap(), emptyList()),
     )
@@ -91,10 +90,10 @@ object WorkspaceSidecarSchemas {
  * ([WorkspaceSidecarEdits]), committed as one history node; the reads return the captured model's sidecar data.
  */
 fun registerSidecarOperations(registry: WorkspaceOperationRegistry, workspace: WorkspaceBackend, auxiliary: WorkspaceAuxiliaryPort) {
-    val state = buildJsonObject { put("type", "string"); put("minLength", 1) }
+    val state = schemaNonEmptyString()
     for ((id, business) in WorkspaceSidecarSchemas.requests) {
         // Only the single operation reads a snapshot or the current pose; a batch member carries its values.
-        val extra = if (id == "expression_create") mapOf("from_snapshot" to state, "from_current" to buildJsonObject { put("type", "boolean") }) else emptyMap()
+        val extra = if (id == "expression_create") mapOf("from_snapshot" to state, "from_current" to schemaBool()) else emptyMap()
         val properties = business.getValue("properties").jsonObject + extra + ("state" to state)
         val schema = JsonObject(business + mapOf("properties" to JsonObject(properties),
             "required" to JsonArray(listOf(JsonPrimitive("state")) + business.getValue("required").jsonArray)))
@@ -108,15 +107,17 @@ fun registerSidecarOperations(registry: WorkspaceOperationRegistry, workspace: W
                 val values = when {
                     // Both read the version the state names, so the values are the ones the caller saw.
                     "from_snapshot" in sources -> {
-                        val snapshotId = request.getValue("from_snapshot").jsonPrimitive.content
+                        val snapshotId = request.reqString("from_snapshot")
+                        val reqState = request.reqString("state")
                         val saved = auxiliary.savedProjectData()
-                        if (saved.state != request.getValue("state").jsonPrimitive.content) throw WorkspaceConflict(request.getValue("state").jsonPrimitive.content, saved.state)
+                        if (saved.state != reqState) throw WorkspaceConflict(reqState, saved.state)
                         saved.data.parameterSnapshots.firstOrNull { it.id == snapshotId }?.values
                             ?: throw IllegalArgumentException("Snapshot not found: $snapshotId")
                     }
                     "from_current" in sources -> {
+                        val reqState = request.reqString("state")
                         val captured = workspace.captureQueries().snapshot()
-                        if (captured.state != request.getValue("state").jsonPrimitive.content) throw WorkspaceConflict(request.getValue("state").jsonPrimitive.content, captured.state)
+                        if (captured.state != reqState) throw WorkspaceConflict(reqState, captured.state)
                         captured.parameters.associate { io.github.psd2live.rig.model.ParameterId(it.id) to it.current }
                     }
                     else -> null
@@ -126,17 +127,14 @@ fun registerSidecarOperations(registry: WorkspaceOperationRegistry, workspace: W
             validateOperationSchema(fields, business)
             // The changed handles come from the committed candidate's documents ([WorkspaceSidecarEdits.changed]), and a
             // request's id names the expression a move or an unchanged update touched.
-            val result = workspace.applyDocumentEdits(request.getValue("state").jsonPrimitive.content,
+            val result = workspace.applyDocumentEdits(request.reqString("state"),
                 WorkspaceSidecarSchemas.descriptions.getValue(id).substringBefore('.').take(80), listOf(WorkspaceDocumentOperation(id, fields)), context.author)
             WorkspaceOperationOutput(result.compact())
         }
     }
     fun query(id: String, description: String, fields: Map<String, JsonObject>, required: List<String>, result: JsonObject,
               action: (WorkspaceQueries, JsonObject) -> JsonObject) {
-        val schema = buildJsonObject {
-            put("type", "object"); put("additionalProperties", false); put("properties", JsonObject(fields))
-            put("required", JsonArray(required.map(::JsonPrimitive)))
-        }
+        val schema = WorkspaceResultSchema.obj(fields, required.toSet())
         registry.register(WorkspaceOperationDefinition(id, description, schema, WorkspaceOperationKind.QUERY, resultSchema = result)) { request, _ ->
             val queries = workspace.captureQueries()
             val snapshot = queries.snapshot()
@@ -151,7 +149,7 @@ fun registerSidecarOperations(registry: WorkspaceOperationRegistry, workspace: W
     }
     query("expression_get", "Read one expression; missing lists the parameters it names that the rig no longer has.", mapOf("id" to state), listOf("id"), WorkspaceSidecarSchemas.get) { queries, request ->
         val sidecars = queries.modelSidecars()
-        val id = request.getValue("id").jsonPrimitive.content
+        val id = request.reqString("id")
         val expression = sidecars.expressions.firstOrNull { it.id == id } ?: throw IllegalArgumentException("Expression not found: $id")
         buildJsonObject { put("standard", sidecars.standard); put("expression", expressionJson(expression, sidecars)) }
     }

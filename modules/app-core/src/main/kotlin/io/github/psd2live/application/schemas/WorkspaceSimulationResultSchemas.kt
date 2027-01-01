@@ -1,17 +1,26 @@
 /** JSON schemas for simulation edits, bakes, checks, and physics result types. */
 package io.github.psd2live.application
 
-import io.github.psd2live.algorithms.physics.*
-import io.github.psd2live.algorithms.simulation.*
-import io.github.psd2live.core.*
+import io.github.psd2live.algorithms.physics.PhysicsSourceType
+import io.github.psd2live.algorithms.simulation.GlueRole
+import io.github.psd2live.algorithms.simulation.RigSimEdit
+import io.github.psd2live.algorithms.simulation.SimColliderMode
+import io.github.psd2live.algorithms.simulation.SimInputCheck
+import io.github.psd2live.algorithms.simulation.SimKind
+import io.github.psd2live.algorithms.simulation.VertexGroupKind
+import io.github.psd2live.core.PhysicsOrigin
 import io.github.psd2live.core.modifier.RigSimulationWeights
-import io.github.psd2live.core.sim.*
-import kotlinx.serialization.json.*
+import io.github.psd2live.core.sim.ClothFit
+import io.github.psd2live.core.sim.CollisionVertexKind
+import io.github.psd2live.core.sim.SimBaker
+import io.github.psd2live.core.sim.SimCollisionPaint
+import io.github.psd2live.core.sim.SimTextureDirections
+import kotlinx.serialization.json.JsonObject
 
 /** Small simulation diagnostics, without serialized vertex arrays or materialized bake keyforms. */
 object WorkspaceSimulationResultSchemas {
     private val s = WorkspaceResultSchema
-    private val positiveNumber = JsonObject(s.number() + ("exclusiveMinimum" to JsonPrimitive(0)))
+    private val positiveNumber = schemaNumber(exclusiveMinimum = 0.0)
     val textureDirections = s.array(s.obj(mapOf(
         "mesh" to s.handle(), "topology" to s.handle(),
         "triangles" to s.array(s.obj(mapOf("triangle" to s.integer(0), "u" to s.number(), "v" to s.number())),

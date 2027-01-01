@@ -4,8 +4,12 @@
 package io.github.psd2live.application
 
 import io.github.psd2live.core.RigPreviewModel
-import io.github.psd2live.project.*
-import kotlinx.serialization.json.*
+import io.github.psd2live.project.WorkspaceAuxiliaryCodec
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.float
+import kotlinx.serialization.json.jsonPrimitive
 
 /** Authored poses use auxiliary CAS; evaluated frames never become a merge baseline. */
 class WorkspacePreviewCommands(private val runtime: WorkspaceRuntime<RigPreviewModel>) {
@@ -19,12 +23,12 @@ class WorkspacePreviewCommands(private val runtime: WorkspaceRuntime<RigPreviewM
     fun edit(projectId: String, state: String, workspaceId: String, request: JsonObject,
              project: (WorkspaceCapture<RigPreviewModel>, WorkspacePose, Boolean) -> Unit = { _, _, _ -> }): JsonObject {
         val before = capture(projectId, state)
-        val mode = request.getValue("mode").jsonPrimitive.content
+        val mode = request.reqString("mode")
         require(mode in setOf("set", "reset")) { "Unknown preview mode" }
         val parameters = before.model.rig.puppet.parameters
         val current = PreviewSessions.read(parameters, before.auxiliary, workspaceId)
-        val values = request["values"]?.jsonObject.orEmpty().mapValues { it.value.jsonPrimitive.float }
-        val locks = request["locks"]?.jsonObject.orEmpty().mapValues {
+        val values = request.optObject("values").orEmpty().mapValues { it.value.jsonPrimitive.float }
+        val locks = request.optObject("locks").orEmpty().mapValues {
             requireNotNull(it.value.jsonPrimitive.booleanOrNull) { "locks must contain booleans" }
         }
         val pose = PreviewSessions.edit(parameters, current, values, locks, reset = mode == "reset")
@@ -48,13 +52,13 @@ class WorkspacePreviewCommands(private val runtime: WorkspaceRuntime<RigPreviewM
     fun authored(projectId: String, state: String, poses: Map<String, WorkspacePose>): WorkspaceCapture<RigPreviewModel> {
         val before = capture(projectId, state)
         require(poses.keys.all { it.isNotBlank() }) { "Workspace ID must be nonempty" }
-        var records = before.auxiliary["posesByWorkspace"]?.jsonObject.orEmpty()
+        var records = before.auxiliary.optObject("posesByWorkspace").orEmpty()
         for ((id, incoming) in poses) {
             val pose = PreviewSessions.normalize(before.model.rig.puppet.parameters, incoming)
             if (pose != PreviewSessions.read(before.model.rig.puppet.parameters, before.auxiliary, id))
                 records = records + (id to PreviewSessions.encode(pose))
         }
-        val auxiliary = if (records == before.auxiliary["posesByWorkspace"]?.jsonObject.orEmpty()) before.auxiliary else
+        val auxiliary = if (records == before.auxiliary.optObject("posesByWorkspace").orEmpty()) before.auxiliary else
             JsonObject(before.auxiliary + ("posesByWorkspace" to JsonObject(records)))
         return runtime.updateAuxiliary(before.projectId, before.state, auxiliary)
     }
@@ -64,7 +68,7 @@ class WorkspacePreviewCommands(private val runtime: WorkspaceRuntime<RigPreviewM
         require(workspaceId.isNotBlank()) { "Workspace ID must be nonempty" }
         val unchanged = pose == PreviewSessions.read(before.model.rig.puppet.parameters, before.auxiliary, workspaceId)
         val auxiliary = if (unchanged) before.auxiliary else JsonObject(before.auxiliary + ("posesByWorkspace" to
-            JsonObject(before.auxiliary["posesByWorkspace"]?.jsonObject.orEmpty() + (workspaceId to PreviewSessions.encode(pose)))))
+            JsonObject(before.auxiliary.optObject("posesByWorkspace").orEmpty() + (workspaceId to PreviewSessions.encode(pose)))))
         val committed = runtime.updateAuxiliary(before.projectId, before.state, auxiliary, projectUnchanged = true) { captured, _ ->
             project(captured, pose, !unchanged)
         }

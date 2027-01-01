@@ -3,7 +3,13 @@ package io.github.psd2live.application
 
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.*
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
 
 object WorkspaceWarpControlSchemas {
     private val s = WorkspaceResultSchema
@@ -57,19 +63,19 @@ fun registerWarpControlOperations(registry: WorkspaceOperationRegistry, workspac
             "anchorCount" to s.integer(4), "handleCount" to s.integer(8), "cmo3_has_handles" to s.constant(false),
             "controls" to s.array(control), "nextOffset" to s.integer(0)),
             setOf("state", "revisionId", "target", "persisted", "representation", "rows", "columns", "coordinateSpace", "anchorCount", "handleCount", "cmo3_has_handles")))) { request, _ ->
-        val target = request.getValue("target").jsonPrimitive.content
+        val target = request.reqString("target")
         require(target.startsWith("warp:") && target.substringAfter(':').isNotBlank()) { "Use a warp:id handle" }
         val queries = workspace.captureQueries()
         val inspection = queries.inspectRigGeometry(JsonObject((request - "target") + buildJsonObject {
             putJsonObject("target") { put("kind", "warp"); put("id", target.substringAfter(':')) }
         }))
-        val controls = inspection.getValue("editorBezier").jsonObject
+        val controls = inspection.reqObject("editorBezier")
         WorkspaceOperationOutput(JsonObject((controls - "available") + buildJsonObject {
             put("state", queries.snapshot().state); put("revisionId", inspection.getValue("revisionId")); put("target", target)
             put("cmo3_has_handles", false)
             controls["controls"]?.jsonArray?.let { entries -> put("controls", JsonArray(entries.map { entry ->
-                val kind = entry.jsonObject.getValue("kind").jsonPrimitive.content
-                val point = entry.jsonObject.getValue("value").jsonArray
+                val kind = entry.jsonObject.reqString("kind")
+                val point = entry.jsonObject.reqArray("value")
                 buildJsonObject {
                     put("kind", kind); put("row", point[0]); put("column", point[1])
                     if(kind == "handle") { put("direction", point[2]); put("x", point[3]); put("y", point[4]) }
@@ -90,7 +96,7 @@ fun registerWarpControlOperations(registry: WorkspaceOperationRegistry, workspac
         resultSchema = requireNotNull(WorkspaceJobResultSchemas.operationOutput(id)), jobResultSchema = WorkspaceWarpControlSchemas.result(id))) { request, context ->
         startWorkspaceOperationJob(workspace, jobs, id) {
             withContext(WorkspaceWarpControlJobExecution(requireNotNull(currentCoroutineContext()[WorkspaceJobCompletion]))) {
-                WorkspaceOperationOutput(workspace.editWarpControls(id, request.getValue("state").jsonPrimitive.content, JsonObject(request - "state"), context.author))
+                WorkspaceOperationOutput(workspace.editWarpControls(id, request.reqString("state"), JsonObject(request - "state"), context.author))
             }
         }
     }

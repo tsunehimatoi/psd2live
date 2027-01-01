@@ -3,7 +3,6 @@ package io.github.psd2live.application
 
 import io.github.psd2live.algorithms.motion.MotionClip
 import io.github.psd2live.core.PhysicsMotionBake
-import kotlinx.serialization.json.*
 
 const val PHYSICS_MOTION_BAKE = "motion_bake_physics"
 
@@ -18,9 +17,9 @@ fun registerPhysicsMotionBakeOperation(registry: WorkspaceOperationRegistry, wor
         defaultFps = 60,
         sourceClipField = "source_clip_id",
     ) { queries, request, fps, checkpoint ->
-        val sourceId = request.getValue("source_clip_id").jsonPrimitive.content
+        val sourceId = request.reqString("source_clip_id")
         val source = requireNotNull(queries.motionClips().find { it.id == sourceId }) { "Authored source motion not found: $sourceId" }
-        val duration = source.duration + (request["tail_seconds"]?.jsonPrimitive?.float ?: 0f)
+        val duration = source.duration + (request.optFloat("tail_seconds") ?: 0f)
         val parameters = requireNotNull(queries.currentPuppet()) { "Generate the rig before baking a motion" }.parameters
         val groups = queries.activePhysics()
         val curves = PhysicsMotionBake.curves(source, groups, parameters, queries.physicsFps(), fps,

@@ -1,12 +1,34 @@
 /** Edits source layer tags, variants, stack order, and reference layer pins. */
 package io.github.psd2live.application
 
-import io.github.psd2live.document.*
-import io.github.psd2live.core.*
-import io.github.psd2live.project.*
-import kotlinx.serialization.json.*
+import io.github.psd2live.core.CharacterAnalyzer
+import io.github.psd2live.core.LayerSemantic
+import io.github.psd2live.core.LayerTags
+import io.github.psd2live.core.LayerVariant
+import io.github.psd2live.core.RigPreviewModel
+import io.github.psd2live.core.layerVariant
+import io.github.psd2live.core.of
+import io.github.psd2live.document.LayerClassificationOverride
+import io.github.psd2live.document.LayerType
+import io.github.psd2live.document.PartRole
+import io.github.psd2live.document.WorkspaceSourceArt
+import io.github.psd2live.document.WorkspaceSourceLayer
 import io.github.psd2live.document.art.SourceArt
 import io.github.psd2live.document.art.SourceLayer
+import io.github.psd2live.project.PinPoint
+import io.github.psd2live.project.WorkspaceDocument
+import io.github.psd2live.project.config
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.float
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 
 /**
  * A layer's semantic tags and variant as pure candidate edits ([LayerTags]). The tags the generators read become the
@@ -27,25 +49,25 @@ object WorkspaceLayoutEdits {
               work: WorkspaceRasterWork = WorkspaceRasterWork.Direct): WorkspaceDocument {
         val request = operation.request
         return when (operation.operation) {
-            TAG -> tag(document, model, request.strings("layer_ids").also { require(it.size in 1..128) { "Give 1..128 layer_ids" } },
+            TAG -> tag(document, model, request.reqStringList("layer_ids").also { require(it.size in 1..128) { "Give 1..128 layer_ids" } },
                 request["set"]?.let { strings(it) }, request["add"]?.let { strings(it) }.orEmpty(), request["remove"]?.let { strings(it) }.orEmpty())
-            VARIANT -> variant(document, model, request.getValue("layer_id").jsonPrimitive.content, LayerVariant(
-                when (val kind = request.getValue("variant").jsonPrimitive.content) {
+            VARIANT -> variant(document, model, request.reqString("layer_id"), LayerVariant(
+                when (val kind = request.reqString("variant")) {
                     "none" -> LayerType.PRESET; "toggle" -> LayerType.TOGGLE; "switch" -> LayerType.SWITCH
                     else -> throw IllegalArgumentException("Unknown variant: $kind")
                 },
-                request["parameter"]?.jsonPrimitive?.content?.trim().orEmpty(),
-                request["switch_id"]?.jsonPrimitive?.int ?: 0))
-            REORDER -> reorder(document, request.strings("layer_ids").also { require(it.size in 1..128) { "Give 1..128 layer_ids" } },
-                request.getValue("to").jsonPrimitive.content, request["target"]?.jsonPrimitive?.content)
-            MARK_REFERENCE -> markReference(document, request.strings("layer_ids").also { require(it.size in 1..128) { "Give 1..128 layer_ids" } },
-                request.getValue("reference").jsonPrimitive.boolean)
-            PIN_REFERENCE -> pinReference(document, model, request.strings("layer_ids").also { require(it.size in 1..128) { "Give 1..128 layer_ids" } },
+                request.optString("parameter")?.trim().orEmpty(),
+                request.optInt("switch_id") ?: 0))
+            REORDER -> reorder(document, request.reqStringList("layer_ids").also { require(it.size in 1..128) { "Give 1..128 layer_ids" } },
+                request.reqString("to"), request.optString("target"))
+            MARK_REFERENCE -> markReference(document, request.reqStringList("layer_ids").also { require(it.size in 1..128) { "Give 1..128 layer_ids" } },
+                request.reqBool("reference"))
+            PIN_REFERENCE -> pinReference(document, model, request.reqStringList("layer_ids").also { require(it.size in 1..128) { "Give 1..128 layer_ids" } },
                 requireNotNull(requestedPoints(request)) { "Give points (keyform points) or pin (one point)" })
             WorkspaceReferenceGrid.PLACE -> WorkspaceReferenceGrid.apply(document, model, request)
             WorkspaceGenerationEdits.GENERATE -> WorkspaceGenerationEdits.generate(document, model,
-                request["refresh_geometry"]?.jsonArray?.mapTo(LinkedHashSet()) { it.jsonPrimitive.content },
-                request["preset_group"]?.jsonPrimitive?.content ?: WorkspaceModifierPlan.RECOMMENDED_GROUP, work)
+                request.optStringList("refresh_geometry")?.toCollection(LinkedHashSet()),
+                request.optString("preset_group") ?: WorkspaceModifierPlan.RECOMMENDED_GROUP, work)
             else -> throw IllegalArgumentException("Not a layout edit: ${operation.operation}")
         }
     }
@@ -256,37 +278,26 @@ object WorkspaceLayoutEdits {
     }
 
     private fun strings(value: JsonElement) = value.jsonArray.map { it.jsonPrimitive.content }
-    private fun JsonObject.strings(key: String) = strings(getValue(key))
-
-    private fun stringSchema() = buildJsonObject { put("type", "string"); put("minLength", 1); put("maxLength", LayerTags.MAX_LENGTH) }
-    private fun array(items: JsonObject, min: Int, max: Int) = buildJsonObject { put("type", "array"); put("items", items); put("minItems", min); put("maxItems", max) }
-    private fun schema(fields: Map<String, JsonObject>, required: List<String>) = buildJsonObject {
-        put("type", "object"); put("additionalProperties", false); put("properties", JsonObject(fields))
-        put("required", JsonArray(required.map(::JsonPrimitive)))
-    }
 
     /** Request schemas, with the shared `state` field. */
     val schemas: Map<String, JsonObject> by lazy {
-        val state = buildJsonObject { put("type", "string"); put("minLength", 1) }
-        val tags = array(stringSchema(), 0, 64)
+        val state = schemaNonEmptyString()
+        val ids = schemaArray(state, 1, 128)
+        val tags = schemaArray(schemaString(minLength = 1, maxLength = LayerTags.MAX_LENGTH), 0, 64)
         mapOf(
-            TAG to schema(mapOf("state" to state, "layer_ids" to array(buildJsonObject { put("type", "string"); put("minLength", 1) }, 1, 128),
-                "set" to tags, "add" to tags, "remove" to tags), listOf("state", "layer_ids")),
-            VARIANT to schema(mapOf("state" to state, "layer_id" to buildJsonObject { put("type", "string"); put("minLength", 1) },
-                "variant" to buildJsonObject { put("type", "string"); put("enum", JsonArray(listOf("none", "toggle", "switch").map(::JsonPrimitive))) },
-                "parameter" to buildJsonObject { put("type", "string") },
-                "switch_id" to buildJsonObject { put("type", "integer"); put("minimum", 0) }), listOf("state", "layer_id", "variant")),
-            REORDER to schema(mapOf("state" to state, "layer_ids" to array(buildJsonObject { put("type", "string"); put("minLength", 1) }, 1, 128),
-                "to" to buildJsonObject { put("type", "string"); put("enum", JsonArray(reorderTargets.map(::JsonPrimitive))) },
-                "target" to buildJsonObject { put("type", "string"); put("minLength", 1) }), listOf("state", "layer_ids", "to")),
-            MARK_REFERENCE to schema(mapOf("state" to state, "layer_ids" to array(buildJsonObject { put("type", "string"); put("minLength", 1) }, 1, 128),
-                "reference" to buildJsonObject { put("type", "boolean") }), listOf("state", "layer_ids", "reference")),
-            PIN_REFERENCE to schema(mapOf("state" to state, "layer_ids" to array(buildJsonObject { put("type", "string"); put("minLength", 1) }, 1, 128),
+            TAG to schemaObject(mapOf("state" to state, "layer_ids" to ids, "set" to tags, "add" to tags, "remove" to tags), listOf("state", "layer_ids")),
+            VARIANT to schemaObject(mapOf("state" to state, "layer_id" to state,
+                "variant" to schemaEnum(listOf("none", "toggle", "switch")),
+                "parameter" to schemaString(), "switch_id" to schemaInt(0)), listOf("state", "layer_id", "variant")),
+            REORDER to schemaObject(mapOf("state" to state, "layer_ids" to ids,
+                "to" to schemaEnum(reorderTargets), "target" to state), listOf("state", "layer_ids", "to")),
+            MARK_REFERENCE to schemaObject(mapOf("state" to state, "layer_ids" to ids, "reference" to schemaBool()), listOf("state", "layer_ids", "reference")),
+            PIN_REFERENCE to schemaObject(mapOf("state" to state, "layer_ids" to ids,
                 "pin" to buildJsonObject {
-                    put("type", JsonArray(listOf(JsonPrimitive("object"), JsonPrimitive("null"))));
-                    put("additionalProperties", buildJsonObject { put("type", "number") })
+                    put("type", JsonArray(listOf(JsonPrimitive("object"), JsonPrimitive("null"))))
+                    put("additionalProperties", schemaNumber())
                 },
-                "points" to array(buildJsonObject { put("type", "object"); put("additionalProperties", buildJsonObject { put("type", "number") }) }, 0, MAX_POINTS)),
+                "points" to schemaArray(schemaMap(schemaNumber()), 0, MAX_POINTS)),
                 listOf("state", "layer_ids")),
             WorkspaceReferenceGrid.PLACE to WorkspaceReferenceGrid.schema,
             WorkspaceGenerationEdits.GENERATE to WorkspaceGenerationEdits.schema,

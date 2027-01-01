@@ -3,73 +3,70 @@
  */
 package io.github.psd2live.application
 
-import io.github.psd2live.document.*
-
-import io.github.psd2live.core.*
-import kotlinx.serialization.json.*
-import io.github.psd2live.document.art.*
+import io.github.psd2live.document.SemanticTag
+import io.github.psd2live.document.Side
+import io.github.psd2live.project.WorkspaceMutationResult
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 
 fun registerSourceCommands(catalog: WorkspaceCommands, workspace: WorkspaceSourcePort) {
-    val text = buildJsonObject { put("type", "string") }
-    val number = buildJsonObject { put("type", "number") }
-    val point = buildJsonObject { put("type", "array"); put("items", number); put("minItems", 2); put("maxItems", 2) }
-    val source = buildJsonObject {
-        put("type", "object"); putJsonObject("properties") {
-            listOf("path", "name").forEach { put(it, text) }
-            putJsonObject("role") { put("type", "string"); put("enum", JsonArray(SemanticTag.entries.map { JsonPrimitive(it.name.lowercase()) })) }
-            putJsonObject("side") { put("type", "string"); put("enum", JsonArray(Side.entries.map { JsonPrimitive(it.name.lowercase()) })) }
-            for (coordinate in listOf("x", "y")) putJsonObject(coordinate) {
-                put("type", "integer"); put("minimum", Int.MIN_VALUE); put("maximum", Int.MAX_VALUE)
-                put("description", "Layer origin in canvas pixels")
-            }
-        }; putJsonArray("required") { add(JsonPrimitive("path")); add(JsonPrimitive("name")) }; put("additionalProperties", false)
+    val text = schemaString()
+    val number = schemaNumber()
+    val point = schemaArray(number, minItems = 2, maxItems = 2)
+    val source = schemaObject(required = listOf("path", "name")) {
+        listOf("path", "name").forEach { put(it, text) }
+        put("role", schemaEnum(SemanticTag.entries.map { it.name.lowercase() }))
+        put("side", schemaEnum(Side.entries.map { it.name.lowercase() }))
+        for (coordinate in listOf("x", "y")) {
+            put(coordinate, schemaInt(Int.MIN_VALUE, Int.MAX_VALUE, "Layer origin in canvas pixels"))
+        }
     }
     val specs = mapOf(
         "asset_import_psd" to WorkspaceCommandSchema(properties = buildJsonObject {
             put("path", text)
-            putJsonObject("discard_unsaved") { put("type", "boolean") }
+            put("discard_unsaved", schemaBool())
             put("modifiers", WorkspaceResultSchema.choices(*WorkspaceInitialModifiers.entries.map { it.name.lowercase() }.toTypedArray()))
-            putJsonObject("preset") {
-                put("type", "object"); put("additionalProperties", false)
-                putJsonObject("properties") {
-                    for (name in listOf("headStrength", "bodyStrength")) putJsonObject(name) {
-                        put("type", "number"); put("minimum", 0); put("maximum", 4)
-                    }
-                    for (name in listOf("featureDisplacement", "mouthOutline", "motionBasic", "motionSkeleton", "clothing", "eyeJelly"))
-                        putJsonObject(name) { put("type", "boolean") }
-                    for (name in listOf("frontHair", "backHair")) put(name, WorkspaceResultSchema.choices("CLASSIC", "SIMULATION", "OFF"))
+            put("preset", schemaObject {
+                for (name in listOf("headStrength", "bodyStrength")) put(name, schemaNumber(0.0, 4.0))
+                for (name in listOf("featureDisplacement", "mouthOutline", "motionBasic", "motionSkeleton", "clothing", "eyeJelly")) {
+                    put(name, schemaBool())
                 }
-            }
+                for (name in listOf("frontHair", "backHair")) {
+                    put(name, WorkspaceResultSchema.choices("CLASSIC", "SIMULATION", "OFF"))
+                }
+            })
         }, required = listOf("path")),
         "asset_create_artwork" to WorkspaceCommandSchema(properties = buildJsonObject {
-            putJsonObject("discard_unsaved") { put("type", "boolean") }
-            putJsonObject("width") { put("type", "integer"); put("minimum", 1); put("maximum", 8192) }
-            putJsonObject("height") { put("type", "integer"); put("minimum", 1); put("maximum", 8192) }
-            putJsonObject("layers") { put("type", "array"); put("items", source); put("minItems", 1); put("maxItems", 32) }
+            put("discard_unsaved", schemaBool())
+            put("width", schemaInt(1, 8192))
+            put("height", schemaInt(1, 8192))
+            put("layers", schemaArray(source, minItems = 1, maxItems = 32))
         }, required = listOf("width", "height", "layers")),
         "asset_split_artwork" to WorkspaceCommandSchema(properties = buildJsonObject {
             put("state", text); put("layer_id", text)
-            putJsonObject("polygon") { put("type", "array"); put("items", point); put("minItems", 3); put("maxItems", 32) }
-            putJsonObject("names") { put("type", "array"); put("items", text); put("minItems", 2); put("maxItems", 2) }
-            putJsonObject("piece_ids") { put("type", "array"); put("items", text); put("minItems", 2); put("maxItems", 2); put("uniqueItems", true) }
+            put("polygon", schemaArray(point, minItems = 3, maxItems = 32))
+            put("names", schemaArray(text, minItems = 2, maxItems = 2))
+            put("piece_ids", schemaArray(text, minItems = 2, maxItems = 2, uniqueItems = true))
         }, required = listOf("state", "layer_id", "polygon", "names")),
         "asset_split_components" to WorkspaceCommandSchema(properties = buildJsonObject {
             put("state", text); put("layer_id", text)
-            putJsonObject("names") { put("type", "array"); put("items", text); put("minItems", 2); put("uniqueItems", true) }
-            putJsonObject("piece_ids") { put("type", "array"); put("items", text); put("minItems", 2); put("uniqueItems", true) }
-            putJsonObject("sides") { put("type", "array"); put("minItems", 2)
-                putJsonObject("items") { put("type", "string"); put("enum", JsonArray(Side.entries.map { JsonPrimitive(it.name.lowercase()) })) } }
+            put("names", schemaArray(text, minItems = 2, uniqueItems = true))
+            put("piece_ids", schemaArray(text, minItems = 2, uniqueItems = true))
+            put("sides", schemaArray(schemaEnum(Side.entries.map { it.name.lowercase() }), minItems = 2))
         }, required = listOf("state", "layer_id", "names")),
         "asset_split_depth" to WorkspaceCommandSchema(properties = buildJsonObject {
             put("state", text)
-            putJsonObject("source_id") { put("type", "string"); put("minLength", 1); put("description", "Raw drawable ID of the mesh to slice; inspect objects first") }
-            putJsonObject("middle_ids") { put("type", "array"); put("items", text); put("minItems", 1); put("uniqueItems", true)
-                put("description", "Raw IDs of meshes to place between the rear and new front slices") }
-            for (field in listOf("front_layer_id", "front_mesh_id", "back_layer_id", "back_mesh_id", "glue_id")) putJsonObject(field) {
-                put("type", "string"); put("minLength", 1); put("description", "Optional unique new ID; omit to allocate one")
+            put("source_id", schemaNonEmptyString("Raw drawable ID of the mesh to slice; inspect objects first"))
+            put("middle_ids", schemaArray(text, minItems = 1, uniqueItems = true,
+                description = "Raw IDs of meshes to place between the rear and new front slices"))
+            for (field in listOf("front_layer_id", "front_mesh_id", "back_layer_id", "back_mesh_id", "glue_id")) {
+                put(field, schemaNonEmptyString("Optional unique new ID; omit to allocate one"))
             }
-            putJsonObject("names") { put("type", "array"); put("items", text); put("minItems", 2); put("maxItems", 2); put("uniqueItems", true)
-                put("description", "Optional names in rear, front order; otherwise use the source name with back/front suffixes") }
+            put("names", schemaArray(text, minItems = 2, maxItems = 2, uniqueItems = true,
+                description = "Optional names in rear, front order; otherwise use the source name with back/front suffixes"))
         }, required = listOf("state", "source_id", "middle_ids"))
     )
     for ((name, schema) in specs) catalog.register(name, if (name == "asset_split_depth")
@@ -80,10 +77,13 @@ fun registerSourceCommands(catalog: WorkspaceCommands, workspace: WorkspaceSourc
         hints = WorkspaceCommandHints(readOnlyHint = false, destructiveHint = false, openWorldHint = false)) { request ->
         val arguments = request.arguments
         val result = when (name) {
-            "asset_import_psd" -> workspace.importPsd(arguments.text("path"), arguments["discard_unsaved"]?.jsonPrimitive?.boolean ?: false,
-                arguments["modifiers"]?.jsonPrimitive?.content?.let { WorkspaceInitialModifiers.valueOf(it.uppercase()) }
+            "asset_import_psd" -> workspace.importPsd(
+                arguments.text("path"),
+                arguments.optBool("discard_unsaved"),
+                arguments.optString("modifiers")?.let { WorkspaceInitialModifiers.valueOf(it.uppercase()) }
                     ?: WorkspaceInitialModifiers.RECOMMENDED,
-                arguments["preset"]?.let { Json.decodeFromJsonElement(WorkspaceInitialPreset.serializer(), it) })
+                arguments["preset"]?.let { Json.decodeFromJsonElement(WorkspaceInitialPreset.serializer(), it) },
+            )
             "asset_create_artwork" -> workspace.createArtwork(arguments)
             "asset_split_components" -> workspace.splitMeshComponents(arguments.text("state"), listOf(JsonObject(arguments - "state")))
             "asset_split_depth" -> workspace.splitDepth(arguments.text("state"), JsonObject(arguments - "state"))
@@ -93,5 +93,5 @@ fun registerSourceCommands(catalog: WorkspaceCommands, workspace: WorkspaceSourc
     }
 }
 
-fun io.github.psd2live.project.WorkspaceMutationResult.sourceResult(): JsonObject = JsonObject(lifecycleResult() +
+fun WorkspaceMutationResult.sourceResult(): JsonObject = JsonObject(lifecycleResult() +
     ("layers" to JsonArray(affectedLayerIds.map(::JsonPrimitive))))

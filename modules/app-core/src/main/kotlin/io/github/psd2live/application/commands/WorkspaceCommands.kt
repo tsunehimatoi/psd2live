@@ -1,8 +1,11 @@
 /** Core workspace command registry, input/schema types, and execution hints shared across application operations. */
 package io.github.psd2live.application
 
-import io.github.psd2live.application.WorkspaceBackend
-import kotlinx.serialization.json.*
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
 /** Parsing and command composition are application concerns; no transport request is retained. */
 data class WorkspaceCommandInput(val arguments: JsonObject)

@@ -1,46 +1,48 @@
 /** Defines schemas and registers the atomic canvas deform stroke workspace operation. */
 package io.github.psd2live.application
 
-import kotlinx.serialization.json.*
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
 
 object WorkspaceCanvasDeformSchemas {
-    private fun number(min: Float? = null, max: Float? = null) = buildJsonObject {
-        put("type", "number"); min?.let { put("minimum", it) }; max?.let { put("maximum", it) }
-    }
-    private fun choice(vararg values: String) = buildJsonObject { put("type", "string"); put("enum", JsonArray(values.map(::JsonPrimitive))) }
-    private fun array(item: JsonObject, min: Int, max: Int) = buildJsonObject {
-        put("type", "array"); put("items", item); put("minItems", min); put("maxItems", max)
-    }
-    private fun obj(fields: Map<String, JsonObject>, required: List<String>) = buildJsonObject {
-        put("type", "object"); put("additionalProperties", false); put("properties", JsonObject(fields))
-        put("required", JsonArray(required.map(::JsonPrimitive)))
-    }
-    private val boolean = buildJsonObject { put("type", "boolean") }
-    private val point = array(number(), 2, 2)
-    private val coordinates = buildJsonObject { put("type", "object"); put("additionalProperties", number()) }
-    private val target = obj(mapOf("target" to buildJsonObject {
-        put("type", "string"); put("pattern", "^(mesh|warp):.+$")
-    }, "key" to coordinates, "vertices" to array(buildJsonObject {
-        put("type", "integer"); put("minimum", 0)
-    }, 0, 65536)), listOf("target"))
-    private val common = mapOf("mode" to choice("edit", "deform"), "targets" to array(target, 1, 64), "pose" to coordinates,
-        "radius" to number(0.5f, 4096f), "hardness" to number(0f, 0.95f), "strength" to number(0f, 1f),
-        "shape" to choice("circle", "line", "rectangle"), "angle" to number(), "aspect" to number(0.1f, 10f),
-        "falloff" to choice("smooth", "sphere", "root", "inverse_square", "sharp", "linear", "constant", "random"),
-        "connected_only" to boolean)
-    private fun branch(action: String): JsonObject = obj(common + mapOf(
-        "action" to buildJsonObject { put("type", "string"); put("const", action) },
-        "samples" to array(obj(mapOf("point" to point, "preserve_children" to boolean) +
-            (if (action == "brush") mapOf("smooth" to boolean) else emptyMap()), listOf("point")), 2, 4096)) +
-        (if (action == "inflate") mapOf("shrink" to boolean) else emptyMap()), listOf("action", "mode", "targets", "samples", "radius"))
-    val stroke = buildJsonObject {
-        put("type", "object"); put("additionalProperties", false)
-        put("properties", JsonObject(common + mapOf("action" to choice("brush", "smooth", "inflate"), "shrink" to boolean,
-            "samples" to array(obj(mapOf("point" to point, "preserve_children" to boolean, "smooth" to boolean), listOf("point")), 2, 4096))))
-        put("required", JsonArray(listOf("action", "mode", "targets", "samples", "radius").map(::JsonPrimitive)))
-        put("oneOf", JsonArray(listOf("brush", "smooth", "inflate").map(::branch)))
-    }
-    val request = obj(mapOf("stroke" to stroke, "correction_mode" to choice("delta", "absolute"), "edit_stage" to buildJsonObject { put("type", "string") }), listOf("stroke"))
+    private val point = schemaArray(schemaNumber(), 2, 2)
+    private val coordinates = schemaMap(schemaNumber())
+    private val target = schemaObject(mapOf(
+        "target" to schemaString(pattern = "^(mesh|warp):.+$"),
+        "key" to coordinates,
+        "vertices" to schemaArray(schemaInt(minimum = 0), 0, 65536),
+    ), listOf("target"))
+    private val common = mapOf(
+        "mode" to schemaEnum(listOf("edit", "deform")),
+        "targets" to schemaArray(target, 1, 64),
+        "pose" to coordinates,
+        "radius" to schemaNumber(0.5, 4096.0),
+        "hardness" to schemaNumber(0.0, 0.95),
+        "strength" to schemaNumber(0.0, 1.0),
+        "shape" to schemaEnum(listOf("circle", "line", "rectangle")),
+        "angle" to schemaNumber(),
+        "aspect" to schemaNumber(0.1, 10.0),
+        "falloff" to schemaEnum(listOf("smooth", "sphere", "root", "inverse_square", "sharp", "linear", "constant", "random")),
+        "connected_only" to schemaBool(),
+    )
+    private fun branch(action: String): JsonObject = schemaObject(common + mapOf(
+        "action" to schemaConst(action),
+        "samples" to schemaArray(schemaObject(mapOf("point" to point, "preserve_children" to schemaBool()) +
+            (if (action == "brush") mapOf("smooth" to schemaBool()) else emptyMap()), listOf("point")), 2, 4096)) +
+        (if (action == "inflate") mapOf("shrink" to schemaBool()) else emptyMap()), listOf("action", "mode", "targets", "samples", "radius"))
+    val stroke = JsonObject(
+        schemaObject(
+            common + mapOf(
+                "action" to schemaEnum(listOf("brush", "smooth", "inflate")),
+                "shrink" to schemaBool(),
+                "samples" to schemaArray(schemaObject(mapOf("point" to point, "preserve_children" to schemaBool(), "smooth" to schemaBool()), listOf("point")), 2, 4096),
+            ),
+            listOf("action", "mode", "targets", "samples", "radius"),
+        ) + ("oneOf" to JsonArray(listOf("brush", "smooth", "inflate").map(::branch))),
+    )
+    val request = schemaObject(mapOf("stroke" to stroke, "correction_mode" to schemaEnum(listOf("delta", "absolute")), "edit_stage" to schemaString()), listOf("stroke"))
 }
 
 fun registerCanvasDeformOperations(registry: WorkspaceOperationRegistry, port: WorkspaceDocumentPort) {
@@ -54,7 +56,7 @@ fun registerCanvasDeformOperations(registry: WorkspaceOperationRegistry, port: W
         schema, WorkspaceOperationKind.DOCUMENT, batchable = true, resultSchema = output)) { request, context ->
         val operation = WorkspaceDocumentOperation("canvas_deform_stroke", JsonObject(request - "state"))
         validateOperationSchema(operation.request, business)
-        WorkspaceOperationOutput(port.applyDocumentEdits(request.getValue("state").jsonPrimitive.content,
+        WorkspaceOperationOutput(port.applyDocumentEdits(request.reqString("state"),
             "Deformed canvas geometry", listOf(operation), context.author).compact())
     }
 }

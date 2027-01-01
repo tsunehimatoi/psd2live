@@ -2,7 +2,8 @@
 package io.github.psd2live.application
 
 import io.github.psd2live.algorithms.physics.RigPhysicsEdit
-import kotlinx.serialization.json.*
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 object WorkspacePhysicsPresetSchemas {
     private val s = WorkspaceResultSchema
@@ -10,7 +11,7 @@ object WorkspacePhysicsPresetSchemas {
     private val normalization = s.obj(mapOf("position" to range, "angle" to range))
     private val input = s.obj(mapOf("parameter" to s.handle(), "weight" to s.number(0, 100),
         "type" to s.choices("x", "y", "angle"), "reflect" to s.boolean()), setOf("parameter"))
-    private val positive = JsonObject(s.number() + ("exclusiveMinimum" to JsonPrimitive(0)))
+    private val positive = schemaNumber(exclusiveMinimum = 0.0)
     private val segment = s.obj(mapOf("length" to positive, "mobility" to s.number(0, 1),
         "delay" to positive, "acceleration" to s.number(0)))
     val preset = s.union(listOf(

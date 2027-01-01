@@ -21,12 +21,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.boolean
-import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import java.nio.file.Path
 import java.time.Instant
@@ -644,42 +639,33 @@ fun registerHistoryGitOperations(
 	workspace: WorkspaceBackend,
 	jobs: WorkspaceJobs,
 ) {
-	fun reqSchema(fields: Map<String, JsonObject>, required: List<String> = emptyList()) = buildJsonObject {
-		put("type", "object")
-		put("additionalProperties", false)
-		put("properties", JsonObject(fields))
-		if (required.isNotEmpty()) put("required", JsonArray(required.map(::JsonPrimitive)))
-	}
-	fun str() = buildJsonObject { put("type", "string"); put("minLength", 1) }
-	fun anyStr() = buildJsonObject { put("type", "string") }
-	fun bool() = buildJsonObject { put("type", "boolean") }
-	fun intRange(min: Int, max: Int) = buildJsonObject { put("type", "integer"); put("minimum", min); put("maximum", max) }
-	fun choices(vararg values: String) = buildJsonObject { put("type", "string"); put("enum", JsonArray(values.map(::JsonPrimitive))) }
+	val str = schemaNonEmptyString()
+	val bool = schemaBool()
 
 	registry.register(
 		WorkspaceOperationDefinition(
 			id = "history_log",
 			description = "Inspect commit log from a ref, branch, or across all branches (Git log semantics). Supports ref, branch, limit, since (ISO-8601), and graph.",
-			requestSchema = reqSchema(
+			requestSchema = schemaObject(
 				mapOf(
-					"ref" to str(),
-					"branch" to str(),
-					"limit" to intRange(1, 500),
-					"since" to str(),
-					"graph" to bool(),
+					"ref" to str,
+					"branch" to str,
+					"limit" to schemaInt(1, 500),
+					"since" to str,
+					"graph" to bool,
 				),
 			),
 			kind = WorkspaceOperationKind.QUERY,
 			resultSchema = WorkspaceHistoryGitSchemas.historyLog,
 		),
 	) { request, _ ->
-		val branch = request["branch"]?.jsonPrimitive?.contentOrNull
-		val ref = branch ?: request["ref"]?.jsonPrimitive?.contentOrNull ?: "HEAD"
-		val limit = request["limit"]?.jsonPrimitive?.intOrNull ?: 50
-		val since = request["since"]?.jsonPrimitive?.contentOrNull?.let { raw ->
+		val branch = request.optString("branch")
+		val ref = branch ?: request.optString("ref") ?: "HEAD"
+		val limit = request.optInt("limit") ?: 50
+		val since = request.optString("since")?.let { raw ->
 			runCatching { Instant.parse(raw) }.getOrElse { throw IllegalArgumentException("Invalid ISO-8601 timestamp for since: $raw") }
 		}
-		val graph = request["graph"]?.jsonPrimitive?.booleanOrNull ?: false
+		val graph = request.optBool("graph")
 		val result = workspace.historyLog(ref = ref, limit = limit, since = since, includeAllBranches = graph)
 		WorkspaceOperationOutput(
 			buildJsonObject {
@@ -717,7 +703,7 @@ fun registerHistoryGitOperations(
 		WorkspaceOperationDefinition(
 			id = "history_status",
 			description = "Return current HEAD, active branch or detached status, unsaved state, history compaction threshold evaluation, and storage pack stats.",
-			requestSchema = reqSchema(emptyMap()),
+			requestSchema = schemaObject(emptyMap()),
 			kind = WorkspaceOperationKind.QUERY,
 			resultSchema = WorkspaceHistoryGitSchemas.historyStatus,
 		),
@@ -770,13 +756,13 @@ fun registerHistoryGitOperations(
 		WorkspaceOperationDefinition(
 			id = "history_branch",
 			description = "List, create, rename, or delete named history branches (`refs/heads/*`).",
-			requestSchema = reqSchema(
+			requestSchema = schemaObject(
 				mapOf(
-					"action" to choices("list", "create", "rename", "delete"),
-					"name" to str(),
-					"new_name" to str(),
-					"target_ref" to str(),
-					"force" to bool(),
+					"action" to schemaEnum(listOf("list", "create", "rename", "delete")),
+					"name" to str,
+					"new_name" to str,
+					"target_ref" to str,
+					"force" to bool,
 				),
 				required = listOf("action"),
 			),
@@ -784,11 +770,11 @@ fun registerHistoryGitOperations(
 			resultSchema = WorkspaceHistoryGitSchemas.historyBranch,
 		),
 	) { request, context ->
-		val action = request.getValue("action").jsonPrimitive.content
-		val name = request["name"]?.jsonPrimitive?.contentOrNull
-		val newName = request["new_name"]?.jsonPrimitive?.contentOrNull
-		val targetRef = request["target_ref"]?.jsonPrimitive?.contentOrNull ?: "HEAD"
-		val force = request["force"]?.jsonPrimitive?.booleanOrNull ?: false
+		val action = request.reqString("action")
+		val name = request.optString("name")
+		val newName = request.optString("new_name")
+		val targetRef = request.optString("target_ref") ?: "HEAD"
+		val force = request.optBool("force")
 		val result = workspace.historyBranch(
 			action = action,
 			name = name,
@@ -825,12 +811,12 @@ fun registerHistoryGitOperations(
 		WorkspaceOperationDefinition(
 			id = "history_tag",
 			description = "List, create, or delete immutable named history tags (`refs/tags/*`) protected from GC.",
-			requestSchema = reqSchema(
+			requestSchema = schemaObject(
 				mapOf(
-					"action" to choices("list", "create", "delete"),
-					"name" to str(),
-					"target_ref" to str(),
-					"message" to anyStr(),
+					"action" to schemaEnum(listOf("list", "create", "delete")),
+					"name" to str,
+					"target_ref" to str,
+					"message" to schemaString(),
 				),
 				required = listOf("action"),
 			),
@@ -838,10 +824,10 @@ fun registerHistoryGitOperations(
 			resultSchema = WorkspaceHistoryGitSchemas.historyTag,
 		),
 	) { request, context ->
-		val action = request.getValue("action").jsonPrimitive.content
-		val name = request["name"]?.jsonPrimitive?.contentOrNull
-		val targetRef = request["target_ref"]?.jsonPrimitive?.contentOrNull ?: "HEAD"
-		val message = request["message"]?.jsonPrimitive?.contentOrNull.orEmpty()
+		val action = request.reqString("action")
+		val name = request.optString("name")
+		val targetRef = request.optString("target_ref") ?: "HEAD"
+		val message = request.optString("message").orEmpty()
 		val result = workspace.historyTag(
 			action = action,
 			name = name,
@@ -877,18 +863,18 @@ fun registerHistoryGitOperations(
 		WorkspaceOperationDefinition(
 			id = "history_diff",
 			description = "Compare two history refs (e.g. HEAD~1 and HEAD, or tag/branch names) and report changed layers, settings, rig subtrees, and journal delta.",
-			requestSchema = reqSchema(
+			requestSchema = schemaObject(
 				mapOf(
-					"from_ref" to str(),
-					"to_ref" to str(),
+					"from_ref" to str,
+					"to_ref" to str,
 				),
 			),
 			kind = WorkspaceOperationKind.QUERY,
 			resultSchema = WorkspaceHistoryGitSchemas.historyDiff,
 		),
 	) { request, _ ->
-		val fromRef = request["from_ref"]?.jsonPrimitive?.contentOrNull ?: "HEAD~1"
-		val toRef = request["to_ref"]?.jsonPrimitive?.contentOrNull ?: "HEAD"
+		val fromRef = request.optString("from_ref") ?: "HEAD~1"
+		val toRef = request.optString("to_ref") ?: "HEAD"
 		val headMeta = workspace.historyLog(ref = "HEAD", limit = 1)
 		val diff = workspace.historyDiff(fromRef, toRef)
 		WorkspaceOperationOutput(
@@ -919,11 +905,11 @@ fun registerHistoryGitOperations(
 		WorkspaceOperationDefinition(
 			id = "history_cherry_pick",
 			description = "Replay one historical commit's authoring journal and overlay delta onto the current HEAD as a new commit.",
-			requestSchema = reqSchema(
+			requestSchema = schemaObject(
 				mapOf(
-					"state" to str(),
-					"ref" to str(),
-					"summary" to str(),
+					"state" to str,
+					"ref" to str,
+					"summary" to str,
 				),
 				required = listOf("state", "ref"),
 			),
@@ -932,9 +918,9 @@ fun registerHistoryGitOperations(
 		),
 	) { request, context ->
 		val result = workspace.cherryPickHistory(
-			expectedState = request.getValue("state").jsonPrimitive.content,
-			sourceRef = request.getValue("ref").jsonPrimitive.content,
-			summary = request["summary"]?.jsonPrimitive?.contentOrNull,
+			expectedState = request.reqString("state"),
+			sourceRef = request.reqString("ref"),
+			summary = request.optString("summary"),
 			author = context.author,
 		)
 		WorkspaceOperationOutput(
@@ -954,10 +940,10 @@ fun registerHistoryGitOperations(
 		WorkspaceOperationDefinition(
 			id = "history_reset",
 			description = "Move HEAD (and the active branch pointer when attached) to a target ref while preserving the previous tip in the reflog.",
-			requestSchema = reqSchema(
+			requestSchema = schemaObject(
 				mapOf(
-					"state" to str(),
-					"ref" to str(),
+					"state" to str,
+					"ref" to str,
 				),
 				required = listOf("state", "ref"),
 			),
@@ -966,8 +952,8 @@ fun registerHistoryGitOperations(
 		),
 	) { request, context ->
 		val result = workspace.resetHistory(
-			expectedState = request.getValue("state").jsonPrimitive.content,
-			targetRef = request.getValue("ref").jsonPrimitive.content,
+			expectedState = request.reqString("state"),
+			targetRef = request.reqString("ref"),
 			author = context.author,
 		)
 		WorkspaceOperationOutput(
@@ -987,16 +973,16 @@ fun registerHistoryGitOperations(
 		WorkspaceOperationDefinition(
 			id = "history_undo",
 			description = "Move HEAD backward by steps (default 1) along parent commits. Returns applied=false when already at the root commit.",
-			requestSchema = reqSchema(
+			requestSchema = schemaObject(
 				mapOf(
-					"steps" to intRange(1, 100),
+					"steps" to schemaInt(1, 100),
 				),
 			),
 			kind = WorkspaceOperationKind.DOCUMENT,
 			resultSchema = WorkspaceHistoryGitSchemas.historyStep,
 		),
 	) { request, context ->
-		val requestedSteps = request["steps"]?.jsonPrimitive?.intOrNull ?: 1
+		val requestedSteps = request.optInt("steps") ?: 1
 		val history = workspace.history()
 		val byId = history.nodes.associateBy { it.id }
 		var cursor = history.headNodeId
@@ -1040,16 +1026,16 @@ fun registerHistoryGitOperations(
 		WorkspaceOperationDefinition(
 			id = "history_redo",
 			description = "Move HEAD forward by steps (default 1) along the most recent child commit. Returns applied=false when HEAD has no child commits.",
-			requestSchema = reqSchema(
+			requestSchema = schemaObject(
 				mapOf(
-					"steps" to intRange(1, 100),
+					"steps" to schemaInt(1, 100),
 				),
 			),
 			kind = WorkspaceOperationKind.DOCUMENT,
 			resultSchema = WorkspaceHistoryGitSchemas.historyStep,
 		),
 	) { request, context ->
-		val requestedSteps = request["steps"]?.jsonPrimitive?.intOrNull ?: 1
+		val requestedSteps = request.optInt("steps") ?: 1
 		val history = workspace.history()
 		val childrenByParent = history.nodes.groupBy { it.parentId }
 		var cursor = history.headNodeId
@@ -1093,12 +1079,12 @@ fun registerHistoryGitOperations(
 		WorkspaceOperationDefinition(
 			id = "history_squash",
 			description = "Collapse a commit range [base_ref..tip_ref] into one equivalent commit while preserving milestones and tagged nodes.",
-			requestSchema = reqSchema(
+			requestSchema = schemaObject(
 				mapOf(
-					"state" to str(),
-					"base_ref" to str(),
-					"tip_ref" to str(),
-					"summary" to str(),
+					"state" to str,
+					"base_ref" to str,
+					"tip_ref" to str,
+					"summary" to str,
 				),
 				required = listOf("state", "base_ref", "summary"),
 			),
@@ -1107,10 +1093,10 @@ fun registerHistoryGitOperations(
 		),
 	) { request, context ->
 		val result = workspace.squashHistory(
-			expectedState = request.getValue("state").jsonPrimitive.content,
-			baseRef = request.getValue("base_ref").jsonPrimitive.content,
-			tipRef = request["tip_ref"]?.jsonPrimitive?.contentOrNull ?: "HEAD",
-			summary = request.getValue("summary").jsonPrimitive.content,
+			expectedState = request.reqString("state"),
+			baseRef = request.reqString("base_ref"),
+			tipRef = request.optString("tip_ref") ?: "HEAD",
+			summary = request.reqString("summary"),
 			author = context.author,
 		)
 		WorkspaceOperationOutput(
@@ -1132,12 +1118,12 @@ fun registerHistoryGitOperations(
 		WorkspaceOperationDefinition(
 			id = "history_gc",
 			description = "Run background history garbage collection and optional packfile repack, pruning unreachable nodes outside HEAD, branches, tags, milestones, and the reflog window.",
-			requestSchema = reqSchema(
+			requestSchema = schemaObject(
 				mapOf(
-					"dry_run" to bool(),
-					"repack" to bool(),
-					"hot_keep_steps" to intRange(1, HistoryCompactionSettings.HOT_KEEP_STEPS_RANGE.last),
-					"reflog_retention_days" to intRange(0, HistoryCompactionSettings.REFLOG_RETENTION_DAYS_RANGE.last),
+					"dry_run" to bool,
+					"repack" to bool,
+					"hot_keep_steps" to schemaInt(1, HistoryCompactionSettings.HOT_KEEP_STEPS_RANGE.last),
+					"reflog_retention_days" to schemaInt(0, HistoryCompactionSettings.REFLOG_RETENTION_DAYS_RANGE.last),
 				),
 			),
 			kind = WorkspaceOperationKind.OUTPUT,
@@ -1146,10 +1132,10 @@ fun registerHistoryGitOperations(
 			jobResultSchema = WorkspaceJobResultSchemas.result("history_gc"),
 		),
 	) { request, _ ->
-		val dryRun = request["dry_run"]?.jsonPrimitive?.booleanOrNull ?: false
-		val repack = request["repack"]?.jsonPrimitive?.booleanOrNull ?: true
-		val hotKeepSteps = request["hot_keep_steps"]?.jsonPrimitive?.intOrNull
-		val reflogRetentionDays = request["reflog_retention_days"]?.jsonPrimitive?.intOrNull
+		val dryRun = request.optBool("dry_run")
+		val repack = request.optBool("repack", default = true)
+		val hotKeepSteps = request.optInt("hot_keep_steps")
+		val reflogRetentionDays = request.optInt("reflog_retention_days")
 		startWorkspaceOperationJob(workspace, jobs, "history_gc") {
 			val gc = workspace.runHistoryGc(
 				dryRun = dryRun,

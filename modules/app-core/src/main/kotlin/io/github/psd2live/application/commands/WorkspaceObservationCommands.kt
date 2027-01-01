@@ -4,17 +4,27 @@ package io.github.psd2live.application
 import io.github.psd2live.core.CubismJson
 import io.github.psd2live.core.CubismRuntimeAsset
 import io.github.psd2live.core.CubismRuntimeBundle
-import kotlinx.serialization.json.*
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.float
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
 
 fun registerObservationCommands(catalog: WorkspaceCommands, workspace: WorkspaceRenderPort) {
-    val number = buildJsonObject { put("type", "number") }
-    val time = buildJsonObject { put("type", "number"); put("minimum", 0); put("maximum", 10) }
-    val pose = buildJsonObject { put("type", "object"); put("additionalProperties", number) }
-    fun array(items: JsonObject, min: Int, max: Int) = buildJsonObject { put("type", "array"); put("items", items); put("minItems", min); put("maxItems", max) }
+    val number = schemaNumber()
+    val time = schemaNumber(0.0, 10.0)
+    val pose = schemaMap(number)
     catalog.register("view_compare_hd", "Render original and measured candidate in the same rig, pose and 128x128 canvas region at exact 1x, 2x or 4x. Optional origin [left, top] defaults to the posed layer centre. Returns two PNGs in that order and keeps the document unchanged.",
         WorkspaceCommandSchema(properties = buildJsonObject {
             put("layer_id", WorkspaceResultSchema.handle()); put("parameters", pose)
-            put("origin", array(buildJsonObject { put("type", "integer") }, 2, 2))
+            put("origin", schemaArray(schemaInt(), minItems = 2, maxItems = 2))
             putJsonObject("scale") { put("type", "integer"); putJsonArray("enum") { add(1); add(2); add(4) } }
         }, required = listOf("layer_id", "scale")), hints = WorkspaceCommandHints(readOnlyHint = true, destructiveHint = false, openWorldHint = false)) { request ->
         val result = workspace.captureObservation().observeAuthoring(JsonObject(request.arguments + ("kind" to JsonPrimitive("hd"))))
@@ -22,18 +32,17 @@ fun registerObservationCommands(catalog: WorkspaceCommands, workspace: Workspace
     }
     for (kind in listOf("history", "motion")) {
         val schema = WorkspaceCommandSchema(properties = buildJsonObject {
-            put("rect", array(number, 4, 4))
-            putJsonObject("target_long_edge") { put("type", "integer"); put("minimum", 128); put("maximum", 4096) }
+            put("rect", schemaArray(number, minItems = 4, maxItems = 4))
+            put("target_long_edge", schemaInt(128, 4096))
             if (kind == "history") {
-                put("states", array(buildJsonObject { put("type", "string") }, 1, 2))
-                put("poses", array(pose, 1, 4))
+                put("states", schemaArray(schemaString(), minItems = 1, maxItems = 2))
+                put("poses", schemaArray(pose, minItems = 1, maxItems = 4))
             } else {
-                put("frames", array(buildJsonObject { put("type", "object"); put("additionalProperties", false)
-                    putJsonObject("properties") { put("time", time); put("parameters", pose) }
-                    putJsonArray("required") { add(JsonPrimitive("time")); add(JsonPrimitive("parameters")) }
-                }, 2, 32))
-                put("samples", array(time, 1, 9))
-                putJsonObject("fps") { put("type", "integer"); put("minimum", 15); put("maximum", 120) }
+                put("frames", schemaArray(schemaObject(required = listOf("time", "parameters")) {
+                    put("time", time); put("parameters", pose)
+                }, minItems = 2, maxItems = 32))
+                put("samples", schemaArray(time, minItems = 1, maxItems = 9))
+                put("fps", schemaInt(15, 120))
             }
         }, required = listOf("rect") + if (kind == "history") listOf("states", "poses") else listOf("frames", "samples"))
         val description = if (kind == "history") "Compare captured history nodes with common poses and a fixed canvas rectangle. Returns one labeled PNG and per-tile revision IDs."
@@ -49,9 +58,9 @@ fun registerObservationCommands(catalog: WorkspaceCommands, workspace: Workspace
 /** Drive the exported native model with a motion, so inputs arrive before physics evaluation. */
 fun observationMotion(bundle: CubismRuntimeBundle, frames: JsonArray, defaults: Map<String, Float>): CubismRuntimeBundle {
     require(frames.size in 2..32)
-    val times = frames.map { it.jsonObject.getValue("time").jsonPrimitive.float }
+    val times = frames.map { it.jsonObject.reqFloat("time") }
     require(times.first() == 0f && times.all { it.isFinite() && it in 0f..10f } && times.zipWithNext().all { it.first < it.second }) { "Motion times must increase from 0, up to 10 seconds" }
-    val poses = frames.map { it.jsonObject.getValue("parameters").jsonObject.mapValues { it.value.jsonPrimitive.float } }
+    val poses = frames.map { it.jsonObject.reqObject("parameters").mapValues { it.value.jsonPrimitive.float } }
     val ids = poses.flatMap { it.keys }.distinct()
     require(ids.isNotEmpty() && ids.all { it in defaults }) { "Unknown or empty motion parameter set" }
     val values = mutableMapOf<String, Float>()
@@ -77,7 +86,7 @@ fun observationMotion(bundle: CubismRuntimeBundle, frames: JsonArray, defaults: 
     val path = "agent-observation.motion3.json"
     val manifestAsset = bundle.assets.single { it.path == bundle.manifestPath }
     val manifest = Json.parseToJsonElement(manifestAsset.bytes.decodeToString()).jsonObject
-    val refs = manifest.getValue("FileReferences").jsonObject
+    val refs = manifest.reqObject("FileReferences")
     val updated = JsonObject(manifest + ("FileReferences" to JsonObject(refs + ("Motions" to buildJsonObject {
         putJsonArray("AgentObservation") { add(buildJsonObject { put("File", path); put("FadeInTime", 0); put("FadeOutTime", 0) }) }
     }))))

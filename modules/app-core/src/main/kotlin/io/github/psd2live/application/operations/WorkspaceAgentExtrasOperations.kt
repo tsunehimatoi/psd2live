@@ -16,7 +16,19 @@ import io.github.psd2live.rig.model.PuppetModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.runInterruptible
-import kotlinx.serialization.json.*
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.double
+import kotlinx.serialization.json.float
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
 import java.nio.file.Path
 import kotlin.math.abs
 import kotlin.math.floor
@@ -56,13 +68,13 @@ fun registerAgentExtrasOperations(
     ) { request, _ ->
         val queries = workspace.captureQueries()
         val snapshot = queries.snapshot()
-        val continueOnError = request["continue_on_error"]?.jsonPrimitive?.booleanOrNull ?: false
-        val items = request.getValue("queries").jsonArray
+        val continueOnError = request.optBool("continue_on_error")
+        val items = request.reqArray("queries")
         val results = items.mapIndexed { index, raw ->
             val item = raw.jsonObject
-            val op = item.getValue("operation").jsonPrimitive.content
-            val req = item.getValue("request").jsonObject
-            val id = item["id"]?.jsonPrimitive?.contentOrNull
+            val op = item.reqString("operation")
+            val req = item.reqObject("request")
+            val id = item.optString("id")
             try {
                 val data = when (op) {
                     "workspace_inspect" -> queries.inspect(req)
@@ -152,11 +164,11 @@ fun registerAgentExtrasOperations(
 }
 
 private fun sampleMotionOnSnapshot(queries: WorkspaceQueries, input: JsonObject): JsonObject {
-    val id = input.getValue("id").jsonPrimitive.content
+    val id = input.reqString("id")
     val clip = queries.motionClips().firstOrNull { it.id == id }
         ?: throw IllegalArgumentException("Motion not found: $id")
-    val time = input.getValue("time").jsonPrimitive.double
-    val loop = input["loop"]?.jsonPrimitive?.booleanOrNull ?: clip.loop
+    val time = input.reqDouble("time")
+    val loop = input.optBool("loop", default = clip.loop)
     return buildJsonObject {
         put("state", queries.snapshot().state)
         put("id", id)
@@ -170,18 +182,18 @@ private fun sampleMotionOnSnapshot(queries: WorkspaceQueries, input: JsonObject)
 }
 
 private fun executeSpatialQuery(queries: WorkspaceQueries, request: JsonObject): JsonObject {
-    val pointArray = request["point"]?.jsonArray
-    val rectArray = request["rect"]?.jsonArray
+    val pointArray = request.optArray("point")
+    val rectArray = request.optArray("rect")
     require((pointArray != null) xor (rectArray != null)) { "Provide exactly one of point [x, y] or rect [left, top, right, bottom]" }
 
     val snapshot = queries.snapshot()
     val model = requireNotNull(queries.hitAreaModel()) { "No workspace is loaded" }
     val puppet = model.rig.puppet
 
-    val parameters = request["parameters"]?.jsonObject?.mapValues { (_, v) -> v.jsonPrimitive.float }.orEmpty()
+    val parameters = request.optObject("parameters")?.mapValues { (_, v) -> v.jsonPrimitive.float }.orEmpty()
     parameters.values.forEach { require(it.isFinite()) { "Parameter values must be finite" } }
-    val includeHidden = request["include_hidden"]?.jsonPrimitive?.booleanOrNull ?: false
-    val includeDeformers = request["include_deformers"]?.jsonPrimitive?.booleanOrNull ?: true
+    val includeHidden = request.optBool("include_hidden")
+    val includeDeformers = request.optBool("include_deformers", default = true)
 
     val typedParameters = parameters.mapKeys { ParameterId(it.key) }
     val geometry = RigCanvasSupport.evaluateExact(model, typedParameters)
@@ -463,8 +475,8 @@ private fun segmentIntersectsRect(
 private fun executeWorkspaceAudit(queries: WorkspaceQueries, request: JsonObject): JsonObject {
     val snapshot = queries.snapshot()
     val puppet = requireNotNull(queries.currentPuppet()) { "No workspace is loaded" }
-    val includeKeyforms = request["include_keyforms"]?.jsonPrimitive?.booleanOrNull ?: true
-    val maxIssues = request["max_issues_per_category"]?.jsonPrimitive?.intOrNull ?: 100
+    val includeKeyforms = request.optBool("include_keyforms", default = true)
+    val maxIssues = request.optInt("max_issues_per_category") ?: 100
 
     // 1. Geometry audit: degenerate and inverted triangles at rest and keyforms.
     var restDegenerateTotal = 0
@@ -701,23 +713,23 @@ private fun executeRenderMotion(
 ): JsonObject {
     val snapshot = queries.snapshot()
     val model = requireNotNull(queries.hitAreaModel()) { "No workspace is loaded" }
-    val clipId = request["clip_id"]?.jsonPrimitive?.contentOrNull
-    val sweepArray = request["sweep"]?.jsonArray
+    val clipId = request.optString("clip_id")
+    val sweepArray = request.optArray("sweep")
     require((clipId != null) xor (sweepArray != null)) { "Provide exactly one of clip_id or sweep" }
 
-    val format = request["format"]?.jsonPrimitive?.contentOrNull ?: "contact_sheet"
-    val fps = request["fps"]?.jsonPrimitive?.doubleOrNull ?: 12.0
+    val format = request.optString("format") ?: "contact_sheet"
+    val fps = request.optDouble("fps") ?: 12.0
     require(fps.isFinite() && fps in 1.0..60.0) { "fps must be between 1 and 60" }
 
-    val background = when (request["background"]?.jsonPrimitive?.contentOrNull ?: "transparent") {
+    val background = when (request.optString("background") ?: "transparent") {
         "checkerboard" -> WorkspaceViewBackground.CHECKERBOARD
         else -> WorkspaceViewBackground.TRANSPARENT
     }
     val defaultLongEdge = if (format == "contact_sheet") 256 else 512
-    val targetLongEdge = request["target_long_edge"]?.jsonPrimitive?.intOrNull ?: defaultLongEdge
+    val targetLongEdge = request.optInt("target_long_edge") ?: defaultLongEdge
     require(targetLongEdge in 64..2048) { "target_long_edge must be between 64 and 2048" }
 
-    val viewFrame = request["viewport"]?.jsonArray?.let { arr ->
+    val viewFrame = request.optArray("viewport")?.let { arr ->
         val l = arr[0].jsonPrimitive.float; val t = arr[1].jsonPrimitive.float
         val r = arr[2].jsonPrimitive.float; val b = arr[3].jsonPrimitive.float
         require(listOf(l, t, r, b).all(Float::isFinite) && r > l && b > t) { "viewport must be finite [left, top, right, bottom] with positive size" }
@@ -731,7 +743,7 @@ private fun executeRenderMotion(
         ),
     )
 
-    val outputPath = request["output_path"]?.jsonPrimitive?.contentOrNull
+    val outputPath = request.optString("output_path")
     val defaults = model.rig.puppet.parameters.associate { it.id.raw to it.default }
 
     val sourceKind: String
@@ -744,18 +756,18 @@ private fun executeRenderMotion(
         val clip = queries.motionClips().firstOrNull { it.id == clipId }
             ?: throw IllegalArgumentException("Motion clip not found: $clipId")
         sourceKind = "clip"
-        start = request["start"]?.jsonPrimitive?.doubleOrNull ?: 0.0
-        end = request["end"]?.jsonPrimitive?.doubleOrNull ?: clip.duration.toDouble()
-        loop = request["loop"]?.jsonPrimitive?.booleanOrNull ?: clip.loop
+        start = request.optDouble("start") ?: 0.0
+        end = request.optDouble("end") ?: clip.duration.toDouble()
+        loop = request.optBool("loop", default = clip.loop)
         sampler = { t ->
             MotionClips.sampleAll(clip, t, loop).mapKeys { it.key.raw }
         }
     } else {
         sourceKind = "sweep"
         val keyframes = parseSweepKeyframes(sweepArray!!, defaults)
-        start = request["start"]?.jsonPrimitive?.doubleOrNull ?: keyframes.first().first
-        end = request["end"]?.jsonPrimitive?.doubleOrNull ?: keyframes.last().first
-        loop = request["loop"]?.jsonPrimitive?.booleanOrNull ?: true
+        start = request.optDouble("start") ?: keyframes.first().first
+        end = request.optDouble("end") ?: keyframes.last().first
+        loop = request.optBool("loop", default = true)
         sampler = { t -> sampleSweep(keyframes, t) }
     }
 
@@ -912,7 +924,7 @@ private fun sampleSweep(keyframes: List<Pair<Double, Map<String, Float>>>, time:
 
 object WorkspaceAgentExtrasSchemas {
     private val s = WorkspaceResultSchema
-    private val number = buildJsonObject { put("type", "number") }
+    private val number = schemaNumber()
     private val pose = s.dictionary(s.number())
 
     val fallbackInspectRequest: JsonObject = s.obj(mapOf(

@@ -6,12 +6,36 @@ import io.github.psd2live.core.RigRefusal
 import io.github.psd2live.core.graph.LogicGraphDocument
 import io.github.psd2live.core.graph.LogicGraphModel
 import io.github.psd2live.core.graph.LogicGraphScript
-import io.github.psd2live.document.*
+import io.github.psd2live.document.RigCollider
+import io.github.psd2live.document.RigDynamicSurface
+import io.github.psd2live.document.RigEditOverlay
+import io.github.psd2live.document.RigLogicGraphEdit
+import io.github.psd2live.document.RigLogicLink
+import io.github.psd2live.document.RigLogicMachine
+import io.github.psd2live.document.RigLogicNode
+import io.github.psd2live.document.RigLogicState
+import io.github.psd2live.document.RigMeshCollider
+import io.github.psd2live.document.TouchPolicy
 import io.github.psd2live.format.model.GraphOpIR
 import io.github.psd2live.format.model.SmStateIR
 import io.github.psd2live.format.model.StateMachineIR
 import io.github.psd2live.project.WorkspaceDocument
-import kotlinx.serialization.json.*
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.float
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
 
 /**
  * ABI 1.6 runtime extension authoring and inspection operations:
@@ -102,7 +126,7 @@ object WorkspaceRuntimeExtensionEdits {
         val next = when (operation.operation) {
             SURFACE_PUT -> edits.copy(dynamicSurfaces = putSurface(edits.dynamicSurfaces, model, request))
             SURFACE_DELETE -> {
-                val id = request.getValue("id").jsonPrimitive.content
+                val id = request.reqString("id")
                 RigRefusal.found(edits.dynamicSurfaces.any { it.id == id }, "surface:$id") { "Dynamic surface not found: $id" }
                 edits.copy(dynamicSurfaces = edits.dynamicSurfaces.filterNot { it.id == id })
             }
@@ -111,25 +135,15 @@ object WorkspaceRuntimeExtensionEdits {
             GRAPH_PUT -> edits.copy(logicGraph = putLogicGraph(edits.logicGraph, request).takeUnless { it.isEmpty })
             GRAPH_MACHINE_PUT -> edits.copy(logicGraph = putLogicMachine(edits.logicGraph, request).takeUnless { it.isEmpty })
             GRAPH_MACHINE_DELETE -> {
-                val id = request.getValue("id").jsonPrimitive.content.trim()
+                val id = request.reqString("id").trim()
                 val current = edits.logicGraph
                 RigRefusal.found(current != null && current.machines.any { it.id == id }, "state_machine:$id") {
                     "State machine not found: $id"
                 }
                 val remaining = current!!.machines.filterNot { it.id == id }
-                val targetPattern = Regex("""\bstate\.${Regex.escape(id)}\s*=""")
-                val cleanedScript = current.script.lines().filterNot { line ->
-                    val trimmed = line.trim()
-                    trimmed.startsWith("if") && targetPattern.containsMatchIn(trimmed)
-                }.filter { it.isNotBlank() }.joinToString("\n")
-                val compiled = LogicGraphScript.compile(cleanedScript, toIrMachines(remaining))
-                require(compiled.errors.isEmpty()) {
-                    "Cannot delete state machine '$id' while script still references it: ${compiled.errors.joinToString("; ")}"
-                }
-                val lifted = if (cleanedScript.isBlank()) {
-                    LogicGraphDocument(emptyList(), emptyList(), remaining)
-                } else {
-                    LogicGraphModel.fromIr(compiled.graph, remaining, current.nodes)
+                val cleanedScript = stripMachineTransitions(current.script, id).joinToString("\n")
+                val lifted = compileAndLift(cleanedScript, remaining, current.nodes) {
+                    "Cannot delete state machine '$id' while script still references it: $it"
                 }
                 val updated = RigLogicGraphEdit(
                     script = cleanedScript,
@@ -142,13 +156,13 @@ object WorkspaceRuntimeExtensionEdits {
             GRAPH_CLEAR -> edits.copy(logicGraph = null)
             COLLIDER_PUT -> edits.copy(colliders = putCollider(edits, model, request))
             COLLIDER_DELETE -> {
-                val id = request.getValue("id").jsonPrimitive.content
+                val id = request.reqString("id")
                 RigRefusal.found(edits.colliders.any { it.id == id }, "collider:$id") { "Collider not found: $id" }
                 edits.copy(colliders = edits.colliders.filterNot { it.id == id })
             }
             COLLIDER_MESH_PUT -> edits.copy(meshColliders = putMeshCollider(edits.meshColliders, model, request))
             COLLIDER_MESH_DELETE -> {
-                val meshId = stripMeshPrefix(request.getValue("mesh").jsonPrimitive.content)
+                val meshId = stripMeshPrefix(request.reqString("mesh"))
                 RigRefusal.found(edits.meshColliders.any { it.meshId == meshId }, "mesh_collider:$meshId") {
                     "Mesh collider not found for mesh: $meshId"
                 }
@@ -159,18 +173,53 @@ object WorkspaceRuntimeExtensionEdits {
         return if (next == edits) document else document.copy(rigEdits = next)
     }
 
+    private fun JsonObject.optAliasString(primary: String, alias: String): String? =
+        optString(primary) ?: optString(alias)
+
+    private fun JsonObject.optAliasFloat(primary: String, alias: String): Float? =
+        optFloat(primary) ?: optFloat(alias)
+
+    private fun JsonObject.reqAliasString(primary: String, alias: String): String =
+        (optAliasString(primary, alias) ?: throw IllegalArgumentException("Logic link requires '$primary'")).trim()
+
+    private fun JsonObject.optSimIds(): List<String>? =
+        optStringList("sim_ids")?.map(String::trim)?.filter(String::isNotEmpty)?.distinct()
+
+    private fun stripMachineTransitions(script: String, machineId: String): List<String> {
+        val targetPattern = Regex("""\bstate\.${Regex.escape(machineId)}\s*=""")
+        return script.lines().filterNot { line ->
+            val trimmed = line.trim()
+            trimmed.startsWith("if") && targetPattern.containsMatchIn(trimmed)
+        }.filter { it.isNotBlank() }
+    }
+
+    private fun compileAndLift(
+        script: String,
+        machines: List<RigLogicMachine>,
+        prevNodes: List<RigLogicNode>,
+        errorMessage: (String) -> String,
+    ): LogicGraphDocument {
+        val compiled = LogicGraphScript.compile(script, toIrMachines(machines))
+        require(compiled.errors.isEmpty()) { errorMessage(compiled.errors.joinToString("; ")) }
+        return if (script.isBlank()) {
+            LogicGraphDocument(emptyList(), emptyList(), machines)
+        } else {
+            LogicGraphModel.fromIr(compiled.graph, machines, prevNodes)
+        }
+    }
+
     private fun putSurface(currentList: List<RigDynamicSurface>, model: RigPreviewModel, request: JsonObject): List<RigDynamicSurface> {
-        val id = request.getValue("id").jsonPrimitive.content.trim()
+        val id = request.reqString("id").trim()
         require(id.isNotBlank()) { "Surface id must not be blank" }
         val existing = currentList.firstOrNull { it.id == id }
-        val newId = request["new_id"]?.jsonPrimitive?.contentOrNull?.trim() ?: id
+        val newId = request.optString("new_id")?.trim() ?: id
         require(newId.isNotBlank()) { "Surface new_id must not be blank" }
         RigRefusal.free(newId == id || currentList.none { it.id == newId }, "surface:$newId") {
             "Dynamic surface ID already exists: $newId"
         }
 
         val knownMeshes = knownMeshVertexCounts(model)
-        val meshId = request["mesh"]?.jsonPrimitive?.contentOrNull?.let(::stripMeshPrefix)
+        val meshId = request.optString("mesh")?.let(::stripMeshPrefix)
             ?: existing?.meshId
             ?: throw IllegalArgumentException("A new dynamic surface requires 'mesh'")
         if (existing?.meshId != meshId) {
@@ -178,9 +227,9 @@ object WorkspaceRuntimeExtensionEdits {
         }
 
         fun corner(pairKey: String, uKey: String, vKey: String, defU: Float, defV: Float): Pair<Float, Float> {
-            val arr = request[pairKey]?.jsonArray
-            val u = arr?.getOrNull(0)?.jsonPrimitive?.float ?: request[uKey]?.jsonPrimitive?.floatOrNull ?: defU
-            val v = arr?.getOrNull(1)?.jsonPrimitive?.float ?: request[vKey]?.jsonPrimitive?.floatOrNull ?: defV
+            val arr = request.optArray(pairKey)
+            val u = arr?.getOrNull(0)?.jsonPrimitive?.float ?: request.optFloat(uKey) ?: defU
+            val v = arr?.getOrNull(1)?.jsonPrimitive?.float ?: request.optFloat(vKey) ?: defV
             require(u.isFinite() && v.isFinite()) { "Surface UV coordinates must be finite" }
             return u to v
         }
@@ -208,17 +257,17 @@ object WorkspaceRuntimeExtensionEdits {
     private fun putTouchPolicies(current: Map<String, Int>, model: RigPreviewModel, request: JsonObject): Map<String, Int> {
         val knownMeshes = knownMeshVertexCounts(model)
         val updates = LinkedHashMap<String, String>()
-        request["policies"]?.jsonObject?.forEach { (rawMesh, valEl) ->
+        request.optObject("policies")?.forEach { (rawMesh, valEl) ->
             updates[stripMeshPrefix(rawMesh)] = valEl.jsonPrimitive.content.lowercase()
         }
-        val singlePolicy = request["policy"]?.jsonPrimitive?.contentOrNull?.lowercase()
-        request["mesh"]?.jsonPrimitive?.contentOrNull?.let { rawMesh ->
+        val singlePolicy = request.optString("policy")?.lowercase()
+        request.optString("mesh")?.let { rawMesh ->
             requireNotNull(singlePolicy) { "Provide 'policy' when setting 'mesh'" }
             updates[stripMeshPrefix(rawMesh)] = singlePolicy
         }
-        request["meshes"]?.jsonArray?.forEach { rawEl ->
+        request.optStringList("meshes")?.forEach { rawMesh ->
             requireNotNull(singlePolicy) { "Provide 'policy' when setting 'meshes'" }
-            updates[stripMeshPrefix(rawEl.jsonPrimitive.content)] = singlePolicy
+            updates[stripMeshPrefix(rawMesh)] = singlePolicy
         }
         require(updates.isNotEmpty()) { "Provide 'policies', or 'mesh'/'meshes' with 'policy'" }
 
@@ -239,10 +288,10 @@ object WorkspaceRuntimeExtensionEdits {
     }
 
     private fun deleteTouchPolicies(current: Map<String, Int>, request: JsonObject): Map<String, Int> {
-        if (request["all"]?.jsonPrimitive?.booleanOrNull == true) return emptyMap()
+        if (request.optBool("all")) return emptyMap()
         val targets = LinkedHashSet<String>()
-        request["mesh"]?.jsonPrimitive?.contentOrNull?.let { targets += stripMeshPrefix(it) }
-        request["meshes"]?.jsonArray?.forEach { targets += stripMeshPrefix(it.jsonPrimitive.content) }
+        request.optString("mesh")?.let { targets += stripMeshPrefix(it) }
+        request.optStringList("meshes")?.forEach { targets += stripMeshPrefix(it) }
         require(targets.isNotEmpty()) { "Provide 'mesh', 'meshes', or 'all=true'" }
         val next = LinkedHashMap(current)
         targets.forEach(next::remove)
@@ -250,29 +299,28 @@ object WorkspaceRuntimeExtensionEdits {
     }
 
     private fun parseStateMachine(obj: JsonObject): RigLogicMachine {
-        val id = obj.getValue("id").jsonPrimitive.content.trim()
+        val id = obj.reqString("id").trim()
         require(id.isNotBlank()) { "State machine id must not be blank" }
-        val states = obj.getValue("states").jsonArray.map { stEl ->
+        val states = obj.reqArray("states").map { stEl ->
             val st = stEl.jsonObject
-            val stId = st.getValue("id").jsonPrimitive.content.trim()
-            val fadeIn = st["fade_in"]?.jsonPrimitive?.floatOrNull ?: st["fadeIn"]?.jsonPrimitive?.floatOrNull ?: 0.2f
+            val stId = st.reqString("id").trim()
+            val fadeIn = st.optAliasFloat("fade_in", "fadeIn") ?: 0.2f
             require(fadeIn.isFinite() && fadeIn >= 0f) { "State fade_in must be >= 0" }
             RigLogicState(
                 id = stId,
-                clipId = (st["clip_id"] ?: st["clipId"])?.jsonPrimitive?.contentOrNull?.takeIf(String::isNotBlank),
-                layer = st["layer"]?.jsonPrimitive?.intOrNull ?: 0,
+                clipId = st.optAliasString("clip_id", "clipId")?.takeIf(String::isNotBlank),
+                layer = st.optInt("layer") ?: 0,
                 fadeIn = fadeIn,
-                onFinish = (st["on_finish"] ?: st["onFinish"])?.jsonPrimitive?.contentOrNull?.takeIf(String::isNotBlank),
-                expressionId = (st["expression_id"] ?: st["expressionId"])?.jsonPrimitive?.contentOrNull?.takeIf(String::isNotBlank),
-                x = st["x"]?.jsonPrimitive?.floatOrNull ?: 0f,
-                y = st["y"]?.jsonPrimitive?.floatOrNull ?: 0f,
+                onFinish = st.optAliasString("on_finish", "onFinish")?.takeIf(String::isNotBlank),
+                expressionId = st.optAliasString("expression_id", "expressionId")?.takeIf(String::isNotBlank),
+                x = st.optFloat("x") ?: 0f,
+                y = st.optFloat("y") ?: 0f,
             )
         }
         require(states.isNotEmpty()) { "State machine '$id' must define at least one state" }
         val stateIds = states.map { it.id }
         require(stateIds.distinct().size == stateIds.size) { "State machine '$id' contains duplicate state IDs" }
-        val initial = (obj["initial_state"] ?: obj["initialState"])?.jsonPrimitive?.contentOrNull?.trim()
-            ?: states.first().id
+        val initial = obj.optAliasString("initial_state", "initialState")?.trim() ?: states.first().id
         require(initial in stateIds) { "State machine '$id' initial_state '$initial' is not in states $stateIds" }
         for (st in states) {
             if (st.onFinish != null) {
@@ -285,30 +333,29 @@ object WorkspaceRuntimeExtensionEdits {
     }
 
     private fun parseLogicNode(obj: JsonObject): RigLogicNode {
-        val id = obj.getValue("id").jsonPrimitive.content.trim()
-        val kind = obj.getValue("kind").jsonPrimitive.content.trim()
+        val id = obj.reqString("id").trim()
+        val kind = obj.reqString("kind").trim()
         require(LogicGraphModel.let { io.github.psd2live.core.graph.LogicNodeKind.entries.any { k -> k.id == kind } }) {
             "Unknown logic node kind '$kind'"
         }
         return RigLogicNode(
             id = id,
             kind = kind,
-            x = obj["x"]?.jsonPrimitive?.floatOrNull ?: 0f,
-            y = obj["y"]?.jsonPrimitive?.floatOrNull ?: 0f,
-            collapsed = obj["collapsed"]?.jsonPrimitive?.booleanOrNull ?: false,
-            muted = obj["muted"]?.jsonPrimitive?.booleanOrNull ?: false,
-            config = obj["config"]?.jsonObject?.mapValues { it.value.jsonPrimitive.content }.orEmpty(),
-            defaults = obj["defaults"]?.jsonObject?.mapValues { it.value.jsonPrimitive.float }.orEmpty(),
+            x = obj.optFloat("x") ?: 0f,
+            y = obj.optFloat("y") ?: 0f,
+            collapsed = obj.optBool("collapsed"),
+            muted = obj.optBool("muted"),
+            config = obj.optObject("config")?.mapValues { it.value.jsonPrimitive.content }.orEmpty(),
+            defaults = obj.optObject("defaults")?.mapValues { it.value.jsonPrimitive.float }.orEmpty(),
         )
     }
 
-    private fun parseLogicLink(obj: JsonObject): RigLogicLink {
-        val fromNode = requireNotNull(obj["from_node"] ?: obj["fromNode"]) { "Logic link requires 'from_node'" }.jsonPrimitive.content.trim()
-        val fromSocket = requireNotNull(obj["from_socket"] ?: obj["fromSocket"]) { "Logic link requires 'from_socket'" }.jsonPrimitive.content.trim()
-        val toNode = requireNotNull(obj["to_node"] ?: obj["toNode"]) { "Logic link requires 'to_node'" }.jsonPrimitive.content.trim()
-        val toSocket = requireNotNull(obj["to_socket"] ?: obj["toSocket"]) { "Logic link requires 'to_socket'" }.jsonPrimitive.content.trim()
-        return RigLogicLink(fromNode = fromNode, fromSocket = fromSocket, toNode = toNode, toSocket = toSocket)
-    }
+    private fun parseLogicLink(obj: JsonObject): RigLogicLink = RigLogicLink(
+        fromNode = obj.reqAliasString("from_node", "fromNode"),
+        fromSocket = obj.reqAliasString("from_socket", "fromSocket"),
+        toNode = obj.reqAliasString("to_node", "toNode"),
+        toSocket = obj.reqAliasString("to_socket", "toSocket"),
+    )
 
     private fun toIrMachines(machines: List<RigLogicMachine>): List<StateMachineIR> = machines.map { sm ->
         StateMachineIR(
@@ -328,40 +375,32 @@ object WorkspaceRuntimeExtensionEdits {
     }
 
     fun buildAndValidateLogicGraph(existing: RigLogicGraphEdit?, request: JsonObject): Pair<RigLogicGraphEdit, LogicGraphScript.CompileResult> {
-        val replace = request["replace"]?.jsonPrimitive?.booleanOrNull == true
+        val replace = request.optBool("replace")
         val base = if (replace) null else existing
-        val machines = request["machines"]?.jsonArray?.map { parseStateMachine(it.jsonObject) }
+        val machines = request.optArray("machines")?.map { parseStateMachine(it.jsonObject) }
             ?: base?.machines.orEmpty()
         require(machines.map { it.id }.distinct().size == machines.size) { "Duplicate state machine IDs" }
 
-        val hasScript = "script" in request && request["script"] !is JsonNull
-        val hasNodes = "nodes" in request && request["nodes"] !is JsonNull
-        val hasLinks = "links" in request && request["links"] !is JsonNull
+        val scriptArg = request.optString("script")
+        val nodesArg = request.optArray("nodes")
+        val linksArg = request.optArray("links")
 
-        val explicitNodes = if (hasNodes) request.getValue("nodes").jsonArray.map { parseLogicNode(it.jsonObject) } else null
+        val explicitNodes = nodesArg?.map { parseLogicNode(it.jsonObject) }
         if (explicitNodes != null) {
             require(explicitNodes.map { it.id }.distinct().size == explicitNodes.size) { "Duplicate logic node IDs" }
         }
-        val explicitLinks = if (hasLinks) request.getValue("links").jsonArray.map { parseLogicLink(it.jsonObject) } else null
+        val explicitLinks = linksArg?.map { parseLogicLink(it.jsonObject) }
 
         val edit = when {
-            hasScript && explicitNodes != null -> {
-                val script = request.getValue("script").jsonPrimitive.content
+            scriptArg != null && explicitNodes != null -> {
                 val links = explicitLinks ?: base?.links.orEmpty()
-                RigLogicGraphEdit(script = script, machines = machines, nodes = explicitNodes, links = links)
+                RigLogicGraphEdit(script = scriptArg, machines = machines, nodes = explicitNodes, links = links)
             }
-            hasScript -> {
-                val script = request.getValue("script").jsonPrimitive.content
-                val compileCheck = LogicGraphScript.compile(script, toIrMachines(machines))
-                require(compileCheck.errors.isEmpty()) {
-                    "Logic graph script compilation failed: ${compileCheck.errors.joinToString("; ")}"
+            scriptArg != null -> {
+                val lifted = compileAndLift(scriptArg, machines, base?.nodes.orEmpty()) {
+                    "Logic graph script compilation failed: $it"
                 }
-                val lifted = if (script.isBlank()) {
-                    LogicGraphDocument(nodes = emptyList(), links = emptyList(), machines = machines)
-                } else {
-                    LogicGraphModel.fromIr(compileCheck.graph, machines, base?.nodes.orEmpty())
-                }
-                RigLogicGraphEdit(script = script, machines = machines, nodes = lifted.nodes, links = lifted.links)
+                RigLogicGraphEdit(script = scriptArg, machines = machines, nodes = lifted.nodes, links = lifted.links)
             }
             explicitNodes != null || explicitLinks != null -> {
                 val nodes = explicitNodes ?: base?.nodes.orEmpty()
@@ -373,18 +412,14 @@ object WorkspaceRuntimeExtensionEdits {
                         }
                     }
                 }
-                val doc = LogicGraphDocument(nodes = nodes, links = links, machines = machines)
-                doc.toEdit()
+                LogicGraphDocument(nodes = nodes, links = links, machines = machines).toEdit()
             }
-            else -> {
-                val script = base?.script.orEmpty()
-                RigLogicGraphEdit(
-                    script = script,
-                    machines = machines,
-                    nodes = base?.nodes.orEmpty(),
-                    links = base?.links.orEmpty(),
-                )
-            }
+            else -> RigLogicGraphEdit(
+                script = base?.script.orEmpty(),
+                machines = machines,
+                nodes = base?.nodes.orEmpty(),
+                links = base?.links.orEmpty(),
+            )
         }
 
         val compiled = LogicGraphScript.compile(edit.script, toIrMachines(edit.machines))
@@ -407,44 +442,32 @@ object WorkspaceRuntimeExtensionEdits {
             current.machines + machine
         }
         // Optional convenience transitions: append or update `if (<cond>) { state.<id> = "<to>"; }` lines when supplied.
-        val transitions = request["transitions"]?.jsonArray?.map { trEl ->
+        val transitions = request.optArray("transitions")?.map { trEl ->
             val tr = trEl.jsonObject
-            val to = tr.getValue("to").jsonPrimitive.content.trim()
+            val to = tr.reqString("to").trim()
             require(machine.states.any { it.id == to }) {
                 "Transition target state '$to' does not exist in state machine '${machine.id}'"
             }
-            val from = tr["from"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf(String::isNotEmpty)
+            val from = tr.optString("from")?.trim()?.takeIf(String::isNotEmpty)
             if (from != null) {
                 require(machine.states.any { it.id == from }) {
                     "Transition source state '$from' does not exist in state machine '${machine.id}'"
                 }
             }
-            val cond = tr.getValue("condition").jsonPrimitive.content.trim()
+            val cond = tr.reqString("condition").trim()
             require(cond.isNotEmpty()) { "Transition condition must not be empty" }
             Triple(from, to, cond)
         }
-        var script = current.script
-        if (transitions != null) {
-            // Strip previous `state.<machine.id> =` transition lines before appending the updated set.
-            val targetPattern = Regex("""\bstate\.${Regex.escape(machine.id)}\s*=""")
-            val keptLines = script.lines().filterNot { line ->
-                val trimmed = line.trim()
-                trimmed.startsWith("if") && targetPattern.containsMatchIn(trimmed)
-            }.filter { it.isNotBlank() }
+        val script = if (transitions != null) {
+            val keptLines = stripMachineTransitions(current.script, machine.id)
             val trLines = transitions.map { (from, to, cond) ->
                 val fullCond = if (from == null) cond else "(state_is(\"${machine.id}\", \"$from\") && ($cond))"
                 "if ($fullCond) { state.${machine.id} = \"$to\"; }"
             }
-            script = (keptLines + trLines).joinToString("\n")
-        }
-        val compiled = LogicGraphScript.compile(script, toIrMachines(nextMachines))
-        require(compiled.errors.isEmpty()) {
-            "Logic graph compilation failed after updating state machine '${machine.id}': ${compiled.errors.joinToString("; ")}"
-        }
-        val lifted = if (script.isBlank()) {
-            LogicGraphDocument(emptyList(), emptyList(), nextMachines)
-        } else {
-            LogicGraphModel.fromIr(compiled.graph, nextMachines, current.nodes)
+            (keptLines + trLines).joinToString("\n")
+        } else current.script
+        val lifted = compileAndLift(script, nextMachines, current.nodes) {
+            "Logic graph compilation failed after updating state machine '${machine.id}': $it"
         }
         return RigLogicGraphEdit(
             script = script,
@@ -468,17 +491,17 @@ object WorkspaceRuntimeExtensionEdits {
 
     private fun putCollider(edits: RigEditOverlay, model: RigPreviewModel, request: JsonObject): List<RigCollider> {
         val currentList = edits.colliders
-        val id = request.getValue("id").jsonPrimitive.content.trim()
+        val id = request.reqString("id").trim()
         require(id.isNotBlank()) { "Collider id must not be blank" }
         require('#' !in id) { "Standalone collider id '$id' must not contain '#'" }
         val existing = currentList.firstOrNull { it.id == id }
-        val newId = request["new_id"]?.jsonPrimitive?.contentOrNull?.trim() ?: id
+        val newId = request.optString("new_id")?.trim() ?: id
         require(newId.isNotBlank() && '#' !in newId) { "Standalone collider new_id must not be blank or contain '#'" }
         RigRefusal.free(newId == id || currentList.none { it.id == newId }, "collider:$newId") {
             "Collider ID already exists: $newId"
         }
 
-        val unbind = request["unbind"]?.jsonPrimitive?.booleanOrNull == true
+        val unbind = request.optBool("unbind")
         val hasMesh = "mesh" in request
         val hasDeformer = "deformer" in request
         require(!(hasMesh && request["mesh"] !is JsonNull && hasDeformer && request["deformer"] !is JsonNull)) {
@@ -495,19 +518,17 @@ object WorkspaceRuntimeExtensionEdits {
             deformerId = null
         } else {
             if (hasMesh) {
-                val raw = request["mesh"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.contentOrNull
-                meshId = raw?.let(::stripMeshPrefix)
+                meshId = request.optString("mesh")?.let(::stripMeshPrefix)
                 if (meshId != null) deformerId = null
             }
             if (hasDeformer) {
-                val raw = request["deformer"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.contentOrNull
-                deformerId = raw?.let(::stripDeformerPrefix)
+                deformerId = request.optString("deformer")?.let(::stripDeformerPrefix)
                 if (deformerId != null) meshId = null
             }
         }
 
-        val vertexA = request["vertex_a"]?.jsonPrimitive?.intOrNull ?: existing?.vertexA ?: 0
-        val vertexB = request["vertex_b"]?.jsonPrimitive?.intOrNull
+        val vertexA = request.optInt("vertex_a") ?: existing?.vertexA ?: 0
+        val vertexB = request.optInt("vertex_b")
             ?: (if ("vertex_a" in request && existing == null) vertexA else existing?.vertexB ?: vertexA)
 
         if (meshId != null) {
@@ -521,16 +542,16 @@ object WorkspaceRuntimeExtensionEdits {
             RigRefusal.found(deformerId in deformers, "deformer:$deformerId") { "Deformer or bone not found: $deformerId" }
         }
 
-        val ax = request["ax"]?.jsonPrimitive?.floatOrNull ?: existing?.ax ?: 0f
-        val ay = request["ay"]?.jsonPrimitive?.floatOrNull ?: existing?.ay ?: 0f
-        val bx = request["bx"]?.jsonPrimitive?.floatOrNull ?: existing?.bx ?: ax
-        val by = request["by"]?.jsonPrimitive?.floatOrNull ?: existing?.by ?: ay
+        val ax = request.optFloat("ax") ?: existing?.ax ?: 0f
+        val ay = request.optFloat("ay") ?: existing?.ay ?: 0f
+        val bx = request.optFloat("bx") ?: existing?.bx ?: ax
+        val by = request.optFloat("by") ?: existing?.by ?: ay
 
-        val radiusA = request["radius_a"]?.jsonPrimitive?.floatOrNull
-            ?: request["radius"]?.jsonPrimitive?.floatOrNull
+        val radiusA = request.optFloat("radius_a")
+            ?: request.optFloat("radius")
             ?: existing?.radiusA
             ?: throw IllegalArgumentException("A new collider requires 'radius_a' (or 'radius')")
-        val radiusB = request["radius_b"]?.jsonPrimitive?.floatOrNull
+        val radiusB = request.optFloat("radius_b")
             ?: when {
                 "radius" in request && "radius_a" !in request -> radiusA
                 ("radius_a" in request || "radius" in request) && existing == null -> radiusA
@@ -538,7 +559,7 @@ object WorkspaceRuntimeExtensionEdits {
             }
 
         val defaultCapsule = (meshId != null && vertexA != vertexB) || ax != bx || ay != by || radiusA != radiusB
-        val capsule = request["capsule"]?.jsonPrimitive?.booleanOrNull ?: existing?.capsule ?: defaultCapsule
+        val capsule = request.optBoolOrNull("capsule") ?: existing?.capsule ?: defaultCapsule
         val pairAnchors = if (meshId != null) {
             val canvasMesh = io.github.psd2live.rig.model.restMeshesToCanvasSpaceRig(model.rig.puppet)
                 .drawables.firstOrNull { it.id.raw == meshId }?.mesh
@@ -558,16 +579,15 @@ object WorkspaceRuntimeExtensionEdits {
             by = by,
             radiusA = radiusA,
             radiusB = radiusB,
-            friction = request["friction"]?.jsonPrimitive?.floatOrNull ?: existing?.friction ?: 0f,
+            friction = request.optFloat("friction") ?: existing?.friction ?: 0f,
             mode = parseColliderMode(request["mode"], existing?.mode ?: 0),
-            stiffness = request["stiffness"]?.jsonPrimitive?.floatOrNull ?: existing?.stiffness ?: 1f,
-            restitution = request["restitution"]?.jsonPrimitive?.floatOrNull ?: existing?.restitution ?: 0f,
-            normalAngle = request["normal_angle"]?.jsonPrimitive?.floatOrNull ?: existing?.normalAngle ?: 90f,
-            openArcStart = request["open_arc_start"]?.jsonPrimitive?.floatOrNull ?: existing?.openArcStart ?: 0f,
-            openArcSweep = request["open_arc_sweep"]?.jsonPrimitive?.floatOrNull ?: existing?.openArcSweep ?: 0f,
-            inside = request["inside"]?.jsonPrimitive?.booleanOrNull ?: existing?.inside ?: false,
-            simIds = request["sim_ids"]?.jsonArray?.map { it.jsonPrimitive.content.trim() }?.filter(String::isNotEmpty)?.distinct()
-                ?: existing?.simIds.orEmpty(),
+            stiffness = request.optFloat("stiffness") ?: existing?.stiffness ?: 1f,
+            restitution = request.optFloat("restitution") ?: existing?.restitution ?: 0f,
+            normalAngle = request.optFloat("normal_angle") ?: existing?.normalAngle ?: 90f,
+            openArcStart = request.optFloat("open_arc_start") ?: existing?.openArcStart ?: 0f,
+            openArcSweep = request.optFloat("open_arc_sweep") ?: existing?.openArcSweep ?: 0f,
+            inside = request.optBoolOrNull("inside") ?: existing?.inside ?: false,
+            simIds = request.optSimIds() ?: existing?.simIds.orEmpty(),
             anchorAX = pairAnchors?.get(0),
             anchorAY = pairAnchors?.get(1),
             anchorBX = pairAnchors?.get(2),
@@ -581,39 +601,36 @@ object WorkspaceRuntimeExtensionEdits {
     }
 
     private fun putMeshCollider(currentList: List<RigMeshCollider>, model: RigPreviewModel, request: JsonObject): List<RigMeshCollider> {
-        val meshId = stripMeshPrefix(request.getValue("mesh").jsonPrimitive.content)
+        val meshId = stripMeshPrefix(request.reqString("mesh"))
         val existing = currentList.firstOrNull { it.meshId == meshId }
         if (existing == null) {
             val meshVertices = knownMeshVertexCounts(model)
             RigRefusal.found(meshId in meshVertices, "mesh:$meshId") { "Mesh not found: $meshId" }
         }
+        val openEdges = request.optArray("open_edges")?.map { it.jsonPrimitive.int }?.distinct()?.sorted()
+            ?: existing?.openEdges.orEmpty()
+        val openEdgeAnchors = if (openEdges.isEmpty()) emptyList() else {
+            val canvasMesh = io.github.psd2live.rig.model.restMeshesToCanvasSpaceRig(model.rig.puppet)
+                .drawables.firstOrNull { it.id.raw == meshId }?.mesh
+            if (canvasMesh != null) io.github.psd2live.core.MeshSpatialResampler.captureOpenEdgeAnchors(openEdges, canvasMesh.positions, canvasMesh.indices)
+            else existing?.openEdgeAnchors.orEmpty()
+        }
         val updated = RigMeshCollider(
             meshId = meshId,
-            friction = request["friction"]?.jsonPrimitive?.floatOrNull ?: existing?.friction ?: 0.2f,
-            margin = request["margin"]?.jsonPrimitive?.floatOrNull ?: existing?.margin ?: 1.0f,
+            friction = request.optFloat("friction") ?: existing?.friction ?: 0.2f,
+            margin = request.optFloat("margin") ?: existing?.margin ?: 1.0f,
             mode = parseColliderMode(request["mode"], existing?.mode ?: 0),
-            extendTop = request["extend_top"]?.jsonPrimitive?.floatOrNull ?: existing?.extendTop ?: 0f,
-            extendBottom = request["extend_bottom"]?.jsonPrimitive?.floatOrNull ?: existing?.extendBottom ?: 0f,
-            extendLeft = request["extend_left"]?.jsonPrimitive?.floatOrNull ?: existing?.extendLeft ?: 0f,
-            extendRight = request["extend_right"]?.jsonPrimitive?.floatOrNull ?: existing?.extendRight ?: 0f,
-            stiffness = request["stiffness"]?.jsonPrimitive?.floatOrNull ?: existing?.stiffness ?: 1f,
-            restitution = request["restitution"]?.jsonPrimitive?.floatOrNull ?: existing?.restitution ?: 0f,
-            normalAngle = request["normal_angle"]?.jsonPrimitive?.floatOrNull ?: existing?.normalAngle ?: 90f,
-            simIds = request["sim_ids"]?.jsonArray?.map { it.jsonPrimitive.content.trim() }?.filter(String::isNotEmpty)?.distinct()
-                ?: existing?.simIds.orEmpty(),
-            openEdges = (request["open_edges"]?.jsonArray?.map { it.jsonPrimitive.int }?.distinct()?.sorted()
-                ?: existing?.openEdges.orEmpty()),
-            inside = request["inside"]?.jsonPrimitive?.booleanOrNull ?: existing?.inside ?: false,
-            openEdgeAnchors = run {
-                val nextOpen = request["open_edges"]?.jsonArray?.map { it.jsonPrimitive.int }?.distinct()?.sorted()
-                    ?: existing?.openEdges.orEmpty()
-                if (nextOpen.isEmpty()) emptyList() else {
-                    val canvasMesh = io.github.psd2live.rig.model.restMeshesToCanvasSpaceRig(model.rig.puppet)
-                        .drawables.firstOrNull { it.id.raw == meshId }?.mesh
-                    if (canvasMesh != null) io.github.psd2live.core.MeshSpatialResampler.captureOpenEdgeAnchors(nextOpen, canvasMesh.positions, canvasMesh.indices)
-                    else existing?.openEdgeAnchors.orEmpty()
-                }
-            },
+            extendTop = request.optFloat("extend_top") ?: existing?.extendTop ?: 0f,
+            extendBottom = request.optFloat("extend_bottom") ?: existing?.extendBottom ?: 0f,
+            extendLeft = request.optFloat("extend_left") ?: existing?.extendLeft ?: 0f,
+            extendRight = request.optFloat("extend_right") ?: existing?.extendRight ?: 0f,
+            stiffness = request.optFloat("stiffness") ?: existing?.stiffness ?: 1f,
+            restitution = request.optFloat("restitution") ?: existing?.restitution ?: 0f,
+            normalAngle = request.optFloat("normal_angle") ?: existing?.normalAngle ?: 90f,
+            simIds = request.optSimIds() ?: existing?.simIds.orEmpty(),
+            openEdges = openEdges,
+            inside = request.optBoolOrNull("inside") ?: existing?.inside ?: false,
+            openEdgeAnchors = openEdgeAnchors,
         )
         return if (existing != null) {
             currentList.map { if (it.meshId == meshId) updated else it }
@@ -812,16 +829,17 @@ object WorkspaceRuntimeExtensionEdits {
     }
 
     fun compilePreviewJson(request: JsonObject): JsonObject {
-        val machines = request["machines"]?.jsonArray?.map { parseStateMachine(it.jsonObject) }.orEmpty()
-        val hasNodes = "nodes" in request && request["nodes"] !is JsonNull
-        val script = if ("script" in request && request["script"] !is JsonNull) {
-            request.getValue("script").jsonPrimitive.content
-        } else if (hasNodes) {
-            val nodes = request.getValue("nodes").jsonArray.map { parseLogicNode(it.jsonObject) }
-            val links = request["links"]?.jsonArray?.map { parseLogicLink(it.jsonObject) }.orEmpty()
-            LogicGraphDocument(nodes = nodes, links = links, machines = machines).toScript()
-        } else {
-            ""
+        val machines = request.optArray("machines")?.map { parseStateMachine(it.jsonObject) }.orEmpty()
+        val scriptArg = request.optString("script")
+        val nodesArg = request.optArray("nodes")
+        val script = when {
+            scriptArg != null -> scriptArg
+            nodesArg != null -> {
+                val nodes = nodesArg.map { parseLogicNode(it.jsonObject) }
+                val links = request.optArray("links")?.map { parseLogicLink(it.jsonObject) }.orEmpty()
+                LogicGraphDocument(nodes = nodes, links = links, machines = machines).toScript()
+            }
+            else -> ""
         }
         val res = LogicGraphScript.compile(script, toIrMachines(machines))
         val ir = res.graph
@@ -862,68 +880,68 @@ object WorkspaceRuntimeExtensionSchemas {
     private val uvPair = s.vector(2)
     private val policyEnum = s.choices("passthrough", "interactive", "occluder", "default")
     private val colliderModeEnum = s.choices("exclude", "side_envelope", "one_way", "one_way_floor", "contain", "force_field")
+    private val colliderModeOutEnum = s.choices("exclude", "side_envelope", "one_way", "contain", "force_field")
+
+    private fun colliderCommonProps(modeSchema: JsonObject): Map<String, JsonObject> = mapOf(
+        "friction" to s.number(0, 1),
+        "mode" to modeSchema,
+        "stiffness" to s.number(0.05, 1),
+        "restitution" to s.number(0, 1),
+        "normal_angle" to s.number(),
+        "inside" to s.boolean(),
+        "sim_ids" to s.array(s.handle()),
+    )
+    private val colliderInCommon = colliderCommonProps(colliderModeEnum)
+    private val colliderOutCommon = colliderCommonProps(colliderModeOutEnum)
+    private val meshColliderExtraProps = mapOf(
+        "margin" to s.number(0),
+        "extend_top" to s.number(), "extend_bottom" to s.number(), "extend_left" to s.number(), "extend_right" to s.number(),
+        "open_edges" to s.array(s.integer(0)),
+    )
+    private val capsuleArcProps = mapOf("open_arc_start" to s.number(), "open_arc_sweep" to s.number(0, 360))
+    private val capsuleGeomProps = mapOf(
+        "ax" to s.number(), "ay" to s.number(), "bx" to s.number(), "by" to s.number(),
+        "radius_a" to s.number(), "radius_b" to s.number(),
+    )
 
     private val stateNodeInput = s.obj(
         mapOf(
-            "id" to s.handle(),
-            "clip_id" to s.nullable(s.string()),
-            "clipId" to s.nullable(s.string()),
-            "layer" to s.integer(0),
-            "fade_in" to s.number(0),
-            "fadeIn" to s.number(0),
-            "on_finish" to s.nullable(s.string()),
-            "onFinish" to s.nullable(s.string()),
-            "expression_id" to s.nullable(s.string()),
-            "expressionId" to s.nullable(s.string()),
-            "x" to s.number(),
-            "y" to s.number(),
+            "id" to s.handle(), "clip_id" to s.nullable(s.string()), "clipId" to s.nullable(s.string()),
+            "layer" to s.integer(0), "fade_in" to s.number(0), "fadeIn" to s.number(0),
+            "on_finish" to s.nullable(s.string()), "onFinish" to s.nullable(s.string()),
+            "expression_id" to s.nullable(s.string()), "expressionId" to s.nullable(s.string()),
+            "x" to s.number(), "y" to s.number(),
         ),
         setOf("id"),
     )
 
-    private val machineInput = s.obj(
-        mapOf(
-            "id" to s.handle(),
-            "initial_state" to s.handle(),
-            "initialState" to s.handle(),
-            "states" to s.array(stateNodeInput, 1, 256),
-        ),
-        setOf("id", "states"),
+    private val machineProps = mapOf(
+        "id" to s.handle(), "initial_state" to s.handle(), "initialState" to s.handle(),
+        "states" to s.array(stateNodeInput, 1, 256),
     )
+    private val machineInput = s.obj(machineProps, setOf("id", "states"))
 
     private val transitionRuleInput = s.obj(
-        mapOf(
-            "from" to s.nullable(s.string()),
-            "to" to s.handle(),
-            "condition" to s.handle(),
-        ),
+        mapOf("from" to s.nullable(s.string()), "to" to s.handle(), "condition" to s.handle()),
         setOf("to", "condition"),
     )
 
+    private fun logicNodeProps(kindSchema: JsonObject) = mapOf(
+        "id" to s.handle(), "kind" to kindSchema, "x" to s.number(), "y" to s.number(),
+        "collapsed" to s.boolean(), "muted" to s.boolean(),
+        "config" to s.dictionary(s.string()), "defaults" to s.dictionary(s.number()),
+    )
     private val logicNodeInput = s.obj(
-        mapOf(
-            "id" to s.handle(),
-            "kind" to s.choices(*io.github.psd2live.core.graph.LogicNodeKind.entries.map { it.id }.toTypedArray()),
-            "x" to s.number(),
-            "y" to s.number(),
-            "collapsed" to s.boolean(),
-            "muted" to s.boolean(),
-            "config" to s.dictionary(s.string()),
-            "defaults" to s.dictionary(s.number()),
-        ),
+        logicNodeProps(s.choices(*io.github.psd2live.core.graph.LogicNodeKind.entries.map { it.id }.toTypedArray())),
         setOf("id", "kind"),
     )
 
+    private val logicLinkBase = mapOf(
+        "from_node" to s.handle(), "from_socket" to s.handle(), "to_node" to s.handle(), "to_socket" to s.handle(),
+    )
     private val logicLinkInput = s.obj(
-        mapOf(
-            "from_node" to s.handle(),
-            "from_socket" to s.handle(),
-            "to_node" to s.handle(),
-            "to_socket" to s.handle(),
-            "fromNode" to s.handle(),
-            "fromSocket" to s.handle(),
-            "toNode" to s.handle(),
-            "toSocket" to s.handle(),
+        logicLinkBase + mapOf(
+            "fromNode" to s.handle(), "fromSocket" to s.handle(), "toNode" to s.handle(), "toSocket" to s.handle(),
         ),
         emptySet(),
     )
@@ -931,102 +949,49 @@ object WorkspaceRuntimeExtensionSchemas {
     fun request(operation: String): JsonObject = when (operation) {
         WorkspaceRuntimeExtensionEdits.SURFACE_PUT -> s.obj(
             mapOf(
-                "id" to s.handle(),
-                "new_id" to s.handle(),
-                "mesh" to s.handle(),
+                "id" to s.handle(), "new_id" to s.handle(), "mesh" to s.handle(),
                 "tl" to uvPair, "tr" to uvPair, "br" to uvPair, "bl" to uvPair,
-                "tl_u" to s.number(), "tl_v" to s.number(),
-                "tr_u" to s.number(), "tr_v" to s.number(),
-                "br_u" to s.number(), "br_v" to s.number(),
-                "bl_u" to s.number(), "bl_v" to s.number(),
+                "tl_u" to s.number(), "tl_v" to s.number(), "tr_u" to s.number(), "tr_v" to s.number(),
+                "br_u" to s.number(), "br_v" to s.number(), "bl_u" to s.number(), "bl_v" to s.number(),
             ),
             setOf("id"),
         )
         WorkspaceRuntimeExtensionEdits.SURFACE_DELETE -> s.obj(mapOf("id" to s.handle()))
         WorkspaceRuntimeExtensionEdits.TOUCH_PUT -> s.obj(
             mapOf(
-                "mesh" to s.handle(),
-                "meshes" to s.array(s.handle(), 1, Int.MAX_VALUE),
-                "policy" to policyEnum,
-                "policies" to s.dictionary(policyEnum),
+                "mesh" to s.handle(), "meshes" to s.array(s.handle(), 1, Int.MAX_VALUE),
+                "policy" to policyEnum, "policies" to s.dictionary(policyEnum),
             ),
             emptySet(),
         )
         WorkspaceRuntimeExtensionEdits.TOUCH_DELETE -> s.obj(
-            mapOf(
-                "mesh" to s.handle(),
-                "meshes" to s.array(s.handle(), 1, Int.MAX_VALUE),
-                "all" to s.boolean(),
-            ),
+            mapOf("mesh" to s.handle(), "meshes" to s.array(s.handle(), 1, Int.MAX_VALUE), "all" to s.boolean()),
             emptySet(),
         )
         WorkspaceRuntimeExtensionEdits.GRAPH_PUT -> s.obj(
             mapOf(
-                "script" to s.string(),
-                "machines" to s.array(machineInput),
-                "nodes" to s.array(logicNodeInput),
-                "links" to s.array(logicLinkInput),
-                "replace" to s.boolean(),
+                "script" to s.string(), "machines" to s.array(machineInput),
+                "nodes" to s.array(logicNodeInput), "links" to s.array(logicLinkInput), "replace" to s.boolean(),
             ),
             emptySet(),
         )
         WorkspaceRuntimeExtensionEdits.GRAPH_MACHINE_PUT -> s.obj(
-            mapOf(
-                "id" to s.handle(),
-                "initial_state" to s.handle(),
-                "initialState" to s.handle(),
-                "states" to s.array(stateNodeInput, 1, 256),
-                "transitions" to s.array(transitionRuleInput),
-            ),
+            machineProps + ("transitions" to s.array(transitionRuleInput)),
             setOf("id", "states"),
         )
         WorkspaceRuntimeExtensionEdits.GRAPH_MACHINE_DELETE -> s.obj(mapOf("id" to s.handle()))
         WorkspaceRuntimeExtensionEdits.GRAPH_CLEAR -> s.obj(emptyMap())
         WorkspaceRuntimeExtensionEdits.COLLIDER_PUT -> s.obj(
             mapOf(
-                "id" to s.handle(),
-                "new_id" to s.handle(),
-                "capsule" to s.boolean(),
-                "mesh" to s.nullable(s.handle()),
-                "deformer" to s.nullable(s.handle()),
-                "unbind" to s.boolean(),
-                "vertex_a" to s.integer(0),
-                "vertex_b" to s.integer(0),
-                "ax" to s.number(), "ay" to s.number(),
-                "bx" to s.number(), "by" to s.number(),
-                "radius" to s.number(),
-                "radius_a" to s.number(),
-                "radius_b" to s.number(),
-                "friction" to s.number(0, 1),
-                "mode" to colliderModeEnum,
-                "stiffness" to s.number(0.05, 1),
-                "restitution" to s.number(0, 1),
-                "normal_angle" to s.number(),
-                "open_arc_start" to s.number(),
-                "open_arc_sweep" to s.number(0, 360),
-                "inside" to s.boolean(),
-                "sim_ids" to s.array(s.handle()),
-            ),
+                "id" to s.handle(), "new_id" to s.handle(), "capsule" to s.boolean(),
+                "mesh" to s.nullable(s.handle()), "deformer" to s.nullable(s.handle()), "unbind" to s.boolean(),
+                "vertex_a" to s.integer(0), "vertex_b" to s.integer(0), "radius" to s.number(),
+            ) + capsuleGeomProps + capsuleArcProps + colliderInCommon,
             setOf("id"),
         )
         WorkspaceRuntimeExtensionEdits.COLLIDER_DELETE -> s.obj(mapOf("id" to s.handle()))
         WorkspaceRuntimeExtensionEdits.COLLIDER_MESH_PUT -> s.obj(
-            mapOf(
-                "mesh" to s.handle(),
-                "friction" to s.number(0, 1),
-                "margin" to s.number(0),
-                "mode" to colliderModeEnum,
-                "extend_top" to s.number(),
-                "extend_bottom" to s.number(),
-                "extend_left" to s.number(),
-                "extend_right" to s.number(),
-                "stiffness" to s.number(0.05, 1),
-                "restitution" to s.number(0, 1),
-                "normal_angle" to s.number(),
-                "sim_ids" to s.array(s.handle()),
-                "open_edges" to s.array(s.integer(0)),
-                "inside" to s.boolean(),
-            ),
+            mapOf("mesh" to s.handle()) + meshColliderExtraProps + colliderInCommon,
             setOf("mesh"),
         )
         WorkspaceRuntimeExtensionEdits.COLLIDER_MESH_DELETE -> s.obj(mapOf("mesh" to s.handle()))
@@ -1036,12 +1001,8 @@ object WorkspaceRuntimeExtensionSchemas {
     val mutationResult = s.obj(s.identity + mapOf("applied" to s.boolean(), "changed" to s.array(s.handle())), s.identity.keys)
 
     val surfaceItem = s.obj(
-        mapOf(
-            "id" to s.handle(),
-            "mesh" to s.handle(),
-            "present" to s.boolean(),
-            "tl" to uvPair, "tr" to uvPair, "br" to uvPair, "bl" to uvPair,
-        ),
+        mapOf("id" to s.handle(), "mesh" to s.handle(), "present" to s.boolean(),
+            "tl" to uvPair, "tr" to uvPair, "br" to uvPair, "bl" to uvPair),
     )
     val surfaceListResult = s.obj(
         mapOf("project_id" to s.nullable(s.handle()), "state" to s.handle(), "surfaces" to s.array(surfaceItem)),
@@ -1049,12 +1010,8 @@ object WorkspaceRuntimeExtensionSchemas {
     )
 
     val touchItem = s.obj(
-        mapOf(
-            "mesh" to s.handle(),
-            "policy" to s.choices("passthrough", "interactive", "occluder"),
-            "code" to s.integer(0, 2),
-            "present" to s.boolean(),
-        ),
+        mapOf("mesh" to s.handle(), "policy" to s.choices("passthrough", "interactive", "occluder"),
+            "code" to s.integer(0, 2), "present" to s.boolean()),
     )
     val touchListResult = s.obj(
         mapOf("project_id" to s.nullable(s.handle()), "state" to s.handle(), "policies" to s.array(touchItem)),
@@ -1063,81 +1020,33 @@ object WorkspaceRuntimeExtensionSchemas {
 
     val colliderItem = s.obj(
         mapOf(
-            "id" to s.handle(),
-            "capsule" to s.boolean(),
-            "binding" to s.choices("mesh", "deformer", "canvas"),
-            "mesh" to s.handle(),
-            "vertex_a" to s.integer(0),
-            "vertex_b" to s.integer(0),
-            "deformer" to s.handle(),
-            "present" to s.boolean(),
-            "ax" to s.number(), "ay" to s.number(), "bx" to s.number(), "by" to s.number(),
-            "radius_a" to s.number(), "radius_b" to s.number(),
-            "friction" to s.number(0, 1),
-            "mode" to s.choices("exclude", "side_envelope", "one_way", "contain", "force_field"),
-            "stiffness" to s.number(0.05, 1),
-            "restitution" to s.number(0, 1),
-            "normal_angle" to s.number(),
-            "open_arc_start" to s.number(),
-            "open_arc_sweep" to s.number(0, 360),
-            "inside" to s.boolean(),
-            "sim_ids" to s.array(s.handle()),
-        ),
-        setOf("id", "capsule", "binding", "present", "ax", "ay", "bx", "by", "radius_a", "radius_b", "friction", "mode",
-            "stiffness", "restitution", "normal_angle", "open_arc_start", "open_arc_sweep", "inside", "sim_ids"),
+            "id" to s.handle(), "capsule" to s.boolean(), "binding" to s.choices("mesh", "deformer", "canvas"),
+            "mesh" to s.handle(), "vertex_a" to s.integer(0), "vertex_b" to s.integer(0),
+            "deformer" to s.handle(), "present" to s.boolean(),
+        ) + capsuleGeomProps + capsuleArcProps + colliderOutCommon,
+        setOf("id", "capsule", "binding", "present") + capsuleGeomProps.keys + capsuleArcProps.keys + colliderOutCommon.keys,
     )
 
     val meshColliderItem = s.obj(
-        mapOf(
-            "mesh" to s.handle(),
-            "present" to s.boolean(),
-            "friction" to s.number(0, 1),
-            "margin" to s.number(0),
-            "mode" to s.choices("exclude", "side_envelope", "one_way", "contain", "force_field"),
-            "extend_top" to s.number(), "extend_bottom" to s.number(), "extend_left" to s.number(), "extend_right" to s.number(),
-            "stiffness" to s.number(0.05, 1),
-            "restitution" to s.number(0, 1),
-            "normal_angle" to s.number(),
-            "sim_ids" to s.array(s.handle()),
-            "open_edges" to s.array(s.integer(0)),
-            "inside" to s.boolean(),
-        ),
+        mapOf("mesh" to s.handle(), "present" to s.boolean()) + meshColliderExtraProps + colliderOutCommon,
     )
 
     val colliderListResult = s.obj(
-        mapOf(
-            "project_id" to s.nullable(s.handle()),
-            "state" to s.handle(),
-            "colliders" to s.array(colliderItem),
-            "mesh_colliders" to s.array(meshColliderItem),
-        ),
+        mapOf("project_id" to s.nullable(s.handle()), "state" to s.handle(),
+            "colliders" to s.array(colliderItem), "mesh_colliders" to s.array(meshColliderItem)),
         setOf("state", "colliders", "mesh_colliders"),
     )
 
     val logicStateOut = s.obj(
         mapOf(
-            "id" to s.handle(),
-            "clip_id" to s.string(),
-            "layer" to s.integer(0),
-            "fade_in" to s.number(0),
-            "on_finish" to s.string(),
-            "expression_id" to s.string(),
-            "x" to s.number(),
-            "y" to s.number(),
+            "id" to s.handle(), "clip_id" to s.string(), "layer" to s.integer(0), "fade_in" to s.number(0),
+            "on_finish" to s.string(), "expression_id" to s.string(), "x" to s.number(), "y" to s.number(),
         ),
         setOf("id", "layer", "fade_in", "x", "y"),
     )
     val logicMachineOut = s.obj(mapOf("id" to s.handle(), "initial_state" to s.handle(), "states" to s.array(logicStateOut)))
-    val logicNodeOut = s.obj(
-        mapOf(
-            "id" to s.handle(), "kind" to s.handle(), "x" to s.number(), "y" to s.number(),
-            "collapsed" to s.boolean(), "muted" to s.boolean(),
-            "config" to s.dictionary(s.string()), "defaults" to s.dictionary(s.number()),
-        ),
-    )
-    val logicLinkOut = s.obj(
-        mapOf("from_node" to s.handle(), "from_socket" to s.handle(), "to_node" to s.handle(), "to_socket" to s.handle()),
-    )
+    val logicNodeOut = s.obj(logicNodeProps(s.handle()))
+    val logicLinkOut = s.obj(logicLinkBase)
     val compiledSummaryOut = s.obj(
         mapOf(
             "valid" to s.boolean(),
@@ -1304,30 +1213,30 @@ fun registerRuntimeExtensionOperations(
             val business = JsonObject(request - "state")
             val edit = WorkspaceDocumentOperation(operation, business)
             val result = port.applyDocumentEdits(
-                request.getValue("state").jsonPrimitive.content,
+                request.reqString("state"),
                 "Updated ${operation.substringBeforeLast('_').replace('_', ' ')}",
                 listOf(edit),
                 context.author,
             ).compact()
             val changed = when (operation) {
                 WorkspaceRuntimeExtensionEdits.SURFACE_PUT, WorkspaceRuntimeExtensionEdits.SURFACE_DELETE ->
-                    listOfNotNull(business["id"]?.jsonPrimitive?.contentOrNull?.trim(), business["new_id"]?.jsonPrimitive?.contentOrNull?.trim())
+                    listOfNotNull(business.optString("id")?.trim(), business.optString("new_id")?.trim())
                         .distinct().map { "surface:$it" }
                 WorkspaceRuntimeExtensionEdits.TOUCH_PUT, WorkspaceRuntimeExtensionEdits.TOUCH_DELETE -> {
                     val targets = LinkedHashSet<String>()
-                    business["mesh"]?.jsonPrimitive?.contentOrNull?.trim()?.let { targets += "mesh:${it.removePrefix("mesh:")}" }
-                    business["meshes"]?.jsonArray?.forEach { targets += "mesh:${it.jsonPrimitive.content.trim().removePrefix("mesh:")}" }
-                    business["policies"]?.jsonObject?.keys?.forEach { targets += "mesh:${it.trim().removePrefix("mesh:")}" }
+                    business.optString("mesh")?.trim()?.let { targets += "mesh:${it.removePrefix("mesh:")}" }
+                    business.optStringList("meshes")?.forEach { targets += "mesh:${it.trim().removePrefix("mesh:")}" }
+                    business.optObject("policies")?.keys?.forEach { targets += "mesh:${it.trim().removePrefix("mesh:")}" }
                     if (targets.isEmpty()) listOf("touch_policy:*") else targets.toList()
                 }
                 WorkspaceRuntimeExtensionEdits.GRAPH_PUT, WorkspaceRuntimeExtensionEdits.GRAPH_CLEAR -> listOf("logic_graph")
                 WorkspaceRuntimeExtensionEdits.GRAPH_MACHINE_PUT, WorkspaceRuntimeExtensionEdits.GRAPH_MACHINE_DELETE ->
-                    listOf("state_machine:${business.getValue("id").jsonPrimitive.content.trim()}")
+                    listOf("state_machine:${business.reqString("id").trim()}")
                 WorkspaceRuntimeExtensionEdits.COLLIDER_PUT, WorkspaceRuntimeExtensionEdits.COLLIDER_DELETE ->
-                    listOfNotNull(business["id"]?.jsonPrimitive?.contentOrNull?.trim(), business["new_id"]?.jsonPrimitive?.contentOrNull?.trim())
+                    listOfNotNull(business.optString("id")?.trim(), business.optString("new_id")?.trim())
                         .distinct().map { "collider:$it" }
                 WorkspaceRuntimeExtensionEdits.COLLIDER_MESH_PUT, WorkspaceRuntimeExtensionEdits.COLLIDER_MESH_DELETE ->
-                    listOf("mesh_collider:${business.getValue("mesh").jsonPrimitive.content.trim().removePrefix("mesh:")}")
+                    listOf("mesh_collider:${business.reqString("mesh").trim().removePrefix("mesh:")}")
                 else -> emptyList()
             }
             WorkspaceOperationOutput(

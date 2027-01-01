@@ -4,7 +4,7 @@ package io.github.psd2live.application
 import io.github.psd2live.core.AudioLipSyncBake
 import io.github.psd2live.core.LipSyncTracks
 import io.github.psd2live.algorithms.motion.MotionClip
-import kotlinx.serialization.json.*
+import kotlinx.serialization.json.jsonObject
 import java.nio.file.Path
 
 const val AUDIO_LIP_SYNC_BAKE = "motion_bake_lip_sync"
@@ -31,24 +31,23 @@ fun registerAudioLipSyncBakeOperation(registry: WorkspaceOperationRegistry, work
     ) { queries, request, fps, checkpoint ->
         val model = requireNotNull(queries.currentPuppet()) { "Generate the rig before baking lip sync" }
         val parameters = model.parameters.associateBy { it.id.raw }
-        val mouthId = request["mouth_parameter_id"]?.jsonPrimitive?.content ?: queries.resolvedMotionParameterId(LipSyncTracks.openingId)
+        val mouthId = request.optString("mouth_parameter_id") ?: queries.resolvedMotionParameterId(LipSyncTracks.openingId)
         val mouth = requireNotNull(parameters[mouthId]) { "Mouth parameter $mouthId was not found; specify mouth_parameter_id" }
-        val closed = request["closed_value"]?.jsonPrimitive?.float ?: 0f.coerceIn(mouth.min, mouth.max)
-        val open = request["open_value"]?.jsonPrimitive?.float ?: mouth.max
-        val cueList = request["vowel_cues"]?.jsonArray.orEmpty().map {
+        val closed = request.optFloat("closed_value") ?: 0f.coerceIn(mouth.min, mouth.max)
+        val open = request.optFloat("open_value") ?: mouth.max
+        val cueList = request.optArray("vowel_cues").orEmpty().map {
             val fields = it.jsonObject
-            AudioLipSyncBake.Cue(fields.getValue("start").jsonPrimitive.float, fields.getValue("end").jsonPrimitive.float,
-                fields.getValue("vowel").jsonPrimitive.content.single())
+            AudioLipSyncBake.Cue(fields.reqFloat("start"), fields.reqFloat("end"), fields.reqString("vowel").single())
         }
-        val bindings = request["vowel_bindings"]?.jsonObject.orEmpty()
+        val bindings = request.optObject("vowel_bindings")
         val vowels = cueList.map { it.vowel }.distinct().associateWith { vowel ->
-            val id = bindings[vowel.toString()]?.jsonPrimitive?.content ?: queries.resolvedMotionParameterId(LipSyncTracks.vowelId(vowel))
+            val id = bindings?.optString(vowel.toString()) ?: queries.resolvedMotionParameterId(LipSyncTracks.vowelId(vowel))
             requireNotNull(parameters[id]) { "Vowel parameter $id was not found; specify a vowel_bindings entry for $vowel" }
         }
-        val path = Path.of(request.getValue("audio_path").jsonPrimitive.content)
-        val floor = request["noise_floor_db"]?.jsonPrimitive?.float ?: -42f
+        val path = Path.of(request.reqString("audio_path"))
+        val floor = request.optFloat("noise_floor_db") ?: -42f
         val analysis = AudioLipSyncBake.analyze(path, floor, { WorkspaceMotionBakeOperations.sampleTimes(it, fps) }, checkpoint)
-        val gain = request["gain"]?.jsonPrimitive?.float ?: 1f
+        val gain = request.optFloat("gain") ?: 1f
         val envelope = if (gain == 1f) analysis else analysis.copy(opening =
             FloatArray(analysis.opening.size) { (analysis.opening[it] * gain).coerceAtMost(1f) })
         val curves = AudioLipSyncBake.curves(envelope, mouth, closed, open, cueList, vowels)

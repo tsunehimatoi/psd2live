@@ -1,7 +1,16 @@
 /** Atomic document batch execution, `$alias`/`$steps` reference resolution, and preview/apply operation registration. */
 package io.github.psd2live.application
 
-import kotlinx.serialization.json.*
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicReference
@@ -237,88 +246,85 @@ fun registerDocumentBatch(registry: WorkspaceOperationRegistry, port: WorkspaceD
     val supported = WorkspaceDocumentEdits.supported
     registry.markBatchable(supported)
     fun variantsOf(allowRefs: Boolean) = batchMemberSchemas(registry, allowVariableRefs = allowRefs).map { (id, business) ->
-        buildJsonObject {
-            put("type", "object"); put("additionalProperties", false)
-            putJsonObject("properties") {
-                putJsonObject("operation") { put("type", "string"); put("const", id) }
-                put("request", business)
-                if (allowRefs) {
-                    putJsonObject("as") {
-                        put("type", "string"); put("minLength", 1); put("maxLength", 64)
-                        put("pattern", WorkspaceBatchVariables.ALIAS_PATTERN)
-                        put("description", "Optional step alias; later steps may reference \$<alias>.id or \$<alias>.target (or \$steps[i].id / \$steps[i].target).")
-                    }
-                }
+        schemaObject(required = listOf("operation", "request")) {
+            put("operation", schemaConst(id))
+            put("request", business)
+            if (allowRefs) {
+                put(
+                    "as",
+                    schemaString(
+                        minLength = 1,
+                        maxLength = 64,
+                        pattern = WorkspaceBatchVariables.ALIAS_PATTERN,
+                        description = "Optional step alias; later steps may reference \$<alias>.id or \$<alias>.target (or \$steps[i].id / \$steps[i].target).",
+                    ),
+                )
             }
-            put("required", JsonArray(listOf(JsonPrimitive("operation"), JsonPrimitive("request"))))
         }
     }
     val applyVariants = variantsOf(allowRefs = true)
     val previewVariants = variantsOf(allowRefs = false)
-    fun schema(allowed: List<JsonObject>, includeDryRun: Boolean = false) = buildJsonObject {
-        put("type", "object"); put("additionalProperties", false)
-        putJsonObject("properties") {
-            putJsonObject("state") { put("type", "string"); put("minLength", 1) }
-            putJsonObject("summary") { put("type", "string"); put("minLength", 1); put("maxLength", 512) }
-            if (includeDryRun) {
-                putJsonObject("dry_run") {
-                    put("type", "boolean")
-                    put("description", "When true, runs candidate preparation, \$ref resolution, rebuild, and validation without committing state or history.")
-                }
-            }
-            putJsonObject("edits") {
-                put("type", "array"); put("minItems", 1); put("maxItems", 128)
-                putJsonObject("items") { put("oneOf", JsonArray(allowed)) }
-                put("description", "Ordered document edits. Each request uses its single operation's business fields, without state/project_id/request_id. Later edits see earlier candidates and may reference earlier steps via \$alias.id / \$alias.target / \$steps[i].id. All edits commit together or none do.")
-            }
+    fun schema(allowed: List<JsonObject>, includeDryRun: Boolean = false) = schemaObject(required = listOf("state", "edits")) {
+        put("state", schemaNonEmptyString())
+        put("summary", schemaString(minLength = 1, maxLength = 512))
+        if (includeDryRun) {
+            put("dry_run", schemaBool("When true, runs candidate preparation, \$ref resolution, rebuild, and validation without committing state or history."))
         }
-        put("required", JsonArray(listOf(JsonPrimitive("state"), JsonPrimitive("edits"))))
+        put(
+            "edits",
+            schemaArray(
+                items = schemaOneOf(*allowed.toTypedArray()),
+                minItems = 1,
+                maxItems = 128,
+                description = "Ordered document edits. Each request uses its single operation's business fields, without state/project_id/request_id. Later edits see earlier candidates and may reference earlier steps via \$alias.id / \$alias.target / \$steps[i].id. All edits commit together or none do.",
+            ),
+        )
     }
     registry.register(WorkspaceOperationDefinition("workspace_apply_edits",
         "Apply 1..128 document operations atomically. Supported members are marked batchable in discovery. Every member uses the exact single-operation business schema and may declare an optional `as` alias so later steps can reference `\$alias.id`, `\$alias.target`, or `\$steps[i].id` (resolved to literal IDs during candidate preparation). Pass `dry_run: true` to validate and inspect per-step results without committing state or history. Rebuilds and replays candidates in order, validates the final state and commits one history node; any invalid member, cancellation or state conflict leaves the entire workspace unchanged and reports `failed_step` + `rolled_back: true`. Returns a process-owned job handle; use job_wait/job_get for the committed state, created/changed handles, and `step_results`. Disconnecting does not cancel execution. Asset layers resolve immutable resources from the captured catalog. Session changes, jobs, project switching, resource writes and nested batches are excluded.",
         schema(applyVariants, includeDryRun = true), WorkspaceOperationKind.DOCUMENT, jobBacked = true,
         resultSchema = requireNotNull(WorkspaceJobResultSchemas.operationOutput("workspace_apply_edits")),
         jobResultSchema = WorkspaceJobResultSchemas.result("workspace_apply_edits"))) { request, context ->
-        val edits = request.getValue("edits").jsonArray.map { raw ->
+        val edits = request.reqArray("edits").map { raw ->
             val edit = raw.jsonObject
             WorkspaceDocumentOperation(
-                operation = edit.getValue("operation").jsonPrimitive.content,
-                request = edit.getValue("request").jsonObject,
-                alias = edit["as"]?.jsonPrimitive?.contentOrNull,
+                operation = edit.reqString("operation"),
+                request = edit.reqObject("request"),
+                alias = edit.optString("as"),
             )
         }
-        val dryRun = request["dry_run"]?.jsonPrimitive?.booleanOrNull ?: false
-        startDocumentBatch(port, statePort, jobs, "workspace_apply_edits", request.getValue("state").jsonPrimitive.content,
-            request["summary"]?.jsonPrimitive?.content ?: "Applied ${edits.size} document edits", motionIds(edits), context.author, dryRun = dryRun)
+        val dryRun = request.optBool("dry_run")
+        startDocumentBatch(port, statePort, jobs, "workspace_apply_edits", request.reqString("state"),
+            request.optString("summary") ?: "Applied ${edits.size} document edits", motionIds(edits), context.author, dryRun = dryRun)
     }
     registry.register(WorkspaceOperationDefinition("workspace_preview_edits",
         "Dry-run 1..128 geometry authoring operations using the same ordered candidate preparation, rebuild and geometry gate as commit. No state, pose, history, dirty flag or resources are published. Returns a read-only job; diagnostics describe the captured input state. New IDs for canvas creation must be explicit so a later commit with the same state and edits reproduces the candidate revision. " +
             "layer_place is available here with parent_deformer_id or anchor_layer_id. The geometry scope is parent-local sampled keys, not visual quality or composed animation.",
-        schema(previewVariants.filter { it.getValue("properties").jsonObject.getValue("operation").jsonObject.getValue("const").jsonPrimitive.content in WorkspaceGeometrySafety.operations }),
+        schema(previewVariants.filter { it.reqObject("properties").reqObject("operation").reqString("const") in WorkspaceGeometrySafety.operations }),
         WorkspaceOperationKind.QUERY, jobBacked = true, workspaceBound = true,
         resultSchema = requireNotNull(WorkspaceJobResultSchemas.operationOutput("workspace_preview_edits")),
         jobResultSchema = WorkspaceGeometrySafetySchemas.preview)) { request, _ ->
-        val edits = request.getValue("edits").jsonArray.map { raw ->
+        val edits = request.reqArray("edits").map { raw ->
             val edit = raw.jsonObject
-            WorkspaceDocumentOperation(edit.getValue("operation").jsonPrimitive.content, edit.getValue("request").jsonObject)
+            WorkspaceDocumentOperation(edit.reqString("operation"), edit.reqObject("request"))
         }
         startWorkspaceOperationJob(statePort, jobs, "workspace_preview_edits") {
             // The same IDs a commit of these edits would choose.
-            WorkspaceOperationOutput(port.previewDocumentEdits(request.getValue("state").jsonPrimitive.content, motionIds(edits)))
+            WorkspaceOperationOutput(port.previewDocumentEdits(request.reqString("state"), motionIds(edits)))
         }
     }
     registry.register(WorkspaceOperationDefinition("workspace_preview_regeneration",
         "Dry-run 1..128 document operations - typically ones that regenerate the rig: settings_update, layer_classify, source splits, rig_update_generation - with the same ordered candidate preparation and rebuild as workspace_apply_edits, without publishing state, history or resources. Reports the checkpoints the commit would add to the journal (kind regeneration: what the generators make now merged onto the user's rig, with the issues the merge could not carry over cleanly; kind materialized: the authored rig checkpointed before new entries) and the object handles the candidate adds and removes. For explicit stacks, modifiers reports the candidate entries, dependency status, actual contributions and override conflicts before committing. Asset layer operations are excluded. Returns a read-only job.",
-        schema(previewVariants.filter { it.getValue("properties").jsonObject.getValue("operation").jsonObject.getValue("const").jsonPrimitive.content !in WorkspaceAssetLayerEdits.supported }),
+        schema(previewVariants.filter { it.reqObject("properties").reqObject("operation").reqString("const") !in WorkspaceAssetLayerEdits.supported }),
         WorkspaceOperationKind.QUERY, jobBacked = true, workspaceBound = true,
         resultSchema = requireNotNull(WorkspaceJobResultSchemas.operationOutput("workspace_preview_regeneration")),
         jobResultSchema = WorkspaceJobResultSchemas.regenerationPreview)) { request, _ ->
-        val edits = request.getValue("edits").jsonArray.map { raw ->
+        val edits = request.reqArray("edits").map { raw ->
             val edit = raw.jsonObject
-            WorkspaceDocumentOperation(edit.getValue("operation").jsonPrimitive.content, edit.getValue("request").jsonObject)
+            WorkspaceDocumentOperation(edit.reqString("operation"), edit.reqObject("request"))
         }
         startWorkspaceOperationJob(statePort, jobs, "workspace_preview_regeneration") {
-            WorkspaceOperationOutput(port.previewRegeneration(request.getValue("state").jsonPrimitive.content, edits))
+            WorkspaceOperationOutput(port.previewRegeneration(request.reqString("state"), edits))
         }
     }
 }

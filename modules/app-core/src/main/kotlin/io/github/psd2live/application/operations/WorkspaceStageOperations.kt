@@ -2,7 +2,19 @@
 package io.github.psd2live.application
 
 import io.github.psd2live.util.runBestEffort
-import kotlinx.serialization.json.*
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.float
+import kotlinx.serialization.json.floatOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
 
 /** Registers the `stage_*` operations for managing interactive desktop companion windows hosting any Dock module. */
 fun registerStageOperations(
@@ -58,7 +70,7 @@ fun registerStageOperations(
         WorkspaceOperationDefinition(
             id = "stage_catalog",
             description = "List all Dock module IDs that can be popped out into independent interactive companion stage windows (such as 'preview', 'parameters', 'physics', 'animation', 'history', 'atlas', etc.), along with whether desktop stage windows are available on this instance.",
-            requestSchema = stageSchema(emptyMap()),
+            requestSchema = s.obj(emptyMap()),
             kind = WorkspaceOperationKind.QUERY,
             workspaceBound = false,
             resultSchema = s.obj(
@@ -103,13 +115,9 @@ fun registerStageOperations(
         WorkspaceOperationDefinition(
             id = "stage_list",
             description = "List currently open and recently closed companion stage windows on this desktop instance, including whether a window was dismissed by the user (closed_by='user').",
-            requestSchema = stageSchema(
-                mapOf(
-                    "include_closed" to buildJsonObject {
-                        put("type", "boolean")
-                        put("description", "Include recently closed windows in the result (default: true).")
-                    },
-                ),
+            requestSchema = s.obj(
+                mapOf("include_closed" to schemaBool("Include recently closed windows in the result (default: true).")),
+                emptySet(),
             ),
             kind = WorkspaceOperationKind.QUERY,
             workspaceBound = false,
@@ -139,69 +147,28 @@ fun registerStageOperations(
     }
 
     // 3. stage_open
-    val cameraSchema = buildJsonObject {
-        put("type", "object")
-        put("additionalProperties", false)
-        putJsonObject("properties") {
-            put("zoom", buildJsonObject { put("type", "number"); put("minimum", 0.05); put("maximum", 32.0) })
-            put("pan_x", buildJsonObject { put("type", "number") })
-            put("pan_y", buildJsonObject { put("type", "number") })
-            put("reset", buildJsonObject { put("type", "boolean") })
-        }
+    val cameraSchema = schemaObject {
+        put("zoom", schemaNumber(minimum = 0.05, maximum = 32.0))
+        put("pan_x", schemaNumber())
+        put("pan_y", schemaNumber())
+        put("reset", schemaBool())
     }
-    val stageOpenRequestSchema = stageSchema(
-        fields = linkedMapOf(
-            "window_id" to buildJsonObject {
-                put("type", "string")
-                put("minLength", 1)
-                put("maxLength", 64)
-                put("description", "Logical window identifier (defaults to the module ID). Reusing a window_id updates that window in place; pass different window_ids to open multiple independent windows.")
-            },
-            "module" to buildJsonObject {
-                put("type", "string")
-                put("enum", JsonArray(moduleIdChoices.map(::JsonPrimitive)))
-                put("description", "Dock module ID to display in this window (e.g. 'preview', 'parameters', 'physics', 'history', 'atlas').")
-            },
-            "title" to buildJsonObject {
-                put("type", "string")
-                put("maxLength", 120)
-                put("description", "Optional custom window title.")
-            },
-            "width" to buildJsonObject {
-                put("type", "integer")
-                put("minimum", StageModuleCatalog.MIN_WIDTH)
-                put("maximum", StageModuleCatalog.MAX_WIDTH)
-            },
-            "height" to buildJsonObject {
-                put("type", "integer")
-                put("minimum", StageModuleCatalog.MIN_HEIGHT)
-                put("maximum", StageModuleCatalog.MAX_HEIGHT)
-            },
-            "always_on_top" to buildJsonObject { put("type", "boolean") },
-            "transparent" to buildJsonObject {
-                put("type", "boolean")
-                put("description", "Use a transparent backdrop when showing a preview canvas (default: false).")
-            },
-            "focus" to buildJsonObject {
-                put("type", "boolean")
-                put("description", "Raise and focus the window. Defaults to true on first open and false on in-place updates.")
-            },
-            "force_reopen" to buildJsonObject {
-                put("type", "boolean")
-                put("description", "If the user previously closed this window_id manually, reopen it only when force_reopen=true (default: false).")
-            },
-            "pose" to buildJsonObject {
-                put("type", "object")
-                putJsonObject("additionalProperties") { put("type", "number") }
-                put("description", "Optional preview parameter values (parameter ID -> float) applied to the live preview session without mutating model history.")
-            },
-            "reset_pose" to buildJsonObject {
-                put("type", "boolean")
-                put("description", "Reset the live preview pose to parameter defaults before applying pose.")
-            },
+    val stageOpenRequestSchema = s.obj(
+        linkedMapOf(
+            "window_id" to schemaString(minLength = 1, maxLength = 64, description = "Logical window identifier (defaults to the module ID). Reusing a window_id updates that window in place; pass different window_ids to open multiple independent windows."),
+            "module" to schemaEnum(moduleIdChoices.toList(), "Dock module ID to display in this window (e.g. 'preview', 'parameters', 'physics', 'history', 'atlas')."),
+            "title" to schemaString(maxLength = 120, description = "Optional custom window title."),
+            "width" to schemaInt(minimum = StageModuleCatalog.MIN_WIDTH, maximum = StageModuleCatalog.MAX_WIDTH),
+            "height" to schemaInt(minimum = StageModuleCatalog.MIN_HEIGHT, maximum = StageModuleCatalog.MAX_HEIGHT),
+            "always_on_top" to schemaBool(),
+            "transparent" to schemaBool("Use a transparent backdrop when showing a preview canvas (default: false)."),
+            "focus" to schemaBool("Raise and focus the window. Defaults to true on first open and false on in-place updates."),
+            "force_reopen" to schemaBool("If the user previously closed this window_id manually, reopen it only when force_reopen=true (default: false)."),
+            "pose" to schemaMap(schemaNumber(), description = "Optional preview parameter values (parameter ID -> float) applied to the live preview session without mutating model history."),
+            "reset_pose" to schemaBool("Reset the live preview pose to parameter defaults before applying pose."),
             "camera" to cameraSchema,
         ),
-        required = listOf("module"),
+        required = setOf("module"),
     )
 
     registry.register(
@@ -223,11 +190,10 @@ fun registerStageOperations(
         ),
     ) { request, _ ->
         val controller = requireStage("stage_open")
-        val moduleId = request.getValue("module").jsonPrimitive.content
+        val moduleId = request.reqString("module")
         StageModuleCatalog.requireValidModule(moduleId)
-        val windowId = request["window_id"]?.jsonPrimitive?.contentOrNull?.trim()
-            ?.takeIf { it.isNotEmpty() } ?: moduleId
-        val title = request["title"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+        val windowId = request.optString("window_id")?.trim()?.takeIf { it.isNotEmpty() } ?: moduleId
+        val title = request.optString("title")?.trim()?.takeIf { it.isNotEmpty() }
         val width = request["width"]?.jsonPrimitive?.intOrNull
         val height = request["height"]?.jsonPrimitive?.intOrNull
         val alwaysOnTop = request["always_on_top"]?.jsonPrimitive?.booleanOrNull ?: false
@@ -235,9 +201,9 @@ fun registerStageOperations(
         val focus = request["focus"]?.jsonPrimitive?.booleanOrNull
         val forceReopen = request["force_reopen"]?.jsonPrimitive?.booleanOrNull ?: false
 
-        val poseMap = request["pose"]?.jsonObject?.mapValues { (_, v) -> v.jsonPrimitive.float }
+        val poseMap = request.optObject("pose")?.mapValues { (_, v) -> v.jsonPrimitive.float }
         val resetPose = request["reset_pose"]?.jsonPrimitive?.booleanOrNull ?: false
-        val cameraObj = request["camera"]?.jsonObject
+        val cameraObj = request.optObject("camera")
         val camera = cameraObj?.let { obj ->
             StageCameraTarget(
                 zoom = obj["zoom"]?.jsonPrimitive?.floatOrNull,
@@ -301,18 +267,12 @@ fun registerStageOperations(
         WorkspaceOperationDefinition(
             id = "stage_close",
             description = "Close one companion stage window by window_id, or close all open companion stage windows when all=true.",
-            requestSchema = stageSchema(
+            requestSchema = s.obj(
                 linkedMapOf(
-                    "window_id" to buildJsonObject {
-                        put("type", "string")
-                        put("minLength", 1)
-                        put("maxLength", 64)
-                    },
-                    "all" to buildJsonObject {
-                        put("type", "boolean")
-                        put("description", "Close every open companion stage window.")
-                    },
+                    "window_id" to schemaString(minLength = 1, maxLength = 64),
+                    "all" to schemaBool("Close every open companion stage window."),
                 ),
+                emptySet(),
             ),
             kind = WorkspaceOperationKind.QUERY,
             workspaceBound = false,
@@ -326,7 +286,7 @@ fun registerStageOperations(
         ),
     ) { request, _ ->
         val controller = requireStage("stage_close")
-        val windowId = request["window_id"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+        val windowId = request.optString("window_id")?.trim()?.takeIf { it.isNotEmpty() }
         val closeAll = request["all"]?.jsonPrimitive?.booleanOrNull ?: (windowId == null)
         val result = controller.closeWindow(windowId = windowId, closeAll = closeAll)
         WorkspaceOperationOutput(
@@ -342,18 +302,12 @@ fun registerStageOperations(
         WorkspaceOperationDefinition(
             id = "stage_main_window",
             description = "Show, hide, or focus the full desktop PSD2Live main editor window. Allows seamless transition between lightweight companion mode and full DCC editing.",
-            requestSchema = stageSchema(
+            requestSchema = s.obj(
                 linkedMapOf(
-                    "visible" to buildJsonObject {
-                        put("type", "boolean")
-                        put("description", "Whether the full main editor window should be visible.")
-                    },
-                    "focus" to buildJsonObject {
-                        put("type", "boolean")
-                        put("description", "Raise and focus the main window when visible=true (default: true).")
-                    },
+                    "visible" to schemaBool("Whether the full main editor window should be visible."),
+                    "focus" to schemaBool("Raise and focus the main window when visible=true (default: true)."),
                 ),
-                required = listOf("visible"),
+                required = setOf("visible"),
             ),
             kind = WorkspaceOperationKind.QUERY,
             workspaceBound = false,
@@ -367,7 +321,7 @@ fun registerStageOperations(
         ),
     ) { request, _ ->
         val controller = requireStage("stage_main_window")
-        val visible = request.getValue("visible").jsonPrimitive.boolean
+        val visible = request.reqBool("visible")
         val focus = request["focus"]?.jsonPrimitive?.booleanOrNull ?: true
         val state = controller.setMainWindow(visible = visible, focus = focus)
         WorkspaceOperationOutput(
@@ -377,11 +331,4 @@ fun registerStageOperations(
             },
         )
     }
-}
-
-private fun stageSchema(fields: Map<String, JsonObject>, required: List<String> = emptyList()): JsonObject = buildJsonObject {
-    put("type", "object")
-    put("properties", JsonObject(fields))
-    put("additionalProperties", false)
-    put("required", JsonArray(required.map(::JsonPrimitive)))
 }

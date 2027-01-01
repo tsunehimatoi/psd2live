@@ -6,7 +6,12 @@ import io.github.psd2live.help.HelpEntryKind
 import io.github.psd2live.help.HelpOperationEntry
 import io.github.psd2live.help.HelpSearchIndex
 import io.github.psd2live.i18n.AppLanguage
-import kotlinx.serialization.json.*
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 
 /**
  * Registers read-only help discovery operations (`help_search`, `help_get_page`) backed by [HelpCatalog] and
@@ -15,57 +20,24 @@ import kotlinx.serialization.json.*
 fun registerHelpOperations(registry: WorkspaceOperationRegistry) {
 	val langEnum = AppLanguage.entries.map { it.tag }
 
-	val searchRequestSchema = buildJsonObject {
-		put("type", "object")
-		put("additionalProperties", false)
-		putJsonObject("properties") {
-			putJsonObject("query") {
-				put("type", "string")
-				put("minLength", 1)
-				put("description", "Keywords to search across manual pages, tutorials, and operation docs.")
-			}
-			putJsonObject("kind") {
-				put("type", "string")
-				putJsonArray("enum") { add("all"); add("manual"); add("tutorial"); add("operation") }
-				put("description", "Filter results to manual pages, tutorials, operations, or all (default).")
-			}
-			putJsonObject("lang") {
-				put("type", "string")
-				putJsonArray("enum") { langEnum.forEach(::add) }
-				put("description", "Language tag (en, zh, ja, ko). Defaults to en.")
-			}
-			putJsonObject("limit") {
-				put("type", "integer")
-				put("minimum", 1)
-				put("maximum", 50)
-				put("description", "Maximum number of ranked hits to return (1..50, default 10).")
-			}
-		}
-		putJsonArray("required") { add("query") }
-	}
+	val searchRequestSchema = schemaObject(
+		properties = mapOf(
+			"query" to schemaNonEmptyString("Keywords to search across manual pages, tutorials, and operation docs."),
+			"kind" to schemaEnum(listOf("all", "manual", "tutorial", "operation"), "Filter results to manual pages, tutorials, operations, or all (default)."),
+			"lang" to schemaEnum(langEnum, "Language tag (en, zh, ja, ko). Defaults to en."),
+			"limit" to schemaInt(1, 50, "Maximum number of ranked hits to return (1..50, default 10)."),
+		),
+		required = listOf("query"),
+	)
 
-	val getPageRequestSchema = buildJsonObject {
-		put("type", "object")
-		put("additionalProperties", false)
-		putJsonObject("properties") {
-			putJsonObject("page_id") {
-				put("type", "string")
-				put("minLength", 1)
-				put("description", "Manual or tutorial page ID (e.g. mcp-workflows, mcp-glossary, mcp-errors, workflow).")
-			}
-			putJsonObject("section") {
-				put("type", "string")
-				put("minLength", 1)
-				put("description", "Optional section heading filter to return only a matching ## or ### section.")
-			}
-			putJsonObject("lang") {
-				put("type", "string")
-				putJsonArray("enum") { langEnum.forEach(::add) }
-				put("description", "Language tag (en, zh, ja, ko). Defaults to en.")
-			}
-		}
-		putJsonArray("required") { add("page_id") }
-	}
+	val getPageRequestSchema = schemaObject(
+		properties = mapOf(
+			"page_id" to schemaNonEmptyString("Manual or tutorial page ID (e.g. mcp-workflows, mcp-glossary, mcp-errors, workflow)."),
+			"section" to schemaNonEmptyString("Optional section heading filter to return only a matching ## or ### section."),
+			"lang" to schemaEnum(langEnum, "Language tag (en, zh, ja, ko). Defaults to en."),
+		),
+		required = listOf("page_id"),
+	)
 
 	registry.register(
 		WorkspaceOperationDefinition(
@@ -76,15 +48,15 @@ fun registerHelpOperations(registry: WorkspaceOperationRegistry) {
 			resultSchema = WorkspaceHelpResultSchemas.search,
 		),
 	) { request, _ ->
-		val query = request.getValue("query").jsonPrimitive.content
-		val lang = AppLanguage.fromTag(request["lang"]?.jsonPrimitive?.contentOrNull) ?: AppLanguage.ENGLISH
-		val kindFilter = request["kind"]?.jsonPrimitive?.contentOrNull?.takeUnless { it == "all" }
+		val query = request.reqString("query")
+		val lang = AppLanguage.fromTag(request.optString("lang")) ?: AppLanguage.ENGLISH
+		val kindFilter = request.optString("kind")?.takeUnless { it == "all" }
 		val kinds = if (kindFilter == null) {
 			HelpEntryKind.entries.toSet()
 		} else {
 			setOf(requireNotNull(HelpEntryKind.parse(kindFilter)) { "Unsupported help kind: $kindFilter" })
 		}
-		val limit = request["limit"]?.jsonPrimitive?.intOrNull ?: 10
+		val limit = request.optInt("limit") ?: 10
 		val operationEntries = if (HelpEntryKind.OPERATION in kinds) {
 			registry.definitions().map { def ->
 				HelpOperationEntry(
@@ -137,9 +109,9 @@ fun registerHelpOperations(registry: WorkspaceOperationRegistry) {
 			resultSchema = WorkspaceHelpResultSchemas.getPage,
 		),
 	) { request, _ ->
-		val pageId = request.getValue("page_id").jsonPrimitive.content
-		val section = request["section"]?.jsonPrimitive?.contentOrNull
-		val lang = AppLanguage.fromTag(request["lang"]?.jsonPrimitive?.contentOrNull) ?: AppLanguage.ENGLISH
+		val pageId = request.reqString("page_id")
+		val section = request.optString("section")
+		val lang = AppLanguage.fromTag(request.optString("lang")) ?: AppLanguage.ENGLISH
 		val page = HelpCatalog.page(pageId)?.takeIf { it.opens }
 			?: throw IllegalArgumentException("Unknown or unavailable help page: $pageId")
 		val text = HelpCatalog.text(page.id, lang)

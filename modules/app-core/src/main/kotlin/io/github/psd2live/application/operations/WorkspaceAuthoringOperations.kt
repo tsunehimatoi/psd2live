@@ -12,7 +12,20 @@ import io.github.psd2live.core.MotionClips
 import io.github.psd2live.algorithms.motion.MotionEvent
 import io.github.psd2live.algorithms.simulation.SimMaterialPreset
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.serialization.json.*
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.double
+import kotlinx.serialization.json.float
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
 import java.nio.file.Path
 
 /** Domain operations call application commands directly; no transport handler is constructed. */
@@ -103,18 +116,16 @@ fun registerAuthoringOperations(
             put("anchor_layer_id", string()); put("in_front", boolean()); put("at", arraySchema(number(), 2, 2)); put("as_reference", boolean()) },
             listOf("state", "paths")), WorkspaceOperationKind.DOCUMENT) { request ->
         val at = request["at"]?.jsonArray?.map { it.jsonPrimitive.float }
-        val insertion = ImageLayerInsertion(request["parent_deformer_id"]?.jsonPrimitive?.content, request["anchor_layer_id"]?.jsonPrimitive?.content,
-            request["in_front"]?.jsonPrimitive?.boolean ?: true, at?.let { it[0] to it[1] }, reference = request["as_reference"]?.jsonPrimitive?.boolean == true)
-        WorkspaceOperationOutput(workspace.importImages(request.text("state"), request.getValue("paths").jsonArray.map {
-            java.nio.file.Path.of(it.jsonPrimitive.content)
-        }, insertion).layerResult())
+        val insertion = ImageLayerInsertion(request.optString("parent_deformer_id"), request.optString("anchor_layer_id"),
+            request.optBool("in_front", default = true), at?.let { it[0] to it[1] }, reference = request.optBool("as_reference"))
+        WorkspaceOperationOutput(workspace.importImages(request.text("state"), request.reqStringList("paths").map(java.nio.file.Path::of), insertion).layerResult())
     }
 
     register(WorkspaceLayerTransform.OP, "Move, scale or rotate a layer as a whole - imported or from the PSD, at the root or under any deformer, bound or not. Give matrix [a, b, c, d, e, f] (x' = a·x + c·y + e, y' = b·x + d·y + f in canvas units, y down), or translate [x, y], scale [sx, sy] or one number, rotate (degrees, clockwise on screen) and pivot [x, y]; the transform composes with the layer's current one. Its pixels, texture and texture coordinates never change and nothing is regenerated: every mesh of the layer moves at rest, keyforms keep their offsets, and the layer remembers where its pixels now show for painting. One undoable history edit.",
         objectSchema(buildJsonObject {
             put("state", string()); put("layer_id", string())
             put("matrix", arraySchema(number(), 6, 6)); put("translate", arraySchema(number(), 2, 2))
-            put("scale", buildJsonObject { putJsonArray("oneOf") { add(number()); add(arraySchema(number(), 2, 2)) } })
+            put("scale", schemaOneOf(number(), arraySchema(number(), 2, 2)))
             put("rotate", number()); put("pivot", arraySchema(number(), 2, 2))
         }, listOf("state", "layer_id")), WorkspaceOperationKind.DOCUMENT) { request ->
         val id = request.text("layer_id")
@@ -183,8 +194,7 @@ fun registerAuthoringOperations(
 
     val structureSchema = buildJsonObject {
         put("target", string())
-        put("settings", buildJsonObject { put("type", "object"); put("additionalProperties", false)
-            put("properties", JsonObject(WorkspaceStructureMeshEdits.settingsFields)) })
+        put("settings", schemaObject(WorkspaceStructureMeshEdits.settingsFields))
     }
     register(WorkspaceStructureMeshEdits.OP, "Rebuild the inside of one mesh along the structure drawn into its texture: creases, shading boundaries and pattern lines become rows of vertices with edges along them, and by default no vertex lies anywhere else: triangles span from line to line and to the edge rows, as hand-made meshes do. settings.fill adds vertices between the lines; settings.bands straddles drawn creases with a row on each side and rungs across. The outline row and edge band stay exactly as they are; keyforms, blend shapes, paths, weights and glue migrate as for layer_mesh_rebuild. On a mesh with an interior effect the effect's detected TOPOLOGY guides are replaced (drawn guides and guides marked FOLD stay and lead the mesh) and the effect is baked again in the same history edit (interior_rebaked). Fails without changing anything when the region cannot be meshed or max_vertices would be exceeded. Check first with layer_mesh_structure_preview.",
         objectSchema(JsonObject(structureSchema + ("state" to string())), listOf("state", "target")), WorkspaceOperationKind.DOCUMENT) { request ->
@@ -220,10 +230,10 @@ fun registerAuthoringOperations(
             put("scope", choices("project", "settings", "preview", "generation", "objects", "layers", "parameters", "physics", "swings", "paths", "simulations", "interiors", "vertex_groups", "surfaces", "touch_policies", "colliders", "logic_graph", "modifiers", "motions", "expressions", "materials"))
             put("query", string())
             put("target", string())
-            putJsonObject("parent") { put("type", "string"); put("minLength", 1); put("description", "Optional parent filter for scope=objects (parent deformer/part ID, or 'root'/'none' for top-level) or scope=layers (group path or parent deformer ID).") }
-            putJsonObject("role") { put("type", "string"); put("minLength", 1); put("description", "Optional semantic role filter for scope=layers or scope=objects (e.g. 'hair', 'eye', 'mouth').") }
-            putJsonObject("offset") { put("type", "integer"); put("minimum", 0); put("description", "0-based page offset (minimum 0, default 0).") }
-            putJsonObject("limit") { put("type", "integer"); put("minimum", 1); put("description", "Maximum items per page (minimum 1, default 24, unbounded).") }
+            put("parent", schemaNonEmptyString("Optional parent filter for scope=objects (parent deformer/part ID, or 'root'/'none' for top-level) or scope=layers (group path or parent deformer ID)."))
+            put("role", schemaNonEmptyString("Optional semantic role filter for scope=layers or scope=objects (e.g. 'hair', 'eye', 'mouth')."))
+            put("offset", schemaInt(minimum = 0, description = "0-based page offset (minimum 0, default 0)."))
+            put("limit", schemaInt(minimum = 1, description = "Maximum items per page (minimum 1, default 24, unbounded)."))
         }) { a ->
         workspace.captureQueries().inspect(a)
     }
@@ -270,26 +280,19 @@ fun registerAuthoringOperations(
     // How far the rig moves each part at the parameters' full values, in the units the model presets show; omitted values keep theirs.
     val rigTuningFields = objectSchema(buildJsonObject {
         io.github.psd2live.document.settings.RigTuning.fields.forEach { f ->
-            put(f.id, buildJsonObject { put("type", "number"); put("minimum", f.range.start); put("maximum", f.range.endInclusive)
-                put("description", "${f.group.name.lowercase()} group${if (f.advanced) " (advanced)" else ""}, in ${f.unit.name.lowercase().replace('_', ' ')}, default ${f.default}") })
+            put(f.id, schemaNumber(f.range.start.toDouble(), f.range.endInclusive.toDouble(),
+                description = "${f.group.name.lowercase()} group${if (f.advanced) " (advanced)" else ""}, in ${f.unit.name.lowercase().replace('_', ' ')}, default ${f.default}"))
         }
     })
     fun scalarSettingSchema(field: io.github.psd2live.document.settings.WorkspaceSettingsSchema.ScalarField): JsonObject = when (field) {
         is io.github.psd2live.document.settings.WorkspaceSettingsSchema.BooleanField -> boolean()
         is io.github.psd2live.document.settings.WorkspaceSettingsSchema.IntField -> integer(field.range.first, field.range.last)
-        is io.github.psd2live.document.settings.WorkspaceSettingsSchema.FloatField -> buildJsonObject {
-            put("type", "number")
-            put("minimum", field.range.start)
-            put("maximum", field.range.endInclusive)
-        }
+        is io.github.psd2live.document.settings.WorkspaceSettingsSchema.FloatField ->
+            schemaNumber(field.range.start, field.range.endInclusive)
         is io.github.psd2live.document.settings.WorkspaceSettingsSchema.NullableIntField ->
-            oneOf(listOf(integer(field.range.first, field.range.last), buildJsonObject { put("type", "null") }))
+            schemaNullable(integer(field.range.first, field.range.last))
         is io.github.psd2live.document.settings.WorkspaceSettingsSchema.NullableFloatField ->
-            oneOf(listOf(buildJsonObject {
-                put("type", "number")
-                put("minimum", field.range.start)
-                put("maximum", field.range.endInclusive)
-            }, buildJsonObject { put("type", "null") }))
+            schemaNullable(schemaNumber(field.range.start, field.range.endInclusive))
         is io.github.psd2live.document.settings.WorkspaceSettingsSchema.EnumField ->
             choices(*field.choices.toTypedArray())
     }
@@ -313,13 +316,13 @@ fun registerAuthoringOperations(
             put(field.key, if (desc != null) JsonObject(baseSchema + ("description" to JsonPrimitive(desc))) else baseSchema)
         }
         put("mouthCurve", arraySchema(objectSchema(buildJsonObject {
-            put("x", buildJsonObject { put("type", "number"); put("minimum", 0); put("maximum", 1) })
-            put("y", buildJsonObject { put("type", "number"); put("minimum", -0.5); put("maximum", 0.5) })
+            put("x", schemaNumber(0.0, 1.0))
+            put("y", schemaNumber(-0.5, 0.5))
         }, listOf("x", "y")), 7, 7))
         put("meshFillParameters", fillParameterFields)
         put("rigTuning", rigTuningFields)
         put(io.github.psd2live.document.settings.WorkspaceSettingsCodec.RIG, RigModuleSchemas.change)
-        put(io.github.psd2live.document.settings.WorkspaceSettingsCodec.ATLAS, oneOf(listOf(
+        put(io.github.psd2live.document.settings.WorkspaceSettingsCodec.ATLAS, schemaNullable(
             objectSchema(buildJsonObject {
                 put("pageSize", buildJsonObject { put("type", "integer"); put("enum", JsonArray((8..14).map { JsonPrimitive(1 shl it) })) })
                 put("maxPages", integer(1, 64))
@@ -331,8 +334,7 @@ fun registerAuthoringOperations(
                 put("allowHollowNesting", boolean())
                 put("shrinkTailPage", boolean())
             }),
-            buildJsonObject { put("type", "null") },
-        )))
+        ))
         put(io.github.psd2live.document.settings.WorkspaceSettingsCodec.HISTORY_COMPACTION, objectSchema(buildJsonObject {
             for (field in io.github.psd2live.document.settings.WorkspaceSettingsSchema.historyCompactionScalars) {
                 put(field.key, scalarSettingSchema(field))
@@ -352,26 +354,26 @@ fun registerAuthoringOperations(
                 put("fillAlgorithm", choices(*io.github.psd2live.document.MeshFillAlgorithm.entries.map { it.name }.toTypedArray()))
                 put("suppressBoundaryDiagonals", boolean())
                 put("fillParameters", fillParameterFields)
-                put("wrap", buildJsonObject { put("type", "number"); put("minimum", 0); put("maximum", io.github.psd2live.core.MeshWrap.range.endInclusive)
-                    put("description", "Wrap topology in mesh units: outline gaps narrower than this are closed; 0 traces the drawn edge") })
-                put("alphaCoverage", buildJsonObject { put("type", "boolean")
-                    put("description", "Override project meshAlphaCoverage for this layer only: true covers every pixel with any alpha so soft edges are never clipped, without regenerating other layers") })
-                put("alphaThreshold", buildJsonObject { put("type", "integer"); put("minimum", 0); put("maximum", 255)
-                    put("description", "Override project alphaThreshold (0-255) for this layer only: pixels with alpha above this form the mesh silhouette when alphaCoverage is false") })
+                put("wrap", schemaNumber(0.0, io.github.psd2live.core.MeshWrap.range.endInclusive.toDouble(),
+                    description = "Wrap topology in mesh units: outline gaps narrower than this are closed; 0 traces the drawn edge"))
+                put("alphaCoverage", schemaBool(
+                    "Override project meshAlphaCoverage for this layer only: true covers every pixel with any alpha so soft edges are never clipped, without regenerating other layers"))
+                put("alphaThreshold", schemaInt(0, 255,
+                    "Override project alphaThreshold (0-255) for this layer only: pixels with alpha above this form the mesh silhouette when alphaCoverage is false"))
             }))
         }, listOf("state", "layer_id"), true) { a ->
-        workspace.setLayerMeshSettings(a.text("state"), a.text("layer_id"), a["changes"]?.jsonObject,
-            a["reset"]?.jsonPrimitive?.boolean ?: false).compact()
+        workspace.setLayerMeshSettings(a.text("state"), a.text("layer_id"), a.optObject("changes"),
+            a.optBool("reset")).compact()
     }
-    val previewValues = buildJsonObject { put("type", "object"); put("additionalProperties", number()) }
-    val previewLocks = buildJsonObject { put("type", "object"); put("additionalProperties", boolean()) }
+    val previewValues = schemaMap(schemaNumber())
+    val previewLocks = schemaMap(schemaBool())
     registerJsonOperation("preview", "Set authored preview parameter values and locks, or reset them, against the captured committed pose. Values are checked against parameter ranges; unspecified values survive independently of animation frames. expression shows that expression at full weight over the pose (the committed one with values applied first), as the animation panel's preview does and a host plays it over a motion. This persists auxiliary session state without authoring model keyforms or history.",
         buildJsonObject { put("request", oneOf(listOf(
             variant("mode", "set", buildJsonObject { put("state", string()); put("values", previewValues); put("locks", previewLocks); put("expression", string()) }, listOf("state")),
             variant("mode", "reset", buildJsonObject { put("state", string()) }, listOf("state"))
         ))) }, listOf("request"), true) { a ->
         val request = a.getValue("request").jsonObject
-        val expressionId = request["expression"]?.jsonPrimitive?.content
+        val expressionId = request.optString("expression")
         if (expressionId == null) workspace.setPreviewSession(request) else {
             // The expression's values over the pose this call makes, read on the version the state names.
             val queries = workspace.captureQueries()
@@ -389,10 +391,10 @@ fun registerAuthoringOperations(
         objectSchema(buildJsonObject {
             put("state", string()); put("values", previewValues); put("locks", previewLocks)
             put("bone_id", string()); put("target", vector(2)); put("ik", boolean())
-            put("ik_target", objectSchema(buildJsonObject { put("bone_id", string()); put("enabled", boolean()); put("point", oneOf(listOf(vector(2), buildJsonObject { put("type", "null") }))) }, listOf("bone_id", "point")))
+            put("ik_target", objectSchema(buildJsonObject { put("bone_id", string()); put("enabled", boolean()); put("point", schemaNullable(vector(2))) }, listOf("bone_id", "point")))
             put("bone_ik", objectSchema(buildJsonObject { put("bone_id", string()); put("settings", objectSchema(buildJsonObject {
                 put("chainLength", integer(1, 32)); put("iterations", integer(1, 256));
-                put("tolerancePx", buildJsonObject { put("type", "number"); put("minimum", 0.001); put("maximum", 10) }); put("bendDirection", integer(-1, 1))
+                put("tolerancePx", schemaNumber(0.001, 10.0)); put("bendDirection", integer(-1, 1))
             })) }, listOf("bone_id", "settings")))
             put("auto_key", objectSchema(buildJsonObject { put("clip_id", string()); put("time", number()); put("snap", boolean()) }, listOf("clip_id", "time")))
         }, listOf("state")), WorkspaceOperationKind.SESSION) { input -> WorkspaceOperationOutput(workspace.authorPose(input)) }
@@ -409,7 +411,7 @@ fun registerAuthoringOperations(
             variant("mode", "tracking", buildJsonObject { put("state", string()); put("enabled", boolean()); put("pointer", vector(2)); put("smooth", boolean()) }, listOf("state", "enabled"))
         )), WorkspaceOperationKind.SESSION) { input -> WorkspaceOperationOutput(workspace.controlPlayback(input)) }
     register("preview_physics", "Step the process-owned preview pendulums for dt seconds (0..1, default 1/60), on authored values or the supplied transient pose. Reports outputs and settling without changing authored values, dirty state or history. playing selects the playback clock; changing clocks starts from rest. reset restarts this workspace's pendulums.",
-        objectSchema(buildJsonObject { put("state", string()); put("values", previewValues); put("dt", buildJsonObject { put("type", "number"); put("minimum", 0); put("maximum", 1) }); put("playing", boolean()); put("reset", boolean()) }, listOf("state")), WorkspaceOperationKind.SESSION) {
+        objectSchema(buildJsonObject { put("state", string()); put("values", previewValues); put("dt", schemaNumber(0.0, 1.0)); put("playing", boolean()); put("reset", boolean()) }, listOf("state")), WorkspaceOperationKind.SESSION) {
         WorkspaceOperationOutput(workspace.previewPhysics(it))
     }
     register("preview_playback_get", "Read the current process playback frame, clock and tracking state. Playback advances using the monotonic process clock even when no GUI frame is drawn. This does not advance the durable workspace state.",
@@ -443,7 +445,7 @@ fun registerAuthoringOperations(
         workspace.paintSource(a.getValue("request").jsonObject).compact()
     }
 
-    val key = buildJsonObject { put("type", "object"); put("minProperties", 1); put("additionalProperties", number()) }
+    val key = schemaMap(number(), minProperties = 1)
     val selection = objectSchema(buildJsonObject {
         put("rect", vector(4)); put("center", vector(2)); put("line", vector(4)); put("radius", number()); put("feather", number()); put("hardness", number())
         // The editor's picked points and soft selection: indices move fully, soft_radius carries the points around them.
@@ -477,7 +479,7 @@ fun registerAuthoringOperations(
     })
     val formBase = buildJsonObject { put("target", string()); put("key", key) }
     fun described(schema: JsonObject, text: String) = JsonObject(schema + ("description" to JsonPrimitive(text)))
-    val pointIndices = described(buildJsonObject { put("type", "array"); put("minItems", 1); put("uniqueItems", true); put("items", integer(0, 1_000_000)) },
+    val pointIndices = described(schemaArray(integer(0, 1_000_000), minItems = 1, uniqueItems = true),
         "Only these points (mesh vertex or warp control point indices) change; the rest keep the shape at the key. Not for rotations.")
     registerJsonOperation("form", "Author key collections atomically. seed captures interpolated geometry without changing other keys. copy transfers selected channels (omit for all) from an explicit source key. set writes scalar/color channels or a rotation form, never mesh point arrays. " +
         "mirror reflects a keyform across a vertical canvas line onto the opposite key of the same object (from {ParamAngleX:30} writes ParamAngleX -30), onto the opposite-side object (destination, or \"auto\" to pair by L/R id or name), or in place; it writes ordinary keyforms. " +
@@ -524,7 +526,7 @@ fun registerAuthoringOperations(
             variant("op", "multi_key", buildJsonObject {
                 put("targets", described(arraySchema(string(), 1, 128), "Meshes, deformers or parts."))
                 put("keys", described(arraySchema(key, 1, 256), "Partial keys a keyform must match one of (a parameter's value, or a whole key); default every keyform of each target."))
-                put("ranges", described(buildJsonObject { put("type", "object"); put("additionalProperties", arraySchema(number(), 1, 64)) },
+                put("ranges", described(schemaMap(arraySchema(number(), 1, 64)),
                     "Per parameter, the key values a keyform on it may have; a keyform not on that parameter passes."))
                 put("opacity", described(JsonObject(number() + mapOf("minimum" to JsonPrimitive(0), "maximum" to JsonPrimitive(1))), "Opacity 0..1."))
                 put("drawOrder", described(number(), "Draw order 0..1000; not for deformers."))
@@ -538,10 +540,7 @@ fun registerAuthoringOperations(
         buildJsonObject {
             put("state", string()); put("name", string())
             put("id", JsonObject(string() + ("description" to JsonPrimitive("Optional new Warp ID for references in later batch members; otherwise allocated once in the candidate."))))
-            putJsonObject("targets") {
-                put("type", "array"); put("minItems", 1); put("uniqueItems", true)
-                put("items", buildJsonObject { put("type", "string"); put("pattern", "^mesh:.+$") })
-            }
+            put("targets", schemaArray(schemaString(pattern = "^mesh:.+$"), minItems = 1, uniqueItems = true))
             for (field in listOf("rows", "columns")) put(field, JsonObject(integer(1, 32) + mapOf(
                 "default" to JsonPrimitive(16), "description" to JsonPrimitive("Requested divisions; aligned to parent lattice knots. Inspect the created Warp for effective divisions."))))
             put("fit_local", JsonObject(boolean() + mapOf("default" to JsonPrimitive(true),
@@ -585,8 +584,8 @@ fun registerAuthoringOperations(
                 else -> WorkspaceOperationKind.DOCUMENT
             }
             register(id, command.description.ifBlank { "$description Operation: $mode." }, objectSchema(properties, required), kind) { input ->
-                val outputMode = if (name == "view") input["output_mode"]?.jsonPrimitive?.contentOrNull ?: "inline" else "inline"
-                val outputPath = if (name == "view") input["output_path"]?.jsonPrimitive?.contentOrNull else null
+                val outputMode = if (name == "view") input.optString("output_mode") ?: "inline" else "inline"
+                val outputPath = if (name == "view") input.optString("output_path") else null
                 if (name == "view" && outputMode == "inline" && outputPath != null) {
                     throw IllegalArgumentException("output_path requires output_mode='file' or 'both'")
                 }
@@ -634,16 +633,16 @@ fun registerAuthoringOperations(
         WorkspaceOperationOutput(workspace.controlSwingPreview(JsonObject(it + ("mode" to JsonPrimitive("commit")))).report)
     }
     register("swing_preview_get", "Read the draft, handle positions and transient playback pose of a swing audition. Optional time samples the audition at a fixed time without advancing its clock. stale reports a changed committed workspace; cancelled and committed sessions remain queryable.",
-        objectSchema(buildJsonObject { put("session_id", string()); put("time", buildJsonObject { put("type", "number"); put("minimum", 0); put("maximum", 3600) }) }, listOf("session_id")), WorkspaceOperationKind.QUERY) {
-        WorkspaceOperationOutput(workspace.swingPreviewFrame(it.text("session_id"), it["time"]?.jsonPrimitive?.float).report)
+        objectSchema(buildJsonObject { put("session_id", string()); put("time", schemaNumber(0.0, 3600.0)) }, listOf("session_id")), WorkspaceOperationKind.QUERY) {
+        WorkspaceOperationOutput(workspace.swingPreviewFrame(it.text("session_id"), it.optFloat("time")).report)
     }
     register("swing_preview_render", "Render an isolated swing audition at its transient playback pose, with optional parameter overrides and a fixed canvas-pixel bounds rectangle. The committed model and saved authored pose stay unchanged.",
         objectSchema(buildJsonObject { put("session_id", string()); put("parameters", previewValues); put("bounds", vector(4)); put("size", integer(128, 2048)) }, listOf("session_id", "bounds")), WorkspaceOperationKind.QUERY) {
-        val bounds = it.getValue("bounds").jsonArray.map { value -> value.jsonPrimitive.float }
+        val bounds = it.reqArray("bounds").map { value -> value.jsonPrimitive.float }
         val view = workspace.renderSwingPreview(it.text("session_id"), io.github.psd2live.project.WorkspaceModelViewRequest(
-            parameters = it["parameters"]?.jsonObject.orEmpty().mapValues { value -> value.value.jsonPrimitive.float },
+            parameters = it.optObject("parameters").orEmpty().mapValues { value -> value.value.jsonPrimitive.float },
             frame = io.github.psd2live.project.WorkspaceViewFrame.CanvasRect(io.github.psd2live.document.Bounds(bounds[0], bounds[1], bounds[2], bounds[3])),
-            output = io.github.psd2live.project.WorkspaceViewOutputSpec(it["size"]?.jsonPrimitive?.int ?: 512)))
+            output = io.github.psd2live.project.WorkspaceViewOutputSpec(it.optInt("size") ?: 512)))
         WorkspaceOperationOutput(view.toJson(), listOf(view.png))
     }
     registerCommandOperations("physics", "Author Cubism pendulums: put creates or patches a group by ID (inputs, outputs on pendulum vertices, 1..16 pendulums, normalization; enabled=false turns any group off, generated ones included in legacy projects; explicit-stack groups are edited through their owning modifiers). Groups with empty inputs or outputs can be saved and edited; they remain inactive with a diagnostic until configured. delete removes a user group or reverts a replaced generated one, simulate steps inputs and reports each output's peak, final value and settling, fit scales outputs to a standard sway, config sets evaluation order and fps, import reads a physics3.json. inspect scope=physics lists every group in evaluation order with origin and status. Author the output parameters' forms first; static view poses do not show settling.",
@@ -657,24 +656,26 @@ fun registerAuthoringOperations(
             put("area", number()); put("anisotropy", number())
         }))
         put("material_preset", choices(*SimMaterialPreset.entries.map { it.jsonName }.toTypedArray()))
-        put("groups", buildJsonObject { put("type", "object"); put("additionalProperties", string()) })
-        put("glue_roles", buildJsonObject { put("type", "object"); put("additionalProperties", choices("ignore", "pin", "constraint")) })
+        put("groups", schemaMap(string()))
+        put("glue_roles", schemaMap(choices("ignore", "pin", "constraint")))
         put("inputs", arraySchema(objectSchema(buildJsonObject {
             put("parameter", string()); put("weight", number()); put("type", choices("x", "y", "angle")); put("reflect", boolean())
         }, listOf("parameter")), 0, 16))
-        put("input_ranges", buildJsonObject { put("type", "object"); put("additionalProperties", arraySchema(number(), 2, 2)) })
+        put("input_ranges", schemaMap(arraySchema(number(), 2, 2)))
         put("vertical", buildJsonObject { put("type", JsonArray(listOf(JsonPrimitive("boolean"), JsonPrimitive("null")))) })
-        put("outputs", buildJsonObject { put("type", "object"); put("additionalProperties", objectSchema(buildJsonObject {
-            put("id", string()); put("range", buildJsonObject { put("type", "number"); put("minimum", 1.0); put("maximum", 100.0) })
-            put("gain", buildJsonObject { put("type", "number"); put("minimum", 0.0); put("maximum", 3.0) })
-        }, emptyList())) })
+        put("outputs", schemaMap(objectSchema(buildJsonObject {
+            put("id", string()); put("range", schemaNumber(1.0, 100.0))
+            put("gain", schemaNumber(0.0, 3.0))
+        }, emptyList())))
         put("modes", integer(1, 3)); put("keys", buildJsonObject { put("type", "integer"); put("enum", JsonArray(listOf(3, 5, 7, 9).map(::JsonPrimitive))) }); put("static_inputs", arraySchema(string(), 0, 4))
         put("blend_shapes", buildJsonObject { put("type", JsonArray(listOf(JsonPrimitive("boolean"), JsonPrimitive("null")))) }); put("auto_bake", boolean())
-        put("exaggeration", buildJsonObject { put("type", "number"); put("minimum", 1.0); put("maximum", 2.0) })
-        put("output_names", buildJsonObject { put("type", "object"); put("additionalProperties", string()) })
+        put("exaggeration", schemaNumber(1.0, 2.0))
+        put("output_names", schemaMap(string()))
         put("force_inputs", arraySchema(string(), 0, 16))
-        put("training_clips", buildJsonObject { put("type", "object"); put("additionalProperties", buildJsonObject {
-            put("type", "number"); put("minimum", io.github.psd2live.algorithms.simulation.RigSimEdit.TRAINING_WEIGHTS.start.toDouble()); put("maximum", io.github.psd2live.algorithms.simulation.RigSimEdit.TRAINING_WEIGHTS.endInclusive.toDouble()) }) })
+        put("training_clips", schemaMap(schemaNumber(
+            io.github.psd2live.algorithms.simulation.RigSimEdit.TRAINING_WEIGHTS.start.toDouble(),
+            io.github.psd2live.algorithms.simulation.RigSimEdit.TRAINING_WEIGHTS.endInclusive.toDouble(),
+        )))
         put("texture_directions", WorkspaceSimulationResultSchemas.textureDirections)
         put("obstacles", WorkspaceSimulationResultSchemas.obstacles)
         put(io.github.psd2live.core.sim.SimCollisionPaint.FIELD, WorkspaceResultSchema.nullable(WorkspaceSimulationResultSchemas.collisionPaint))
@@ -699,7 +700,7 @@ fun registerAuthoringOperations(
             variant("mode", "compare", buildJsonObject { put("id", string()); put("motions", arraySchema(string(), 1, 8)) }, listOf("id", "motions")),
             variant("mode", "simulate", buildJsonObject {
                 put("id", string()); put("wind", vector(2))
-                for (field in listOf("hold", "release")) put(field, buildJsonObject { put("type", "number"); put("minimum", 0); put("maximum", 20) })
+                for (field in listOf("hold", "release")) put(field, schemaNumber(0.0, 20.0))
             }, listOf("id"))
         ))) }, listOf("request"), true) { wrapped ->
         val a = wrapped.getValue("request").jsonObject
@@ -725,10 +726,10 @@ fun registerAuthoringOperations(
         buildJsonObject {
             put("preset", choices("front_hair", "back_hair", "clothing", "auto_weights", "classic_front_hair", "classic_back_hair", "remove_clothing")); put("state", string())
             put("layers", arraySchema(string(), 0, 256))
-            put("sway", buildJsonObject { put("type", "boolean"); put("description", "For classic_front_hair/classic_back_hair: enable the restored legacy sway (default true).") })
+            put("sway", schemaBool("For classic_front_hair/classic_back_hair: enable the restored legacy sway (default true)."))
         }, listOf("preset", "state"), true) { a ->
         when (val preset = a.text("preset")) {
-            "classic_front_hair", "classic_back_hair" -> workspace.restoreClassicHair(preset == "classic_front_hair", a.text("state"), sway = a["sway"]?.jsonPrimitive?.boolean ?: true).compact()
+            "classic_front_hair", "classic_back_hair" -> workspace.restoreClassicHair(preset == "classic_front_hair", a.text("state"), sway = a.optBool("sway", default = true)).compact()
             "remove_clothing" -> workspace.removeClothingPresets(a.text("state")).compact()
             else -> workspace.applyModelPreset(io.github.psd2live.core.sim.ModelPresets.Preset.parse(preset),
                 a["layers"]?.jsonArray?.map { it.jsonPrimitive.content }?.toSet().orEmpty(), a.text("state"))
@@ -745,7 +746,7 @@ fun registerAuthoringOperations(
             put("mode", choices("replace", "max", "min", "add", "subtract")); put("delete", boolean())
         }, listOf("state", "target", "name"), true) { a ->
         val target = a.text("target")
-        val command = if (a["delete"]?.jsonPrimitive?.booleanOrNull == true) buildJsonObject {
+        val command = if (a.optBool("delete")) buildJsonObject {
             put("op", "vertex_group_delete"); put("target", target); put("name", a.text("name"))
         } else {
             require("rule" in a) { "rule is required unless delete=true" }
@@ -901,7 +902,7 @@ fun registerAuthoringOperations(
             val puppet = workspace.currentPuppet() ?: error("No model is loaded")
             if (mode == "preview") {
                 val preview = WorkspacePathEdits.preview(puppet, input)
-                val base64 = preview["previewImage"]?.jsonPrimitive?.contentOrNull
+                val base64 = preview.optString("previewImage")
                 WorkspaceOperationOutput(JsonObject(preview - "previewImage"), listOfNotNull(base64?.let { java.util.Base64.getDecoder().decode(it) }))
             } else {
                 val result = when (mode) {
@@ -940,12 +941,10 @@ fun registerAuthoringOperations(
             }
     }
 
-    fun skeletonMap(value: JsonObject) = buildJsonObject {
-        put("type", "object"); put("additionalProperties", value)
-    }
+    fun skeletonMap(value: JsonObject) = schemaMap(value)
     val ikSettings = objectSchema(buildJsonObject {
         put("chainLength", integer(1, 32)); put("iterations", integer(1, 256))
-        put("tolerancePx", buildJsonObject { put("type", "number"); put("minimum", 0.001); put("maximum", 10) })
+        put("tolerancePx", schemaNumber(0.001, 10.0))
         put("bendDirection", integer(-1, 1))
     })
     val boneFields = buildJsonObject {
@@ -985,8 +984,8 @@ fun registerAuthoringOperations(
                     put("weights", arraySchema(skeletonMap(number()), 0, Int.MAX_VALUE))
                 }, listOf("positions", "triangles", "weights"))))
                 put("sampling", objectSchema(buildJsonObject {
-                    put("tolerancePx", buildJsonObject { put("type", "number"); put("minimum", 0.25); put("maximum", 4.0) })
-                    put("minimumStepDegrees", buildJsonObject { put("type", "number"); put("minimum", 2.5); put("maximum", 20.0) })
+                    put("tolerancePx", schemaNumber(0.25, 4.0))
+                    put("minimumStepDegrees", schemaNumber(2.5, 20.0))
                     put("maxMeshKeyforms", integer(100, 1200))
                     put("jointMeshSegments", buildJsonObject { put("type", "integer"); put("enum", JsonArray((4..32 step 2).map(::JsonPrimitive))) })
                 }))
@@ -1030,7 +1029,7 @@ fun registerAuthoringOperations(
             put("parameter", string()); put("keys", arraySchema(motionKey, 1, 4096))
         }, listOf("parameter", "keys")), 0, 256))
         put("events", arraySchema(objectSchema(buildJsonObject {
-            put("time", number()); put("value", buildJsonObject { put("type", "string"); put("maxLength", MotionEvent.MAX_VALUE_LENGTH) })
+            put("time", number()); put("value", schemaString(maxLength = MotionEvent.MAX_VALUE_LENGTH))
         }, listOf("time", "value")), 0, MotionEvent.MAX_PER_CLIP))
     }, listOf("id", "name"))
     val motionSelection = arraySchema(objectSchema(buildJsonObject { put("parameter", string()); put("time", number()) }, listOf("parameter", "time")), 1, 4096)
@@ -1048,7 +1047,7 @@ fun registerAuthoringOperations(
         variant("mode", "seed_builtin", buildJsonObject { put("state", string()); put("builtin", choices(*MotionClips.BUILTIN_NAMES.toTypedArray())); put("id", string()) }, listOf("state", "builtin")),
         variant("mode", "set_key", buildJsonObject { put("state", string()); put("id", string()); put("parameter", string()); put("key", motionKey) }, listOf("state", "id", "parameter", "key")),
         variant("mode", "delete_key", buildJsonObject { put("state", string()); put("id", string()); put("parameter", string()); put("time", number()) }, listOf("state", "id", "parameter", "time")),
-        variant("mode", "set_event", buildJsonObject { put("state", string()); put("id", string()); put("time", number()); put("value", buildJsonObject { put("type", "string"); put("minLength", 1); put("maxLength", MotionEvent.MAX_VALUE_LENGTH) }); put("from_time", number()) }, listOf("state", "id", "time", "value")),
+        variant("mode", "set_event", buildJsonObject { put("state", string()); put("id", string()); put("time", number()); put("value", schemaString(minLength = 1, maxLength = MotionEvent.MAX_VALUE_LENGTH)); put("from_time", number()) }, listOf("state", "id", "time", "value")),
         variant("mode", "delete_event", buildJsonObject { put("state", string()); put("id", string()); put("time", number()) }, listOf("state", "id", "time")),
         variant("mode", "remove_curve", buildJsonObject { put("state", string()); put("id", string()); put("parameter", string()) }, listOf("state", "id", "parameter")),
         variant("mode", "pose", buildJsonObject { put("state", string()); put("id", string()); put("time", number()); put("values", previewValues) }, listOf("state", "id", "time", "values")),
@@ -1087,7 +1086,7 @@ fun registerAuthoringOperations(
                 val time = input.getValue("time").jsonPrimitive.double
                 put("id", id); put("time", time)
                 putJsonObject("values") {
-                    MotionClips.sampleAll(clip, time, input["loop"]?.jsonPrimitive?.booleanOrNull ?: clip.loop)
+                    MotionClips.sampleAll(clip, time, input.optBool("loop", default = clip.loop))
                         .forEach { (parameter, value) -> put(parameter.raw, value) }
                 }
             }
@@ -1123,17 +1122,14 @@ fun WorkspaceMutationResult.compact() = buildJsonObject {
     if (affectedObjectIds.isNotEmpty()) put("changed", JsonArray(affectedObjectIds.map(::JsonPrimitive)))
     geometryDiagnostics?.let { put("geometry_diagnostics", it) }
 }
-private fun string() = buildJsonObject { put("type", "string") }
-private fun number() = buildJsonObject { put("type", "number") }
-private fun boolean() = buildJsonObject { put("type", "boolean") }
-private fun integer(min: Int, max: Int? = null) = buildJsonObject { put("type", "integer"); put("minimum", min); max?.let { put("maximum", it) } }
-private fun choices(vararg values: String) = buildJsonObject { put("type", "string"); put("enum", JsonArray(values.map(::JsonPrimitive))) }
+private fun string() = schemaString()
+private fun number() = schemaNumber()
+private fun boolean() = schemaBool()
+private fun integer(min: Int, max: Int? = null) = schemaInt(min, max)
+private fun choices(vararg values: String) = schemaEnum(values.asList())
 private fun vector(size: Int) = arraySchema(number(), size, size)
-private fun arraySchema(items: JsonObject, min: Int, max: Int) = buildJsonObject { put("type", "array"); put("items", items); put("minItems", min); put("maxItems", max) }
-private fun objectSchema(fields: JsonObject, required: List<String> = emptyList()) = buildJsonObject {
-    put("type", "object"); put("properties", fields); put("additionalProperties", false)
-    if (required.isNotEmpty()) put("required", JsonArray(required.map(::JsonPrimitive)))
-}
+private fun arraySchema(items: JsonObject, min: Int, max: Int) = schemaArray(items, min, max)
+private fun objectSchema(fields: JsonObject, required: List<String> = emptyList()) = schemaObject(fields.mapValues { it.value.jsonObject }, required)
 private fun variant(discriminator: String, value: String, fields: JsonObject, required: List<String>) =
-    objectSchema(JsonObject(fields + (discriminator to buildJsonObject { put("type", "string"); put("const", value) })), listOf(discriminator) + required)
-private fun oneOf(branches: List<JsonObject>) = buildJsonObject { put("oneOf", JsonArray(branches)) }
+    objectSchema(JsonObject(fields + (discriminator to schemaConst(value))), listOf(discriminator) + required)
+private fun oneOf(branches: List<JsonObject>) = schemaOneOf(*branches.toTypedArray())

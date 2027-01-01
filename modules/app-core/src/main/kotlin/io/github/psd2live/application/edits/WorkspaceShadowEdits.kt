@@ -1,18 +1,39 @@
 /** Pure candidate edits for world lighting and cast/form shadows backed by the modifier stack. */
 package io.github.psd2live.application
 
-import io.github.psd2live.document.*
-import io.github.psd2live.algorithms.shadow.*
-import io.github.psd2live.core.*
-import io.github.psd2live.core.modifier.*
-import io.github.psd2live.project.*
+import io.github.psd2live.algorithms.shadow.CastShadowConfig
+import io.github.psd2live.algorithms.shadow.FormProxyKind
+import io.github.psd2live.algorithms.shadow.FormShadowConfig
+import io.github.psd2live.algorithms.shadow.ShadowColorMode
+import io.github.psd2live.algorithms.shadow.ShadowCompositeMode
+import io.github.psd2live.algorithms.shadow.ShadowPlacement
+import io.github.psd2live.algorithms.shadow.ShadowStyle
+import io.github.psd2live.algorithms.shadow.ShadowWorldConfig
+import io.github.psd2live.core.ClassifiedLayer
+import io.github.psd2live.core.PartRoles
+import io.github.psd2live.core.RigDepthTurnSource
+import io.github.psd2live.core.RigPreviewModel
+import io.github.psd2live.core.modifier.ModifierTarget
+import io.github.psd2live.core.modifier.RigModifierInstance
+import io.github.psd2live.core.modifier.RigModifierStack
+import io.github.psd2live.core.modifier.RigOrdinaryMaterials
+import io.github.psd2live.core.modifier.ShadowAlgorithmPlugin
+import io.github.psd2live.document.Bounds
+import io.github.psd2live.document.PartRole
+import io.github.psd2live.document.SemanticTag
 import io.github.psd2live.i18n.tr
-import kotlinx.serialization.json.*
+import io.github.psd2live.project.WorkspaceDocument
 import io.github.psd2live.rig.model.Drawable
 import io.github.psd2live.rig.model.OrgChild
 import io.github.psd2live.rig.model.PartGroupMode
 import io.github.psd2live.rig.model.partByDrawable
 import io.github.psd2live.rig.model.visibleDrawableIds
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 
 /** Pure candidate edits for world lighting and cast/form shadows backed by the modifier stack. */
 object WorkspaceShadowEdits {
@@ -70,14 +91,14 @@ object WorkspaceShadowEdits {
         val stack = readStack(document)
         val current = findWorld(stack)?.let { ShadowWorldConfig.fromJson(it.config) } ?: ShadowWorldConfig.Default
         val updated = current.copy(
-            azimuth = request["azimuth"]?.jsonPrimitive?.float ?: current.azimuth,
-            elevation = request["elevation"]?.jsonPrimitive?.float ?: current.elevation,
-            style = request["style"]?.jsonPrimitive?.contentOrNull?.let { ShadowStyle.valueOf(it.uppercase()) } ?: current.style,
-            colorMode = request["color_mode"]?.jsonPrimitive?.contentOrNull?.let { ShadowColorMode.valueOf(it.uppercase()) } ?: current.colorMode,
-            customColor = request["custom_color"]?.jsonPrimitive?.contentOrNull?.let(::shadowColor) ?: current.customColor,
-            intensity = request["intensity"]?.jsonPrimitive?.float ?: current.intensity,
-            compositeMode = request["composite_mode"]?.jsonPrimitive?.contentOrNull?.let { ShadowCompositeMode.valueOf(it.uppercase()) } ?: current.compositeMode,
-            previewEnabled = request["preview_enabled"]?.jsonPrimitive?.booleanOrNull ?: current.previewEnabled,
+            azimuth = request.optFloat("azimuth") ?: current.azimuth,
+            elevation = request.optFloat("elevation") ?: current.elevation,
+            style = request.optString("style")?.let { ShadowStyle.valueOf(it.uppercase()) } ?: current.style,
+            colorMode = request.optString("color_mode")?.let { ShadowColorMode.valueOf(it.uppercase()) } ?: current.colorMode,
+            customColor = request.optString("custom_color")?.let(::shadowColor) ?: current.customColor,
+            intensity = request.optFloat("intensity") ?: current.intensity,
+            compositeMode = request.optString("composite_mode")?.let { ShadowCompositeMode.valueOf(it.uppercase()) } ?: current.compositeMode,
+            previewEnabled = request.optBoolOrNull("preview_enabled") ?: current.previewEnabled,
         )
         return writeStack(document, ensureWorld(stack, model, updated))
     }
@@ -122,7 +143,7 @@ object WorkspaceShadowEdits {
         val necks = layers.filter { it.tag == SemanticTag.NECK && it.role == null }
         val fringe = layers.filter { it.tag == SemanticTag.FRONT_HAIR && it.role !in setOf(PartRole.SHADOW, PartRole.HIGHLIGHT, PartRole.AHOGE) }
         val paired = RigDepthTurnSource.shadowCarriers(layers.associate { it.id to it.layer }, emptySet())
-        val includeCovered = request["include_covered"]?.jsonPrimitive?.booleanOrNull
+        val includeCovered = request.optBoolOrNull("include_covered")
 
         fun syncCast(group: String, defaults: CastShadowConfig, candidates: List<AutoLayer>, skin: List<AutoLayer>,
                      distanceFraction: Float, covered: (AutoLayer, AutoLayer) -> Boolean) {
@@ -240,8 +261,8 @@ object WorkspaceShadowEdits {
 
     private fun putShadow(document: WorkspaceDocument, model: RigPreviewModel, request: JsonObject): WorkspaceDocument {
         var stack = readStack(document)
-        val id = request["id"]?.jsonPrimitive?.contentOrNull
-        val enabled = request["enabled"]?.jsonPrimitive?.booleanOrNull
+        val id = request.optString("id")
+        val enabled = request.optBoolOrNull("enabled")
         val resolve = { targets: List<String> -> resolveMeshIds(targets, model) }
 
         val existing = id?.let { raw ->
@@ -249,7 +270,7 @@ object WorkspaceShadowEdits {
                 .also { require(isShadowItem(it)) { "Not a shadow item: $raw" } }
         }
         val existingKind = existing?.type?.substringAfterLast('.')
-        val kind = request["kind"]?.jsonPrimitive?.contentOrNull ?: existingKind ?: "cast"
+        val kind = request.optString("kind") ?: existingKind ?: "cast"
         require(existingKind == null || kind == existingKind) { "Cannot change a shadow item's kind" }
         val type: String
         val config: JsonObject
@@ -328,28 +349,28 @@ object WorkspaceShadowEdits {
     }
 
     private fun patchCast(prev: CastShadowConfig, req: JsonObject): CastShadowConfig = prev.copy(
-        name = req["name"]?.jsonPrimitive?.contentOrNull ?: prev.name,
-        casters = req["casters"]?.jsonArray?.map { it.jsonPrimitive.content } ?: prev.casters,
-        receivers = req["receivers"]?.jsonArray?.map { it.jsonPrimitive.content } ?: prev.receivers,
-        distance = req["distance"]?.jsonPrimitive?.float ?: prev.distance,
-        opacityOverride = if ("opacity_override" in req) req["opacity_override"]?.jsonPrimitive?.floatOrNull else prev.opacityOverride,
-        softnessOverride = if ("softness_override" in req) req["softness_override"]?.jsonPrimitive?.floatOrNull else prev.softnessOverride,
-        colorOverride = if ("color_override" in req) req["color_override"]?.jsonPrimitive?.contentOrNull?.let(::shadowColor) else prev.colorOverride,
-        rootPinning = req["root_pinning"]?.jsonPrimitive?.float ?: prev.rootPinning,
-        parallax = req["parallax"]?.jsonPrimitive?.float ?: prev.parallax,
-        placement = req["placement"]?.jsonPrimitive?.contentOrNull?.let { ShadowPlacement.valueOf(it.uppercase()) } ?: prev.placement,
-        skipCoveredCasters = req["skip_covered_casters"]?.jsonPrimitive?.booleanOrNull ?: prev.skipCoveredCasters,
+        name = req.optString("name") ?: prev.name,
+        casters = req.optStringList("casters") ?: prev.casters,
+        receivers = req.optStringList("receivers") ?: prev.receivers,
+        distance = req.optFloat("distance") ?: prev.distance,
+        opacityOverride = if ("opacity_override" in req) req.optFloat("opacity_override") else prev.opacityOverride,
+        softnessOverride = if ("softness_override" in req) req.optFloat("softness_override") else prev.softnessOverride,
+        colorOverride = if ("color_override" in req) req.optString("color_override")?.let(::shadowColor) else prev.colorOverride,
+        rootPinning = req.optFloat("root_pinning") ?: prev.rootPinning,
+        parallax = req.optFloat("parallax") ?: prev.parallax,
+        placement = req.optString("placement")?.let { ShadowPlacement.valueOf(it.uppercase()) } ?: prev.placement,
+        skipCoveredCasters = req.optBoolOrNull("skip_covered_casters") ?: prev.skipCoveredCasters,
     )
 
     private fun patchForm(prev: FormShadowConfig, req: JsonObject): FormShadowConfig = prev.copy(
-        name = req["name"]?.jsonPrimitive?.contentOrNull ?: prev.name,
-        targets = req["targets"]?.jsonArray?.map { it.jsonPrimitive.content } ?: prev.targets,
-        proxy = req["proxy"]?.jsonPrimitive?.contentOrNull?.let { FormProxyKind.valueOf(it.uppercase()) } ?: prev.proxy,
-        coverage = req["coverage"]?.jsonPrimitive?.float ?: prev.coverage,
-        opacityOverride = if ("opacity_override" in req) req["opacity_override"]?.jsonPrimitive?.floatOrNull else prev.opacityOverride,
-        softnessOverride = if ("softness_override" in req) req["softness_override"]?.jsonPrimitive?.floatOrNull else prev.softnessOverride,
-        colorOverride = if ("color_override" in req) req["color_override"]?.jsonPrimitive?.contentOrNull?.let(::shadowColor) else prev.colorOverride,
-        cutterExpandPx = req["cutter_expand_px"]?.jsonPrimitive?.float ?: prev.cutterExpandPx,
+        name = req.optString("name") ?: prev.name,
+        targets = req.optStringList("targets") ?: prev.targets,
+        proxy = req.optString("proxy")?.let { FormProxyKind.valueOf(it.uppercase()) } ?: prev.proxy,
+        coverage = req.optFloat("coverage") ?: prev.coverage,
+        opacityOverride = if ("opacity_override" in req) req.optFloat("opacity_override") else prev.opacityOverride,
+        softnessOverride = if ("softness_override" in req) req.optFloat("softness_override") else prev.softnessOverride,
+        colorOverride = if ("color_override" in req) req.optString("color_override")?.let(::shadowColor) else prev.colorOverride,
+        cutterExpandPx = req.optFloat("cutter_expand_px") ?: prev.cutterExpandPx,
     )
 
     private val rgbHex = Regex("#?[0-9a-fA-F]{6}")

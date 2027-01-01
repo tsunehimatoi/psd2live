@@ -1,7 +1,11 @@
 /** Result and snapshot JSON schemas for background workspace jobs. */
 package io.github.psd2live.application
 
-import kotlinx.serialization.json.*
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 import io.github.psd2live.application.atlas.WorkspaceTextureSchemas
 
 /** Background operations publish and execute the same terminal business contract. */
@@ -146,8 +150,7 @@ object WorkspaceJobResultSchemas {
         in results -> snapshot(id)
         "job_get", "job_wait", "job_cancel" -> allSnapshots
         "job_list" -> s.obj(mapOf("items" to s.array(summarySnapshots), "total" to s.integer(0), "next" to s.integer(1)), setOf("items", "total"))
-        "source_sample_color" -> s.obj(mapOf("layer_id" to s.handle(), "rgba" to JsonObject(s.array(s.integer(0, 255)) +
-            mapOf("minItems" to JsonPrimitive(4), "maxItems" to JsonPrimitive(4)))))
+        "source_sample_color" -> s.obj(mapOf("layer_id" to s.handle(), "rgba" to schemaArray(s.integer(0, 255), minItems = 4, maxItems = 4)))
         else -> null
     }
 }

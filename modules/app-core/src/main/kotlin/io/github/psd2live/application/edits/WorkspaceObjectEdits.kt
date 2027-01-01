@@ -1,16 +1,34 @@
 /** Object-level edits: unified clipboard paste, mesh duplication, find/replace rename, and ID conversion. */
 package io.github.psd2live.application
 
-import io.github.psd2live.document.*
-import io.github.psd2live.core.*
+import io.github.psd2live.core.BuiltRig
+import io.github.psd2live.core.ModelExpressions
+import io.github.psd2live.core.PipelineAnalysis
+import io.github.psd2live.core.RigIdConversion
+import io.github.psd2live.core.RigMeshDuplication
+import io.github.psd2live.core.RigPreviewModel
+import io.github.psd2live.core.RigRefusal
+import io.github.psd2live.core.SkeletonAutoBuilder
+import io.github.psd2live.document.RigEditOverlay
+import io.github.psd2live.document.SkeletonSpec
 import io.github.psd2live.project.PinPoint
 import io.github.psd2live.project.WorkspaceDocument
-import kotlinx.serialization.json.*
 import io.github.psd2live.rig.model.Deformer
 import io.github.psd2live.rig.model.OrgChild
 import io.github.psd2live.rig.model.ParameterNode
 import io.github.psd2live.rig.model.PuppetModel
 import io.github.psd2live.rig.model.partByDrawable
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
 
 /**
  * Object-level edits Cubism keeps in its Edit menu: unified clipboard paste ([io.github.psd2live.core.clipboard.UnifiedClipboardEngine]), duplicate one mesh's
@@ -38,10 +56,10 @@ object WorkspaceObjectEdits {
 			}
 			MESH_DUPLICATE -> WorkspaceDocumentEdits.journal(document, model, JsonArray(listOf(JsonObject(request + ("op" to JsonPrimitive(RigMeshDuplication.OP))))))
 			RENAME -> rename(document, model, request)
-			CONVERT_ID -> convert(document, model, request.getValue("renames").jsonArray.map { element ->
+			CONVERT_ID -> convert(document, model, request.reqArray("renames").map { element ->
 				val o = element.jsonObject
-				val target = o.getValue("target").jsonPrimitive.content
-				RigIdConversion.Rename(target.substringBefore(':', ""), target.substringAfter(':', ""), o.getValue("id").jsonPrimitive.content)
+				val target = o.reqString("target")
+				RigIdConversion.Rename(target.substringBefore(':', ""), target.substringAfter(':', ""), o.reqString("id"))
 			})
 			else -> throw IllegalArgumentException("Not an object edit: ${operation.operation}")
 		}
@@ -70,12 +88,12 @@ object WorkspaceObjectEdits {
 			val matches = find(model, JsonObject(request - setOf("offset", "limit")))
 			require(matches.isNotEmpty()) { "Nothing matches" }
 			JsonObject(request + ("targets" to JsonArray(matches.map { JsonPrimitive(it.target) }))) to buildJsonObject {
-				put("field", request["field"]?.jsonPrimitive?.content ?: "name")
+				put("field", request.optString("field") ?: "name")
 				putJsonArray("renamed") { for (m in matches) add(buildJsonObject { put("target", m.target); put("before", m.before); put("after", m.after) }) }
 			}
 		}
 		CONVERT_ID -> request to buildJsonObject {
-			putJsonObject("ids") { for (r in request.getValue("renames").jsonArray) put(r.jsonObject.getValue("target").jsonPrimitive.content, r.jsonObject.getValue("id")) }
+			putJsonObject("ids") { for (r in request.reqArray("renames")) put(r.jsonObject.reqString("target"), r.jsonObject.getValue("id")) }
 		}
 		// The plan the commit compiles on the same state: each target's vertex count and copied vertices outside its artwork.
 		MESH_DUPLICATE -> request to buildJsonObject {
@@ -107,7 +125,7 @@ object WorkspaceObjectEdits {
 	}
 
 	private fun pasteUnified(document: WorkspaceDocument, model: RigPreviewModel, request: JsonObject): WorkspaceDocument {
-		val sources = request.getValue("sources").jsonArray.map { it.jsonPrimitive.content }
+		val sources = request.reqStringList("sources")
 		require(sources.isNotEmpty()) { "object_paste requires at least one source" }
 		val baseDoc = if (document.source is io.github.psd2live.document.asset.AssetBackedSourceArt || document.source.layers.isEmpty()) {
 			document
@@ -119,9 +137,9 @@ object WorkspaceObjectEdits {
 			.copy(references = baseDoc.scene.references)
 		val selections = parsePasteSelections(sources, scene, baseDoc)
 		require(selections.isNotEmpty()) { "None of the requested paste sources exist in the model" }
-		val targetDeformer = request["parent"]?.jsonPrimitive?.contentOrNull?.takeUnless { it == "root" }?.substringAfter(':')
-		val targetPart = request["part"]?.jsonPrimitive?.contentOrNull?.takeUnless { it == "root" }?.substringAfter(':')
-		val pinnedIds = request["ids"]?.jsonObject?.mapValues { it.value.jsonPrimitive.content }.orEmpty()
+		val targetDeformer = request.optString("parent")?.takeUnless { it == "root" }?.substringAfter(':')
+		val targetPart = request.optString("part")?.takeUnless { it == "root" }?.substringAfter(':')
+		val pinnedIds = request.optObject("ids")?.mapValues { it.value.jsonPrimitive.content }.orEmpty()
 		val engine = io.github.psd2live.application.clipboard.UnifiedClipboardEngine()
 		val snap = engine.copy("same-doc", baseDoc, scene, selections)
 		val pasted = engine.paste(
@@ -137,9 +155,9 @@ object WorkspaceObjectEdits {
 	}
 
 	private fun planUnifiedPaste(model: RigPreviewModel, request: JsonObject): Pair<Map<String, String>, Map<String, String>> {
-		val sources = request.getValue("sources").jsonArray.map { it.jsonPrimitive.content }
+		val sources = request.reqStringList("sources")
 		val puppet = model.authored.rig.puppet
-		val explicit = request["ids"]?.jsonObject?.mapValues { it.value.jsonPrimitive.content }.orEmpty()
+		val explicit = request.optObject("ids")?.mapValues { it.value.jsonPrimitive.content }.orEmpty()
 
 		val partById = puppet.parts.associateBy { it.id.raw }
 		val deformersByParent = puppet.deformers.groupBy { it.parent?.raw }
@@ -305,19 +323,19 @@ object WorkspaceObjectEdits {
 	fun find(model: PuppetModel, request: JsonObject): List<Match> {
 		val allowed = setOf("field", "kinds", "targets", "find", "regex", "match_case", "replace", "prefix", "suffix", "swap_sides", "standard_ids", "offset", "limit")
 		require(request.keys.all { it in allowed }) { "Unknown find field: ${(request.keys - allowed).sorted().joinToString()}" }
-		val field = request["field"]?.jsonPrimitive?.content ?: "name"
+		val field = request.optString("field") ?: "name"
 		require(field == "name" || field == "id") { "field must be name or id" }
-		val kinds = request["kinds"]?.jsonArray?.map { it.jsonPrimitive.content } ?: FIND_KINDS
+		val kinds = request.optStringList("kinds") ?: FIND_KINDS
 		require(kinds.all { it in FIND_KINDS }) { "kinds must be among ${FIND_KINDS.joinToString()}" }
-		val targets = request["targets"]?.jsonArray?.mapTo(HashSet()) { it.jsonPrimitive.content }
-		val find = request["find"]?.jsonPrimitive?.content.orEmpty()
-		val regex = request["regex"]?.jsonPrimitive?.boolean ?: false
-		val matchCase = request["match_case"]?.jsonPrimitive?.boolean ?: true
-		val replacement = request["replace"]?.jsonPrimitive?.contentOrNull
-		val prefix = request["prefix"]?.jsonPrimitive?.content.orEmpty()
-		val suffix = request["suffix"]?.jsonPrimitive?.content.orEmpty()
-		val swap = request["swap_sides"]?.jsonPrimitive?.boolean ?: false
-		val standard = request["standard_ids"]?.jsonPrimitive?.boolean ?: false
+		val targets = request.optStringList("targets")?.toHashSet()
+		val find = request.optString("find").orEmpty()
+		val regex = request.optBool("regex")
+		val matchCase = request.optBool("match_case", default = true)
+		val replacement = request.optString("replace")
+		val prefix = request.optString("prefix").orEmpty()
+		val suffix = request.optString("suffix").orEmpty()
+		val swap = request.optBool("swap_sides")
+		val standard = request.optBool("standard_ids")
 		require(!standard || field == "id") { "standard_ids converts IDs: use field id" }
 		val options = if (matchCase) emptySet() else setOf(RegexOption.IGNORE_CASE)
 		val pattern = if (find.isEmpty()) null else if (regex) runCatching { Regex(find, options) }.getOrElse {

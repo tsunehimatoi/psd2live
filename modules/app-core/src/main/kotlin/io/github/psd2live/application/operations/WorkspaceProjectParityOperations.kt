@@ -4,28 +4,23 @@ package io.github.psd2live.application
 import io.github.psd2live.project.MutationAuthor
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.*
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import java.nio.file.Path
 
 /** Strict request/result contracts for UI-parity project & cross-project clipboard operations. */
 object WorkspaceProjectParitySchemas {
     private val s = WorkspaceResultSchema
 
-    val openCopyRequest: JsonObject = buildJsonObject {
-        put("type", "object")
-        put("additionalProperties", false)
-        putJsonObject("properties") {
-            putJsonObject("path") {
-                put("type", "string")
-                put("minLength", 1)
-                put("description", "Absolute local path to the .psd2live project archive to open as a detached copy.")
-            }
-            putJsonObject("discard_unsaved") {
-                put("type", "boolean")
-                put("description", "Discard unsaved edits in the currently open project (default false).")
-            }
-        }
-        putJsonArray("required") { add("path") }
+    val openCopyRequest: JsonObject = schemaObject(required = listOf("path")) {
+        put("path", schemaNonEmptyString("Absolute local path to the .psd2live project archive to open as a detached copy."))
+        put("discard_unsaved", schemaBool("Discard unsaved edits in the currently open project (default false)."))
     }
 
     val openCopyJobResult: JsonObject
@@ -34,12 +29,7 @@ object WorkspaceProjectParitySchemas {
     val openCopyOperationOutput: JsonObject
         get() = WorkspaceJobResultSchemas.snapshot("project_open_copy")
 
-    val pluginsStatusRequest: JsonObject = buildJsonObject {
-        put("type", "object")
-        put("additionalProperties", false)
-        putJsonObject("properties") {}
-        putJsonArray("required") {}
-    }
+    val pluginsStatusRequest: JsonObject = s.obj(emptyMap())
 
     private val untrustedPluginItem = s.obj(
         linkedMapOf(
@@ -80,26 +70,10 @@ object WorkspaceProjectParitySchemas {
         ),
     )
 
-    val pluginsTrustRequest: JsonObject = buildJsonObject {
-        put("type", "object")
-        put("additionalProperties", false)
-        putJsonObject("properties") {
-            putJsonObject("action") {
-                put("type", "string")
-                putJsonArray("enum") { add("trust"); add("keep_materialized") }
-                put("description", "Whether to trust embedded plugins ('trust') or keep them disabled in materialized-only mode ('keep_materialized').")
-            }
-            putJsonObject("sha256s") {
-                put("type", "array")
-                putJsonObject("items") { put("type", "string"); put("minLength", 1) }
-                put("description", "SHA-256 digests of embedded plugins to trust when action='trust'.")
-            }
-            putJsonObject("trust_all") {
-                put("type", "boolean")
-                put("description", "When action='trust', trust all currently pending untrusted embedded plugins.")
-            }
-        }
-        putJsonArray("required") { add("action") }
+    val pluginsTrustRequest: JsonObject = schemaObject(required = listOf("action")) {
+        put("action", schemaEnum(listOf("trust", "keep_materialized"), "Whether to trust embedded plugins ('trust') or keep them disabled in materialized-only mode ('keep_materialized')."))
+        put("sha256s", schemaArray(schemaNonEmptyString(), description = "SHA-256 digests of embedded plugins to trust when action='trust'."))
+        put("trust_all", schemaBool("When action='trust', trust all currently pending untrusted embedded plugins."))
     }
 
     val pluginsTrustResult: JsonObject = s.obj(
@@ -110,18 +84,8 @@ object WorkspaceProjectParitySchemas {
         ),
     )
 
-    val clipboardCopyRequest: JsonObject = buildJsonObject {
-        put("type", "object")
-        put("additionalProperties", false)
-        putJsonObject("properties") {
-            putJsonObject("targets") {
-                put("type", "array")
-                put("minItems", 1)
-                putJsonObject("items") { put("type", "string"); put("minLength", 1) }
-                put("description", "Rig object IDs or target refs to extract into the cross-project clipboard.")
-            }
-        }
-        putJsonArray("required") { add("targets") }
+    val clipboardCopyRequest: JsonObject = schemaObject(required = listOf("targets")) {
+        put("targets", schemaArray(schemaNonEmptyString(), minItems = 1, description = "Rig object IDs or target refs to extract into the cross-project clipboard."))
     }
 
     val clipboardCopyResult: JsonObject = s.obj(
@@ -135,28 +99,10 @@ object WorkspaceProjectParitySchemas {
         required = setOf("copied", "targets"),
     )
 
-    val clipboardCutRequest: JsonObject = buildJsonObject {
-        put("type", "object")
-        put("additionalProperties", false)
-        putJsonObject("properties") {
-            putJsonObject("state") {
-                put("type", "string")
-                put("minLength", 1)
-                put("description", "Expected workspace state token for optimistic concurrency checks.")
-            }
-            putJsonObject("targets") {
-                put("type", "array")
-                put("minItems", 1)
-                putJsonObject("items") { put("type", "string"); put("minLength", 1) }
-                put("description", "Rig object IDs or target refs to cut into the cross-project clipboard and delete atomically.")
-            }
-            putJsonObject("summary") {
-                put("type", "string")
-                put("minLength", 1)
-                put("description", "Optional history commit summary for the cut step.")
-            }
-        }
-        putJsonArray("required") { add("targets") }
+    val clipboardCutRequest: JsonObject = schemaObject(required = listOf("targets")) {
+        put("state", schemaNonEmptyString("Expected workspace state token for optimistic concurrency checks."))
+        put("targets", schemaArray(schemaNonEmptyString(), minItems = 1, description = "Rig object IDs or target refs to cut into the cross-project clipboard and delete atomically."))
+        put("summary", schemaNonEmptyString("Optional history commit summary for the cut step."))
     }
 
     val clipboardCutResult: JsonObject = s.obj(
@@ -176,28 +122,14 @@ object WorkspaceProjectParitySchemas {
         required = setOf("project_id", "state", "history_node_id", "revision", "applied", "cut", "targets", "deleted_count"),
     )
 
-    val clipboardPasteRequest: JsonObject = buildJsonObject {
-        put("type", "object")
-        put("additionalProperties", false)
-        putJsonObject("properties") {
-            putJsonObject("state") {
-                put("type", "string")
-                put("minLength", 1)
-                put("description", "Expected workspace state token for optimistic concurrency checks.")
-            }
-            putJsonObject("target_parent") {
-                put("type", "string")
-                put("minLength", 1)
-                put("description", "Optional parent deformer or part ID under which pasted objects should be placed.")
-            }
-            putJsonObject("summary") {
-                put("type", "string")
-                put("minLength", 1)
-                put("description", "Optional history commit summary for the paste step.")
-            }
-        }
-        putJsonArray("required") {}
-    }
+    val clipboardPasteRequest: JsonObject = s.obj(
+        linkedMapOf(
+            "state" to schemaNonEmptyString("Expected workspace state token for optimistic concurrency checks."),
+            "target_parent" to schemaNonEmptyString("Optional parent deformer or part ID under which pasted objects should be placed."),
+            "summary" to schemaNonEmptyString("Optional history commit summary for the paste step."),
+        ),
+        required = emptySet(),
+    )
 
     val clipboardPasteResult: JsonObject = s.obj(
         linkedMapOf(
@@ -234,10 +166,10 @@ fun registerProjectParityOperations(
             capability = OperationCapability.CORE,
         ),
     ) { request, _ ->
-        val path = Path.of(request.getValue("path").jsonPrimitive.content).also {
+        val path = Path.of(request.reqString("path")).also {
             require(it.isAbsolute) { "Provide an absolute local path" }
         }
-        val discardUnsaved = request["discard_unsaved"]?.jsonPrimitive?.boolean ?: false
+        val discardUnsaved = request.optBool("discard_unsaved")
         val execution = requireNotNull(currentCoroutineContext()[WorkspaceExecution])
         val captured = workspace.snapshot()
         execution.check(captured.projectId, captured.state)
@@ -319,13 +251,13 @@ fun registerProjectParityOperations(
             capability = OperationCapability.CORE,
         ),
     ) { request, _ ->
-        val action = request.getValue("action").jsonPrimitive.content
+        val action = request.reqString("action")
         val trusted = when (action) {
             "trust" -> {
-                val explicit = request["sha256s"]?.jsonArray?.map { it.jsonPrimitive.content.trim().lowercase() }
+                val explicit = request.optStringList("sha256s")?.map { it.trim().lowercase() }
                     ?.filter(String::isNotEmpty)
                     .orEmpty()
-                val trustAll = request["trust_all"]?.jsonPrimitive?.boolean ?: false
+                val trustAll = request.optBool("trust_all")
                 require(explicit.isNotEmpty() || trustAll) {
                     "Provide non-empty sha256s or set trust_all=true when action='trust'"
                 }
@@ -365,7 +297,7 @@ fun registerProjectParityOperations(
             capability = OperationCapability.CUBISM,
         ),
     ) { request, _ ->
-        val targets = request.getValue("targets").jsonArray.map { it.jsonPrimitive.content }.distinct()
+        val targets = request.reqStringList("targets").distinct()
         val meta = workspace.copyProjectObjectsToClipboard(targets)
         WorkspaceOperationOutput(
             buildJsonObject {
@@ -390,15 +322,15 @@ fun registerProjectParityOperations(
             capability = OperationCapability.CUBISM,
         ),
     ) { request, _ ->
-        val expectedState = request["state"]?.jsonPrimitive?.contentOrNull
+        val expectedState = request.optString("state")
         if (expectedState != null) {
             val actualState = workspace.stateToken()
             if (actualState != null && actualState != expectedState) {
                 throw WorkspaceConflict(expectedState, actualState)
             }
         }
-        val targets = request.getValue("targets").jsonArray.map { it.jsonPrimitive.content }.distinct()
-        val summary = request["summary"]?.jsonPrimitive?.contentOrNull ?: "Cut objects to cross-project clipboard"
+        val targets = request.reqStringList("targets").distinct()
+        val summary = request.optString("summary") ?: "Cut objects to cross-project clipboard"
         val outcome = workspace.cutProjectObjectsToClipboard(
             targets = targets,
             summary = summary,
@@ -432,15 +364,15 @@ fun registerProjectParityOperations(
             capability = OperationCapability.CUBISM,
         ),
     ) { request, _ ->
-        val expectedState = request["state"]?.jsonPrimitive?.contentOrNull
+        val expectedState = request.optString("state")
         if (expectedState != null) {
             val actualState = workspace.stateToken()
             if (actualState != null && actualState != expectedState) {
                 throw WorkspaceConflict(expectedState, actualState)
             }
         }
-        val targetParent = request["target_parent"]?.jsonPrimitive?.contentOrNull
-        val summary = request["summary"]?.jsonPrimitive?.contentOrNull ?: "Paste objects from cross-project clipboard"
+        val targetParent = request.optString("target_parent")
+        val summary = request.optString("summary") ?: "Paste objects from cross-project clipboard"
         val outcome = workspace.pasteProjectObjectsFromClipboard(
             targetParent = targetParent,
             summary = summary,

@@ -1,7 +1,9 @@
 /** Recursive JSON schemas describing workspace_list_operations and workspace_get_operation results. */
 package io.github.psd2live.application
 
-import kotlinx.serialization.json.*
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
 /** Capability results describe recursive schemas using the same locally executable vocabulary. */
 object WorkspaceCapabilityResultSchemas {
@@ -14,18 +16,16 @@ object WorkspaceCapabilityResultSchemas {
     private val metadataRequired = metadata.keys - "abi_version"
 
     private fun ref(name: String) = buildJsonObject { put("\$ref", "#/\$defs/$name") }
-    private fun array(value: JsonObject, minimum: Int = 0) = JsonObject(s.array(value) + ("minItems" to JsonPrimitive(minimum)))
     private val types = s.choices("object", "array", "string", "boolean", "number", "integer", "null")
-    private fun oneOf(vararg schemas: JsonObject) = buildJsonObject { put("oneOf", JsonArray(schemas.toList())) }
 
     // The recursion advances through object fields or array elements; it never fetches external schemas.
-    private val jsonValue = oneOf(s.string(), s.number(), s.boolean(), buildJsonObject { put("type", "null") },
+    private val jsonValue = schemaOneOf(s.string(), s.number(), s.boolean(), buildJsonObject { put("type", "null") },
         s.dictionary(ref("json_value")), s.array(ref("json_value")))
     private val schema = s.obj(linkedMapOf(
-        "type" to oneOf(types, array(types, 1)), "properties" to s.dictionary(ref("schema")),
-        "required" to array(s.string()), "additionalProperties" to oneOf(s.boolean(), ref("schema")),
-        "items" to ref("schema"), "uniqueItems" to s.boolean(), "oneOf" to array(ref("schema"), 1), "enum" to array(ref("json_value"), 1),
-        "const" to ref("json_value"), "default" to ref("json_value"), "examples" to array(ref("json_value")),
+        "type" to schemaOneOf(types, schemaArray(types, minItems = 1)), "properties" to s.dictionary(ref("schema")),
+        "required" to schemaArray(s.string(), minItems = 0), "additionalProperties" to schemaOneOf(s.boolean(), ref("schema")),
+        "items" to ref("schema"), "uniqueItems" to s.boolean(), "oneOf" to schemaArray(ref("schema"), minItems = 1), "enum" to schemaArray(ref("json_value"), minItems = 1),
+        "const" to ref("json_value"), "default" to ref("json_value"), "examples" to schemaArray(ref("json_value"), minItems = 0),
         "pattern" to s.string(), "description" to s.string(), "title" to s.string(),
         "\$defs" to s.dictionary(ref("schema")), "\$ref" to s.handle(),
     ) + listOf("minProperties", "minItems", "maxItems", "minLength", "maxLength").associateWith { s.integer(0) } +

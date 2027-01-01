@@ -6,7 +6,11 @@ import io.github.psd2live.core.modifier.ModifierAuthorEdits
 import io.github.psd2live.core.modifier.ModifierRole
 import io.github.psd2live.core.modifier.RigModifierAlgorithms
 import io.github.psd2live.core.modifier.RigLegacyBindings
-import kotlinx.serialization.json.*
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 
 /** Native generator configurations, shared by insertion, update and captured-stack observations. */
 object WorkspaceModifierSchemas {
@@ -154,7 +158,7 @@ object WorkspaceModifierSchemas {
     private fun addition(type: String) = s.obj(fields(type) + mapOf("id" to s.handle(), "version" to s.integer(1), "targets" to s.array(target, 1, 4096),
         "group" to s.handle(), "index" to s.integer(0)), setOf("type", "config", "targets"))
     private val pluginIdentity = s.obj(mapOf("id" to s.handle(), "version" to s.handle(), "digest" to s.handle(), "dependencyDigests" to s.dictionary(s.handle())), setOf("id", "version", "digest"))
-    private val pluginType get() = JsonObject(s.handle() + ("pattern" to JsonPrimitive("^(?!(?:" + types.joinToString("|") { it.replace(".", "\\.") } + ")$)[a-zA-Z0-9][a-zA-Z0-9._-]*/.+$")))
+    private val pluginType get() = schemaString(minLength = 1, pattern = "^(?!(?:" + types.joinToString("|") { it.replace(".", "\\.") } + ")$)[a-zA-Z0-9][a-zA-Z0-9._-]*/.+$")
     private val pluginFields get() = mapOf("type" to pluginType, "config" to s.dictionary(JsonObject(emptyMap())), "plugin" to pluginIdentity)
     private val pluginAddition get() = s.obj(pluginFields + mapOf("id" to s.handle(), "version" to s.integer(1), "targets" to s.array(target, 1, 4096), "group" to s.handle(), "index" to s.integer(0)), setOf("type", "config", "targets"))
     val addition: JsonObject get() = s.union(types.map(::addition) + pluginAddition)

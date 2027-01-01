@@ -82,23 +82,23 @@ object WorkspacePartitionEdits {
         require(operation.operation in supported)
         work.progress(0.05f, "Preparing source partition")
         val request = operation.request
-        val id = request.getValue("layer_id").jsonPrimitive.content
+        val id = request.reqString("layer_id")
         val source = document.source.layers.firstOrNull { it.id.raw == id }
             ?: model.analysis.layers.firstOrNull { it.source.id.raw == id }?.source
             ?: throw IllegalArgumentException("Source layer not found: $id")
         require(!source.clipped && source.blend == LayerBlend.Normal && source.channelMask == ChannelMask.ALL) {
             "Split requires a normal, unmasked source layer"
         }
-        val names = request.getValue("names").jsonArray.map { it.jsonPrimitive.content.trim() }
+        val names = request.reqStringList("names").map(String::trim)
         require(names.size >= 2 && names.all { it.isNotBlank() } && names.distinct().size == names.size) { "Name each piece once" }
         val known = (document.source.layers.map { it.id.raw } + model.analysis.layers.map { it.source.id.raw }).toHashSet()
-        val pieceIds = request["piece_ids"]?.jsonArray?.map { it.jsonPrimitive.content }?.also { pieceIds ->
+        val pieceIds = request.optStringList("piece_ids")?.also { pieceIds ->
             require(pieceIds.size == names.size && pieceIds.distinct().size == pieceIds.size &&
                 pieceIds.all { it.isNotBlank() && it !in known }) { "Piece IDs must be unique, new and match the names" }
         } ?: names.indices.fold(emptyList<String>()) { chosen, index ->
             chosen + StableIds.of("split:", request, "piece$index") { it in known || it in chosen }
         }
-        val sides = request["sides"]?.jsonArray?.map { Side.valueOf(it.jsonPrimitive.content.uppercase()) }
+        val sides = request.optStringList("sides")?.map { Side.valueOf(it.uppercase()) }
             ?: List(names.size) { Side.NONE }
         require(sides.size == names.size) { "Provide one side per piece" }
         val componentPlan = if (operation.operation == "source_split_components")
@@ -109,7 +109,7 @@ object WorkspacePartitionEdits {
                 partitionSourcePolygon(source, request, pieceIds, work)
             }
             "source_split_curves" -> {
-                val curves = request.getValue("curves").jsonArray.map { SplitCutCurve.fromJson(it.jsonObject) }
+                val curves = request.reqArray("curves").map { SplitCutCurve.fromJson(it.jsonObject) }
                 require(curves.any { it.anchors.size >= 2 }) { "Provide at least one cut curve with two or more anchors" }
                 ArtMeshSplitEngine.materializePieceLayers(source, curves, names, pieceIds, work::checkpoint).second
             }
@@ -224,7 +224,7 @@ object WorkspacePartitionEdits {
             else -> SourcePartitionGeometry.polygon(
                 mesh,
                 canvas,
-                request.getValue("polygon").jsonArray.map {
+                request.reqArray("polygon").map {
                     val pair = it.jsonArray
                     pair[0].jsonPrimitive.double to pair[1].jsonPrimitive.double
                 },
@@ -331,8 +331,8 @@ object WorkspacePartitionEdits {
             .let { if (owner == null) it + parts else it }
             .filterNot { it.id.raw == id }
         val (nextAssets, backedSource) = rebindWithPieces(document, id, parts, stacked)
-        val drawOrders = document.settings["drawOrderOverrides"]?.jsonObject.orEmpty() + ids.mapNotNull { next ->
-            document.settings["drawOrderOverrides"]?.jsonObject?.get(id)?.let { next to it }
+        val drawOrders = document.settings.optObject("drawOrderOverrides").orEmpty() + ids.mapNotNull { next ->
+            document.settings.optObject("drawOrderOverrides")?.get(id)?.let { next to it }
         }.toMap()
         return document.copy(
             source = backedSource,

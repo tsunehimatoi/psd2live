@@ -1,10 +1,28 @@
 /** Schemas and operation registration for plugin scaffolding, building, exporting, and code swap. */
 package io.github.psd2live.application
 
-import io.github.psd2live.core.modifier.*
+import io.github.psd2live.core.modifier.ModifierPluginReference
+import io.github.psd2live.core.modifier.PluginDevArtifact
+import io.github.psd2live.core.modifier.PluginDevArtifactStore
+import io.github.psd2live.core.modifier.PluginDevBuilder
+import io.github.psd2live.core.modifier.PluginDevContracts
+import io.github.psd2live.core.modifier.PluginDevDiagnostic
+import io.github.psd2live.core.modifier.PluginDevScaffold
+import io.github.psd2live.core.modifier.PluginDevScaffoldRequest
+import io.github.psd2live.core.modifier.PluginDevSource
+import io.github.psd2live.core.modifier.PluginDevSourceMode
+import io.github.psd2live.core.modifier.PluginDevSourceStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
-import kotlinx.serialization.json.*
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.encodeToJsonElement
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import java.nio.file.Path
 
 object WorkspacePluginDevSchemas {
@@ -125,70 +143,68 @@ object WorkspacePluginDevSchemas {
         ),
     )
 
-    private fun described(schema: JsonObject, text: String) = JsonObject(schema + ("description" to JsonPrimitive(text)))
-
     fun request(id: String): JsonObject = when (id) {
         "plugin_dev_contract" -> s.obj(
-            mapOf("include_example" to described(s.boolean(), "Include a minimal plugin manifest and Kotlin source example.")),
+            mapOf("include_example" to schemaBool("Include a minimal plugin manifest and Kotlin source example.")),
             emptySet(),
         )
         "plugin_dev_scaffold" -> s.obj(
             mapOf(
-                "target_dir" to described(s.handle(), "Absolute path to a new or empty directory for the Gradle/Kotlin project."),
-                "plugin_id" to described(s.handle(), "Reverse-domain plugin package ID (e.g. com.example.myplugin)."),
-                "name" to described(s.handle(), "Human-readable display name of the plugin."),
-                "algorithm_type" to described(s.handle(), "Optional algorithm type ID prefixed with '<plugin_id>/'."),
-                "algorithm_name" to described(s.handle(), "Optional display name for the initial algorithm."),
-                "base_version" to described(s.handle(), "Optional SemVer base version (default 0.1.0)."),
-                "targets" to described(s.array(s.choices("mesh", "deformer", "part", "layer"), 1, 16), "Allowed target kinds for the algorithm."),
-                "package_name" to described(s.handle(), "Optional Kotlin package name for generated sources."),
+                "target_dir" to schemaNonEmptyString("Absolute path to a new or empty directory for the Gradle/Kotlin project."),
+                "plugin_id" to schemaNonEmptyString("Reverse-domain plugin package ID (e.g. com.example.myplugin)."),
+                "name" to schemaNonEmptyString("Human-readable display name of the plugin."),
+                "algorithm_type" to schemaNonEmptyString("Optional algorithm type ID prefixed with '<plugin_id>/'."),
+                "algorithm_name" to schemaNonEmptyString("Optional display name for the initial algorithm."),
+                "base_version" to schemaNonEmptyString("Optional SemVer base version (default 0.1.0)."),
+                "targets" to schemaArray(schemaEnum(listOf("mesh", "deformer", "part", "layer")), minItems = 1, maxItems = 16, description = "Allowed target kinds for the algorithm."),
+                "package_name" to schemaNonEmptyString("Optional Kotlin package name for generated sources."),
             ),
             setOf("target_dir", "plugin_id", "name"),
         )
         "plugin_dev_list" -> s.obj(
-            mapOf("source_id" to described(s.handle(), "Optional dev source ID to filter registered sources and artifacts.")),
+            mapOf("source_id" to schemaNonEmptyString("Optional dev source ID to filter registered sources and artifacts.")),
             emptySet(),
         )
         "plugin_dev_register" -> s.obj(
             mapOf(
-                "source" to described(s.handle(), "Absolute path to Gradle project dir (managed_build) or built dir/.zip (built_package)."),
-                "mode" to described(s.choices("managed_build", "built_package"), "'managed_build' for Gradle/Kotlin or 'built_package' for Rust/Python/WASM/custom builds."),
-                "profile_id" to described(s.handle(), "Build profile ID (default 'custom-plugin' for managed_build)."),
-                "source_id" to described(s.handle(), "Optional existing source_id to update in place."),
+                "source" to schemaNonEmptyString("Absolute path to Gradle project dir (managed_build) or built dir/.zip (built_package)."),
+                "mode" to schemaEnum(listOf("managed_build", "built_package"), "'managed_build' for Gradle/Kotlin or 'built_package' for Rust/Python/WASM/custom builds."),
+                "profile_id" to schemaNonEmptyString("Build profile ID (default 'custom-plugin' for managed_build)."),
+                "source_id" to schemaNonEmptyString("Optional existing source_id to update in place."),
             ),
             setOf("source", "mode"),
         )
         "plugin_dev_build" -> s.obj(
             mapOf(
-                "source_id" to described(s.handle(), "Registered dev source ID returned by plugin_dev_register."),
-                "ttl_millis" to described(s.integer(1000), "Retention TTL in ms for the CANDIDATE artifact (default 24h)."),
-                "timeout_millis" to described(s.integer(1000), "Build timeout in ms (default 180000)."),
-                "dependency_lock" to described(s.array(reference), "Optional explicit dependency package references to pin."),
+                "source_id" to schemaNonEmptyString("Registered dev source ID returned by plugin_dev_register."),
+                "ttl_millis" to schemaInt(minimum = 1000, description = "Retention TTL in ms for the CANDIDATE artifact (default 24h)."),
+                "timeout_millis" to schemaInt(minimum = 1000, description = "Build timeout in ms (default 180000)."),
+                "dependency_lock" to schemaArray(reference, description = "Optional explicit dependency package references to pin."),
             ),
             setOf("source_id"),
         )
         "plugin_dev_detach" -> s.obj(
-            mapOf("source_id" to described(s.handle(), "Registered dev source ID to detach (preserves adopted artifacts).")),
+            mapOf("source_id" to schemaNonEmptyString("Registered dev source ID to detach (preserves adopted artifacts).")),
             setOf("source_id"),
         )
         "plugin_dev_export" -> s.obj(
             mapOf(
-                "artifact_id" to described(s.handle(), "Built dev artifact ID (art_...) to export."),
-                "path" to described(s.handle(), "Absolute output path for the installable .zip archive."),
+                "artifact_id" to schemaNonEmptyString("Built dev artifact ID (art_...) to export."),
+                "path" to schemaNonEmptyString("Absolute output path for the installable .zip archive."),
             ),
         )
         "modifier_code_plan" -> s.obj(
             mapOf(
-                "artifact_id" to described(s.handle(), "Built dev artifact ID to hot-swap into matching modifier instances."),
-                "instance_ids" to described(s.array(s.handle(), 0, 128), "Optional subset of modifier instance IDs (defaults to all matching pluginId)."),
+                "artifact_id" to schemaNonEmptyString("Built dev artifact ID to hot-swap into matching modifier instances."),
+                "instance_ids" to schemaArray(schemaNonEmptyString(), minItems = 0, maxItems = 128, description = "Optional subset of modifier instance IDs (defaults to all matching pluginId)."),
             ),
             setOf("artifact_id"),
         )
         "modifier_code_apply" -> s.obj(
             mapOf(
-                "state" to described(s.handle(), "Current opaque CAS state token from workspace_inspect/project_status."),
-                "plan_token" to described(s.handle(), "Signed plan_token returned by modifier_code_plan (5 min TTL)."),
-                "request_id" to described(s.handle(), "Unique idempotency key for this atomic hot-reload commit."),
+                "state" to schemaNonEmptyString("Current opaque CAS state token from workspace_inspect/project_status."),
+                "plan_token" to schemaNonEmptyString("Signed plan_token returned by modifier_code_plan (5 min TTL)."),
+                "request_id" to schemaNonEmptyString("Unique idempotency key for this atomic hot-reload commit."),
             ),
             setOf("state", "plan_token", "request_id"),
         )
@@ -253,7 +269,7 @@ fun registerPluginDevOperations(
             resultSchema = WorkspacePluginDevSchemas.result("plugin_dev_contract"),
         ),
     ) { request, _ ->
-        val includeExample = request["include_example"]?.jsonPrimitive?.boolean ?: true
+        val includeExample = request.optBool("include_example", default = true)
         WorkspaceOperationOutput(PluginDevContracts.describe(includeExample = includeExample))
     }
 
@@ -272,14 +288,14 @@ fun registerPluginDevOperations(
         val job = jobs.start("plugin_dev_scaffold", null, "plugin_dev", WorkspacePluginDevSchemas.result("plugin_dev_scaffold")) {
             val completion = kotlin.coroutines.coroutineContext[WorkspaceJobCompletion]
             runInterruptible(Dispatchers.IO) {
-                val targetDir = Path.of(request.getValue("target_dir").jsonPrimitive.content)
-                val pluginId = request.getValue("plugin_id").jsonPrimitive.content
-                val name = request.getValue("name").jsonPrimitive.content
-                val algorithmType = request["algorithm_type"]?.jsonPrimitive?.content ?: "$pluginId/custom"
-                val algorithmName = request["algorithm_name"]?.jsonPrimitive?.content ?: name
-                val baseVersion = request["base_version"]?.jsonPrimitive?.content ?: "0.1.0"
-                val targets = request["targets"]?.jsonArray?.map { it.jsonPrimitive.content }?.toSet() ?: setOf("mesh")
-                val packageName = request["package_name"]?.jsonPrimitive?.content
+                val targetDir = Path.of(request.reqString("target_dir"))
+                val pluginId = request.reqString("plugin_id")
+                val name = request.reqString("name")
+                val algorithmType = request.optString("algorithm_type") ?: "$pluginId/custom"
+                val algorithmName = request.optString("algorithm_name") ?: name
+                val baseVersion = request.optString("base_version") ?: "0.1.0"
+                val targets = request.optStringList("targets")?.toSet() ?: setOf("mesh")
+                val packageName = request.optString("package_name")
                 val scaffoldRequest = if (packageName != null) {
                     PluginDevScaffoldRequest(targetDir, pluginId, name, algorithmType, algorithmName, baseVersion, targets, packageName)
                 } else {
@@ -311,7 +327,7 @@ fun registerPluginDevOperations(
             resultSchema = WorkspacePluginDevSchemas.result("plugin_dev_list"),
         ),
     ) { request, _ ->
-        val sourceId = request["source_id"]?.jsonPrimitive?.content
+        val sourceId = request.optString("source_id")
         val sources = PluginDevSourceStore.shared.list().let { all ->
             if (sourceId == null) all else all.filter { it.sourceId == sourceId }
         }
@@ -333,10 +349,10 @@ fun registerPluginDevOperations(
             resultSchema = WorkspacePluginDevSchemas.result("plugin_dev_register"),
         ),
     ) { request, _ ->
-        val source = Path.of(request.getValue("source").jsonPrimitive.content)
-        val mode = PluginDevSourceMode.valueOf(request.getValue("mode").jsonPrimitive.content.uppercase())
-        val profileId = request["profile_id"]?.jsonPrimitive?.content
-        val sourceId = request["source_id"]?.jsonPrimitive?.content
+        val source = Path.of(request.reqString("source"))
+        val mode = PluginDevSourceMode.valueOf(request.reqString("mode").uppercase())
+        val profileId = request.optString("profile_id")
+        val sourceId = request.optString("source_id")
         val registered = PluginDevSourceStore.shared.register(source, mode, profileId, sourceId)
         WorkspaceOperationOutput(WorkspacePluginDevSchemas.encodeSource(registered))
     }
@@ -353,10 +369,10 @@ fun registerPluginDevOperations(
             jobResultSchema = WorkspacePluginDevSchemas.result("plugin_dev_build"),
         ),
     ) { request, _ ->
-        val sourceId = request.getValue("source_id").jsonPrimitive.content
-        val ttlMillis = request["ttl_millis"]?.jsonPrimitive?.long
-        val timeoutMillis = request["timeout_millis"]?.jsonPrimitive?.long
-        val dependencyLock = request["dependency_lock"]?.jsonArray?.map {
+        val sourceId = request.reqString("source_id")
+        val ttlMillis = request.optLong("ttl_millis")
+        val timeoutMillis = request.optLong("timeout_millis")
+        val dependencyLock = request.optArray("dependency_lock")?.map {
             Json.decodeFromJsonElement(ModifierPluginReference.serializer(), it)
         } ?: emptyList()
         val job = jobs.start("plugin_dev_build", null, "plugin_dev", WorkspacePluginDevSchemas.result("plugin_dev_build")) {
@@ -410,8 +426,8 @@ fun registerPluginDevOperations(
             jobResultSchema = WorkspacePluginDevSchemas.result("plugin_dev_export"),
         ),
     ) { request, _ ->
-        val artifactId = request.getValue("artifact_id").jsonPrimitive.content
-        val path = Path.of(request.getValue("path").jsonPrimitive.content).normalize()
+        val artifactId = request.reqString("artifact_id")
+        val path = Path.of(request.reqString("path")).normalize()
         val job = jobs.start("plugin_dev_export", null, "plugin_dev", WorkspacePluginDevSchemas.result("plugin_dev_export")) {
             val completion = kotlin.coroutines.coroutineContext[WorkspaceJobCompletion]
             runInterruptible(Dispatchers.IO) {
@@ -439,7 +455,7 @@ fun registerPluginDevOperations(
             resultSchema = WorkspacePluginDevSchemas.result("plugin_dev_detach"),
         ),
     ) { request, _ ->
-        val sourceId = request.getValue("source_id").jsonPrimitive.content
+        val sourceId = request.reqString("source_id")
         val detached = PluginDevSourceStore.shared.detach(sourceId)
         WorkspaceOperationOutput(buildJsonObject {
             put("source_id", sourceId)
@@ -458,8 +474,8 @@ fun registerPluginDevOperations(
             resultSchema = WorkspacePluginDevSchemas.result("modifier_code_plan"),
         ),
     ) { request, _ ->
-        val artifactId = request.getValue("artifact_id").jsonPrimitive.content
-        val instanceIds = request["instance_ids"]?.jsonArray?.map { it.jsonPrimitive.content }.orEmpty()
+        val artifactId = request.reqString("artifact_id")
+        val instanceIds = request.optStringList("instance_ids").orEmpty()
         WorkspaceOperationOutput(WorkspaceModifierCodeSwap.plan(workspace, artifactId, instanceIds))
     }
 
@@ -475,9 +491,9 @@ fun registerPluginDevOperations(
             jobResultSchema = WorkspacePluginDevSchemas.result("modifier_code_apply"),
         ),
     ) { request, _ ->
-        val state = request.getValue("state").jsonPrimitive.content
-        val planToken = request.getValue("plan_token").jsonPrimitive.content
-        val requestId = request.getValue("request_id").jsonPrimitive.content
+        val state = request.reqString("state")
+        val planToken = request.reqString("plan_token")
+        val requestId = request.reqString("request_id")
         val job = jobs.start("modifier_code_apply", workspace.snapshot().projectId, state, WorkspacePluginDevSchemas.result("modifier_code_apply")) {
             val completion = kotlin.coroutines.coroutineContext[WorkspaceJobCompletion]
             val applied = WorkspaceModifierCodeSwap.apply(workspace, state, planToken, requestId)

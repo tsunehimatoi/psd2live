@@ -4,11 +4,42 @@
  */
 package io.github.psd2live.application
 
-import io.github.psd2live.core.*
+import io.github.psd2live.core.CanvasBrushFalloff
+import io.github.psd2live.core.CanvasBrushPoint
+import io.github.psd2live.core.CanvasBrushShape
+import io.github.psd2live.core.CanvasBrushTip
+import io.github.psd2live.core.CanvasWeightAuthoring
+import io.github.psd2live.core.CanvasWeightStroke
+import io.github.psd2live.core.MeshSpatialResampler
+import io.github.psd2live.core.RigPreviewModel
+import io.github.psd2live.core.canvasBrushWeights
+import io.github.psd2live.core.canvasWeightCheckpoint
 import io.github.psd2live.project.WorkspaceDocument
 import io.github.psd2live.rig.edit.MeshTopology
-import io.github.psd2live.rig.model.*
-import kotlinx.serialization.json.*
+import io.github.psd2live.rig.model.BoneId
+import io.github.psd2live.rig.model.DeformInfluence
+import io.github.psd2live.rig.model.DeformerId
+import io.github.psd2live.rig.model.Drawable
+import io.github.psd2live.rig.model.DrawableId
+import io.github.psd2live.rig.model.InfluenceSource
+import io.github.psd2live.rig.model.ParameterId
+import io.github.psd2live.rig.model.PuppetModel
+import io.github.psd2live.rig.model.RigDeformationEvaluator
+import io.github.psd2live.rig.model.visibleDrawableIds
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.float
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 
 object WorkspaceDeformPrimitiveEdits {
     const val OP_INFLUENCE_PUT = "influence_put"
@@ -48,7 +79,7 @@ object WorkspaceDeformPrimitiveEdits {
             OP_SURFACE_SLICE_DELETE -> JsonArray(listOf(buildSurfaceSliceDelete(puppet, operation.request)))
             OP_BONE_PUT -> JsonArray(listOf(buildBonePut(puppet, operation.request)))
             OP_BONE_DELETE -> JsonArray(listOf(buildBoneDelete(puppet, operation.request)))
-            OP_WEIGHT_BINDING_PAINT -> buildWeightBindingCommands(puppet, operation.request.getValue("edit").jsonObject)
+            OP_WEIGHT_BINDING_PAINT -> buildWeightBindingCommands(puppet, operation.request.reqObject("edit"))
             else -> error("Unsupported deformation primitive operation: ${operation.operation}")
         }
     }
@@ -59,11 +90,11 @@ object WorkspaceDeformPrimitiveEdits {
         model: RigPreviewModel,
     ): WorkspaceDocument {
         validateOperationSchema(operation.request, WorkspaceDeformPrimitiveSchemas.request(OP_WEIGHT_BINDING_PAINT))
-        val edit = operation.request.getValue("edit").jsonObject
-        val sourceKind = edit.getValue("source_kind").jsonPrimitive.content
+        val edit = operation.request.reqObject("edit")
+        val sourceKind = edit.reqString("source_kind")
         if (sourceKind == "simulation") {
             // Delegate cleanly to existing simulation vertex_group_paint path for full compatibility.
-            val groupKind = edit["source_id"]?.jsonPrimitive?.contentOrNull
+            val groupKind = edit.optString("source_id")
                 ?: throw IllegalArgumentException("source_id is required for simulation weight painting (e.g. pin, stiffness, goal)")
             val delegatedEdit = buildJsonObject {
                 put("targets", edit.getValue("targets"))
@@ -97,7 +128,7 @@ object WorkspaceDeformPrimitiveEdits {
     }
 
     private fun pose(puppet: PuppetModel, request: JsonObject): Map<String, Float> {
-        val result = request["pose"]?.jsonObject.orEmpty().mapValues { it.value.jsonPrimitive.float }
+        val result = request.optObject("pose").orEmpty().mapValues { it.value.jsonPrimitive.float }
         val parameters = puppet.parameters.associateBy { it.id.raw }
         require(result.all { (id, value) -> parameters[id]?.let { value.isFinite() && value in it.min..it.max } == true }) {
             "Pose contains an unknown or out-of-range parameter"
@@ -128,18 +159,18 @@ object WorkspaceDeformPrimitiveEdits {
     }
 
     private fun buildInfluencePut(puppet: PuppetModel, request: JsonObject): JsonObject {
-        val meshIdRaw = request["mesh_id"]?.jsonPrimitive?.contentOrNull
-            ?: request["target"]?.jsonPrimitive?.contentOrNull
+        val meshIdRaw = request.optString("mesh_id")
+            ?: request.optString("target")
             ?: throw IllegalArgumentException("mesh_id is required")
         val drawable = mesh(puppet, meshIdRaw)
-        val sourceKind = request.getValue("source_kind").jsonPrimitive.content
-        val sourceId = request["source_id"]?.let { if (it is JsonNull) null else it.jsonPrimitive.contentOrNull }
+        val sourceKind = request.reqString("source_kind")
+        val sourceId = request.optString("source_id")
         if (sourceKind == "bone") {
             require(!sourceId.isNullOrBlank()) { "Bone influence requires source_id" }
         }
-        val requestedBlendMode = request["blend_mode"]?.jsonPrimitive?.contentOrNull
-        val weights = request.getValue("weights").jsonArray
-        val vertexIndices = request["vertex_indices"]?.jsonArray
+        val requestedBlendMode = request.optString("blend_mode")
+        val weights = request.reqArray("weights")
+        val vertexIndices = request.optArray("vertex_indices")
         val vertexCount = drawable.mesh!!.vertexCount
         if (vertexIndices == null || vertexIndices.isEmpty()) {
             require(weights.size == vertexCount) { "Dense weights length (${weights.size}) must match mesh vertex count ($vertexCount)" }
@@ -147,7 +178,7 @@ object WorkspaceDeformPrimitiveEdits {
             require(weights.size == vertexIndices.size) { "Sparse weights length (${weights.size}) must match vertex_indices length (${vertexIndices.size})" }
             require(vertexIndices.all { it.jsonPrimitive.int in 0 until vertexCount }) { "vertex_indices contains an out-of-range vertex index" }
         }
-        val id = deterministicInfluenceId(drawable, sourceKind, sourceId, request["id"]?.jsonPrimitive?.contentOrNull)
+        val id = deterministicInfluenceId(drawable, sourceKind, sourceId, request.optString("id"))
         val hasExisting = drawable.influences.any { it.id == id }
         return buildJsonObject {
             put("op", OP_INFLUENCE_PUT)
@@ -183,13 +214,13 @@ object WorkspaceDeformPrimitiveEdits {
     }
 
     private fun buildInfluenceDelete(puppet: PuppetModel, request: JsonObject): JsonObject {
-        val meshIdRaw = request["mesh_id"]?.jsonPrimitive?.contentOrNull
-            ?: request["target"]?.jsonPrimitive?.contentOrNull
+        val meshIdRaw = request.optString("mesh_id")
+            ?: request.optString("target")
             ?: throw IllegalArgumentException("mesh_id is required")
         val drawable = mesh(puppet, meshIdRaw)
-        val id = request["id"]?.jsonPrimitive?.contentOrNull
-        val sourceKind = request["source_kind"]?.jsonPrimitive?.contentOrNull
-        val sourceId = request["source_id"]?.let { if (it is JsonNull) null else it.jsonPrimitive.contentOrNull }
+        val id = request.optString("id")
+        val sourceKind = request.optString("source_kind")
+        val sourceId = request.optString("source_id")
         require(id != null || sourceKind != null) { "Provide id or source_kind to delete an influence" }
         return buildJsonObject {
             put("op", OP_INFLUENCE_DELETE)
@@ -203,13 +234,13 @@ object WorkspaceDeformPrimitiveEdits {
     }
 
     private fun buildSurfaceSlicePut(puppet: PuppetModel, request: JsonObject): JsonObject {
-        val host = mesh(puppet, request.getValue("mesh_id").jsonPrimitive.content)
+        val host = mesh(puppet, request.reqString("mesh_id"))
         val existingIds = puppet.surfaceSlices.mapTo(HashSet()) { it.id.raw } + puppet.drawables.mapTo(HashSet()) { it.id.raw }
-        val id = request["id"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+        val id = request.optString("id")?.takeIf { it.isNotBlank() }
             ?: generateSequence(0) { it + 1 }.map { "Slice_${host.id.raw}_$it" }.first { it !in existingIds }
-        val name = request["name"]?.jsonPrimitive?.contentOrNull ?: id
+        val name = request.optString("name") ?: id
         val hostMesh = host.mesh!!
-        val indices = request["indices"]?.jsonArray
+        val indices = request.optArray("indices")
         val rawIndices = if (indices != null) {
             require(indices.size % 3 == 0) { "Surface slice indices length must be a multiple of 3" }
             val vCount = hostMesh.vertexCount
@@ -220,7 +251,7 @@ object WorkspaceDeformPrimitiveEdits {
         val triAnchors = rawIndices?.takeIf { it.isNotEmpty() }?.let {
             MeshSpatialResampler.captureSliceTriangleAnchors(it, hostMesh.positions)
         }
-        val requestUvs = request["uvs"]?.jsonArray
+        val requestUvs = request.optArray("uvs")
         return buildJsonObject {
             put("op", OP_SURFACE_SLICE_PUT)
             put("id", id)
@@ -246,7 +277,7 @@ object WorkspaceDeformPrimitiveEdits {
     }
 
     private fun buildSurfaceSliceDelete(puppet: PuppetModel, request: JsonObject): JsonObject {
-        val id = request.getValue("id").jsonPrimitive.content
+        val id = request.reqString("id")
         require(puppet.surfaceSlices.any { it.id.raw == id }) { "Surface slice not found: $id" }
         return buildJsonObject {
             put("op", OP_SURFACE_SLICE_DELETE)
@@ -256,10 +287,10 @@ object WorkspaceDeformPrimitiveEdits {
 
     private fun buildBonePut(puppet: PuppetModel, request: JsonObject): JsonObject {
         val existingIds = puppet.bones.mapTo(HashSet()) { it.id.raw }
-        val id = request["id"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+        val id = request.optString("id")?.takeIf { it.isNotBlank() }
             ?: generateSequence(0) { it + 1 }.map { "Bone_$it" }.first { it !in existingIds }
-        val name = request["name"]?.jsonPrimitive?.contentOrNull ?: id
-        val parent = request["parent"]?.let { if (it is JsonNull) null else it.jsonPrimitive.contentOrNull }
+        val name = request.optString("name") ?: id
+        val parent = request.optString("parent")
         if (parent != null) {
             require(parent != id) { "Bone cannot parent itself: $id" }
             val boneById = puppet.bones.associateBy { it.id.raw }
@@ -272,8 +303,8 @@ object WorkspaceDeformPrimitiveEdits {
                 cur = boneById[cur]?.parent ?: deformerById[cur]?.parent?.raw
             }
         }
-        val minAngle = request["min_angle"]?.jsonPrimitive?.floatOrNull
-        val maxAngle = request["max_angle"]?.jsonPrimitive?.floatOrNull
+        val minAngle = request.optFloat("min_angle")
+        val maxAngle = request.optFloat("max_angle")
         if (minAngle != null && maxAngle != null) {
             require(minAngle.isFinite() && maxAngle.isFinite() && minAngle <= maxAngle) {
                 "Bone min_angle ($minAngle) must be finite and <= max_angle ($maxAngle)"
@@ -297,7 +328,7 @@ object WorkspaceDeformPrimitiveEdits {
     }
 
     private fun buildBoneDelete(puppet: PuppetModel, request: JsonObject): JsonObject {
-        val id = request.getValue("id").jsonPrimitive.content
+        val id = request.reqString("id")
         require(puppet.bones.any { it.id.raw == id }) { "Bone not found: $id" }
         return buildJsonObject {
             put("op", OP_BONE_DELETE)
@@ -350,32 +381,32 @@ object WorkspaceDeformPrimitiveEdits {
         a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1]
 
     private fun buildWeightBindingCommands(puppet: PuppetModel, edit: JsonObject): JsonArray {
-        val explicitTargets = edit.getValue("targets").jsonArray.map { mesh(puppet, it.jsonPrimitive.content).id }
+        val explicitTargets = edit.reqStringList("targets").map { mesh(puppet, it).id }
         require(explicitTargets.distinct().size == explicitTargets.size) { "Weight binding targets must be unique" }
-        val sourceKind = edit.getValue("source_kind").jsonPrimitive.content
-        val sourceId = edit["source_id"]?.let { if (it is JsonNull) null else it.jsonPrimitive.contentOrNull }
+        val sourceKind = edit.reqString("source_kind")
+        val sourceId = edit.optString("source_id")
         if (sourceKind == "bone") {
             require(!sourceId.isNullOrBlank()) { "Bone weight binding requires source_id" }
         }
-        val requestedBlendMode = edit["blend_mode"]?.jsonPrimitive?.contentOrNull
-        val requestedIntensity = edit["intensity"]?.jsonPrimitive?.floatOrNull
-        val requestedInfluenceId = edit["influence_id"]?.jsonPrimitive?.contentOrNull
-        val groupId = edit["group_id"]?.jsonPrimitive?.contentOrNull
-        val action = edit.getValue("action").jsonPrimitive.content
+        val requestedBlendMode = edit.optString("blend_mode")
+        val requestedIntensity = edit.optFloat("intensity")
+        val requestedInfluenceId = edit.optString("influence_id")
+        val groupId = edit.optString("group_id")
+        val action = edit.reqString("action")
         val pose = pose(puppet, edit)
-        val crossLayerSync = edit["cross_layer_sync"]?.jsonPrimitive?.booleanOrNull ?: false
-        val syncOverlapping = edit["sync_overlapping"]?.jsonPrimitive?.booleanOrNull ?: false
+        val crossLayerSync = edit.optBool("cross_layer_sync")
+        val syncOverlapping = edit.optBool("sync_overlapping")
         val targets = if (crossLayerSync && syncOverlapping && explicitTargets.size == 1) {
             findOverlappingMeshes(puppet, explicitTargets.first(), pose)
         } else {
             explicitTargets
         }
-        val connected = edit["connected_only"]?.jsonPrimitive?.booleanOrNull ?: false
+        val connected = edit.optBool("connected_only")
         val surfaces = CanvasWeightAuthoring.surfaces(puppet, targets, pose, connected)
         val reaches = surfaces.map { FloatArray(it.points.size) }
 
-        fun point(value: JsonElement): CanvasBrushPoint {
-            val numbers = value.jsonArray.map { it.jsonPrimitive.float }
+        fun point(value: JsonArray): CanvasBrushPoint {
+            val numbers = value.map { it.jsonPrimitive.float }
             require(numbers.size == 2 && numbers.all(Float::isFinite)) { "Point must be [x, y]" }
             return CanvasBrushPoint(numbers[0], numbers[1])
         }
@@ -383,12 +414,12 @@ object WorkspaceDeformPrimitiveEdits {
         when (action) {
             "brush" -> {
                 val tip = CanvasBrushTip(
-                    edit.getValue("radius").jsonPrimitive.float,
-                    edit["hardness"]?.jsonPrimitive?.floatOrNull ?: 0.5f,
-                    edit["shape"]?.jsonPrimitive?.contentOrNull?.uppercase()?.let(CanvasBrushShape::valueOf) ?: CanvasBrushShape.CIRCLE,
-                    edit["angle"]?.jsonPrimitive?.floatOrNull ?: 0f,
-                    edit["aspect"]?.jsonPrimitive?.floatOrNull ?: 1f,
-                    edit["falloff"]?.jsonPrimitive?.contentOrNull?.uppercase()?.let(CanvasBrushFalloff::valueOf) ?: CanvasBrushFalloff.SMOOTH,
+                    edit.reqFloat("radius"),
+                    edit.optFloat("hardness") ?: 0.5f,
+                    edit.optString("shape")?.uppercase()?.let(CanvasBrushShape::valueOf) ?: CanvasBrushShape.CIRCLE,
+                    edit.optFloat("angle") ?: 0f,
+                    edit.optFloat("aspect") ?: 1f,
+                    edit.optString("falloff")?.uppercase()?.let(CanvasBrushFalloff::valueOf) ?: CanvasBrushFalloff.SMOOTH,
                 )
                 require(tip.angleDeg.isFinite()) { "Brush angle must be finite" }
                 val segments = CanvasWeightStroke.segments(edit)
@@ -404,23 +435,23 @@ object WorkspaceDeformPrimitiveEdits {
                 }
             }
             "gradient" -> {
-                val from = point(edit.getValue("from"))
-                val to = point(edit.getValue("to"))
+                val from = point(edit.reqArray("from"))
+                val to = point(edit.reqArray("to"))
                 for (at in surfaces.indices) {
                     CanvasWeightAuthoring.gradient(surfaces[at].points, from, to).copyInto(reaches[at])
                 }
             }
             "fill", "clear" -> {
-                val fillVal = if (action == "clear") 0f else (edit["value"]?.jsonPrimitive?.floatOrNull ?: 1f).coerceIn(0f, 1f)
+                val fillVal = if (action == "clear") 0f else (edit.optFloat("value") ?: 1f).coerceIn(0f, 1f)
                 for (at in reaches.indices) reaches[at].fill(fillVal)
             }
             "invert" -> Unit
             else -> throw IllegalArgumentException("Unsupported weight binding action: $action")
         }
 
-        val mode = edit["mode"]?.jsonPrimitive?.contentOrNull?.uppercase()?.let(CanvasWeightAuthoring.Mode::valueOf)
+        val mode = edit.optString("mode")?.uppercase()?.let(CanvasWeightAuthoring.Mode::valueOf)
             ?: CanvasWeightAuthoring.Mode.ADD
-        val strength = edit["strength"]?.jsonPrimitive?.floatOrNull ?: 1f
+        val strength = edit.optFloat("strength") ?: 1f
 
         val targetSource = when (sourceKind) {
             "bone" -> InfluenceSource.Bone(BoneId(sourceId!!))
@@ -492,41 +523,23 @@ object WorkspaceDeformPrimitiveEdits {
 }
 
 object WorkspaceDeformPrimitiveSchemas {
-    private fun text() = buildJsonObject { put("type", "string"); put("minLength", 1) }
-    private fun nullableText() = buildJsonObject {
-        putJsonArray("type") { add("string"); add("null") }
-    }
-    private fun number(min: Float? = null, max: Float? = null) = buildJsonObject {
-        put("type", "number"); min?.let { put("minimum", it) }; max?.let { put("maximum", it) }
-    }
-    private fun integer(min: Int? = null, max: Int? = null) = buildJsonObject {
-        put("type", "integer"); min?.let { put("minimum", it) }; max?.let { put("maximum", it) }
-    }
-    private fun boolean() = buildJsonObject { put("type", "boolean") }
-    private fun choice(vararg values: String) = buildJsonObject {
-        put("type", "string"); put("enum", JsonArray(values.map(::JsonPrimitive)))
-    }
-    private fun array(item: JsonObject, min: Int = 0, max: Int = 65536) = buildJsonObject {
-        put("type", "array"); put("items", item); put("minItems", min); put("maxItems", max)
-    }
-    private fun obj(fields: Map<String, JsonObject>, required: List<String>) = buildJsonObject {
-        put("type", "object"); put("additionalProperties", false)
-        put("properties", JsonObject(fields))
-        put("required", JsonArray(required.map(::JsonPrimitive)))
-    }
+    private fun text() = schemaNonEmptyString()
+    private fun nullableText() = buildJsonObject { putJsonArray("type") { add("string"); add("null") } }
+    private fun array(item: JsonObject, min: Int = 0, max: Int = 65536) = schemaArray(item, min, max)
+    private fun choice(vararg values: String) = schemaEnum(values.asList())
 
-    private val point = array(number(), 2, 2)
-    private val pose = buildJsonObject { put("type", "object"); put("additionalProperties", number()) }
-    private val intensityChannel = obj(
+    private val point = array(schemaNumber(), 2, 2)
+    private val pose = schemaMap(schemaNumber())
+    private val intensityChannel = schemaObject(
         mapOf(
             "parameter" to text(),
-            "keys" to array(number(), 1, 256),
-            "values" to array(number(), 1, 256),
+            "keys" to array(schemaNumber(), 1, 256),
+            "values" to array(schemaNumber(), 1, 256),
         ),
         listOf("parameter", "keys", "values"),
     )
 
-    val influencePut = obj(
+    val influencePut = schemaObject(
         mapOf(
             "mesh_id" to text(),
             "target" to text(),
@@ -534,36 +547,37 @@ object WorkspaceDeformPrimitiveSchemas {
             "source_kind" to choice("bone", "deformer_chain"),
             "source_id" to nullableText(),
             "blend_mode" to choice("weighted_sum", "skin_lbs", "skin_dqs"),
-            "weights" to array(number(-10f, 10f), 1, 65536),
-            "vertex_indices" to array(integer(0), 0, 65536),
-            "intensity" to number(0f, 1f),
+            "weights" to array(schemaNumber(-10.0, 10.0), 1, 65536),
+            "vertex_indices" to array(schemaInt(0), 0, 65536),
+            "intensity" to schemaNumber(0.0, 1.0),
             "intensity_channels" to array(intensityChannel, 0, 32),
             "group_id" to text(),
-            "order" to integer(),
+            "order" to schemaInt(),
         ),
         listOf("source_kind", "weights"),
     )
 
-    val influenceDelete = obj(
-        mapOf(
-            "mesh_id" to text(),
-            "target" to text(),
-            "id" to text(),
-            "source_kind" to choice("bone", "deformer_chain"),
-            "source_id" to nullableText(),
-        ),
-        emptyList(),
+    val influenceDelete = JsonObject(
+        schemaObject(
+            mapOf(
+                "mesh_id" to text(),
+                "target" to text(),
+                "id" to text(),
+                "source_kind" to choice("bone", "deformer_chain"),
+                "source_id" to nullableText(),
+            ),
+        ) + ("required" to JsonArray(emptyList())),
     )
 
-    val surfaceSlicePut = obj(
+    val surfaceSlicePut = schemaObject(
         mapOf(
             "id" to text(),
             "name" to text(),
             "mesh_id" to text(),
-            "indices" to array(integer(0), 0, 196608),
-            "uvs" to array(number(), 0, 131072),
-            "draw_order" to number(0f, 1000f),
-            "opacity" to number(0f, 1f),
+            "indices" to array(schemaInt(0), 0, 196608),
+            "uvs" to array(schemaNumber(), 0, 131072),
+            "draw_order" to schemaNumber(0.0, 1000.0),
+            "opacity" to schemaNumber(0.0, 1.0),
             "part_id" to text(),
             "layer_id" to text(),
             "texture_source_id" to text(),
@@ -571,33 +585,27 @@ object WorkspaceDeformPrimitiveSchemas {
         listOf("mesh_id"),
     )
 
-    val surfaceSliceDelete = obj(
-        mapOf("id" to text()),
-        listOf("id"),
-    )
+    val surfaceSliceDelete = schemaObject(mapOf("id" to text()), listOf("id"))
 
-    val bonePut = obj(
+    val bonePut = schemaObject(
         mapOf(
             "id" to text(),
             "name" to text(),
             "parent" to nullableText(),
             "part_id" to text(),
-            "rest_x" to number(),
-            "rest_y" to number(),
-            "rest_angle" to number(),
-            "length" to number(0f, 100000f),
+            "rest_x" to schemaNumber(),
+            "rest_y" to schemaNumber(),
+            "rest_angle" to schemaNumber(),
+            "length" to schemaNumber(0.0, 100000.0),
             "parameter_id" to text(),
-            "min_angle" to number(-360f, 360f),
-            "max_angle" to number(-360f, 360f),
-            "direction" to number(-1f, 1f),
+            "min_angle" to schemaNumber(-360.0, 360.0),
+            "max_angle" to schemaNumber(-360.0, 360.0),
+            "direction" to schemaNumber(-1.0, 1.0),
         ),
         listOf("rest_x", "rest_y", "rest_angle", "length"),
     )
 
-    val boneDelete = obj(
-        mapOf("id" to text()),
-        listOf("id"),
-    )
+    val boneDelete = schemaObject(mapOf("id" to text()), listOf("id"))
 
     private val weightBindingCommon = mapOf(
         "targets" to array(text(), 1, 64),
@@ -605,54 +613,53 @@ object WorkspaceDeformPrimitiveSchemas {
         "source_id" to nullableText(),
         "influence_id" to text(),
         "blend_mode" to choice("weighted_sum", "skin_lbs", "skin_dqs"),
-        "intensity" to number(0f, 1f),
+        "intensity" to schemaNumber(0.0, 1.0),
         "group_id" to text(),
-        "cross_layer_sync" to boolean(),
-        "sync_overlapping" to boolean(),
+        "cross_layer_sync" to schemaBool(),
+        "sync_overlapping" to schemaBool(),
         "pose" to pose,
         "mode" to choice("add", "subtract", "set", "smooth"),
-        "strength" to number(0f, 1f),
+        "strength" to schemaNumber(0.0, 1.0),
     )
 
     private val weightBindingBrushFields = mapOf(
         "points" to array(point, 1, CanvasWeightStroke.POINTS_PER_BATCH),
         "point_batches" to array(array(point, 1, CanvasWeightStroke.POINTS_PER_BATCH), 1, CanvasWeightStroke.MAX_BATCHES),
-        "radius" to number(0.5f, 4096f),
-        "hardness" to number(0f, 0.95f),
+        "radius" to schemaNumber(0.5, 4096.0),
+        "hardness" to schemaNumber(0.0, 0.95),
         "shape" to choice("circle", "line", "rectangle"),
-        "angle" to number(),
-        "aspect" to number(0.1f, 10f),
+        "angle" to schemaNumber(),
+        "aspect" to schemaNumber(0.1, 10.0),
         "falloff" to choice("smooth", "sphere", "root", "inverse_square", "sharp", "linear", "constant", "random"),
-        "connected_only" to boolean(),
+        "connected_only" to schemaBool(),
     )
 
-    private fun wbVariant(action: String, fields: Map<String, JsonObject>, required: List<String>) = obj(
-        weightBindingCommon + fields + ("action" to buildJsonObject { put("type", "string"); put("const", action) }),
+    private fun wbVariant(action: String, fields: Map<String, JsonObject>, required: List<String>) = schemaObject(
+        weightBindingCommon + fields + ("action" to schemaConst(action)),
         listOf("action", "targets", "source_kind") + required,
     )
 
-    val weightBindingEdit = buildJsonObject {
-        put("type", "object")
-        put("additionalProperties", false)
-        put("properties", JsonObject(weightBindingCommon + weightBindingBrushFields + mapOf(
-            "from" to point,
-            "to" to point,
-            "value" to number(0f, 1f),
-            "action" to choice("brush", "gradient", "invert", "fill", "clear"),
-        )))
-        put("required", JsonArray(listOf("action", "targets", "source_kind").map(::JsonPrimitive)))
-        put("oneOf", JsonArray(listOf(
+    val weightBindingEdit = JsonObject(
+        schemaObject(
+            weightBindingCommon + weightBindingBrushFields + mapOf(
+                "from" to point,
+                "to" to point,
+                "value" to schemaNumber(0.0, 1.0),
+                "action" to choice("brush", "gradient", "invert", "fill", "clear"),
+            ),
+            listOf("action", "targets", "source_kind"),
+        ) + ("oneOf" to JsonArray(listOf(
             wbVariant("brush", weightBindingBrushFields - "point_batches", listOf("points", "radius")),
             wbVariant("brush", weightBindingBrushFields - "points", listOf("point_batches", "radius")),
             wbVariant("gradient", mapOf("from" to point, "to" to point), listOf("from", "to")),
             wbVariant("invert", emptyMap(), emptyList()),
-            wbVariant("fill", mapOf("value" to number(0f, 1f)), emptyList()),
+            wbVariant("fill", mapOf("value" to schemaNumber(0.0, 1.0)), emptyList()),
             wbVariant("clear", emptyMap(), emptyList()),
-        )))
-    }
+        ))),
+    )
 
-    val weightBindingPaint = obj(
-        mapOf("edit" to weightBindingEdit, "auto_bake" to boolean()),
+    val weightBindingPaint = schemaObject(
+        mapOf("edit" to weightBindingEdit, "auto_bake" to schemaBool()),
         listOf("edit"),
     )
 
@@ -706,7 +713,7 @@ fun registerDeformPrimitiveOperations(registry: WorkspaceOperationRegistry, port
         val schema = JsonObject(
             business + mapOf(
                 "properties" to JsonObject(properties),
-                "required" to JsonArray(listOf(JsonPrimitive("state")) + business.getValue("required").jsonArray),
+                "required" to JsonArray(listOf(JsonPrimitive("state")) + business["required"]?.jsonArray.orEmpty()),
             ),
         )
         registry.register(

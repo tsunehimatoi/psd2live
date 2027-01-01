@@ -6,16 +6,32 @@ import io.github.psd2live.core.paint.AssetPaintEngine
 import io.github.psd2live.document.asset.AssetPool
 import io.github.psd2live.project.WorkspaceKeyformTargetRef
 import io.github.psd2live.rig.edit.MeshTopology
-import kotlinx.serialization.json.*
-import io.github.psd2live.rig.model.*
+import io.github.psd2live.rig.model.ColorRgb
+import io.github.psd2live.rig.model.Deformer
+import io.github.psd2live.rig.model.InfluenceSource
+import io.github.psd2live.rig.model.OrgChild
+import io.github.psd2live.rig.model.PuppetModel
+import io.github.psd2live.rig.model.partByDrawable
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
 
 /** Compose discovery and detail from an already detached query capture. */
 fun WorkspaceQueries.inspect(a: JsonObject): JsonObject {
     val queries = this
     val snapshot = queries.snapshot()
     val state = snapshot.state
-    val target = a["target"]?.jsonPrimitive?.content
-    val scope = if (target != null) "object" else a["scope"]?.jsonPrimitive?.content ?: "project"
+    val target = a.optString("target")
+    val scope = if (target != null) "object" else a.optString("scope") ?: "project"
     return buildJsonObject {
         put("scope", scope)
         put("state", state); put("project_id", snapshot.projectId?.let(::JsonPrimitive) ?: JsonNull)
@@ -231,18 +247,18 @@ fun WorkspaceQueries.inspect(a: JsonObject): JsonObject {
             }
             "logic_graph" -> put("logic_graph", WorkspaceRuntimeExtensionEdits.logicGraphJson(queries.runtimeExtensions().logicGraph))
             else -> {
-                val parentFilter = a["parent"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
-                val roleFilter = a["role"]?.jsonPrimitive?.contentOrNull?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+                val parentFilter = a.optString("parent")?.trim()?.takeIf { it.isNotEmpty() }
+                val roleFilter = a.optString("role")?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
                 val normalizedParent = parentFilter?.substringAfter(':')
                 val parentIsRoot = parentFilter.equals("root", ignoreCase = true) || parentFilter.equals("none", ignoreCase = true)
                 val items = when (scope) {
                     "objects" -> {
                         val layerRoles = snapshot.layers.filterNot { it.deleted }.associate { it.id to it.semanticTag.lowercase() }
                         queries.listRigObjectSummaries().map { row ->
-                            JsonObject(row - "id" - "kind" + ("target" to JsonPrimitive("${row.getValue("kind").jsonPrimitive.content}:${row.getValue("id").jsonPrimitive.content}")))
+                            JsonObject(row - "id" - "kind" + ("target" to JsonPrimitive("${row.reqString("kind")}:${row.reqString("id")}")))
                         }.filter { row ->
-                            val parentId = row["parentId"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.contentOrNull
-                            val layerId = row["layerId"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.contentOrNull
+                            val parentId = row.optString("parentId")
+                            val layerId = row.optString("layerId")
                             val matchesParent = when {
                                 parentFilter == null -> true
                                 parentIsRoot -> parentId == null
@@ -298,13 +314,13 @@ fun WorkspaceQueries.inspect(a: JsonObject): JsonObject {
                         queries.modifierStack()["entries"]?.jsonArray.orEmpty().map { raw ->
                             val entry = raw.jsonObject
                             buildJsonObject {
-                                put("id", entry.getValue("id").jsonPrimitive.content)
-                                put("type", entry["type"]?.jsonPrimitive?.contentOrNull ?: "unknown")
-                                entry["name"]?.jsonPrimitive?.contentOrNull?.let { put("name", it) }
-                                put("enabled", entry["enabled"]?.jsonPrimitive?.booleanOrNull ?: true)
-                                put("applied", entry["applied"]?.jsonPrimitive?.booleanOrNull ?: false)
-                                entry["status"]?.jsonPrimitive?.contentOrNull?.let { put("status", it) }
-                                entry["group"]?.jsonPrimitive?.contentOrNull?.let { put("group", it) }
+                                put("id", entry.reqString("id"))
+                                put("type", entry.optString("type") ?: "unknown")
+                                entry.optString("name")?.let { put("name", it) }
+                                put("enabled", entry.optBool("enabled", default = true))
+                                put("applied", entry.optBool("applied"))
+                                entry.optString("status")?.let { put("status", it) }
+                                entry.optString("group")?.let { put("group", it) }
                             }
                         }
                     }
@@ -335,8 +351,8 @@ fun WorkspaceQueries.inspect(a: JsonObject): JsonObject {
                         } }
                     }.orEmpty()
                     else -> error("Unknown inspect scope")
-                }.filter { a["query"]?.jsonPrimitive?.content?.let { query -> it.toString().contains(query, ignoreCase = true) } ?: true }
-                val offset = a["offset"]?.jsonPrimitive?.int ?: 0; val limit = a["limit"]?.jsonPrimitive?.int ?: 24
+                }.filter { a.optString("query")?.let { query -> it.toString().contains(query, ignoreCase = true) } ?: true }
+                val offset = a.optInt("offset") ?: 0; val limit = a.optInt("limit") ?: 24
                 require(offset >= 0 && limit >= 1)
                 put("items", JsonArray(items.drop(offset).take(limit)))
                 put("total", items.size)

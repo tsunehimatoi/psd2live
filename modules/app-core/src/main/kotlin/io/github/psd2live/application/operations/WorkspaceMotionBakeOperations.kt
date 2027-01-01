@@ -7,7 +7,10 @@ import io.github.psd2live.algorithms.motion.MotionClip
 import io.github.psd2live.core.MotionClips
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.serialization.json.*
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import kotlin.math.ceil
 
 object WorkspaceMotionBakeOperations {
@@ -40,10 +43,10 @@ object WorkspaceMotionBakeOperations {
                 if (auxiliary.projectId != captured.projectId) throw WorkspaceProjectConflict(captured.projectId, auxiliary.projectId)
                 if (auxiliary.state != captured.state) throw WorkspaceConflict(captured.state, auxiliary.state)
                 val context = currentCoroutineContext()
-                val fps = request["fps"]?.jsonPrimitive?.int ?: defaultFps
+                val fps = request.optInt("fps") ?: defaultFps
                 val generated = bake(queries, request, fps) { context.ensureActive() }
                 val clips = queries.motionClips()
-                val requestedName = request["name"]?.jsonPrimitive?.content?.trim() ?: generated.name
+                val requestedName = request.optString("name")?.trim() ?: generated.name
                 val clip = generated.copy(id = MotionClips.newId(clips, auxiliary.data.timelineAids.clips.keys),
                     name = MotionClips.uniqueName(clips, requestedName))
                 context.ensureActive()
@@ -51,7 +54,7 @@ object WorkspaceMotionBakeOperations {
                     put("mode", "put")
                     put("id", clip.id)
                     put("clip", MotionClips.toJson(clip))
-                }, bakeSourceClipId = sourceClipField?.let { request.getValue(it).jsonPrimitive.content })
+                }, bakeSourceClipId = sourceClipField?.let { request.reqString(it) })
                 WorkspaceOperationOutput(JsonObject(mutation.compact() + mapOf(
                     "clip_id" to JsonPrimitive(clip.id), "name" to JsonPrimitive(clip.name),
                     "duration" to JsonPrimitive(clip.duration), "fps" to JsonPrimitive(fps),

@@ -1,9 +1,12 @@
 /** JSON schemas for interactive swing preview draft, result, and control requests. */
 package io.github.psd2live.application
 
-import io.github.psd2live.algorithms.swing.*
-import io.github.psd2live.core.*
-import kotlinx.serialization.json.*
+import io.github.psd2live.algorithms.swing.RigSwingEdit
+import io.github.psd2live.algorithms.swing.SwingFulcrum
+import io.github.psd2live.algorithms.swing.SwingKind
+import io.github.psd2live.algorithms.swing.SwingPreset
+import io.github.psd2live.core.SwingGizmo
+import kotlinx.serialization.json.JsonObject
 
 object WorkspaceSwingSessionSchemas {
     private val s = WorkspaceResultSchema

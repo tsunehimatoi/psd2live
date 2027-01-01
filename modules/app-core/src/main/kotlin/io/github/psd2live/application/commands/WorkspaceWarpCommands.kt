@@ -3,12 +3,19 @@
  */
 package io.github.psd2live.application
 
-import io.github.psd2live.document.*
-import io.github.psd2live.core.*
-import io.github.psd2live.project.*
+import io.github.psd2live.core.RigPreviewModel
+import io.github.psd2live.core.StableIds
+import io.github.psd2live.document.RigWarpEdit
+import io.github.psd2live.project.MutationAuthor
+import io.github.psd2live.project.WorkspaceDocument
+import io.github.psd2live.project.WorkspaceMutationResult
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.serialization.json.*
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
 
@@ -17,8 +24,7 @@ object WorkspaceWarpEdits {
     val supported = setOf("rig_create_warp")
 
     fun apply(document: WorkspaceDocument, model: RigPreviewModel, request: JsonObject): WorkspaceDocument {
-        val targets = request.getValue("targets").jsonArray.map { value ->
-            val target = value.jsonPrimitive.content
+        val targets = request.reqStringList("targets").map { target ->
             require(target.startsWith("mesh:") && target.removePrefix("mesh:").isNotBlank()) { "Warp targets must use mesh:id" }
             target.removePrefix("mesh:")
         }
@@ -27,11 +33,11 @@ object WorkspaceWarpEdits {
             requireNotNull(model.rig.puppet.drawables.singleOrNull { it.id.raw == id }) { "Mesh not found: $id" }.parentDeformerId
         }.distinct()
         require(parents.size == 1 && parents.single() != null) { "Targets need a common Warp parent" }
-        val edit = RigWarpEdit(request["id"]?.jsonPrimitive?.content
+        val edit = RigWarpEdit(request.optString("id")
                 ?: StableIds.of("Warp_", request) { id -> model.rig.puppet.deformers.any { it.id.raw == id } },
-            request.getValue("name").jsonPrimitive.content, parents.single()!!.raw, targets,
-            request["rows"]?.jsonPrimitive?.int ?: 16, request["columns"]?.jsonPrimitive?.int ?: 16,
-            request["fit_local"]?.jsonPrimitive?.boolean ?: true)
+            request.reqString("name"), parents.single()!!.raw, targets,
+            request.optInt("rows") ?: 16, request.optInt("columns") ?: 16,
+            request.optBool("fit_local", default = true))
         return WorkspaceDocumentEdits.journal(document, model, buildJsonArray {
             add(buildJsonObject { put("op", "warp"); put("warp", edit.toJson()) })
         })

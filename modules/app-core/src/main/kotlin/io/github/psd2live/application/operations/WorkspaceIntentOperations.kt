@@ -2,7 +2,16 @@
 package io.github.psd2live.application
 
 import io.github.psd2live.project.WorkspaceKeyformTargetRef
-import kotlinx.serialization.json.*
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 
 /**
  * Intent operations: one request that states an authoring goal and compiles, against the captured model, to the member
@@ -32,7 +41,7 @@ fun registerIntentOperations(registry: WorkspaceOperationRegistry, port: Workspa
 
     /** Compiles [request] against the capture of the state it names, with every member checked against its own schema. */
     fun compiled(id: String, request: JsonObject, queries: WorkspaceQueries): Pair<String, List<WorkspaceDocumentOperation>> {
-        val state = request.getValue("state").jsonPrimitive.content
+        val state = request.reqString("state")
         val captured = queries.snapshot().state
         // The compiled edits describe the captured model, so they must come from the version the request names.
         if (captured != state) throw WorkspaceConflict(state, captured)
@@ -40,7 +49,7 @@ fun registerIntentOperations(registry: WorkspaceOperationRegistry, port: Workspa
         edits.forEachIndexed { index, edit ->
             validateOperationSchema(edit.request, members.getValue(edit.operation), "compiled[$index].${edit.operation}")
         }
-        return (request["summary"]?.jsonPrimitive?.content ?: summary) to edits
+        return (request.optString("summary") ?: summary) to edits
     }
 
     fun registerBatch(id: String, description: String, schema: JsonObject,
@@ -50,7 +59,7 @@ fun registerIntentOperations(registry: WorkspaceOperationRegistry, port: Workspa
             resultSchema = requireNotNull(WorkspaceJobResultSchemas.operationOutput(id)),
             jobResultSchema = WorkspaceJobResultSchemas.result(id))) { request, context ->
             val (summary, edits) = compiled(id, request, reads.captureQueries())
-            startDocumentBatch(port, reads, jobs, id, request.getValue("state").jsonPrimitive.content, summary, edits, context.author)
+            startDocumentBatch(port, reads, jobs, id, request.reqString("state"), summary, edits, context.author)
         }
     }
 
@@ -64,27 +73,19 @@ fun registerIntentOperations(registry: WorkspaceOperationRegistry, port: Workspa
             "mirror also writes each shape reflected across the canvas at the opposite value (2*default - value), so one side authors both. " +
             "Compiles to parameter_create, keyform_apply seed, rig_deform and keyform_apply mirror members of one atomic batch; returns its job.",
         intentSchema(mapOf(
-            "parameter" to strict(mapOf(
-                "id" to parameterFields.getValue("parameter_id"),
-                "name" to parameterFields.getValue("name"), "min" to parameterFields.getValue("min"), "max" to parameterFields.getValue("max"),
-                "default" to parameterFields.getValue("default"), "kind" to parameterFields.getValue("kind"), "repeat" to parameterFields.getValue("repeat"),
-            ), listOf("id"), "The parameter to author. Range fields apply only when it is created."),
-            "shapes" to buildJsonObject {
-                put("type", "array"); put("minItems", 1); put("maxItems", 64)
-                put("items", strict(mapOf(
-                    "target" to text("mesh:<id> or warp:<id>"),
-                    "value" to buildJsonObject { put("type", "number"); put("description", "Parameter value this shape belongs to; not the default.") },
-                    "key" to buildJsonObject {
-                        put("type", "object"); put("additionalProperties", buildJsonObject { put("type", "number") })
-                        put("description", "Values of other axes bound to the target, for a combination key; omitted axes use their defaults.")
-                    },
-                    "operations" to deformChange.getValue("operations"), "selection" to deformChange.getValue("selection"),
-                ), listOf("target", "value", "operations")))
-            },
-            "mirror" to buildJsonObject {
-                put("type", "boolean")
-                put("description", "Also write every shape reflected across the canvas at the opposite value: a turn authored to one side makes the other. Needs the opposite value in range.")
-            },
+            "parameter" to schemaObject(mapOf(
+                "id" to parameterFields.getValue("parameter_id").jsonObject,
+                "name" to parameterFields.getValue("name").jsonObject, "min" to parameterFields.getValue("min").jsonObject,
+                "max" to parameterFields.getValue("max").jsonObject, "default" to parameterFields.getValue("default").jsonObject,
+                "kind" to parameterFields.getValue("kind").jsonObject, "repeat" to parameterFields.getValue("repeat").jsonObject,
+            ), listOf("id"), description = "The parameter to author. Range fields apply only when it is created."),
+            "shapes" to schemaArray(schemaObject(mapOf(
+                "target" to schemaNonEmptyString("mesh:<id> or warp:<id>"),
+                "value" to schemaNumber(description = "Parameter value this shape belongs to; not the default."),
+                "key" to schemaMap(schemaNumber(), description = "Values of other axes bound to the target, for a combination key; omitted axes use their defaults."),
+                "operations" to deformChange.getValue("operations").jsonObject, "selection" to deformChange.getValue("selection").jsonObject,
+            ), listOf("target", "value", "operations")), minItems = 1, maxItems = 64),
+            "mirror" to schemaBool(description = "Also write every shape reflected across the canvas at the opposite value: a turn authored to one side makes the other. Needs the opposite value in range."),
         ), listOf("parameter", "shapes")),
     ) { request, queries -> compileAxis(request, queries) }
 
@@ -99,7 +100,7 @@ fun registerIntentOperations(registry: WorkspaceOperationRegistry, port: Workspa
         }), listOf("id")),
     ) { request, _ ->
         val put = JsonObject(request - setOf("state", "summary", "fit_target", "request_id", "project_id"))
-        val id = put.getValue("id").jsonPrimitive.content
+        val id = put.reqString("id")
         val fit = request["fit_target"].let { if (it == null) JsonPrimitive(100) else it as? JsonPrimitive }
         val fitting = fit?.takeIf { it !is JsonNull }
         // Only an ID refits the existing group as it is.
@@ -114,19 +115,15 @@ fun registerIntentOperations(registry: WorkspaceOperationRegistry, port: Workspa
         "Show the member edits an intent operation would commit, compiled against the state its request names, without " +
             "running them. Check or adjust them, then dry-run geometry members with workspace_preview_edits or commit them with " +
             "workspace_apply_edits; the intent itself commits the same edits.",
-        buildJsonObject {
-            put("type", "object"); put("additionalProperties", false)
-            putJsonObject("properties") {
-                putJsonObject("intent") { put("type", "string"); put("enum", JsonArray(intents.keys.map(::JsonPrimitive))) }
-                putJsonObject("request") {
-                    put("type", "object")
-                    put("description", "The intent's request, with state and without request_id or project_id.")
-                }
-            }
-            put("required", JsonArray(listOf(JsonPrimitive("intent"), JsonPrimitive("request"))))
-        }, WorkspaceOperationKind.QUERY, resultSchema = compileSchema)) { request, _ ->
-        val intent = request.getValue("intent").jsonPrimitive.content
-        val inner = request.getValue("request").jsonObject
+        schemaObject(mapOf(
+            "intent" to schemaEnum(intents.keys),
+            "request" to buildJsonObject {
+                put("type", "object")
+                put("description", "The intent's request, with state and without request_id or project_id.")
+            },
+        ), listOf("intent", "request")), WorkspaceOperationKind.QUERY, resultSchema = compileSchema)) { request, _ ->
+        val intent = request.reqString("intent")
+        val inner = request.reqObject("request")
         validateOperationSchema(inner, intents.getValue(intent).schema, "request.request")
         val queries = reads.captureQueries()
         val (summary, edits) = compiled(intent, inner, queries)
@@ -142,28 +139,24 @@ fun registerIntentOperations(registry: WorkspaceOperationRegistry, port: Workspa
             "motion clips, each list capped at limit (default 200) with its total. Use it to plan; inspect one object with workspace_inspect.",
         buildJsonObject {
             put("type", "object"); put("additionalProperties", false)
-            putJsonObject("properties") {
-                putJsonObject("limit") {
-                    put("type", "integer"); put("minimum", 1)
-                    put("description", "Maximum items per list (minimum 1, default 200, unbounded).")
-                }
-            }
+            put("properties", JsonObject(mapOf("limit" to schemaInt(minimum = 1,
+                description = "Maximum items per list (minimum 1, default 200, unbounded)."))))
             put("required", JsonArray(emptyList()))
         }, WorkspaceOperationKind.QUERY, resultSchema = overviewSchema)) { request, _ ->
-        WorkspaceOperationOutput(reads.captureQueries().overview(request["limit"]?.jsonPrimitive?.int ?: 200))
+        WorkspaceOperationOutput(reads.captureQueries().overview(request.optInt("limit") ?: 200))
     }
 }
 
 private fun compileAxis(request: JsonObject, queries: WorkspaceQueries): Pair<String, List<WorkspaceDocumentOperation>> {
-    val spec = request.getValue("parameter").jsonObject
-    val parameterId = spec.getValue("id").jsonPrimitive.content
+    val spec = request.reqObject("parameter")
+    val parameterId = spec.reqString("id")
     val snapshot = queries.snapshot()
     val defaults = snapshot.parameters.associate { it.id to it.default }
     val existing = snapshot.parameters.firstOrNull { it.id == parameterId }
     val edits = mutableListOf<WorkspaceDocumentOperation>()
     val neutral = if (existing != null) {
         val conflicting = listOf("min" to existing.min, "max" to existing.max, "default" to existing.default)
-            .filter { (field, value) -> spec[field]?.jsonPrimitive?.float?.let { it != value } == true }.map { it.first }
+            .filter { (field, value) -> spec.optFloat(field)?.let { it != value } == true }.map { it.first }
         require(conflicting.isEmpty()) { "Parameter $parameterId exists with other ${conflicting.joinToString("/")}; change it with parameter_update first" }
         existing.default
     } else {
@@ -171,11 +164,11 @@ private fun compileAxis(request: JsonObject, queries: WorkspaceQueries): Pair<St
             put("parameter_id", parameterId); put("name", spec["name"] ?: JsonPrimitive(parameterId))
             listOf("min", "max", "default", "kind", "repeat").forEach { field -> spec[field]?.let { put(field, it) } }
         })
-        spec["default"]?.jsonPrimitive?.float ?: 0f
+        spec.optFloat("default") ?: 0f
     }
 
-    val shapes = request.getValue("shapes").jsonArray.map { it.jsonObject }
-    val axesByTarget = shapes.map { it.getValue("target").jsonPrimitive.content }.distinct().associateWith { target ->
+    val shapes = request.reqArray("shapes").map { it.jsonObject }
+    val axesByTarget = shapes.map { it.reqString("target") }.distinct().associateWith { target ->
         val kind = target.substringBefore(':', "")
         require(kind in setOf("mesh", "warp")) { "Shape target $target must be mesh:<id> or warp:<id>" }
         queries.getObject(WorkspaceKeyformTargetRef(kind, target.substringAfter(':'))).geometry?.axes.orEmpty()
@@ -188,7 +181,7 @@ private fun compileAxis(request: JsonObject, queries: WorkspaceQueries): Pair<St
         explicit?.forEach { (axis, at) -> if (axis != parameterId) put(axis, at) }
         put(parameterId, value)
     }
-    val seeds = shapes.map { it.getValue("target").jsonPrimitive.content to it["key"]?.jsonObject }.distinct()
+    val seeds = shapes.map { it.reqString("target") to it.optObject("key") }.distinct()
         .filterNot { (target, explicit) ->
             // An axis already keyed at the default keeps that form as its neutral.
             explicit == null && axesByTarget.getValue(target).any { it.parameterId == parameterId && neutral in it.keys }
@@ -198,23 +191,24 @@ private fun compileAxis(request: JsonObject, queries: WorkspaceQueries): Pair<St
     edits += WorkspaceDocumentOperation("rig_deform", buildJsonObject {
         putJsonArray("changes") {
             shapes.forEach { shape ->
-                val target = shape.getValue("target").jsonPrimitive.content
-                val value = shape.getValue("value").jsonPrimitive.float
+                val target = shape.reqString("target")
+                val value = shape.reqFloat("value")
                 require(value != neutral) { "Shape of $target at $value is the parameter default; its neutral form is the current shape" }
                 add(buildJsonObject {
-                    put("target", target); put("key", key(target, shape["key"]?.jsonObject, value))
+                    put("target", target); put("key", key(target, shape.optObject("key"), value))
                     put("operations", shape.getValue("operations")); shape["selection"]?.let { put("selection", it) }
                 })
             }
         }
     })
-    if (request["mirror"]?.jsonPrimitive?.boolean == true) edits += WorkspaceDocumentOperation("keyform_apply", buildJsonObject {
+    val mirror = request.optBool("mirror")
+    if (mirror) edits += WorkspaceDocumentOperation("keyform_apply", buildJsonObject {
         putJsonArray("changes") {
             shapes.forEach { shape ->
-                val target = shape.getValue("target").jsonPrimitive.content
+                val target = shape.reqString("target")
                 add(buildJsonObject {
                     put("op", "mirror"); put("target", target)
-                    put("from", key(target, shape["key"]?.jsonObject, shape.getValue("value").jsonPrimitive.float))
+                    put("from", key(target, shape.optObject("key"), shape.reqFloat("value")))
                     // The authored axis flips whatever its name; the shape's other axes keep the default rule.
                     // A parameter this batch creates is not in the snapshot yet, so it is named on its own.
                     put("reflect", JsonArray((listOf(parameterId) + snapshot.parameters.filter { p -> p.id != parameterId &&
@@ -223,7 +217,7 @@ private fun compileAxis(request: JsonObject, queries: WorkspaceQueries): Pair<St
             }
         }
     })
-    return "Author $parameterId on ${axesByTarget.size} target(s)${if (request["mirror"]?.jsonPrimitive?.boolean == true) ", mirrored" else ""}" to edits
+    return "Author $parameterId on ${axesByTarget.size} target(s)${if (mirror) ", mirrored" else ""}" to edits
 }
 
 private val overviewSchema: JsonObject by lazy {
@@ -249,8 +243,8 @@ private fun WorkspaceQueries.overview(limit: Int): JsonObject {
     fun page(items: List<JsonObject>) = buildJsonObject { put("total", items.size); put("items", JsonArray(items.take(limit))) }
     val objects = if (snapshot.loaded) listRigObjectSummaries() else emptyList()
     fun ref(kind: String?, id: String?) = if (kind == null || id == null) null else "$kind:$id"
-    val kinds = objects.associate { it.getValue("id").jsonPrimitive.content to it.getValue("kind").jsonPrimitive.content }
-    val deformers = objects.filter { it.getValue("kind").jsonPrimitive.content in setOf("warp", "rotation") }
+    val kinds = objects.associate { it.reqString("id") to it.reqString("kind") }
+    val deformers = objects.filter { it.reqString("kind") in setOf("warp", "rotation") }
     return buildJsonObject {
         put("project_id", snapshot.projectId?.let(::JsonPrimitive) ?: JsonNull); put("state", snapshot.state)
         snapshot.historyHeadNodeId?.let { put("history_node_id", it) }
@@ -262,15 +256,15 @@ private fun WorkspaceQueries.overview(limit: Int): JsonObject {
         put("layers", page(snapshot.layers.filterNot { it.deleted }.map { layer -> buildJsonObject {
             put("id", layer.id); put("name", layer.sourceName); put("role", layer.semanticTag); put("side", layer.side); put("visible", layer.visible)
         } }))
-        put("meshes", objects.count { it.getValue("kind").jsonPrimitive.content == "mesh" })
+        put("meshes", objects.count { it.reqString("kind") == "mesh" })
         put("deformers", page(deformers.map { row ->
-            val id = row.getValue("id").jsonPrimitive.content
-            val parent = row["parentId"]?.jsonPrimitive?.contentOrNull
+            val id = row.reqString("id")
+            val parent = row.optString("parentId")
             buildJsonObject {
-                put("target", "${row.getValue("kind").jsonPrimitive.content}:$id"); put("name", row.getValue("name"))
+                put("target", "${row.reqString("kind")}:$id"); put("name", row.getValue("name"))
                 put("role", standardDeformerRole(id)?.let(::JsonPrimitive) ?: JsonNull)
                 put("parent", ref(parent?.let(kinds::get), parent)?.let(::JsonPrimitive) ?: JsonNull)
-                put("children", objects.count { it["parentId"]?.jsonPrimitive?.contentOrNull == id && it.getValue("kind").jsonPrimitive.content != "part" })
+                put("children", objects.count { it.optString("parentId") == id && it.reqString("kind") != "part" })
             }
         }))
         put("physics", page(if (snapshot.loaded) listPhysics().map { group -> buildJsonObject {
@@ -305,16 +299,11 @@ private val STANDARD_DEFORMER_ROLES = mapOf(
 
 private fun standardDeformerRole(id: String): String? = STANDARD_DEFORMER_ROLES[id]
 
-private fun text(description: String) = buildJsonObject { put("type", "string"); put("minLength", 1); put("description", description) }
-
-private fun strict(fields: Map<String, JsonElement>, required: List<String>, description: String? = null) = buildJsonObject {
-    put("type", "object"); put("additionalProperties", false); put("properties", JsonObject(fields))
-    put("required", JsonArray(required.map(::JsonPrimitive)))
-    description?.let { put("description", it) }
+private fun intentSchema(fields: Map<String, JsonElement>, required: List<String>) = buildJsonObject {
+    put("type", "object"); put("additionalProperties", false)
+    put("properties", JsonObject(linkedMapOf<String, JsonElement>(
+        "state" to schemaNonEmptyString(),
+        "summary" to schemaString(minLength = 1, maxLength = 512),
+    ) + fields))
+    put("required", JsonArray((listOf("state") + required).map(::JsonPrimitive)))
 }
-
-private fun intentSchema(fields: Map<String, JsonElement>, required: List<String>) = strict(
-    linkedMapOf<String, JsonElement>(
-        "state" to buildJsonObject { put("type", "string"); put("minLength", 1) },
-        "summary" to buildJsonObject { put("type", "string"); put("minLength", 1); put("maxLength", 512) },
-    ) + fields, listOf("state") + required)

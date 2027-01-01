@@ -3,8 +3,17 @@
  */
 package io.github.psd2live.application
 
-import kotlinx.serialization.json.*
 import io.github.psd2live.rig.edit.MeshTopology
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 
 /** The topology canvas_topology names by index: rest vertices, triangles and outline edges of one mesh. */
 object WorkspaceMeshTopology {
@@ -38,23 +47,23 @@ object WorkspaceMeshTopology {
 
     /** Whether [command] changes its mesh at all; a mesh it does not name answers true so the reducer reports why. */
     fun changes(puppet: io.github.psd2live.rig.model.PuppetModel, command: JsonObject): Boolean =
-        puppet.drawables.none { it.id.raw == command.getValue("id").jsonPrimitive.content && it.mesh != null } || build(puppet, command) != null
+        puppet.drawables.none { it.id.raw == command.reqString("id") && it.mesh != null } || build(puppet, command) != null
 
     private fun build(puppet: io.github.psd2live.rig.model.PuppetModel, command: JsonObject): io.github.psd2live.rig.edit.TopologyOpResult? {
-        val drawable = puppet.drawables.firstOrNull { it.id.raw == command.getValue("id").jsonPrimitive.content } ?: return null
+        val drawable = puppet.drawables.firstOrNull { it.id.raw == command.reqString("id") } ?: return null
         val mesh = drawable.mesh ?: return null
-        val edges = command["edges"]?.jsonArray?.mapTo(LinkedHashSet()) { pair ->
+        val edges = command.optArray("edges")?.mapTo(LinkedHashSet()) { pair ->
             io.github.psd2live.rig.edit.MeshElement.Edge.of(pair.jsonArray[0].jsonPrimitive.int, pair.jsonArray[1].jsonPrimitive.int)
         }.orEmpty()
-        return io.github.psd2live.core.CanvasTopology.build(mesh, command.getValue("action").jsonPrimitive.content,
-            command["vertices"]?.jsonArray?.mapTo(LinkedHashSet()) { it.jsonPrimitive.int }.orEmpty(),
-            io.github.psd2live.core.CanvasTopology.parseAnchors(command["anchors"]?.jsonArray), edges) {
+        return io.github.psd2live.core.CanvasTopology.build(mesh, command.reqString("action"),
+            command.optArray("vertices")?.mapTo(LinkedHashSet()) { it.jsonPrimitive.int }.orEmpty(),
+            io.github.psd2live.core.CanvasTopology.parseAnchors(command.optArray("anchors")), edges) {
             io.github.psd2live.core.CanvasTopology.shapes(puppet, drawable.id)
         }
     }
 
     fun read(queries: WorkspaceQueries, request: JsonObject): JsonObject {
-        val target = request.getValue("target").jsonPrimitive.content
+        val target = request.reqString("target")
         require(target.startsWith("mesh:") && target.length > 5) { "Use a mesh:ID handle" }
         val snapshot = queries.snapshot()
         val puppet = requireNotNull(queries.currentPuppet()) { "No model is loaded" }
@@ -63,10 +72,10 @@ object WorkspaceMeshTopology {
         val mesh = requireNotNull(drawable.mesh) { "$id has no mesh" }
         val outline = MeshTopology.edgeUses(mesh.indices).filterValues { it.size == 1 }.keys
             .sortedWith(compareBy({ it.endpointLow }, { it.endpointHigh }))
-        val section = request["section"]?.jsonPrimitive?.content ?: "vertices"
+        val section = request.optString("section") ?: "vertices"
         val total = when (section) { "vertices" -> mesh.vertexCount; "triangles" -> mesh.triangleCount; else -> outline.size }
-        val offset = request["offset"]?.jsonPrimitive?.int ?: 0
-        val limit = request["limit"]?.jsonPrimitive?.int ?: 1024
+        val offset = request.optInt("offset") ?: 0
+        val limit = request.optInt("limit") ?: 1024
         require(offset in 0..total) { "offset must be within 0..$total" }
         val end = minOf(offset + limit, total)
         val p = mesh.positions

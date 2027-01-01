@@ -1,7 +1,7 @@
 /** Schemas and operation registration for interactive physics pendulum audition sessions. */
 package io.github.psd2live.application
 
-import kotlinx.serialization.json.*
+import kotlinx.serialization.json.JsonObject
 
 object WorkspacePhysicsAuditionSchemas {
     private val s = WorkspaceResultSchema
@@ -46,6 +46,6 @@ fun registerPhysicsAuditionOperations(registry: WorkspaceOperationRegistry, port
         "Read a physics audition's latest pendulum vertices, outputs, peaks, drag, elapsed time and stale status without advancing it.",
         s.obj(mapOf("session_id" to s.handle())), WorkspaceOperationKind.QUERY,
         resultSchema = WorkspacePhysicsAuditionSchemas.result)) { request, _ ->
-        WorkspaceOperationOutput(port.physicsAudition(request.getValue("session_id").jsonPrimitive.content))
+        WorkspaceOperationOutput(port.physicsAudition(request.reqString("session_id")))
     }
 }

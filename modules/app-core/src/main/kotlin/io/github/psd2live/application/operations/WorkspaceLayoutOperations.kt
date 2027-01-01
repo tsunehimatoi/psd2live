@@ -10,7 +10,12 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.*
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -31,12 +36,12 @@ object WorkspaceLayoutOperations {
     const val EXPORT_LAYER_PNG = "layer_export_png"
     val queries = setOf(LIST, GET, PREVIEW, WorkspaceHdVector.REPORT)
 
-    private fun string() = buildJsonObject { put("type", "string"); put("minLength", 1) }
+    private fun string() = schemaNonEmptyString()
     private fun nullableString() = buildJsonObject { put("type", JsonArray(listOf(JsonPrimitive("string"), JsonPrimitive("null")))) }
-    private fun integer(min: Int, max: Int) = buildJsonObject { put("type", "integer"); put("minimum", min); put("maximum", max) }
-    private fun number() = buildJsonObject { put("type", "number") }
-    private fun boolean() = buildJsonObject { put("type", "boolean") }
-    private fun strings(min: Int, max: Int) = buildJsonObject { put("type", "array"); put("items", string()); put("minItems", min); put("maxItems", max) }
+    private fun integer(min: Int, max: Int) = schemaInt(min, max)
+    private fun number() = schemaNumber()
+    private fun boolean() = schemaBool()
+    private fun strings(min: Int, max: Int) = schemaArray(string(), minItems = min, maxItems = max)
     fun schema(fields: Map<String, JsonObject>, required: List<String>) = buildJsonObject {
         put("type", "object"); put("additionalProperties", false); put("properties", JsonObject(fields))
         put("required", JsonArray(required.map(::JsonPrimitive)))
@@ -47,15 +52,15 @@ object WorkspaceLayoutOperations {
     })))
     private val rect = schema(listOf("left", "top", "width", "height").associateWith { number() }, listOf("left", "top", "width", "height"))
     private val state = mapOf("state" to string())
-    private fun choices(vararg values: String) = buildJsonObject { put("type", "string"); put("enum", JsonArray(values.map(::JsonPrimitive))) }
+    private fun choices(vararg values: String) = schemaEnum(values.asList())
     private fun range(min: Number, max: Number) = buildJsonObject { put("type", "number"); put("minimum", min); put("maximum", max) }
-    private val point = buildJsonObject { put("type", "array"); put("items", number()); put("minItems", 2); put("maxItems", 2) }
+    private val point = schemaArray(number(), minItems = 2, maxItems = 2)
     /** The fields of one paint gesture, as `paint` takes them. */
     private val gesture = mapOf("mode" to choices("brush", "pencil", "eraser", "bucket", "shape", "clear"),
-        "points" to buildJsonObject { put("type", "array"); put("items", point); put("minItems", 1); put("maxItems", 512) },
+        "points" to schemaArray(point, minItems = 1, maxItems = 512),
         "radius" to range(0, 512), "hardness" to range(0, 1), "point" to point, "tolerance" to integer(0, 255),
         "from" to point, "to" to point, "shape" to choices("line", "rectangle", "ellipse"), "stroke_width" to range(1, 512), "filled" to boolean(),
-        "color" to buildJsonObject { put("type", "array"); put("items", integer(0, 255)); put("minItems", 4); put("maxItems", 4) },
+        "color" to schemaArray(integer(0, 255), minItems = 4, maxItems = 4),
         "opacity" to range(0, 1))
 
     /** Request schemas and descriptions of the material edits. */
@@ -76,15 +81,12 @@ object WorkspaceLayoutOperations {
             "remove" to strings(0, 64)), listOf("state", "ids")),
         WorkspaceMaterialEdits.RESOLUTION to schema(state + mapOf("id" to string(), "width" to integer(1, WorkspaceMaterialFiles.MAX_VECTOR_SIDE),
             "height" to integer(1, WorkspaceMaterialFiles.MAX_VECTOR_SIDE),
-            "density" to buildJsonObject { put("type", "number"); put("minimum", WorkspaceDrawingEdits.MIN_DENSITY); put("maximum", WorkspaceDrawingEdits.MAX_DENSITY) }), listOf("state", "id")),
-        WorkspaceMaterialEdits.PLACE to schema(state + mapOf("material_id" to string(), "rect" to rect,
-            "at" to buildJsonObject { put("type", "array"); put("items", number()); put("minItems", 2); put("maxItems", 2) },
+            "density" to range(WorkspaceDrawingEdits.MIN_DENSITY, WorkspaceDrawingEdits.MAX_DENSITY)), listOf("state", "id")),
+        WorkspaceMaterialEdits.PLACE to schema(state + mapOf("material_id" to string(), "rect" to rect, "at" to point,
             "layer_id" to string(), "reference" to boolean(), "parent_deformer_id" to string(), "anchor_layer_id" to string(),
             "in_front" to boolean()), listOf("state", "material_id")),
-        WorkspaceMaterialPixels.PAINT to schema(state + mapOf("id" to string()) + gesture + mapOf("gestures" to buildJsonObject {
-            put("type", "array"); put("minItems", 1); put("maxItems", WorkspaceMaterialPixels.MAX_GESTURES)
-            put("items", schema(gesture, listOf("mode")))
-        }), listOf("state", "id")),
+        WorkspaceMaterialPixels.PAINT to schema(state + mapOf("id" to string()) + gesture + mapOf("gestures" to
+            schemaArray(schema(gesture, listOf("mode")), minItems = 1, maxItems = WorkspaceMaterialPixels.MAX_GESTURES)), listOf("state", "id")),
         WorkspaceMaterialEdits.UNLINK to schema(state + mapOf("layer_ids" to strings(1, 128)), listOf("state", "layer_ids")),
         WorkspaceMaterialEdits.FORK to schema(state + mapOf("layer_ids" to strings(1, 128)), listOf("state", "layer_ids")),
         WorkspaceMaterialEdits.MAKE_UNIQUE to schema(state + mapOf("layer_ids" to strings(1, 128)), listOf("state", "layer_ids")),
@@ -93,20 +95,18 @@ object WorkspaceLayoutOperations {
         WorkspaceMaterialEdits.MARK_REFERENCE to schema(state + mapOf("ids" to strings(1, 1024), "reference" to boolean()), listOf("state", "ids", "reference")),
         WorkspaceMaterialEdits.REFERENCE to schema(state + mapOf("id" to string(), "material_id" to nullableString(), "rect" to rect,
             "opacity" to range(0, 1), "visible" to boolean(), "rotation" to number(), "locked" to boolean(), "under" to boolean(),
-            "pin" to buildJsonObject { put("type", "object"); put("additionalProperties", number()) },
-            "points" to buildJsonObject { put("type", "array"); put("maxItems", WorkspaceLayoutEdits.MAX_POINTS)
-                put("items", buildJsonObject { put("type", "object"); put("additionalProperties", number()) }) }), listOf("state")),
+            "pin" to schemaMap(number()),
+            "points" to schemaArray(schemaMap(number()), maxItems = WorkspaceLayoutEdits.MAX_POINTS)), listOf("state")),
         WorkspaceMaterialEdits.ADD_REFERENCE to schema(state + mapOf("material_id" to string(), "rect" to rect,
             "opacity" to range(0, 1), "visible" to boolean(), "rotation" to number(), "locked" to boolean(), "under" to boolean(),
-            "pin" to buildJsonObject { put("type", "object"); put("additionalProperties", number()) },
-            "points" to buildJsonObject { put("type", "array"); put("maxItems", WorkspaceLayoutEdits.MAX_POINTS)
-                put("items", buildJsonObject { put("type", "object"); put("additionalProperties", number()) }) }), listOf("state", "material_id")),
-        WorkspaceMaterialEdits.ORDER_REFERENCE to schema(state + mapOf("id" to string(), "index" to buildJsonObject { put("type", "integer"); put("minimum", 0) }),
+            "pin" to schemaMap(number()),
+            "points" to schemaArray(schemaMap(number()), maxItems = WorkspaceLayoutEdits.MAX_POINTS)), listOf("state", "material_id")),
+        WorkspaceMaterialEdits.ORDER_REFERENCE to schema(state + mapOf("id" to string(), "index" to schemaInt(minimum = 0)),
             listOf("state", "id", "index")),
         WorkspaceReferenceOpacity.OP to oneTarget(schema(state + mapOf("reference_id" to string(), "layer_id" to string(), "opacity" to range(0, 1)),
             listOf("state", "opacity"))),
         WorkspaceReferenceModes.OP to schema(state + mapOf("reference_id" to string(), "layer_id" to string(),
-            "mode" to buildJsonObject { put("type", "string"); put("enum", JsonArray(listOf("background", "layer", "foreground").map(::JsonPrimitive))) }),
+            "mode" to choices("background", "layer", "foreground")),
             listOf("state", "mode")).let(::oneTarget),
         WorkspaceMaterialEdits.CROP to schema(state + mapOf("id" to string(), "rect" to rect, "canvas_rect" to rect, "name" to string(),
             "new_id" to string(), "folder_id" to nullableString()), listOf("state", "id")),
@@ -116,43 +116,28 @@ object WorkspaceLayoutOperations {
         WorkspaceMaterialPixels.REPLACE_IMAGE to schema(state + mapOf("id" to string(), "path" to string(), "png_base64" to string(),
             "fit" to choices("stretch", "contain"), "rebuild_mesh" to boolean()), listOf("state", "id")),
         WorkspaceDrawingEdits.DRAW to schema(state + mapOf("id" to string(),
-            "svg" to buildJsonObject { put("type", "string"); put("minLength", 1); put("maxLength", WorkspaceVectorDrawing.MAX_LENGTH) },
-            "density" to buildJsonObject { put("type", "number"); put("minimum", WorkspaceDrawingEdits.MIN_DENSITY); put("maximum", WorkspaceDrawingEdits.MAX_DENSITY) },
+            "svg" to schemaString(minLength = 1, maxLength = WorkspaceVectorDrawing.MAX_LENGTH),
+            "density" to range(WorkspaceDrawingEdits.MIN_DENSITY, WorkspaceDrawingEdits.MAX_DENSITY),
             "name" to string(), "folder_id" to nullableString(),
-            "edits" to buildJsonObject { put("type", "array"); put("minItems", 1); put("maxItems", 256)
-                put("items", schema(mapOf("id" to string(), "set" to buildJsonObject { put("type", "object"); put("minProperties", 1)
-                    put("additionalProperties", buildJsonObject { put("oneOf", buildJsonArray {
-                        add(buildJsonObject { put("type", "string") }); add(buildJsonObject { put("type", "null") }) }) }) }), listOf("id", "set"))) }), listOf("state", "id")),
+            "edits" to schemaArray(schema(mapOf("id" to string(), "set" to schemaMap(schemaNullable(schemaString()), minProperties = 1)),
+                listOf("id", "set")), minItems = 1, maxItems = 256)), listOf("state", "id")),
         WorkspaceDrawingEdits.KIT to schema(state + mapOf(
-            "colors" to buildJsonObject { put("type", "object")
-                put("additionalProperties", buildJsonObject {
-                    put("oneOf", buildJsonArray {
-                        add(buildJsonObject { put("type", "string"); put("pattern", "^" + io.github.psd2live.project.DrawingKit.COLOR.pattern + "$") })
-                        add(buildJsonObject { put("type", "null") })
-                    })
-                }) },
-            "styles" to buildJsonObject { put("type", "string"); put("maxLength", 262144) },
-            "defs" to buildJsonObject { put("type", "string"); put("maxLength", WorkspaceVectorDrawing.MAX_LENGTH) }), listOf("state")),
+            "colors" to schemaMap(schemaNullable(schemaString(pattern = "^" + io.github.psd2live.project.DrawingKit.COLOR.pattern + "$"))),
+            "styles" to schemaString(maxLength = 262144),
+            "defs" to schemaString(maxLength = WorkspaceVectorDrawing.MAX_LENGTH)), listOf("state")),
         WorkspaceDrawingEdits.SPLIT to schema(state + mapOf(
             "id" to string(),
             "layer_id" to string(),
             "mode" to choices("groups", "elements"),
-            "parts" to buildJsonObject {
-                put("type", "array"); put("minItems", 1); put("maxItems", 256)
-                put("items", schema(mapOf(
-                    "id" to string(),
-                    "name" to string(),
-                    "elements" to strings(1, 256),
-                    "tags" to strings(0, 64),
-                ), listOf("elements")))
-            },
+            "parts" to schemaArray(schema(mapOf(
+                "id" to string(),
+                "name" to string(),
+                "elements" to strings(1, 256),
+                "tags" to strings(0, 64),
+            ), listOf("elements")), minItems = 1, maxItems = 256),
             "keep_remainder" to boolean(),
             "crop_to_bounds" to boolean(),
-            "density" to buildJsonObject {
-                put("type", "number")
-                put("minimum", WorkspaceDrawingEdits.MIN_DENSITY)
-                put("maximum", WorkspaceDrawingEdits.MAX_DENSITY)
-            },
+            "density" to range(WorkspaceDrawingEdits.MIN_DENSITY, WorkspaceDrawingEdits.MAX_DENSITY),
             "folder_id" to nullableString(),
             "place_layers" to boolean(),
             "replace_source_layer" to boolean(),
@@ -161,15 +146,14 @@ object WorkspaceLayoutOperations {
             "hue" to range(-180, 180), "saturation" to range(-100, 100), "lightness" to range(-100, 100), "contrast" to range(-100, 100)),
             listOf("state", "id")),
         WorkspaceMaterialPeel.PEEL to schema(state + mapOf("id" to string(), "revealed" to string(), "region" to string(),
-            "threshold" to buildJsonObject { put("type", "array"); put("items", range(0, 255)); put("minItems", 2); put("maxItems", 2) },
+            "threshold" to schemaArray(range(0, 255), minItems = 2, maxItems = 2),
             "grow" to integer(0, WorkspaceMaterialPeel.MAX_RADIUS), "core" to integer(0, WorkspaceMaterialPeel.MAX_RADIUS),
             "close" to integer(0, WorkspaceMaterialPeel.MAX_RADIUS), "band" to integer(0, WorkspaceMaterialPeel.MAX_RADIUS), "color_match" to boolean(),
-            "keep" to buildJsonObject { put("type", "array"); put("minItems", 1); put("maxItems", WorkspaceMaterialPeel.MAX_KEEP)
-                put("items", buildJsonObject { put("type", "array"); put("items", integer(0, 65535)); put("minItems", 2); put("maxItems", 2) }) },
+            "keep" to schemaArray(schemaArray(integer(0, 65535), minItems = 2, maxItems = 2), minItems = 1, maxItems = WorkspaceMaterialPeel.MAX_KEEP),
             "compare_scale" to integer(1, WorkspaceMaterialPeel.MAX_COMPARE_SCALE),
             "name" to string(), "part_id" to string(), "base_id" to string()), listOf("state", "id", "revealed")),
         WorkspaceMaterialPeel.PLACEMENT to schema(state + mapOf("id" to string(),
-            "canvas_rect" to buildJsonObject { put("oneOf", buildJsonArray { add(rect); add(buildJsonObject { put("type", "null") }) }) },
+            "canvas_rect" to schemaNullable(rect),
             "from" to string()), listOf("state", "id")),
     )
 
@@ -249,18 +233,18 @@ object WorkspaceLayoutOperations {
     )
 
     fun summary(id: String, request: JsonObject): String = when (id) {
-        WorkspaceLayoutEdits.TAG -> "Tagged ${request.getValue("layer_ids").jsonArray.size} layer(s)"
-        WorkspaceLayoutEdits.VARIANT -> "Set variant of ${request.getValue("layer_id").jsonPrimitive.content}"
-        WorkspaceLayoutEdits.MARK_REFERENCE -> if (request.getValue("reference").jsonPrimitive.boolean)
-            "Kept ${request.getValue("layer_ids").jsonArray.size} layer(s) as reference" else "Gave ${request.getValue("layer_ids").jsonArray.size} layer(s) back to the model"
-        WorkspaceMaterialEdits.MARK_REFERENCE -> if (request.getValue("reference").jsonPrimitive.boolean) "Marked materials as reference" else "Unmarked reference materials"
-        WorkspaceLayoutEdits.PIN_REFERENCE -> if ((request["pin"] as? JsonObject).isNullOrEmpty())
-            "Unpinned ${request.getValue("layer_ids").jsonArray.size} reference layer(s)" else "Pinned ${request.getValue("layer_ids").jsonArray.size} reference layer(s) to a keyform"
-        WorkspaceReferenceGrid.PLACE -> "Placed the reference sheet ${request.getValue("material_id").jsonPrimitive.content} on its keyforms"
-        WorkspaceLayoutEdits.REORDER -> "Moved ${request.getValue("layer_ids").jsonArray.size} layer(s) ${request.getValue("to").jsonPrimitive.content}"
+        WorkspaceLayoutEdits.TAG -> "Tagged ${request.reqArray("layer_ids").size} layer(s)"
+        WorkspaceLayoutEdits.VARIANT -> "Set variant of ${request.reqString("layer_id")}"
+        WorkspaceLayoutEdits.MARK_REFERENCE -> if (request.reqBool("reference"))
+            "Kept ${request.reqArray("layer_ids").size} layer(s) as reference" else "Gave ${request.reqArray("layer_ids").size} layer(s) back to the model"
+        WorkspaceMaterialEdits.MARK_REFERENCE -> if (request.reqBool("reference")) "Marked materials as reference" else "Unmarked reference materials"
+        WorkspaceLayoutEdits.PIN_REFERENCE -> if (request.optObject("pin").isNullOrEmpty())
+            "Unpinned ${request.reqArray("layer_ids").size} reference layer(s)" else "Pinned ${request.reqArray("layer_ids").size} reference layer(s) to a keyform"
+        WorkspaceReferenceGrid.PLACE -> "Placed the reference sheet ${request.reqString("material_id")} on its keyforms"
+        WorkspaceLayoutEdits.REORDER -> "Moved ${request.reqArray("layer_ids").size} layer(s) ${request.reqString("to")}"
         WorkspaceGenerationEdits.GENERATE -> "Generated the rig"
         WorkspaceMaterialEdits.ADD -> "Imported materials"
-        WorkspaceMaterialEdits.FOLDER -> "Created material folder ${request.getValue("name").jsonPrimitive.content}"
+        WorkspaceMaterialEdits.FOLDER -> "Created material folder ${request.reqString("name")}"
         WorkspaceMaterialEdits.MOVE -> "Moved materials"
         WorkspaceMaterialEdits.RENAME -> "Renamed material"
         WorkspaceMaterialEdits.DELETE -> "Deleted materials"
@@ -272,25 +256,25 @@ object WorkspaceLayoutOperations {
         WorkspaceHdVector.ADOPT -> "Adopted visually reviewed HD candidate"
         WorkspaceHdVector.REVERT -> "Restored original raster layers"
         WorkspaceMaterialEdits.RESOLUTION -> "Set vector resolution"
-        WorkspaceMaterialEdits.PLACE -> "Placed material ${request.getValue("material_id").jsonPrimitive.content}"
-        WorkspaceMaterialPixels.PAINT -> "Painted material ${request.getValue("id").jsonPrimitive.content}"
+        WorkspaceMaterialEdits.PLACE -> "Placed material ${request.reqString("material_id")}"
+        WorkspaceMaterialPixels.PAINT -> "Painted material ${request.reqString("id")}"
         WorkspaceMaterialEdits.REFERENCE -> "Set the reference image"
         WorkspaceMaterialEdits.ADD_REFERENCE -> "Added a reference image"
         WorkspaceMaterialEdits.ORDER_REFERENCE -> "Reordered the reference images"
-        WorkspaceReferenceModes.OP -> "Moved a reference to the ${request.getValue("mode").jsonPrimitive.content}"
+        WorkspaceReferenceModes.OP -> "Moved a reference to the ${request.reqString("mode")}"
         WorkspaceReferenceOpacity.OP -> "Set reference opacity"
-        WorkspaceMaterialEdits.CROP -> "Cropped material ${request.getValue("id").jsonPrimitive.content}"
-        WorkspaceMaterialEdits.UNLINK, WorkspaceMaterialEdits.FORK, WorkspaceMaterialEdits.MAKE_UNIQUE -> "Made ${request.getValue("layer_ids").jsonArray.size} layer(s) unique"
+        WorkspaceMaterialEdits.CROP -> "Cropped material ${request.reqString("id")}"
+        WorkspaceMaterialEdits.UNLINK, WorkspaceMaterialEdits.FORK, WorkspaceMaterialEdits.MAKE_UNIQUE -> "Made ${request.reqArray("layer_ids").size} layer(s) unique"
         WorkspaceMaterialEdits.PURGE_UNUSED -> "Purged unused assets"
         WorkspaceMaterialEdits.ADOPT -> "Gave every layer a material"
-        WorkspaceMaterialPixels.SET_PIXELS -> "Painted material ${request.getValue("id").jsonPrimitive.content}"
-        WorkspaceMaterialPixels.REPLACE_IMAGE -> "Replaced image of material ${request.getValue("id").jsonPrimitive.content}"
-        WorkspaceDrawingEdits.DRAW -> "Drew ${request.getValue("id").jsonPrimitive.content}"
+        WorkspaceMaterialPixels.SET_PIXELS -> "Painted material ${request.reqString("id")}"
+        WorkspaceMaterialPixels.REPLACE_IMAGE -> "Replaced image of material ${request.reqString("id")}"
+        WorkspaceDrawingEdits.DRAW -> "Drew ${request.reqString("id")}"
         WorkspaceDrawingEdits.KIT -> "Set the drawing kit"
-        WorkspaceDrawingEdits.SPLIT -> "Split SVG ${request["id"]?.jsonPrimitive?.contentOrNull ?: request["layer_id"]?.jsonPrimitive?.contentOrNull ?: ""}".trim()
-        WorkspaceMaterialPixels.ADJUST -> "Adjusted material ${request.getValue("id").jsonPrimitive.content}"
-        WorkspaceMaterialPeel.PEEL -> "Peeled ${request["name"]?.jsonPrimitive?.content ?: "a part"} off ${request.getValue("id").jsonPrimitive.content}"
-        WorkspaceMaterialPeel.PLACEMENT -> "Placed material ${request.getValue("id").jsonPrimitive.content} on the canvas"
+        WorkspaceDrawingEdits.SPLIT -> "Split SVG ${request.optString("id") ?: request.optString("layer_id") ?: ""}".trim()
+        WorkspaceMaterialPixels.ADJUST -> "Adjusted material ${request.reqString("id")}"
+        WorkspaceMaterialPeel.PEEL -> "Peeled ${request.optString("name") ?: "a part"} off ${request.reqString("id")}"
+        WorkspaceMaterialPeel.PLACEMENT -> "Placed material ${request.reqString("id")} on the canvas"
         else -> id
     }
 
@@ -342,11 +326,11 @@ fun registerLayoutOperations(registry: WorkspaceOperationRegistry, port: Workspa
             resultSchema = requireNotNull(WorkspaceJobResultSchemas.operationOutput(id)),
             jobResultSchema = WorkspaceJobResultSchemas.result(id))) { request, context ->
             if (id == WorkspaceMaterialPixels.REPLACE_IMAGE && "path" in request) {
-                val path = Path.of(request.getValue("path").jsonPrimitive.content)
+                val path = Path.of(request.reqString("path"))
                 require(path.isAbsolute) { "Provide an absolute local path" }
                 require("png_base64" !in request) { "Give exactly one of path or png_base64" }
             }
-            startDocumentBatch(port, reads, jobs, id, request.getValue("state").jsonPrimitive.content, WorkspaceLayoutOperations.summary(id, request),
+            startDocumentBatch(port, reads, jobs, id, request.reqString("state"), WorkspaceLayoutOperations.summary(id, request),
                 listOf(WorkspaceDocumentOperation(id, JsonObject(request - setOf("state", "request_id", "project_id")))), context.author)
         }
     }
@@ -357,20 +341,19 @@ fun registerLayoutOperations(registry: WorkspaceOperationRegistry, port: Workspa
             "as a project (project_import_cmo3) gives that mesh's layer; an SVG as a vector item rendered at its own size " +
             "(material_set_resolution changes it); a folder as a folder of the files it holds, its subfolders nested as they are (hidden ones left out, names in number order). Each image is at most 16 megapixels. as_reference=true also lays the first new material over the canvas as the reference image (behind the model with reference_under=true), in the same history edit. The library is part of the " +
             "document: one history edit, undoable. Returns a process-owned job handle; the result's changed list names the new materials (material:<id>).",
-        WorkspaceLayoutOperations.schema(mapOf("state" to buildJsonObject { put("type", "string"); put("minLength", 1) },
-            "paths" to buildJsonObject { put("type", "array"); put("minItems", 1); put("maxItems", WorkspaceMaterialFiles.MAX_PATHS)
-                put("items", buildJsonObject { put("type", "string"); put("minLength", 1) }) },
+        WorkspaceLayoutOperations.schema(mapOf("state" to schemaNonEmptyString(),
+            "paths" to schemaArray(schemaNonEmptyString(), minItems = 1, maxItems = WorkspaceMaterialFiles.MAX_PATHS),
             "folder_id" to buildJsonObject { put("type", JsonArray(listOf(JsonPrimitive("string"), JsonPrimitive("null")))) },
-            "as_reference" to buildJsonObject { put("type", "boolean") }, "reference_under" to buildJsonObject { put("type", "boolean") }),
+            "as_reference" to schemaBool(), "reference_under" to schemaBool()),
             listOf("state", "paths")),
         WorkspaceOperationKind.DOCUMENT, jobBacked = true,
         resultSchema = requireNotNull(WorkspaceJobResultSchemas.operationOutput(WorkspaceLayoutOperations.IMPORT)),
         jobResultSchema = WorkspaceJobResultSchemas.result(WorkspaceLayoutOperations.IMPORT))) { request, context ->
-        val paths = request.getValue("paths").jsonArray.map { Path.of(it.jsonPrimitive.content) }
-        val state = request.getValue("state").jsonPrimitive.content
+        val paths = request.reqStringList("paths").map(Path::of)
+        val state = request.reqString("state")
         val folder = request["folder_id"]?.takeUnless { it is JsonNull }
-        val asReference = request["as_reference"]?.jsonPrimitive?.boolean == true
-        val under = request["reference_under"]?.jsonPrimitive?.boolean == true
+        val asReference = request.optBool("as_reference")
+        val under = request.optBool("reference_under")
         require(!under || asReference) { "reference_under places a reference; set as_reference too" }
         startWorkspaceOperationJob(reads, jobs, WorkspaceLayoutOperations.IMPORT) {
             val coroutine = currentCoroutineContext()
@@ -392,37 +375,37 @@ fun registerLayoutOperations(registry: WorkspaceOperationRegistry, port: Workspa
         "List the material library: the folders and items in folder_id (the top level when omitted), or everywhere below it with recursive, and the reference image when one is set. " +
             "query matches names and tags (an item's folders' tags included), kind filters bitmap or vector items, unused keeps items no layer shows. Paged by offset and limit (default 64).",
         WorkspaceLayoutOperations.schema(mapOf("folder_id" to buildJsonObject { put("type", JsonArray(listOf(JsonPrimitive("string"), JsonPrimitive("null")))) },
-            "recursive" to buildJsonObject { put("type", "boolean") }, "query" to buildJsonObject { put("type", "string") },
-            "kind" to buildJsonObject { put("type", "string"); put("enum", JsonArray(AssetKind.entries.map { JsonPrimitive(it.name.lowercase()) })) },
-            "unused" to buildJsonObject { put("type", "boolean") },
-            "offset" to buildJsonObject { put("type", "integer"); put("minimum", 0) },
-            "limit" to buildJsonObject { put("type", "integer"); put("minimum", 1); put("description", "Maximum items per page (minimum 1, default 64, unbounded).") }), emptyList()),
+            "recursive" to schemaBool(), "query" to schemaString(),
+            "kind" to schemaEnum(AssetKind.entries.map { it.name.lowercase() }),
+            "unused" to schemaBool(),
+            "offset" to schemaInt(minimum = 0),
+            "limit" to schemaInt(minimum = 1, description = "Maximum items per page (minimum 1, default 64, unbounded).")), emptyList()),
         WorkspaceOperationKind.QUERY, resultSchema = WorkspaceLayoutOperations.listSchema)) { request, _ ->
         val state = reads.captureQueries().layoutState() ?: throw IllegalStateException("No workspace is loaded")
         WorkspaceOperationOutput(WorkspaceMaterialQueries.list(state, request))
     }
     registry.register(WorkspaceOperationDefinition(WorkspaceLayoutOperations.GET,
         "One material item or folder: its size, tags, origin, default placement, and the layers that show it; include_svg returns a vector item's drawing as stored.",
-        WorkspaceLayoutOperations.schema(mapOf("id" to buildJsonObject { put("type", "string"); put("minLength", 1) },
-            "include_svg" to buildJsonObject { put("type", "boolean") }), listOf("id")),
+        WorkspaceLayoutOperations.schema(mapOf("id" to schemaNonEmptyString(),
+            "include_svg" to schemaBool()), listOf("id")),
         WorkspaceOperationKind.QUERY, resultSchema = WorkspaceLayoutOperations.getSchema)) { request, _ ->
         val state = reads.captureQueries().layoutState() ?: throw IllegalStateException("No workspace is loaded")
-        WorkspaceOperationOutput(WorkspaceMaterialQueries.get(state, request.getValue("id").jsonPrimitive.content, request["include_svg"]?.jsonPrimitive?.boolean ?: false))
+        WorkspaceOperationOutput(WorkspaceMaterialQueries.get(state, request.reqString("id"), request.optBool("include_svg")))
     }
     registry.register(WorkspaceOperationDefinition(WorkspaceLayoutOperations.PREVIEW,
         "A PNG of a material fitted into size pixels (default 512): an item's pixels, or a folder's items composited where they sit.",
-        WorkspaceLayoutOperations.schema(mapOf("id" to buildJsonObject { put("type", "string"); put("minLength", 1) },
-            "size" to buildJsonObject { put("type", "integer"); put("minimum", 16); put("maximum", 4096) }), listOf("id")),
+        WorkspaceLayoutOperations.schema(mapOf("id" to schemaNonEmptyString(),
+            "size" to schemaInt(16, 4096)), listOf("id")),
         WorkspaceOperationKind.QUERY, resultSchema = WorkspaceLayoutOperations.previewSchema)) { request, _ ->
         val state = reads.captureQueries().layoutState() ?: throw IllegalStateException("No workspace is loaded")
-        val (json, png) = WorkspaceMaterialQueries.preview(state, request.getValue("id").jsonPrimitive.content, request["size"]?.jsonPrimitive?.int ?: 512)
+        val (json, png) = WorkspaceMaterialQueries.preview(state, request.reqString("id"), request.optInt("size") ?: 512)
         WorkspaceOperationOutput(json, listOf(png))
     }
     val r = WorkspaceResultSchema
-    val canvasPoint = buildJsonObject { put("type", "array"); put("items", buildJsonObject { put("type", "number") }); put("minItems", 2); put("maxItems", 2) }
-    fun points(min: Int) = buildJsonObject { put("type", "array"); put("items", canvasPoint); put("minItems", min); put("maxItems", 256) }
+    val canvasPoint = schemaArray(schemaNumber(), minItems = 2, maxItems = 2)
+    fun points(min: Int) = schemaArray(canvasPoint, minItems = min, maxItems = 256)
     fun number(min: Number, max: Number) = buildJsonObject { put("type", "number"); put("minimum", min); put("maximum", max) }
-    val canvasRect = WorkspaceLayoutOperations.schema(listOf("left", "top", "width", "height").associateWith { buildJsonObject { put("type", "number") } },
+    val canvasRect = WorkspaceLayoutOperations.schema(listOf("left", "top", "width", "height").associateWith { schemaNumber() },
         listOf("left", "top", "width", "height"))
     fun referenceQuery(id: String, description: String, request: JsonObject, result: JsonObject, read: (WorkspaceLayoutState, JsonObject) -> JsonObject) =
         registry.register(WorkspaceOperationDefinition(id, description, request, WorkspaceOperationKind.QUERY, resultSchema = result)) { arguments, _ ->
@@ -435,7 +418,7 @@ fun registerLayoutOperations(registry: WorkspaceOperationRegistry, port: Workspa
             "status" to r.choices("accepted", "retained", "candidate", "preview", "adopted", "restored", "unexamined"), "route" to r.string(),
             "attempts" to r.array(r.obj(mapOf("matte" to r.string(), "penalty" to r.number(),
                 "reasons" to r.array(r.string()), "metrics" to r.dictionary(r.number()))), 0, 2)), setOf("status"))))) { state, request ->
-        val id = request.getValue("layer_id").jsonPrimitive.content
+        val id = request.reqString("layer_id")
         require(state.layers.any { it.id.raw == id }) { "Unknown source layer" }
         buildJsonObject {
             put("layer_id", id)
@@ -446,7 +429,7 @@ fun registerLayoutOperations(registry: WorkspaceOperationRegistry, port: Workspa
         "Read colours off the reference image (layout_set_reference), in canvas units: the colour and alpha at each of points (the mean within radius canvas units when given), " +
             "and with rect the palette of its opaque pixels - colors main colours (default 6) with their shares, darkest first - to set drawing kit colours from.",
         WorkspaceLayoutOperations.schema(mapOf("points" to points(0), "radius" to number(0, 64), "rect" to canvasRect,
-            "colors" to buildJsonObject { put("type", "integer"); put("minimum", 1); put("maximum", 16) }), emptyList()),
+            "colors" to schemaInt(1, 16)), emptyList()),
         r.obj(mapOf("points" to r.array(r.obj(mapOf("point" to r.vector(2), "color" to r.string(), "alpha" to r.number(0, 1), "inside" to r.boolean()), setOf("point"))),
             "palette" to r.array(r.obj(mapOf("color" to r.string(), "share" to r.number(0, 1), "lightness" to r.number()))) ), emptySet()),
         WorkspaceReferenceQueries::sample)
@@ -457,8 +440,8 @@ fun registerLayoutOperations(registry: WorkspaceOperationRegistry, port: Workspa
             "the holes inside it, and touches_edge when it ran to the reference's border (the tolerance leaked). holes returns the outlines of that many of the largest holes " +
             "as well: traced from the background, the largest is the figure's silhouette.",
         WorkspaceLayoutOperations.schema(mapOf("seed" to canvasPoint, "tolerance" to number(0, 100),
-            "compare" to buildJsonObject { put("type", "string"); put("enum", JsonArray(listOf(JsonPrimitive("seed"), JsonPrimitive("neighbor")))) },
-            "simplify" to number(0, 64), "holes" to buildJsonObject { put("type", "integer"); put("minimum", 0); put("maximum", 16) }), listOf("seed")),
+            "compare" to schemaEnum(listOf("seed", "neighbor")),
+            "simplify" to number(0, 64), "holes" to schemaInt(0, 16)), listOf("seed")),
         r.obj(mapOf("pixels" to r.integer(1), "area" to r.number(), "bounds" to r.vector(4), "mean_color" to r.string(), "holes" to r.integer(0),
             "touches_edge" to r.boolean(), "polygon" to r.array(r.vector(2)), "path" to r.string(),
             "hole_outlines" to r.array(r.obj(mapOf("area" to r.number(), "polygon" to r.array(r.vector(2)), "path" to r.string())))), setOf("pixels", "area", "bounds",
@@ -473,21 +456,21 @@ fun registerLayoutOperations(registry: WorkspaceOperationRegistry, port: Workspa
 
     registry.register(WorkspaceOperationDefinition(WorkspaceLayoutOperations.EXPORT_PNG,
         "Write a material item's own pixels to an absolute PNG path, unscaled - a reference crop to draw a sharper part from, for example. Returns a job handle.",
-        WorkspaceLayoutOperations.schema(mapOf("state" to buildJsonObject { put("type", "string"); put("minLength", 1) },
-            "id" to buildJsonObject { put("type", "string"); put("minLength", 1) },
-            "path" to buildJsonObject { put("type", "string"); put("minLength", 1) }), listOf("state", "id", "path")),
+        WorkspaceLayoutOperations.schema(mapOf("state" to schemaNonEmptyString(),
+            "id" to schemaNonEmptyString(),
+            "path" to schemaNonEmptyString()), listOf("state", "id", "path")),
         WorkspaceOperationKind.OUTPUT, jobBacked = true,
         resultSchema = requireNotNull(WorkspaceJobResultSchemas.operationOutput(WorkspaceLayoutOperations.EXPORT_PNG)),
         jobResultSchema = WorkspaceJobResultSchemas.result(WorkspaceLayoutOperations.EXPORT_PNG))) { request, _ ->
-        val path = Path.of(request.getValue("path").jsonPrimitive.content)
+        val path = Path.of(request.reqString("path"))
         require(path.isAbsolute && path.fileName.toString().endsWith(".png", true)) { "Provide an absolute PNG output path" }
         val queries = reads.captureQueries()
         val captured = queries.snapshot().state
-        if (captured != request.getValue("state").jsonPrimitive.content) throw WorkspaceConflict(request.getValue("state").jsonPrimitive.content, captured)
+        if (captured != request.reqString("state")) throw WorkspaceConflict(request.reqString("state"), captured)
         val state = queries.layoutState() ?: throw IllegalStateException("No workspace is loaded")
         startWorkspaceOperationJob(reads, jobs, WorkspaceLayoutOperations.EXPORT_PNG) {
             val coroutine = currentCoroutineContext()
-            val (bytes, width, height) = runInterruptible(Dispatchers.Default) { WorkspaceMaterialQueries.png(state, request.getValue("id").jsonPrimitive.content) }
+            val (bytes, width, height) = runInterruptible(Dispatchers.Default) { WorkspaceMaterialQueries.png(state, request.reqString("id")) }
             coroutine.ensureActive()
             val output = buildJsonObject { put("state", captured); put("path", path.toString()); put("bytes", bytes.size); put("width", width); put("height", height) }
             withContext(NonCancellable + Dispatchers.IO) {
@@ -502,19 +485,19 @@ fun registerLayoutOperations(registry: WorkspaceOperationRegistry, port: Workspa
     }
     registry.register(WorkspaceOperationDefinition(WorkspaceLayoutOperations.EXPORT_LAYER_PNG,
         "Write a source layer's raw Straight RGBA pixels to an absolute PNG path, unscaled and read-only, even on legacy projects without adopted materials. Returns a job handle.",
-        WorkspaceLayoutOperations.schema(mapOf("state" to buildJsonObject { put("type", "string"); put("minLength", 1) },
-            "layer_id" to buildJsonObject { put("type", "string"); put("minLength", 1) },
-            "path" to buildJsonObject { put("type", "string"); put("minLength", 1) }), listOf("state", "layer_id", "path")),
+        WorkspaceLayoutOperations.schema(mapOf("state" to schemaNonEmptyString(),
+            "layer_id" to schemaNonEmptyString(),
+            "path" to schemaNonEmptyString()), listOf("state", "layer_id", "path")),
         WorkspaceOperationKind.OUTPUT, jobBacked = true,
         resultSchema = requireNotNull(WorkspaceJobResultSchemas.operationOutput(WorkspaceLayoutOperations.EXPORT_LAYER_PNG)),
         jobResultSchema = WorkspaceJobResultSchemas.result(WorkspaceLayoutOperations.EXPORT_LAYER_PNG))) { request, _ ->
-        val path = Path.of(request.getValue("path").jsonPrimitive.content)
+        val path = Path.of(request.reqString("path"))
         require(path.isAbsolute && path.fileName.toString().endsWith(".png", true)) { "Provide an absolute PNG output path" }
         val queries = reads.captureQueries()
         val captured = queries.snapshot().state
-        if (captured != request.getValue("state").jsonPrimitive.content) throw WorkspaceConflict(request.getValue("state").jsonPrimitive.content, captured)
+        if (captured != request.reqString("state")) throw WorkspaceConflict(request.reqString("state"), captured)
         val state = queries.layoutState() ?: throw IllegalStateException("No workspace is loaded")
-        val layerId = request.getValue("layer_id").jsonPrimitive.content
+        val layerId = request.reqString("layer_id")
         val layer = state.layers.singleOrNull { it.id.raw == layerId }
             ?: throw IllegalArgumentException("Source layer not found: $layerId")
         require(layer.raster.width > 0 && layer.raster.height > 0) { "Layer has no pixels: $layerId" }
@@ -540,21 +523,21 @@ fun registerLayoutOperations(registry: WorkspaceOperationRegistry, port: Workspa
     registry.register(WorkspaceOperationDefinition(WorkspaceLayoutOperations.EXPORT_PSD,
         "Export a material folder to an absolute PSD path: its items as layers where they sit (in a row from the corner when they have no place), its subfolders as groups, " +
             "on the project canvas grown to hold them; vector items at their texture resolution. Returns a job handle.",
-        WorkspaceLayoutOperations.schema(mapOf("state" to buildJsonObject { put("type", "string"); put("minLength", 1) },
-            "folder_id" to buildJsonObject { put("type", "string"); put("minLength", 1) },
-            "path" to buildJsonObject { put("type", "string"); put("minLength", 1) }), listOf("state", "folder_id", "path")),
+        WorkspaceLayoutOperations.schema(mapOf("state" to schemaNonEmptyString(),
+            "folder_id" to schemaNonEmptyString(),
+            "path" to schemaNonEmptyString()), listOf("state", "folder_id", "path")),
         WorkspaceOperationKind.OUTPUT, jobBacked = true,
         resultSchema = requireNotNull(WorkspaceJobResultSchemas.operationOutput(WorkspaceLayoutOperations.EXPORT_PSD)),
         jobResultSchema = WorkspaceJobResultSchemas.result(WorkspaceLayoutOperations.EXPORT_PSD))) { request, _ ->
-        val path = Path.of(request.getValue("path").jsonPrimitive.content)
+        val path = Path.of(request.reqString("path"))
         require(path.isAbsolute && path.fileName.toString().endsWith(".psd", true)) { "Provide an absolute PSD output path" }
         val queries = reads.captureQueries()
         val captured = queries.snapshot().state
-        if (captured != request.getValue("state").jsonPrimitive.content) throw WorkspaceConflict(request.getValue("state").jsonPrimitive.content, captured)
+        if (captured != request.reqString("state")) throw WorkspaceConflict(request.reqString("state"), captured)
         val state = queries.layoutState() ?: throw IllegalStateException("No workspace is loaded")
         startWorkspaceOperationJob(reads, jobs, WorkspaceLayoutOperations.EXPORT_PSD) {
             val coroutine = currentCoroutineContext()
-            val (bytes, layers) = runInterruptible(Dispatchers.Default) { WorkspaceMaterialQueries.psd(state, request.getValue("folder_id").jsonPrimitive.content) }
+            val (bytes, layers) = runInterruptible(Dispatchers.Default) { WorkspaceMaterialQueries.psd(state, request.reqString("folder_id")) }
             coroutine.ensureActive()
             val output = buildJsonObject { put("state", captured); put("path", path.toString()); put("bytes", bytes.size); put("layers", layers) }
             withContext(NonCancellable + Dispatchers.IO) {

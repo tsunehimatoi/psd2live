@@ -2,10 +2,18 @@
 package io.github.psd2live.application
 
 import io.github.psd2live.document.Bounds
-import io.github.psd2live.project.*
+import io.github.psd2live.project.WorkspaceModelViewRequest
+import io.github.psd2live.project.WorkspaceViewFrame
+import io.github.psd2live.project.WorkspaceViewOutputSpec
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.*
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.float
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.putJsonObject
 
 object WorkspaceSimulationPreviewSchemas {
     private val s = WorkspaceResultSchema
@@ -47,8 +55,8 @@ fun registerSimulationPreviewOperations(registry: WorkspaceOperationRegistry, re
     registry.register(WorkspaceOperationDefinition("simulation_preview_get", "Read a copied live simulation frame, pose, elapsed time, per-mesh vertex counts, notes and stale status. include_positions=true returns world X/Y arrays; default positions is empty to keep responses compact. Querying does not advance the clock; stopped sessions retain their last frame.",
         s.obj(mapOf("session_id" to s.handle(), "include_positions" to s.boolean()), setOf("session_id")), WorkspaceOperationKind.QUERY,
         resultSchema = WorkspaceSimulationPreviewSchemas.result)) { request, _ ->
-        val preview = port.simulationPreviewFrame(request.getValue("session_id").jsonPrimitive.content)
-        val data = if (request["include_positions"]?.jsonPrimitive?.boolean != true) preview.report else JsonObject(preview.report + buildJsonObject {
+        val preview = port.simulationPreviewFrame(request.reqString("session_id"))
+        val data = if (!request.optBool("include_positions")) preview.report else JsonObject(preview.report + buildJsonObject {
             putJsonObject("positions") { preview.frame.positions.forEach { (id, vertices) -> put(id.raw, JsonArray(vertices.map(::JsonPrimitive))) } }
         })
         WorkspaceOperationOutput(data)
@@ -56,10 +64,10 @@ fun registerSimulationPreviewOperations(registry: WorkspaceOperationRegistry, re
     registry.register(WorkspaceOperationDefinition("simulation_preview_render", "Render the latest live simulation world vertices at its evaluated pose into a fixed canvas-pixel bounds rectangle. This is the same software geometry the GUI shows and does not change the clock or committed model.",
         s.obj(mapOf("session_id" to s.handle(), "bounds" to s.vector(4), "size" to s.integer(128, 2048)), setOf("session_id", "bounds")),
         WorkspaceOperationKind.QUERY, resultSchema = requireNotNull(WorkspaceAuthoringResultSchemas.forOperation("swing_preview_render")))) { request, _ ->
-        val bounds = request.getValue("bounds").jsonArray.map { it.jsonPrimitive.float }
-        val view = port.renderSimulationPreview(request.getValue("session_id").jsonPrimitive.content, WorkspaceModelViewRequest(
+        val bounds = request.reqArray("bounds").map { it.jsonPrimitive.float }
+        val view = port.renderSimulationPreview(request.reqString("session_id"), WorkspaceModelViewRequest(
             frame = WorkspaceViewFrame.CanvasRect(Bounds(bounds[0], bounds[1], bounds[2], bounds[3])),
-            output = WorkspaceViewOutputSpec(request["size"]?.jsonPrimitive?.int ?: 512)))
+            output = WorkspaceViewOutputSpec(request.optInt("size") ?: 512)))
         WorkspaceOperationOutput(view.toJson(), listOf(view.png))
     }
 }

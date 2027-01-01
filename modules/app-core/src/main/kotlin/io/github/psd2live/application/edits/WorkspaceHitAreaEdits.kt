@@ -6,7 +6,16 @@ import io.github.psd2live.document.RigHitArea
 import io.github.psd2live.core.RigHitAreas
 import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.project.WorkspaceDocument
-import kotlinx.serialization.json.*
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.float
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import io.github.psd2live.rig.model.ParameterId
 
 object WorkspaceHitAreaEdits {
@@ -29,7 +38,7 @@ object WorkspaceHitAreaEdits {
         val next = when (operation.operation) {
             PUT -> put(areas, model, request)
             DELETE -> {
-                val id = request.getValue("id").jsonPrimitive.content
+                val id = request.reqString("id")
                 io.github.psd2live.core.RigRefusal.found(areas.any { it.id == id }, "hit_area:$id") { "Hit area not found: $id" }
                 areas.filterNot { it.id == id }
             }
@@ -45,24 +54,24 @@ object WorkspaceHitAreaEdits {
     }
 
     private fun put(areas: List<RigHitArea>, model: RigPreviewModel, request: JsonObject): List<RigHitArea> {
-        val id = request.getValue("id").jsonPrimitive.content
+        val id = request.reqString("id")
         val current = areas.firstOrNull { it.id == id }
         // A mesh the area names already may be gone (export leaves it out and reports it); only a mesh it gains must exist.
-        val meshes = request["meshes"]?.jsonArray?.map { element ->
-            val raw = element.jsonPrimitive.content.removePrefix("mesh:")
+        val meshes = request.optStringList("meshes")?.map { element ->
+            val raw = element.removePrefix("mesh:")
             require(current?.meshes?.contains(raw) == true || model.rig.puppet.drawables.any { it.id.raw == raw && it.mesh != null }) {
                 "Mesh not found: $raw"
             }
             raw
         }?.distinct()
         require(current != null || meshes != null) { "A new hit area needs meshes" }
-        val newId = request["new_id"]?.jsonPrimitive?.content ?: id
+        val newId = request.optString("new_id") ?: id
         io.github.psd2live.core.RigRefusal.free(newId == id || areas.none { it.id == newId }, "hit_area:$id") { "Hit area ID already exists: $newId" }
-        val area = RigHitArea(newId, request["name"]?.jsonPrimitive?.content?.trim() ?: current?.name ?: defaultName(newId),
+        val area = RigHitArea(newId, request.optString("name")?.trim() ?: current?.name ?: defaultName(newId),
             meshes ?: current!!.meshes)
         val rest = areas.filterNot { it.id == id }
         val before = when {
-            "before_id" in request -> request["before_id"]?.jsonPrimitive?.contentOrNull
+            "before_id" in request -> request.optString("before_id")
             current != null -> areas.getOrNull(areas.indexOf(current) + 1)?.id
             else -> null
         }
@@ -90,11 +99,11 @@ object WorkspaceHitAreaEdits {
 
 object WorkspaceHitAreaSchemas {
     private val s = WorkspaceResultSchema
-    private val id = buildJsonObject { put("type", "string"); put("pattern", RigHitAreas.ID.pattern) }
+    private val id = schemaString(pattern = RigHitAreas.ID.pattern)
 
     fun request(operation: String): JsonObject = when (operation) {
         WorkspaceHitAreaEdits.PUT -> s.obj(mapOf("id" to id, "new_id" to id,
-            "name" to buildJsonObject { put("type", "string"); put("minLength", 1); put("maxLength", RigHitAreas.MAX_NAME) },
+            "name" to schemaString(minLength = 1, maxLength = RigHitAreas.MAX_NAME),
             "meshes" to s.array(s.handle(), 1, 256), "before_id" to s.nullable(id)), setOf("id"))
         WorkspaceHitAreaEdits.DELETE -> s.obj(mapOf("id" to id))
         WorkspaceHitAreaEdits.PRESET -> s.obj(emptyMap())
@@ -131,12 +140,12 @@ fun registerHitAreaOperations(registry: WorkspaceOperationRegistry, port: Worksp
             resultSchema = WorkspaceHitAreaSchemas.result)) { request, context ->
             val edit = WorkspaceDocumentOperation(operation, JsonObject(request - "state"))
             val before = read.captureQueries().hitAreas()
-            val result = port.applyDocumentEdits(request.getValue("state").jsonPrimitive.content,
+            val result = port.applyDocumentEdits(request.reqString("state"),
                 "Updated hit areas", listOf(edit), context.author).compact()
             // The areas the edit touched as hit_area:<id>: a renamed area under both IDs, a preset's new areas.
             val touched = when (operation) {
                 WorkspaceHitAreaEdits.PRESET -> read.captureQueries().hitAreas().map { it.id } - before.map { it.id }.toSet()
-                else -> listOfNotNull(request.getValue("id").jsonPrimitive.content, request["new_id"]?.jsonPrimitive?.contentOrNull).distinct()
+                else -> listOfNotNull(request.reqString("id"), request.optString("new_id")).distinct()
             }
             WorkspaceOperationOutput(if (result["applied"] == JsonPrimitive(false)) result
                 else JsonObject(result + ("changed" to JsonArray(touched.map { JsonPrimitive("hit_area:$it") }))))
@@ -163,11 +172,11 @@ fun registerHitAreaOperations(registry: WorkspaceOperationRegistry, port: Worksp
         val queries = read.captureQueries()
         val model = queries.hitAreaModel() ?: throw IllegalStateException("No workspace is loaded")
         val known = model.rig.puppet.parameters.mapTo(HashSet()) { it.id.raw }
-        val pose = request["pose"]?.jsonObject.orEmpty().map { (key, value) ->
+        val pose = request.optObject("pose").orEmpty().map { (key, value) ->
             require(key in known) { "Unknown parameter: $key" }
             ParameterId(key) to value.jsonPrimitive.float
         }.toMap()
-        val hit = WorkspaceHitAreaEdits.test(queries.hitAreas(), model, pose, request.getValue("x").jsonPrimitive.float, request.getValue("y").jsonPrimitive.float)
+        val hit = WorkspaceHitAreaEdits.test(queries.hitAreas(), model, pose, request.reqFloat("x"), request.reqFloat("y"))
         WorkspaceOperationOutput(buildJsonObject {
             put("state", queries.snapshot().state); put("hit", hit != null)
             hit?.let { area ->

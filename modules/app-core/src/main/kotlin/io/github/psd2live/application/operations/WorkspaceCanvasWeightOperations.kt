@@ -1,52 +1,57 @@
 /** Defines schemas and registers workspace operations for canvas glue seam editing and vertex weight painting. */
 package io.github.psd2live.application
 
-import kotlinx.serialization.json.*
 import io.github.psd2live.core.CanvasWeightStroke
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 
 object WorkspaceCanvasWeightSchemas {
-    private fun text() = buildJsonObject { put("type", "string"); put("minLength", 1) }
-    private fun number(min: Float? = null, max: Float? = null) = buildJsonObject {
-        put("type", "number"); min?.let { put("minimum", it) }; max?.let { put("maximum", it) }
-    }
-    private fun choice(vararg values: String) = buildJsonObject { put("type", "string"); put("enum", JsonArray(values.map(::JsonPrimitive))) }
-    private fun array(item: JsonObject, min: Int = 0, max: Int = 65536) = buildJsonObject {
-        put("type", "array"); put("items", item); put("minItems", min); put("maxItems", max)
-    }
-    private fun obj(fields: Map<String, JsonObject>, required: List<String>) = buildJsonObject {
-        put("type", "object"); put("additionalProperties", false); put("properties", JsonObject(fields))
-        put("required", JsonArray(required.map(::JsonPrimitive)))
-    }
-    private val point = array(number(), 2, 2)
-    private val pose = buildJsonObject { put("type", "object"); put("additionalProperties", number()) }
-    val glue = obj(mapOf(
-        "action" to choice("brush", "weights", "unglue", "remerge"), "id" to text(), "mesh_a" to text(), "mesh_b" to text(),
-        "hits_a" to array(buildJsonObject { put("type", "integer"); put("minimum", 0) }),
-        "hits_b" to array(buildJsonObject { put("type", "integer"); put("minimum", 0) }),
-        "distance" to buildJsonObject { put("type", "number"); put("exclusiveMinimum", 0) },
-        "weight_mode" to choice("a", "b", "balance"), "delta" to number(-1f, 1f)), listOf("action", "mesh_a", "mesh_b"))
-    private val common = mapOf("targets" to array(text(), 1, 64), "kind" to choice("pin", "stiffness", "mass", "damping", "wind", "goal", "bone"),
-        "name" to text(), "pose" to pose, "mode" to choice("add", "subtract", "set", "smooth"), "strength" to number(0f, 1f))
-    private fun variant(action: String, fields: Map<String, JsonObject>, required: List<String>) = obj(common + fields +
-        ("action" to buildJsonObject { put("type", "string"); put("const", action) }), listOf("action", "targets", "kind") + required)
-    val weights = buildJsonObject {
-        put("type", "object"); put("additionalProperties", false)
-        val brushFields = mapOf("points" to array(point, 1, CanvasWeightStroke.POINTS_PER_BATCH),
-            "point_batches" to array(array(point, 1, CanvasWeightStroke.POINTS_PER_BATCH), 1, CanvasWeightStroke.MAX_BATCHES), "radius" to number(0.5f, 4096f), "hardness" to number(0f, 0.95f),
-            "shape" to choice("circle", "line", "rectangle"), "angle" to number(), "aspect" to number(0.1f, 10f),
-            "falloff" to choice("smooth", "sphere", "root", "inverse_square", "sharp", "linear", "constant", "random"),
-            "connected_only" to buildJsonObject { put("type", "boolean") })
+    private val nonEmpty = schemaNonEmptyString()
+    private val point = schemaArray(schemaNumber(), 2, 2)
+    private val pose = schemaMap(schemaNumber())
+    val glue = schemaObject(mapOf(
+        "action" to schemaEnum(listOf("brush", "weights", "unglue", "remerge")), "id" to nonEmpty, "mesh_a" to nonEmpty, "mesh_b" to nonEmpty,
+        "hits_a" to schemaArray(schemaInt(minimum = 0), 0, 65536),
+        "hits_b" to schemaArray(schemaInt(minimum = 0), 0, 65536),
+        "distance" to schemaNumber(exclusiveMinimum = 0.0),
+        "weight_mode" to schemaEnum(listOf("a", "b", "balance")), "delta" to schemaNumber(-1.0, 1.0),
+    ), listOf("action", "mesh_a", "mesh_b"))
+    private val common = mapOf(
+        "targets" to schemaArray(nonEmpty, 1, 64),
+        "kind" to schemaEnum(listOf("pin", "stiffness", "mass", "damping", "wind", "goal", "bone")),
+        "name" to nonEmpty, "pose" to pose,
+        "mode" to schemaEnum(listOf("add", "subtract", "set", "smooth")), "strength" to schemaNumber(0.0, 1.0),
+    )
+    private fun variant(action: String, fields: Map<String, JsonObject>, required: List<String>) =
+        schemaObject(common + fields + ("action" to schemaConst(action)), listOf("action", "targets", "kind") + required)
+    val weights: JsonObject = run {
+        val brushFields = mapOf(
+            "points" to schemaArray(point, 1, CanvasWeightStroke.POINTS_PER_BATCH),
+            "point_batches" to schemaArray(schemaArray(point, 1, CanvasWeightStroke.POINTS_PER_BATCH), 1, CanvasWeightStroke.MAX_BATCHES),
+            "radius" to schemaNumber(0.5, 4096.0), "hardness" to schemaNumber(0.0, 0.95),
+            "shape" to schemaEnum(listOf("circle", "line", "rectangle")), "angle" to schemaNumber(), "aspect" to schemaNumber(0.1, 10.0),
+            "falloff" to schemaEnum(listOf("smooth", "sphere", "root", "inverse_square", "sharp", "linear", "constant", "random")),
+            "connected_only" to schemaBool(),
+        )
         // Outer inventory permits fields; branches still strictly delimit each action's fields.
-        put("properties", JsonObject(common + brushFields + mapOf("from" to point, "to" to point, "action" to choice("brush", "gradient", "invert"))))
-        put("required", JsonArray(listOf("action", "targets", "kind").map(::JsonPrimitive)))
-        put("oneOf", JsonArray(listOf(variant("brush", brushFields - "point_batches", listOf("points", "radius")),
-            variant("brush", brushFields - "points", listOf("point_batches", "radius")),
-            variant("gradient", mapOf("from" to point, "to" to point), listOf("from", "to")),
-            variant("invert", emptyMap(), emptyList()))))
+        JsonObject(
+            schemaObject(
+                common + brushFields + mapOf("from" to point, "to" to point, "action" to schemaEnum(listOf("brush", "gradient", "invert"))),
+                listOf("action", "targets", "kind"),
+            ) + ("oneOf" to JsonArray(listOf(
+                variant("brush", brushFields - "point_batches", listOf("points", "radius")),
+                variant("brush", brushFields - "points", listOf("point_batches", "radius")),
+                variant("gradient", mapOf("from" to point, "to" to point), listOf("from", "to")),
+                variant("invert", emptyMap(), emptyList()),
+            ))),
+        )
     }
     fun request(id: String): JsonObject = when (id) {
         "canvas_glue_edit" -> glue
-        "vertex_group_paint" -> obj(mapOf("edit" to weights, "auto_bake" to buildJsonObject { put("type", "boolean") }), listOf("edit"))
+        "vertex_group_paint" -> schemaObject(mapOf("edit" to weights, "auto_bake" to schemaBool()), listOf("edit"))
         else -> error("Unknown canvas weight operation: $id")
     }
 }
@@ -68,7 +73,7 @@ fun registerCanvasWeightOperations(registry: WorkspaceOperationRegistry, port: W
             batchable = true, resultSchema = output)) { request, context ->
             val operation = WorkspaceDocumentOperation(id, JsonObject(request - "state"))
             validateOperationSchema(operation.request, business)
-            WorkspaceOperationOutput(port.applyDocumentEdits(request.getValue("state").jsonPrimitive.content,
+            WorkspaceOperationOutput(port.applyDocumentEdits(request.reqString("state"),
                 "Edited canvas weights", listOf(operation), context.author).compact())
         }
     }

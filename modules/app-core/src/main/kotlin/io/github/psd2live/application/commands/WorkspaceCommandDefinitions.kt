@@ -3,7 +3,6 @@ package io.github.psd2live.application
 
 import io.github.psd2live.project.MutationAuthor
 import io.github.psd2live.project.WorkspaceAddLayerRequest
-import io.github.psd2live.application.WorkspaceBackend
 import io.github.psd2live.project.WorkspaceCreateParameterRequest
 import io.github.psd2live.project.WorkspaceHistorySnapshot
 import io.github.psd2live.project.WorkspaceImportedPngAsset
@@ -26,8 +25,22 @@ import io.github.psd2live.project.WorkspaceViewOutputSpec
 import io.github.psd2live.project.WorkspaceMutationResult
 
 import io.github.psd2live.document.Bounds
-import kotlinx.serialization.json.*
-import java.util.Base64
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.float
+import kotlinx.serialization.json.floatOrNull
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
 
 fun registerWorkspaceCommands(catalog: WorkspaceCommands, workspace: WorkspaceBackend) {
     registerCatalogParameterCommands(catalog, workspace)
@@ -102,9 +115,9 @@ private fun registerCatalogParameterCommands(catalog: WorkspaceCommands, paramet
 		description = "Delete a Cubism parameter and safely collapse every drawable, deformer, part and glue keyform axis at its prior default. History remains recoverable.",
 		inputSchema = WorkspaceCommandSchema(
 			properties = buildJsonObject {
-				putJsonObject("parameter_id") { put("type", "string") }
-				putJsonObject("state") { put("type", "string") }
-				putJsonObject("task_id") { put("type", "string") }
+				put("parameter_id", schemaString())
+				put("state", schemaString())
+				put("task_id", schemaString())
 			},
 			required = listOf("parameter_id", "state"),
 		),
@@ -134,12 +147,11 @@ private fun registerCatalogQueriesCommands(catalog: WorkspaceCommands, queries: 
         name = "physics_simulate",
         description = "Run the exported physics (Cubism's evaluation, 60 fps) from rest: inputs jump to their values at t=0, hold for hold seconds, then return to defaults. Per output: start/peak/final and settle time while held and after release, plus sampled [t, value]. Read-only; checks swing size, overshoot and settling that static poses cannot.",
         inputSchema = WorkspaceCommandSchema(properties = buildJsonObject {
-            putJsonObject("inputs") { put("type", "object"); put("additionalProperties", buildJsonObject { put("type", "number") })
-                put("description", "Parameter values to step to, e.g. {\"ParamAngleX\": 30}") }
-            putJsonObject("ids") { put("type", "array"); putJsonObject("items") { put("type", "string") }; put("description", "Groups to run; default every active group") }
-            putJsonObject("hold") { put("type", "number"); put("minimum", 0); put("maximum", 20) }
-            putJsonObject("duration") { put("type", "number"); put("minimum", 0.1); put("maximum", 20) }
-            putJsonObject("samples") { put("type", "integer"); put("minimum", 2); put("maximum", 60) }
+            put("inputs", schemaMap(schemaNumber(), description = "Parameter values to step to, e.g. {\"ParamAngleX\": 30}"))
+            put("ids", schemaArray(schemaString(), description = "Groups to run; default every active group"))
+            put("hold", schemaNumber(0.0, 20.0))
+            put("duration", schemaNumber(0.1, 20.0))
+            put("samples", schemaInt(2, 60))
         }, required = listOf("inputs")), hints = READ_ONLY,
     ) { request -> mutationResult { queries.simulatePhysics(request.arguments) } }
 
@@ -150,7 +162,7 @@ private fun registerCatalogHistoryCommands(catalog: WorkspaceCommands, history: 
         name = "history_checkpoint",
         hints = MUTATING,
         description = "Append an explicit history checkpoint even when the model is unchanged.",
-        inputSchema = WorkspaceCommandSchema(properties = buildJsonObject { putJsonObject("summary") { put("type", "string") } }, required = listOf("summary")),
+        inputSchema = WorkspaceCommandSchema(properties = buildJsonObject { put("summary", schemaString()) }, required = listOf("summary")),
     ) { request -> mutationResult { history.checkpoint(request.requiredString("summary")).toJson() } }
 
 	catalog.register(
@@ -158,7 +170,7 @@ private fun registerCatalogHistoryCommands(catalog: WorkspaceCommands, history: 
 		description = "Move workspace HEAD to any immutable history node, branch name, tag name, or relative ref (e.g. HEAD~1, main~2) and rebuild that exact editable source/rig state. Old branches remain available.",
 		inputSchema = WorkspaceCommandSchema(
 			properties = buildJsonObject {
-				putJsonObject("node_id") { put("type", "string"); put("description", "History node ID, branch name, tag name, or relative ref (e.g. HEAD~1, main~2) to restore") }
+				put("node_id", schemaString(description = "History node ID, branch name, tag name, or relative ref (e.g. HEAD~1, main~2) to restore"))
 			},
 			required = listOf("node_id"),
 		),
@@ -177,7 +189,7 @@ private fun registerCatalogRenderCommands(catalog: WorkspaceCommands, render: Wo
 	) { request ->
 		renderResult {
 			val layerId = request.requiredString("layer_id")
-			val background = request.arguments.get("background")?.jsonPrimitive?.contentOrNull
+			val background = request.arguments.optString("background")
 				?.uppercase()?.let(WorkspaceViewBackground::valueOf) ?: WorkspaceViewBackground.TRANSPARENT
 			render.captureObservation().renderLayer(layerId, background, request.outputSpec())
 		}
@@ -205,18 +217,18 @@ private fun registerCatalogRenderCommands(catalog: WorkspaceCommands, render: Wo
 		description = "Evaluate a rig pose, composite selected layers into one PNG, and render only an explicit canvas rectangle or a focused object region. Returns reversible pixel-to-canvas placement metadata. " +
 			"To read coordinates off the reference image for drawing, render a canvas_rect with include_layer_ids [], reference {mode: under, opacity: 1} and grid; outline_material_ids lays drawings over it.",
 		inputSchema = modelViewSchema().let { base -> WorkspaceCommandSchema(properties = JsonObject(requireNotNull(base.properties) + buildJsonObject {
-			putJsonObject("grid") { put("type", "number"); put("exclusiveMinimum", 0)
-				put("description", "Draw grid lines every so many canvas units, labelled with canvas coordinates along the top and left; a step too fine for the view is coarsened (x2, x5, x10...) and gridStep says the step drawn") }
-			putJsonObject("outline_material_ids") { put("type", "array"); put("maxItems", 24); putJsonObject("items") { put("type", "string") }
-				put("description", "Material items with a place on this canvas (drawings from material_draw, crops) whose opaque edge is traced over the view where they sit, each in its own colour with its id; " +
-					"compares a drawing's shape with the reference without placing it") }
+			put("grid", schemaNumber(exclusiveMinimum = 0.0,
+				description = "Draw grid lines every so many canvas units, labelled with canvas coordinates along the top and left; a step too fine for the view is coarsened (x2, x5, x10...) and gridStep says the step drawn"))
+			put("outline_material_ids", schemaArray(schemaString(), maxItems = 24,
+				description = "Material items with a place on this canvas (drawings from material_draw, crops) whose opaque edge is traced over the view where they sit, each in its own colour with its id; " +
+					"compares a drawing's shape with the reference without placing it"))
 		}), required = base.required) },
 		hints = READ_ONLY,
 	) { request ->
 		renderResult {
-			val annotatePathWidth = request.arguments.get("annotate_path_width")?.jsonPrimitive?.content == "true"
-			val annotatePathHardness = request.arguments.get("annotate_path_hardness")?.jsonPrimitive?.content == "true"
-			val annotatePathRadius = request.arguments.get("annotate_path_radius")?.jsonPrimitive?.content == "true"
+			val annotatePathWidth = request.arguments.optString("annotate_path_width") == "true"
+			val annotatePathHardness = request.arguments.optString("annotate_path_hardness") == "true"
+			val annotatePathRadius = request.arguments.optString("annotate_path_radius") == "true"
 			render.captureObservation().renderModel(
 				WorkspaceModelViewRequest(
 					parameters = request.floatMap("parameters"),
@@ -227,17 +239,17 @@ private fun registerCatalogRenderCommands(catalog: WorkspaceCommands, render: Wo
 					annotatePathWidth = annotatePathWidth || annotatePathRadius,
 					annotatePathHardness = annotatePathHardness || annotatePathRadius,
 					annotatePathRadius = annotatePathRadius,
-					pointIndices = request.arguments.get("point_indices")?.jsonPrimitive?.content == "true",
+					pointIndices = request.arguments.optString("point_indices") == "true",
 					frame = request.viewFrame(),
 					background = request.background(),
 					output = request.outputSpec(),
-					reference = request.arguments.get("reference")?.jsonObject?.let { value ->
-						WorkspaceViewReference(WorkspaceViewReferenceMode.valueOf(value.getValue("mode").jsonPrimitive.content.uppercase()),
-							value["opacity"]?.jsonPrimitive?.float)
+					reference = request.arguments.optObject("reference")?.let { value ->
+						WorkspaceViewReference(WorkspaceViewReferenceMode.valueOf(value.reqString("mode").uppercase()),
+							value.optFloat("opacity"))
 					},
-					density = request.arguments.get("density")?.jsonPrimitive?.content == "true",
-					grid = request.arguments.get("grid")?.jsonPrimitive?.float,
-					outlineMaterialIds = request.arguments.get("outline_material_ids")?.jsonArray?.map { it.jsonPrimitive.content }.orEmpty(),
+					density = request.arguments.optString("density") == "true",
+					grid = request.arguments.optFloat("grid"),
+					outlineMaterialIds = request.arguments.optStringList("outline_material_ids").orEmpty(),
 				),
 			)
 		}
@@ -247,7 +259,7 @@ private fun registerCatalogRenderCommands(catalog: WorkspaceCommands, render: Wo
         name = "view_check_coverage",
         description = "Measure whether selected layers cover an explicitly expected canvas rectangle at one pose. For scalp gaps select hair layers, not the opaque face underneath. Returns uncovered pixel bounds and a mapped image; the region's semantic expectation is caller-supplied.",
         inputSchema = WorkspaceCommandSchema(properties = JsonObject(requireNotNull(modelViewSchema().properties) + buildJsonObject {
-            putJsonObject("alpha_threshold") { put("type","integer"); put("minimum",1); put("maximum",255); put("default",128) }
+            put("alpha_threshold", schemaInt(1, 255).withDefault(128))
         }), required = listOf("viewport", "include_layer_ids")), hints = READ_ONLY,
     ) { request ->
         try {
@@ -257,7 +269,7 @@ private fun registerCatalogRenderCommands(catalog: WorkspaceCommands, render: Wo
                 includeLayerIds=request.optionalStringSet("include_layer_ids"), frame=frame,
                 background=WorkspaceViewBackground.TRANSPARENT, output=request.outputSpec()))
             val image=javax.imageio.ImageIO.read(view.png.inputStream()) ?: error("Invalid rendered PNG")
-            val measurement=measureCoverage(image,request.arguments.get("alpha_threshold")?.jsonPrimitive?.int ?: 128)
+            val measurement=measureCoverage(image,request.arguments.optInt("alpha_threshold") ?: 128)
             val metadata=buildJsonObject { put("view",view.toJson()); put("coverage",measurement) }
             WorkspaceOperationOutput(metadata, listOf(view.png))
         } catch(e: IllegalArgumentException) { throw e }
@@ -270,18 +282,16 @@ private fun registerCatalogPoseCommands(catalog: WorkspaceCommands, render: Work
         name = "view_render_poses",
         description = "Compare 1..9 poses in one labeled sheet, in input order. parameters are shared; poses override them. target_long_edge/max_bytes bound the entire sheet. Each tile imageRect [x,y,width,height] maps to the shared canvasRect [left,top,right,bottom]; labels are excluded. Static poses, not physics or revision comparison. Rendered off-screen from one captured committed version; use this, not preview_set, to compare poses without moving the user's parameter sliders.",
         inputSchema = WorkspaceCommandSchema(properties = JsonObject(requireNotNull(modelViewSchema().properties) + buildJsonObject {
-            putJsonObject("poses") { put("type","array"); put("minItems",1); put("maxItems",9)
-                putJsonObject("items") { put("type","object"); putJsonObject("additionalProperties") { put("type","number") } }
-            }
-            putJsonObject("columns") { put("type","integer"); put("minimum",1); put("maximum",3); put("description","Row-major columns; omit for a compact grid") }
+            put("poses", schemaArray(schemaMap(schemaNumber()), minItems = 1, maxItems = 9))
+            put("columns", schemaInt(1, 3, "Row-major columns; omit for a compact grid"))
         }), required = listOf("viewport", "poses")), hints = READ_ONLY,
     ) { request ->
         try {
-            val poses = request.arguments.getValue("poses").jsonArray
+            val poses = request.arguments.reqArray("poses")
             require(poses.size in 1..9)
-            val columns = request.arguments.get("columns")?.jsonPrimitive?.int ?: poseSheetColumns(poses.size)
+            val columns = request.arguments.optInt("columns") ?: poseSheetColumns(poses.size)
             require(columns in 1..minOf(3, poses.size)) { "columns must be 1..min(3, pose count)" }
-            val sharedParameters = request.arguments.get("parameters")?.jsonObject?.mapValues { it.value.jsonPrimitive.float }.orEmpty()
+            val sharedParameters = request.arguments.optObject("parameters")?.mapValues { it.value.jsonPrimitive.float }.orEmpty()
             val output = request.outputSpec()
             val rows = (poses.size + columns - 1) / columns
             val tileOutput = output.copy(targetLongEdge = maxOf(128, output.targetLongEdge / maxOf(columns, rows)))
@@ -326,22 +336,24 @@ private fun registerCatalogPadCommand(catalog: WorkspaceCommands, render: Worksp
         inputSchema = modelViewSchema().let { base ->
             val kept = requireNotNull(base.properties).filterKeys { it in setOf("parameters", "include_layer_ids", "viewport", "background", "target_long_edge", "max_bytes") }
             WorkspaceCommandSchema(properties = JsonObject(kept + buildJsonObject {
-                putJsonObject("x_parameter") { put("type", "string"); put("minLength", 1) }
-                putJsonObject("y_parameter") { put("type", "string"); put("minLength", 1) }
-                for (axis in listOf("x_values", "y_values")) putJsonObject(axis) { put("type", "array"); put("minItems", 1); put("maxItems", WorkspaceReferenceGrid.MAX_SIDE)
-                    putJsonObject("items") { put("type", "number") } }
-                for (axis in listOf("columns", "rows")) putJsonObject(axis) { put("type", "array"); put("minItems", 2); put("maxItems", 2)
-                    putJsonObject("items") { put("type", "integer"); put("minimum", 0) }; put("description", "[from, to] indices, inclusive") }
-                putJsonObject("show") { put("type", "string"); putJsonArray("enum") { shows.forEach { add(JsonPrimitive(it)) } }; put("default", "model") }
-                putJsonObject("reference_opacity") { put("type", "number"); put("minimum", 0); put("maximum", 1); put("default", 0.5) }
+                put("x_parameter", schemaNonEmptyString())
+                put("y_parameter", schemaNonEmptyString())
+                for (axis in listOf("x_values", "y_values")) {
+                    put(axis, schemaArray(schemaNumber(), minItems = 1, maxItems = WorkspaceReferenceGrid.MAX_SIDE))
+                }
+                for (axis in listOf("columns", "rows")) {
+                    put(axis, schemaArray(schemaInt(minimum = 0), minItems = 2, maxItems = 2, description = "[from, to] indices, inclusive"))
+                }
+                put("show", schemaEnum(shows).withDefault("model"))
+                put("reference_opacity", schemaNumber(0.0, 1.0).withDefault(0.5))
             }), required = listOf("viewport", "x_parameter"))
         },
         hints = READ_ONLY,
     ) { request ->
         val frame = request.viewFrame()
         require(frame is WorkspaceViewFrame.CanvasRect) { "Use canvas_rect for a fixed comparison camera" }
-        fun floats(key: String) = request.arguments[key]?.jsonArray?.map { it.jsonPrimitive.float }
-        fun range(key: String) = request.arguments[key]?.jsonArray?.map { it.jsonPrimitive.int }?.let { (from, to) ->
+        fun floats(key: String) = request.arguments.optArray(key)?.map { it.jsonPrimitive.float }
+        fun range(key: String) = request.arguments.optArray(key)?.map { it.jsonPrimitive.int }?.let { (from, to) ->
             require(from <= to) { "$key is [from, to] with from <= to" }; from..to }
         val result = render.captureObservation().renderPad(WorkspacePadViewRequest(
             xParameter = request.requiredString("x_parameter"),
@@ -352,7 +364,7 @@ private fun registerCatalogPadCommand(catalog: WorkspaceCommands, render: Worksp
             includeLayerIds = request.optionalStringSet("include_layer_ids"),
             frame = frame,
             show = request.optionalString("show")?.let { WorkspacePadShow.valueOf(it.uppercase()) } ?: WorkspacePadShow.MODEL,
-            referenceOpacity = request.arguments["reference_opacity"]?.jsonPrimitive?.float ?: 0.5f,
+            referenceOpacity = request.arguments.optFloat("reference_opacity") ?: 0.5f,
             background = request.background(),
             output = request.outputSpec(),
         ))
@@ -378,8 +390,8 @@ private fun registerCatalogPhysicsCommands(catalog: WorkspaceCommands, physics: 
         name = "physics_delete",
         description = "Delete a user physics group, or return a replaced generated group to its generated values. Generated groups themselves are turned off with physics_put enabled=false.",
         inputSchema = WorkspaceCommandSchema(properties = buildJsonObject {
-            putJsonObject("id") { put("type", "string") }
-            putJsonObject("state") { put("type", "string") }
+            put("id", schemaString())
+            put("state", schemaString())
         }, required = listOf("id", "state")), hints = MUTATING,
     ) { request -> mutationResult {
         physics.deletePhysics(request.requiredString("id"), request.requiredString("state")).toJson()
@@ -389,13 +401,13 @@ private fun registerCatalogPhysicsCommands(catalog: WorkspaceCommands, physics: 
         name = "physics_config",
         description = "Set the physics evaluation order and/or rate. Cubism runs groups in order and a later group reads an earlier group's outputs in the same step; order lists group IDs to run first, the rest follow in their current order. fps is the project's physics rate: physics steps at it and physics3.json and the CMO3 declare it (default 60; 0 is unlimited: physics steps with each rendered frame and no Fps is declared). The preview's own frame rate is a user setting and follows the display by default.",
         inputSchema = WorkspaceCommandSchema(properties = buildJsonObject {
-            putJsonObject("order") { put("type", "array"); putJsonObject("items") { put("type", "string") } }
-            putJsonObject("fps") { put("type", "integer"); put("minimum", 0); put("maximum", 240) }
-            putJsonObject("state") { put("type", "string") }
+            put("order", schemaArray(schemaString()))
+            put("fps", schemaInt(0, 240))
+            put("state", schemaString())
         }, required = listOf("state")), hints = MUTATING,
     ) { request -> mutationResult {
         val arguments = request.arguments
-        physics.configurePhysics(arguments["order"]?.jsonArray?.map { it.jsonPrimitive.content }, arguments["fps"]?.jsonPrimitive?.intOrNull,
+        physics.configurePhysics(arguments.optStringList("order"), arguments["fps"]?.jsonPrimitive?.intOrNull,
             request.requiredString("state")).toJson()
     } }
 
@@ -403,12 +415,12 @@ private fun registerCatalogPhysicsCommands(catalog: WorkspaceCommands, physics: 
         name = "physics_import",
         description = "Import a Cubism physics3.json (absolute path) as user groups: an existing ID is replaced (a generated group until physics_delete), imported groups run after the current ones in file order, other user groups on the same outputs are turned off, and the file's Fps becomes the project's. Reports missing parameters; create them or edit the groups.",
         inputSchema = WorkspaceCommandSchema(properties = buildJsonObject {
-            putJsonObject("path") { put("type", "string") }
-            putJsonObject("state") { put("type", "string") }
+            put("path", schemaString())
+            put("state", schemaString())
         }, required = listOf("path", "state")), hints = MUTATING,
     ) { request -> mutationResult {
         val (result, report) = physics.importPhysics(request.requiredString("path"), request.requiredString("state"))
-        kotlinx.serialization.json.JsonObject(result.toJson() + report)
+        JsonObject(result.toJson() + report)
     } }
 
     catalog.register(
@@ -416,13 +428,10 @@ private fun registerCatalogPhysicsCommands(catalog: WorkspaceCommands, physics: 
         description = "Scale a group's outputs so a standard head sway (the panel's response curve: pulled fully right for 1 s, then let go) swings each output to target percent of its parameter's end (default 100). Outputs that do not move keep their scale. " +
             "observed_peaks fits to a measured response instead of the standard sway: keys are output indexes (\"0\", \"1\"...), each mapped to the reach physics_audition reported as peaks (1 = the parameter's end), as the panel's Fit after dragging the pendulum. At least one output must have moved.",
         inputSchema = WorkspaceCommandSchema(properties = buildJsonObject {
-            putJsonObject("id") { put("type", "string") }
-            putJsonObject("target") { put("type", "number"); put("minimum", 10); put("maximum", 300) }
-            putJsonObject("observed_peaks") {
-                put("type", "object"); put("minProperties", 1)
-                putJsonObject("additionalProperties") { put("type", "number"); put("minimum", 0) }
-            }
-            putJsonObject("state") { put("type", "string") }
+            put("id", schemaString())
+            put("target", schemaNumber(10.0, 300.0))
+            put("observed_peaks", schemaMap(schemaNumber(minimum = 0.0), minProperties = 1))
+            put("state", schemaString())
         }, required = listOf("id", "state")), hints = MUTATING,
     ) { request -> mutationResult {
         val target = (request.arguments.get("target")?.jsonPrimitive?.floatOrNull ?: 100f) / 100f
@@ -449,9 +458,9 @@ private fun registerCatalogSwingCommands(catalog: WorkspaceCommands, swing: Work
         name = "swing_delete",
         description = "Delete a swing by ID. bake=true first writes its current forms as ordinary keys and keeps its pendulum, so the motion can be edited by hand; otherwise its generated axes and created parameters go with it.",
         inputSchema = WorkspaceCommandSchema(properties = buildJsonObject {
-            putJsonObject("id") { put("type", "string") }
-            putJsonObject("bake") { put("type", "boolean") }
-            putJsonObject("state") { put("type", "string") }
+            put("id", schemaString())
+            put("bake", schemaBool())
+            put("state", schemaString())
         }, required = listOf("id", "state")), hints = MUTATING,
     ) { request -> mutationResult {
         swing.deleteSwing(request.requiredString("id"), request.arguments.get("bake")?.jsonPrimitive?.booleanOrNull ?: false,
@@ -463,7 +472,7 @@ private fun registerCatalogAssetCommands(catalog: WorkspaceCommands, asset: Work
     catalog.register(
         name = "asset_inspect",
         description = "Inspect actual staged PNG pixels, spatial placement and transparency counts. Use for quick usability/alpha diagnosis, then trial assembly. Overlapping hair, minor tone differences and hidden-root/edge variation are not automatic rejection reasons; judge depth, seams and intended motion in composition.",
-        inputSchema = WorkspaceCommandSchema(properties = buildJsonObject { putJsonObject("asset_id") { put("type", "string") } }, required = listOf("asset_id")),
+        inputSchema = WorkspaceCommandSchema(properties = buildJsonObject { put("asset_id", schemaString()) }, required = listOf("asset_id")),
         hints = READ_ONLY,
     ) { request ->
         try {
@@ -525,9 +534,9 @@ private fun registerCatalogSourceCommands(catalog: WorkspaceCommands, source: Wo
 		description = "Delete a layer: its pixels leave the project and its meshes leave the rig, with the glue, masks, paths and weights on them; a layer the generators read leaves their input, so the rig regenerates without it. One undoable history edit (history_checkout brings it back). The last layer cannot be deleted.",
 		inputSchema = WorkspaceCommandSchema(
 			properties = buildJsonObject {
-				putJsonObject("layer_id") { put("type", "string"); put("description", "Stable layer ID to delete") }
-				putJsonObject("state") { put("type", "string"); put("description", "Opaque state from workspace_inspect or the preceding result") }
-				putJsonObject("task_id") { put("type", "string"); put("description", "Optional long-task correlation ID") }
+				put("layer_id", schemaString(description = "Stable layer ID to delete"))
+				put("state", schemaString(description = "Opaque state from workspace_inspect or the preceding result"))
+				put("task_id", schemaString(description = "Optional long-task correlation ID"))
 			},
 			required = listOf("layer_id", "state"),
 		),
@@ -543,115 +552,113 @@ private fun registerCatalogSourceCommands(catalog: WorkspaceCommands, source: Wo
 	}
 }
 
+private fun JsonObject.withDefault(value: JsonPrimitive): JsonObject = JsonObject(this + ("default" to value))
+private fun JsonObject.withDefault(value: String): JsonObject = withDefault(JsonPrimitive(value))
+private fun JsonObject.withDefault(value: Number): JsonObject = withDefault(JsonPrimitive(value))
+private fun JsonObject.withDefault(value: Boolean): JsonObject = withDefault(JsonPrimitive(value))
+
+private fun plainSchemaObj(
+    required: List<String> = emptyList(),
+    description: String? = null,
+    properties: MutableMap<String, JsonObject>.() -> Unit,
+): JsonObject = buildJsonObject {
+    put("type", "object")
+    description?.let { put("description", it) }
+    put("properties", JsonObject(LinkedHashMap<String, JsonObject>().apply(properties)))
+    if (required.isNotEmpty()) put("required", JsonArray(required.map(::JsonPrimitive)))
+}
+
 private fun physicsPutSchema(): WorkspaceCommandSchema = WorkspaceCommandSchema(
     properties = buildJsonObject {
-        listOf("id", "name", "state", "task_id").forEach { key -> putJsonObject(key) { put("type", "string") } }
-        putJsonObject("enabled") { put("type", "boolean") }
-        fun JsonObjectBuilder.type() = putJsonObject("type") { put("type", "string"); putJsonArray("enum") { add("x"); add("angle") }
-            put("description", "x: sideways travel; angle: tilt") }
-        putJsonObject("inputs") { put("type", "array"); put("maxItems", 16)
-            put("description", "What moves the root. Weight is % of the normalized range")
-            putJsonObject("items") { put("type", "object"); putJsonObject("properties") {
-                putJsonObject("parameter") { put("type", "string") }
-                putJsonObject("weight") { put("type", "number"); put("minimum", 0); put("maximum", 100) }
-                type(); putJsonObject("reflect") { put("type", "boolean") }
-            }; putJsonArray("required") { add("parameter") } } }
-        putJsonObject("outputs") { put("type", "array"); put("maxItems", 16)
-            putJsonObject("items") { put("type", "object"); putJsonObject("properties") {
-                putJsonObject("parameter") { put("type", "string") }
-                putJsonObject("vertex") { put("type", "integer"); put("minimum", 1); put("maximum", 16) }
-                putJsonObject("scale") { put("type", "number"); put("description", "Parameter units per radian of the segment's swing") }
-                putJsonObject("weight") { put("type", "number"); put("minimum", 0); put("maximum", 100) }
-                putJsonObject("reflect") { put("type", "boolean") }
-            }; putJsonArray("required") { add("parameter") } } }
-        putJsonObject("segments") { put("type", "array"); put("minItems", 1); put("maxItems", 16)
-            put("description", "Root to tip; omitted fields keep the current segment's")
-            putJsonObject("items") { put("type", "object"); putJsonObject("properties") {
-                putJsonObject("length") { put("type", "number"); put("exclusiveMinimum", 0) }
-                putJsonObject("mobility") { put("type", "number"); put("minimum", 0); put("maximum", 1); put("description", "Shakiness") }
-                putJsonObject("delay") { put("type", "number"); put("exclusiveMinimum", 0); put("description", "Reaction speed; higher reacts faster") }
-                putJsonObject("acceleration") { put("type", "number"); put("minimum", 0); put("description", "Settling speed") }
-            } } }
-        putJsonObject("segment_count") { put("type", "integer"); put("minimum", 1); put("maximum", 16); put("description", "Resize the strand, copying the last segment") }
-        putJsonObject("length") { put("type", "number"); put("exclusiveMinimum", 0) }
-        putJsonObject("mobility") { put("type", "number"); put("minimum", 0); put("maximum", 1) }
-        putJsonObject("delay") { put("type", "number"); put("exclusiveMinimum", 0) }
-        putJsonObject("acceleration") { put("type", "number"); put("minimum", 0) }
-        putJsonObject("output_scale") { put("type", "number") }
-        putJsonObject("normalization") { put("type", "object"); put("description", "Span a full-range input maps to")
-            putJsonObject("properties") { listOf("position", "angle").forEach { key -> putJsonObject(key) { put("type", "object")
-                putJsonObject("properties") { listOf("min", "default", "max").forEach { putJsonObject(it) { put("type", "number") } } } } } } }
+        listOf("id", "name", "state", "task_id").forEach { put(it, schemaString()) }
+        put("enabled", schemaBool())
+        put("inputs", schemaArray(plainSchemaObj(listOf("parameter")) {
+            put("parameter", schemaString())
+            put("weight", schemaNumber(0.0, 100.0))
+            put("type", schemaEnum(listOf("x", "angle"), "x: sideways travel; angle: tilt"))
+            put("reflect", schemaBool())
+        }, maxItems = 16, description = "What moves the root. Weight is % of the normalized range"))
+        put("outputs", schemaArray(plainSchemaObj(listOf("parameter")) {
+            put("parameter", schemaString())
+            put("vertex", schemaInt(1, 16))
+            put("scale", schemaNumber(description = "Parameter units per radian of the segment's swing"))
+            put("weight", schemaNumber(0.0, 100.0))
+            put("reflect", schemaBool())
+        }, maxItems = 16))
+        put("segments", schemaArray(plainSchemaObj {
+            put("length", schemaNumber(exclusiveMinimum = 0.0))
+            put("mobility", schemaNumber(0.0, 1.0, description = "Shakiness"))
+            put("delay", schemaNumber(exclusiveMinimum = 0.0, description = "Reaction speed; higher reacts faster"))
+            put("acceleration", schemaNumber(minimum = 0.0, description = "Settling speed"))
+        }, minItems = 1, maxItems = 16, description = "Root to tip; omitted fields keep the current segment's"))
+        put("segment_count", schemaInt(1, 16, "Resize the strand, copying the last segment"))
+        put("length", schemaNumber(exclusiveMinimum = 0.0))
+        put("mobility", schemaNumber(0.0, 1.0))
+        put("delay", schemaNumber(exclusiveMinimum = 0.0))
+        put("acceleration", schemaNumber(minimum = 0.0))
+        put("output_scale", schemaNumber())
+        put("normalization", plainSchemaObj(description = "Span a full-range input maps to") {
+            listOf("position", "angle").forEach { key ->
+                put(key, plainSchemaObj { listOf("min", "default", "max").forEach { put(it, schemaNumber()) } })
+            }
+        })
     },
     required = listOf("id", "state"),
 )
 
 private fun swingSchema(): WorkspaceCommandSchema = WorkspaceCommandSchema(
     properties = buildJsonObject {
-        listOf("id", "name", "state", "task_id").forEach { key -> putJsonObject(key) { put("type", "string") } }
-        putJsonObject("targets") { put("type", "array"); put("minItems", 1); putJsonObject("items") { put("type", "string") }
-            put("description", "Warp or mesh IDs; meshes sharing a parent are wrapped in one Warp") }
-        fun JsonObjectBuilder.shapeFields() {
-            putJsonObject("magnitude") { put("type", "number"); put("minimum", 0); put("maximum", 0.7); put("description", "Tip travel at ±1 as a fraction of the pinned-edge-to-tip length") }
-            putJsonObject("lift") { put("type", "number"); put("minimum", -0.5); put("maximum", 0.5); put("description", "Extra rise (+) or droop (-) of a bending tip at ±1") }
-            putJsonObject("softness") { put("type", "number"); put("minimum", 0); put("maximum", 1); put("description", "0 bends evenly; 1 keeps the root stiff") }
-            putJsonObject("zoom") { put("type", "number"); put("minimum", -0.5); put("maximum", 0.5); put("description", "Tip width change at ±1") }
-            putJsonObject("parallel") { put("type", "number"); put("minimum", 0); put("maximum", 1)
-                put("description", "0 swings the lattice like one board (tip edge tilts); 1 keeps the tip edge level, columns swaying side by side like separate strands") }
-            putJsonObject("flip") { put("type", "boolean") }
-            putJsonObject("physics") { put("type", "object"); put("description", "Pendulum override; omit to size it from the target")
-                putJsonObject("properties") { listOf("length", "mobility", "delay", "acceleration", "output_scale").forEach { key -> putJsonObject(key) { put("type", "number") } } } }
+        listOf("id", "name", "state", "task_id").forEach { put(it, schemaString()) }
+        put("targets", schemaArray(schemaString(), minItems = 1,
+            description = "Warp or mesh IDs; meshes sharing a parent are wrapped in one Warp"))
+        fun MutableMap<String, JsonObject>.motionFields() {
+            put("kind", schemaEnum(listOf("lateral", "vertical")))
+            put("segments", schemaInt(1, 3))
+            put("parameters", schemaArray(schemaString(), minItems = 1, maxItems = 3, description = "One per segment, root first"))
+            put("magnitude", schemaNumber(0.0, 0.7, description = "Tip travel at ±1 as a fraction of the pinned-edge-to-tip length"))
+            put("lift", schemaNumber(-0.5, 0.5, description = "Extra rise (+) or droop (-) of a bending tip at ±1"))
+            put("softness", schemaNumber(0.0, 1.0, description = "0 bends evenly; 1 keeps the root stiff"))
+            put("zoom", schemaNumber(-0.5, 0.5, description = "Tip width change at ±1"))
+            put("parallel", schemaNumber(0.0, 1.0,
+                description = "0 swings the lattice like one board (tip edge tilts); 1 keeps the tip edge level, columns swaying side by side like separate strands"))
+            put("flip", schemaBool())
+            put("physics", plainSchemaObj(description = "Pendulum override; omit to size it from the target") {
+                listOf("length", "mobility", "delay", "acceleration", "output_scale").forEach { put(it, schemaNumber()) }
+            })
         }
-        fun JsonObjectBuilder.motionFields() {
-            putJsonObject("kind") { put("type", "string"); putJsonArray("enum") { add("lateral"); add("vertical") } }
-            putJsonObject("segments") { put("type", "integer"); put("minimum", 1); put("maximum", 3) }
-            putJsonObject("parameters") { put("type", "array"); put("minItems", 1); put("maxItems", 3); putJsonObject("items") { put("type", "string") }
-                put("description", "One per segment, root first") }
-            shapeFields()
-        }
-        motionFields()
-        putJsonObject("motions") { put("type", "array"); put("minItems", 1); put("maxItems", 2)
-            put("description", "One entry per direction; replaces the flat kind/segments/shape fields")
-            putJsonObject("items") { put("type", "object"); putJsonObject("properties") { motionFields() } } }
-        putJsonObject("fulcrum") { put("type", "string"); putJsonArray("enum") { listOf("auto", "top", "bottom", "left", "right").forEach { add(it) } }
-            put("description", "Pinned lattice edge; auto hangs tall targets from the top and pivots wide ones on the side nearer the body center") }
-        putJsonObject("tilt") { put("type", "number"); put("minimum", -75); put("maximum", 75)
-            put("description", "Degrees the swing rectangle turns about the pinned edge's midpoint, for art hanging at a slant; + turns the tip toward the right end of a top/bottom edge or the bottom end of a side edge") }
-        putJsonObject("offset_along") { put("type", "number"); put("minimum", -1); put("maximum", 1)
-            put("description", "Moves the swing rectangle's pinned edge toward the tip, in pinned-edge-to-tip lengths; what lies behind it stays put") }
-        putJsonObject("offset_across") { put("type", "number"); put("minimum", -1); put("maximum", 1)
-            put("description", "Moves the swing rectangle along its pinned edge, in edge widths; + toward the right end of a top/bottom edge or the bottom end of a side edge") }
-        putJsonObject("preset") { put("type", "string"); putJsonArray("enum") { listOf("hair", "accessory", "cloth").forEach { add(it) } } }
-        putJsonObject("physics_enabled") { put("type", "boolean"); put("description", "Default true: generate the pendulums") }
+        val fields = LinkedHashMap<String, JsonObject>().apply { motionFields() }
+        fields.forEach { (k, v) -> put(k, v) }
+        put("motions", schemaArray(plainSchemaObj { motionFields() }, minItems = 1, maxItems = 2,
+            description = "One entry per direction; replaces the flat kind/segments/shape fields"))
+        put("fulcrum", schemaEnum(listOf("auto", "top", "bottom", "left", "right"),
+            "Pinned lattice edge; auto hangs tall targets from the top and pivots wide ones on the side nearer the body center"))
+        put("tilt", schemaNumber(-75.0, 75.0,
+            description = "Degrees the swing rectangle turns about the pinned edge's midpoint, for art hanging at a slant; + turns the tip toward the right end of a top/bottom edge or the bottom end of a side edge"))
+        put("offset_along", schemaNumber(-1.0, 1.0,
+            description = "Moves the swing rectangle's pinned edge toward the tip, in pinned-edge-to-tip lengths; what lies behind it stays put"))
+        put("offset_across", schemaNumber(-1.0, 1.0,
+            description = "Moves the swing rectangle along its pinned edge, in edge widths; + toward the right end of a top/bottom edge or the bottom end of a side edge"))
+        put("preset", schemaEnum(listOf("hair", "accessory", "cloth")))
+        put("physics_enabled", schemaBool("Default true: generate the pendulums"))
     },
     required = listOf("id", "targets", "state"),
 )
 
 private fun pngImportSchema(): WorkspaceCommandSchema = WorkspaceCommandSchema(
 	properties = buildJsonObject {
-        putJsonObject("state") { put("type", "string") }
-        putJsonObject("png_path") { put("type", "string"); put("description", "Absolute local PNG path from the image generator; avoids transferring base64 through model context") }
-        putJsonObject("reference_id") { put("type", "string"); put("description", "Reference package from asset_prepare_reference. V2 import keeps raw PNG, removes declared matte, and requires asset_register before adding a layer.") }
+        put("state", schemaString())
+        put("png_path", schemaString(description = "Absolute local PNG path from the image generator; avoids transferring base64 through model context"))
+        put("reference_id", schemaString(description = "Reference package from asset_prepare_reference. V2 import keeps raw PNG, removes declared matte, and requires asset_register before adding a layer."))
         put("processing", processingSchema())
-        putJsonObject("solid_background") { put("type", "string"); put("pattern", "^#[0-9a-fA-F]{6}$"); put("description", "Actual generated matte color. Default generation to pure white #FFFFFF for dark hair or pure black #000000 for light hair to avoid colored fringe; do not guess or automatically strip alpha when omitted. Removes only border-connected near-color pixels, not a baked checkerboard. Inspect remaining matte in composition.") }
-        putJsonObject("background_tolerance") { put("type", "integer"); put("minimum", 0); put("maximum", 64); put("default", 16) }
-        putJsonObject("require_transparency") { put("type", "boolean"); put("description", "Set true for separated hair: reject fully opaque or empty results after cleanup.") }
-
-		putJsonObject("png_base64") {
-			put("type", "string")
-			put("description", "PNG bytes encoded as Base64, optionally as a data:image/png;base64 URI")
-		}
-		putJsonObject("source_pixel_rect") {
-			put("type", "object")
-			put("description", "Optional crop rectangle in the referenced View's pixel coordinates")
-			putJsonObject("properties") {
-				listOf("left", "top", "width", "height").forEach { name ->
-					putJsonObject(name) { put("type", "integer") }
-				}
-			}
-			putJsonArray("required") {
-				listOf("left", "top", "width", "height").forEach { add(JsonPrimitive(it)) }
-			}
-		}
+        put("solid_background", schemaString(pattern = "^#[0-9a-fA-F]{6}$",
+            description = "Actual generated matte color. Default generation to pure white #FFFFFF for dark hair or pure black #000000 for light hair to avoid colored fringe; do not guess or automatically strip alpha when omitted. Removes only border-connected near-color pixels, not a baked checkerboard. Inspect remaining matte in composition."))
+        put("background_tolerance", schemaInt(0, 64).withDefault(16))
+        put("require_transparency", schemaBool("Set true for separated hair: reject fully opaque or empty results after cleanup."))
+		put("png_base64", schemaString(description = "PNG bytes encoded as Base64, optionally as a data:image/png;base64 URI"))
+		put("source_pixel_rect", plainSchemaObj(listOf("left", "top", "width", "height"),
+			"Optional crop rectangle in the referenced View's pixel coordinates") {
+			listOf("left", "top", "width", "height").forEach { put(it, schemaInt()) }
+		})
 	},
 	required = listOf("state", "reference_id"),
 )
@@ -667,203 +674,92 @@ private fun parameterUpdateSchema(): WorkspaceCommandSchema = WorkspaceCommandSc
 )
 
 private fun parameterProperties(includeRequiredValues: Boolean): JsonObject = buildJsonObject {
-	putJsonObject("parameter_id") {
-		put("type", "string")
-		put("description", "Stable Cubism ID. Creation accepts 1-64 ASCII letters/digits/underscores and must start with a letter")
-	}
-	putJsonObject("state") {
-		put("type", "string")
-		put("description", "Opaque state from workspace_inspect or the preceding result")
-	}
-	putJsonObject("name") { put("type", "string") }
-	putJsonObject("min") { put("type", "number"); if (includeRequiredValues) put("default", -1) }
-	putJsonObject("max") { put("type", "number"); if (includeRequiredValues) put("default", 1) }
-	putJsonObject("default") { put("type", "number"); if (includeRequiredValues) put("default", 0) }
-	putJsonObject("kind") {
-		put("type", "string")
-		putJsonArray("enum") { listOf("normal", "blend_shape").forEach { add(JsonPrimitive(it)) } }
-		if (includeRequiredValues) put("default", "normal")
-	}
-	putJsonObject("repeat") { put("type", "boolean"); if (includeRequiredValues) put("default", false) }
-	putJsonObject("task_id") { put("type", "string") }
+	put("parameter_id", schemaString(description = "Stable Cubism ID. Creation accepts 1-64 ASCII letters/digits/underscores and must start with a letter"))
+	put("state", schemaString(description = "Opaque state from workspace_inspect or the preceding result"))
+	put("name", schemaString())
+	put("min", schemaNumber().let { if (includeRequiredValues) it.withDefault(-1) else it })
+	put("max", schemaNumber().let { if (includeRequiredValues) it.withDefault(1) else it })
+	put("default", schemaNumber().let { if (includeRequiredValues) it.withDefault(0) else it })
+	put("kind", schemaEnum(listOf("normal", "blend_shape")).let { if (includeRequiredValues) it.withDefault("normal") else it })
+	put("repeat", schemaBool().let { if (includeRequiredValues) it.withDefault(false) else it })
+	put("task_id", schemaString())
 }
 
 private fun addLayerSchema(): WorkspaceCommandSchema = WorkspaceCommandSchema(
 	properties = buildJsonObject {
-        putJsonObject("registration_id") { put("type", "string"); put("description", "Required for reference-package assets; immutable absolute placement from asset_register") }
-		putJsonObject("asset_id") { put("type", "string") }
-		putJsonObject("state") {
-			put("type", "string")
-			put("description", "Opaque state from workspace_inspect or the preceding result")
-		}
-		putJsonObject("name") { put("type", "string") }
-		putJsonObject("layer_id") {
-			put("type", "string")
-			put("description", "Optional stable ID; a unique agent: ID is generated when omitted")
-		}
-		putJsonObject("group_path") { put("type", "string") }
-		putJsonObject("semantic_tag") {
-			put("type", "string")
-			put("description", "SemanticTag enum name in lowercase, for example front_hair")
-			put("default", "unknown")
-		}
-		putJsonObject("side") {
-			put("type", "string")
-			putJsonArray("enum") { listOf("left", "right", "none").forEach { add(JsonPrimitive(it)) } }
-			put("default", "none")
-		}
-		putJsonObject("insertion") {
-			put("type", "object")
-			put("description", "Painter-order placement: top, bottom, above or below a stable layer ID")
-			putJsonObject("properties") {
-				putJsonObject("mode") {
-					put("type", "string")
-					putJsonArray("enum") { listOf("top", "bottom", "above", "below").forEach { add(JsonPrimitive(it)) } }
-				}
-				putJsonObject("reference_layer_id") { put("type", "string") }
-			}
-			putJsonArray("required") { add(JsonPrimitive("mode")) }
-		}
-		putJsonObject("visible") { put("type", "boolean"); put("default", true) }
-		putJsonObject("opacity") { put("type", "number"); put("minimum", 0); put("maximum", 1); put("default", 1) }
-		putJsonObject("trim_transparent") {
-			put("type", "boolean")
-			put("default", true)
-			put("description", "Crop transparent padding after mapping the complete PNG to canvas units")
-		}
-		putJsonObject("parent_deformer_id") { put("type", "string") }
-		putJsonObject("task_id") { put("type", "string") }
+		put("registration_id", schemaString(description = "Required for reference-package assets; immutable absolute placement from asset_register"))
+		put("asset_id", schemaString())
+		put("state", schemaString(description = "Opaque state from workspace_inspect or the preceding result"))
+		put("name", schemaString())
+		put("layer_id", schemaString(description = "Optional stable ID; a unique agent: ID is generated when omitted"))
+		put("group_path", schemaString())
+		put("semantic_tag", schemaString(description = "SemanticTag enum name in lowercase, for example front_hair").withDefault("unknown"))
+		put("side", schemaEnum(listOf("left", "right", "none")).withDefault("none"))
+		put("insertion", plainSchemaObj(listOf("mode"), "Painter-order placement: top, bottom, above or below a stable layer ID") {
+			put("mode", schemaEnum(listOf("top", "bottom", "above", "below")))
+			put("reference_layer_id", schemaString())
+		})
+		put("visible", schemaBool().withDefault(true))
+		put("opacity", schemaNumber(0.0, 1.0).withDefault(1))
+		put("trim_transparent", schemaBool("Crop transparent padding after mapping the complete PNG to canvas units").withDefault(true))
+		put("parent_deformer_id", schemaString())
+		put("task_id", schemaString())
 	},
 	required = listOf("asset_id", "state", "name"),
 )
 
 private fun viewSchema(includeBackground: Boolean, includeFocus: Boolean = false): WorkspaceCommandSchema = WorkspaceCommandSchema(
 	properties = buildJsonObject {
-		putJsonObject("layer_id") {
-			put("type", "string")
-			put("description", "Stable layer ID returned by project_list_layers")
-		}
+		put("layer_id", schemaString(description = "Stable layer ID returned by project_list_layers"))
 		if (includeBackground) {
-			putJsonObject("background") {
-				put("type", "string")
-				putJsonArray("enum") {
-					add(JsonPrimitive("transparent"))
-					add(JsonPrimitive("checkerboard"))
-				}
-				put("default", "transparent")
-			}
+			put("background", schemaEnum(listOf("transparent", "checkerboard")).withDefault("transparent"))
 		}
 		if (includeFocus) {
-			putJsonObject("object_scale") {
-				put("type", "number")
-				put("minimum", 0.05)
-				put("maximum", 4.0)
-				put("default", 0.65)
-				put("description", "Fraction of the fitted view occupied by the focused layer; values below 1 show surroundings")
-			}
-			putJsonObject("aspect_ratio") {
-				put("type", "number")
-				put("minimum", 0.1)
-				put("maximum", 10.0)
-				put("default", 1.0)
-				put("description", "Output frame width divided by height; the layer is fitted without stretching")
-			}
+			put("object_scale", schemaNumber(0.05, 4.0,
+				description = "Fraction of the fitted view occupied by the focused layer; values below 1 show surroundings").withDefault(0.65))
+			put("aspect_ratio", schemaNumber(0.1, 10.0,
+				description = "Output frame width divided by height; the layer is fitted without stretching").withDefault(1.0))
 		}
-		putJsonObject("target_long_edge") {
-			put("type", "integer")
-			put("minimum", 128)
-			put("maximum", 4096)
-			put("default", 1024)
-			put("description", "Requested PNG long edge in pixels; independent of canvas units")
-		}
-		putJsonObject("max_bytes") {
-			put("type", "integer")
-			put("minimum", 65536)
-			put("maximum", 16777216)
-			put("default", 4194304)
-			put("description", "Maximum encoded PNG bytes; resolution is reduced without changing canvas placement when necessary")
-		}
+		put("target_long_edge", schemaInt(128, 4096, "Requested PNG long edge in pixels; independent of canvas units").withDefault(1024))
+		put("max_bytes", schemaInt(65536, 16777216,
+			"Maximum encoded PNG bytes; resolution is reduced without changing canvas placement when necessary").withDefault(4194304))
 	},
 	required = listOf("layer_id"),
 )
 
 private fun modelViewSchema(): WorkspaceCommandSchema = WorkspaceCommandSchema(
 	properties = buildJsonObject {
-		putJsonObject("annotate_deformer_ids") { put("type","array"); put("maxItems",16); putJsonObject("items") { put("type","string") };put("description","Warp IDs: posed lattice, name and stable ID; [] is a clean image") }
-		putJsonObject("annotate_path_ids") { put("type","array"); put("maxItems",32); putJsonObject("items") { put("type","string") };put("description","Deform Path IDs to overlay on the mesh (e.g. ['path_1'] or ['*'] for all paths, or ['L2']/['L3']); [] is a clean image") }
-		putJsonObject("annotate_path_width") { put("type","boolean"); put("default",false); put("description","Whether to draw influence width boundaries (outer falloff dashed circle) around deform path control points") }
-		putJsonObject("annotate_path_hardness") { put("type","boolean"); put("default",false); put("description","Whether to draw hardness boundaries (inner core solid circle) around deform path control points") }
-		putJsonObject("annotate_path_radius") { put("type","boolean"); put("default",false); put("description","Legacy alias for enabling both annotate_path_width and annotate_path_hardness") }
-		putJsonObject("point_indices") { put("type","boolean");put("default",false) }
-		putJsonObject("reference") {
-			put("type", "object"); put("additionalProperties", false)
-			put("description", "Draw the reference image (layout_set_reference) with the model: over it, under it, or difference - black where they match, " +
-				"with referenceDifference the mean difference 0..1 over pixels either covers; opacity overrides the reference's own (over and under)")
-			putJsonObject("properties") {
-				putJsonObject("mode") { put("type", "string"); putJsonArray("enum") { add(JsonPrimitive("over")); add(JsonPrimitive("under")); add(JsonPrimitive("difference")) } }
-				putJsonObject("opacity") { put("type", "number"); put("minimum", 0); put("maximum", 1) }
-			}
-			putJsonArray("required") { add(JsonPrimitive("mode")) }
-		}
-		putJsonObject("density") { put("type", "boolean"); put("default", false)
-			put("description", "Texture density heatmap: tint each layer by its texture pixels per canvas unit - blue at 1/4 or less, green at 1, orange at 4 or more - and list them in texelDensity") }
-		putJsonObject("parameters") {
-			put("type", "object")
-			put("description", "Cubism parameter ID to value, for example {ParamAngleX: 10.0}. Omitted parameters render at their defaults, not at the authored pose; read workspace_inspect scope=preview and pass its values to start from it. Rendering never changes the authored pose.")
-			putJsonObject("additionalProperties") { put("type", "number") }
-		}
-		putJsonObject("include_layer_ids") {
-			put("type", "array")
-			put("description", "Exact layer IDs to composite. Omit to follow the active canvas's local visibility, so layers the user hid, layers under a hidden deformer and layers outside a solo are missing; pass IDs for a result independent of the canvas. [] renders no model layers.")
-			putJsonObject("items") { put("type", "string") }
-		}
-		putJsonObject("annotate_layer_ids") {
-			put("type", "array")
-			put("description", "Layer IDs to label and outline at their deformed positions")
-			putJsonObject("items") { put("type", "string") }
-		}
-		putJsonObject("viewport") {
-			put("type", "object")
-			put("description", "Required camera: {mode:canvas_rect,left,top,width,height} or {mode:focus_layers,layer_ids,object_scale,aspect_ratio}")
-			putJsonObject("properties") {
-				putJsonObject("mode") {
-					put("type", "string")
-					putJsonArray("enum") {
-						add(JsonPrimitive("canvas_rect"))
-						add(JsonPrimitive("focus_layers"))
-					}
-				}
-				listOf("left", "top", "width", "height", "object_scale", "aspect_ratio").forEach { name ->
-					putJsonObject(name) { put("type", "number") }
-				}
-				putJsonObject("layer_ids") {
-					put("type", "array")
-					putJsonObject("items") { put("type", "string") }
-				}
-			}
-			putJsonArray("required") { add(JsonPrimitive("mode")) }
-		}
-		putJsonObject("background") {
-			put("type", "string")
-			putJsonArray("enum") {
-				add(JsonPrimitive("transparent"))
-				add(JsonPrimitive("checkerboard"))
-			}
-			put("default", "transparent")
-		}
-		putJsonObject("target_long_edge") {
-			put("type", "integer")
-			put("minimum", 128)
-			put("maximum", 4096)
-			put("default", 1024)
-			put("description", "Requested PNG long edge in pixels; independent of canvas units")
-		}
-		putJsonObject("max_bytes") {
-			put("type", "integer")
-			put("minimum", 65536)
-			put("maximum", 16777216)
-			put("default", 4194304)
-		}
+		put("annotate_deformer_ids", schemaArray(schemaString(), maxItems = 16,
+			description = "Warp IDs: posed lattice, name and stable ID; [] is a clean image"))
+		put("annotate_path_ids", schemaArray(schemaString(), maxItems = 32,
+			description = "Deform Path IDs to overlay on the mesh (e.g. ['path_1'] or ['*'] for all paths, or ['L2']/['L3']); [] is a clean image"))
+		put("annotate_path_width", schemaBool("Whether to draw influence width boundaries (outer falloff dashed circle) around deform path control points").withDefault(false))
+		put("annotate_path_hardness", schemaBool("Whether to draw hardness boundaries (inner core solid circle) around deform path control points").withDefault(false))
+		put("annotate_path_radius", schemaBool("Legacy alias for enabling both annotate_path_width and annotate_path_hardness").withDefault(false))
+		put("point_indices", schemaBool().withDefault(false))
+		put("reference", schemaObject(
+			required = listOf("mode"),
+			description = "Draw the reference image (layout_set_reference) with the model: over it, under it, or difference - black where they match, " +
+				"with referenceDifference the mean difference 0..1 over pixels either covers; opacity overrides the reference's own (over and under)",
+		) {
+			put("mode", schemaEnum(listOf("over", "under", "difference")))
+			put("opacity", schemaNumber(0.0, 1.0))
+		})
+		put("density", schemaBool("Texture density heatmap: tint each layer by its texture pixels per canvas unit - blue at 1/4 or less, green at 1, orange at 4 or more - and list them in texelDensity").withDefault(false))
+		put("parameters", schemaMap(schemaNumber(),
+			description = "Cubism parameter ID to value, for example {ParamAngleX: 10.0}. Omitted parameters render at their defaults, not at the authored pose; read workspace_inspect scope=preview and pass its values to start from it. Rendering never changes the authored pose."))
+		put("include_layer_ids", schemaArray(schemaString(),
+			description = "Exact layer IDs to composite. Omit to follow the active canvas's local visibility, so layers the user hid, layers under a hidden deformer and layers outside a solo are missing; pass IDs for a result independent of the canvas. [] renders no model layers."))
+		put("annotate_layer_ids", schemaArray(schemaString(), description = "Layer IDs to label and outline at their deformed positions"))
+		put("viewport", plainSchemaObj(listOf("mode"),
+			"Required camera: {mode:canvas_rect,left,top,width,height} or {mode:focus_layers,layer_ids,object_scale,aspect_ratio}") {
+			put("mode", schemaEnum(listOf("canvas_rect", "focus_layers")))
+			listOf("left", "top", "width", "height", "object_scale", "aspect_ratio").forEach { put(it, schemaNumber()) }
+			put("layer_ids", schemaArray(schemaString()))
+		})
+		put("background", schemaEnum(listOf("transparent", "checkerboard")).withDefault("transparent"))
+		put("target_long_edge", schemaInt(128, 4096, "Requested PNG long edge in pixels; independent of canvas units").withDefault(1024))
+		put("max_bytes", schemaInt(65536, 16777216).withDefault(4194304))
 	},
 	required = listOf("viewport"),
 )

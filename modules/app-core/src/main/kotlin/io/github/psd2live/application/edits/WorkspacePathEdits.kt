@@ -4,9 +4,21 @@ package io.github.psd2live.application
 import io.github.psd2live.core.StableIds
 import io.github.psd2live.core.DeformPathTools
 import io.github.psd2live.core.RigGeometryTools
-import kotlinx.serialization.json.*
-import io.github.psd2live.rig.model.*
-import java.awt.*
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.float
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import io.github.psd2live.rig.model.DeformPath
+import io.github.psd2live.rig.model.DeformPathPoint
+import io.github.psd2live.rig.model.PuppetModel
+import java.awt.BasicStroke
+import java.awt.Color
+import java.awt.Font
+import java.awt.RenderingHints
 import java.awt.geom.Path2D
 import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
@@ -24,18 +36,18 @@ object WorkspacePathEdits {
                 is JsonObject -> {
                     if ("wa" in elem) {
                         DeformPathPoint(
-                            a = elem.getValue("a").jsonPrimitive.int,
-                            b = elem.getValue("b").jsonPrimitive.int,
-                            c = elem.getValue("c").jsonPrimitive.int,
-                            wa = elem.getValue("wa").jsonPrimitive.float,
-                            wb = elem.getValue("wb").jsonPrimitive.float,
-                            wc = elem.getValue("wc").jsonPrimitive.float,
-                            corner = elem["corner"]?.jsonPrimitive?.boolean ?: false,
+                            a = elem.reqInt("a"),
+                            b = elem.reqInt("b"),
+                            c = elem.reqInt("c"),
+                            wa = elem.reqFloat("wa"),
+                            wb = elem.reqFloat("wb"),
+                            wc = elem.reqFloat("wc"),
+                            corner = elem.optBool("corner"),
                         )
                     } else {
-                        val x = elem.getValue("x").jsonPrimitive.float
-                        val y = elem.getValue("y").jsonPrimitive.float
-                        val corner = elem["corner"]?.jsonPrimitive?.boolean ?: false
+                        val x = elem.reqFloat("x")
+                        val y = elem.reqFloat("y")
+                        val corner = elem.optBool("corner")
                         DeformPathTools.bind(vertices, indices, x, y, corner)
                     }
                 }
@@ -43,7 +55,7 @@ object WorkspacePathEdits {
                     require(elem.size >= 2) { "Point coordinate must have at least [x, y]" }
                     val x = elem[0].jsonPrimitive.float
                     val y = elem[1].jsonPrimitive.float
-                    val corner = elem.getOrNull(2)?.jsonPrimitive?.boolean ?: false
+                    val corner = elem.getOrNull(2)?.jsonPrimitive?.content?.toBooleanStrictOrNull() ?: false
                     DeformPathTools.bind(vertices, indices, x, y, corner)
                 }
                 else -> error("Point must be [x, y] or {x, y}")
@@ -59,7 +71,7 @@ object WorkspacePathEdits {
                     elem[0].jsonPrimitive.float to elem[1].jsonPrimitive.float
                 }
                 is JsonObject -> {
-                    elem.getValue("x").jsonPrimitive.float to elem.getValue("y").jsonPrimitive.float
+                    elem.reqFloat("x") to elem.reqFloat("y")
                 }
                 else -> error("Moved point must be [x, y] or {x, y}")
             }
@@ -67,8 +79,8 @@ object WorkspacePathEdits {
     }
 
     fun inspect(model: PuppetModel, arguments: JsonObject): JsonObject {
-        val targetArg = arguments["target"]?.jsonPrimitive?.contentOrNull
-        val pathIdArg = (arguments["path_id"] ?: arguments["id"])?.jsonPrimitive?.contentOrNull
+        val targetArg = arguments.optString("target")
+        val pathIdArg = arguments.optString("path_id") ?: arguments.optString("id")
         val meshId = targetArg?.removePrefix("mesh:")
 
         val filtered = model.deformPaths.filter { path ->
@@ -394,16 +406,16 @@ object WorkspacePathEdits {
     }
 
     fun preview(model: PuppetModel, arguments: JsonObject): JsonObject {
-        val target = arguments.getValue("target").jsonPrimitive.content
+        val target = arguments.reqString("target")
         require(target.startsWith("mesh:")) { "Preview target must be mesh:<id>" }
         val meshId = target.removePrefix("mesh:")
-        val pathId = (arguments["path_id"] ?: arguments["id"])?.jsonPrimitive?.content ?: error("Missing path_id")
-        val moved = parseMovedPoints(arguments.getValue("moved_points").jsonArray)
+        val pathId = arguments.optString("path_id") ?: arguments.optString("id") ?: error("Missing path_id")
+        val moved = parseMovedPoints(arguments.reqArray("moved_points"))
 
-        val customWidth = arguments["width"]?.jsonPrimitive?.floatOrNull
-        val customHardness = arguments["hardness"]?.jsonPrimitive?.floatOrNull
-        val showWidth = arguments["show_width"]?.jsonPrimitive?.booleanOrNull ?: true
-        val showHardness = arguments["show_hardness"]?.jsonPrimitive?.booleanOrNull ?: true
+        val customWidth = arguments.optFloat("width")
+        val customHardness = arguments.optFloat("hardness")
+        val showWidth = arguments.optBool("show_width", default = true)
+        val showHardness = arguments.optBool("show_hardness", default = true)
 
         val drawable = model.drawables.singleOrNull { it.id.raw == meshId } ?: error("Mesh not found: $meshId")
         val mesh = requireNotNull(drawable.mesh) { "Drawable has no mesh" }
@@ -433,7 +445,7 @@ object WorkspacePathEdits {
         val baseBounds = RigGeometryTools.bounds(base)
         val deformedBounds = RigGeometryTools.bounds(deformed)
 
-        val render = arguments["render"]?.jsonPrimitive?.booleanOrNull ?: true
+        val render = arguments.optBool("render", default = true)
         val pngBytes = if (render) {
             try {
                 renderDisplacementPreview(
@@ -468,21 +480,21 @@ object WorkspacePathEdits {
     }
 
     fun createPutCommand(model: PuppetModel, arguments: JsonObject): Pair<String, JsonObject> {
-        val target = arguments.getValue("target").jsonPrimitive.content
+        val target = arguments.reqString("target")
         require(target.startsWith("mesh:")) { "Target must be mesh:<id>" }
         val meshId = target.removePrefix("mesh:")
         val drawable = model.drawables.singleOrNull { it.id.raw == meshId } ?: error("Mesh not found: $meshId")
         val mesh = requireNotNull(drawable.mesh) { "Drawable has no mesh" }
 
-        val id = (arguments["id"] ?: arguments["path_id"])?.jsonPrimitive?.contentOrNull
+        val id = arguments.optString("id") ?: arguments.optString("path_id")
             ?: StableIds.of("path_", arguments) { id -> model.deformPaths.any { it.id == id } }
-        val rawPoints = arguments.getValue("points").jsonArray
+        val rawPoints = arguments.reqArray("points")
         val boundPoints = parsePoints(rawPoints, mesh.positions, mesh.indices)
 
-        val width = arguments["width"]?.jsonPrimitive?.floatOrNull ?: DeformPath.DEFAULT_WIDTH
-        val hardness = arguments["hardness"]?.jsonPrimitive?.floatOrNull ?: DeformPath.DEFAULT_HARDNESS
-        val closed = arguments["closed"]?.jsonPrimitive?.booleanOrNull ?: false
-        val level = arguments["level"]?.jsonPrimitive?.intOrNull ?: 2
+        val width = arguments.optFloat("width") ?: DeformPath.DEFAULT_WIDTH
+        val hardness = arguments.optFloat("hardness") ?: DeformPath.DEFAULT_HARDNESS
+        val closed = arguments.optBool("closed")
+        val level = arguments.optInt("level") ?: 2
 
         val command = buildJsonObject {
             put("op", "path_put"); put("path_units", "cubism")
@@ -514,7 +526,7 @@ object WorkspacePathEdits {
     }
 
     fun createDeleteCommand(arguments: JsonObject): Pair<String, JsonObject> {
-        val pathId = (arguments["path_id"] ?: arguments["id"])?.jsonPrimitive?.content ?: error("Missing path_id")
+        val pathId = arguments.optString("path_id") ?: arguments.optString("id") ?: error("Missing path_id")
         val command = buildJsonObject {
             put("op", "path_delete")
             put("id", pathId)
@@ -523,11 +535,11 @@ object WorkspacePathEdits {
     }
 
     fun createDeformCommand(arguments: JsonObject): JsonObject {
-        val target = arguments.getValue("target").jsonPrimitive.content
+        val target = arguments.reqString("target")
         require(target.startsWith("mesh:")) { "Target must be mesh:<id>" }
-        val pathId = (arguments["path_id"] ?: arguments["id"])?.jsonPrimitive?.content ?: error("Missing path_id")
-        val key = arguments.getValue("key").jsonObject
-        val movedPoints = arguments.getValue("moved_points").jsonArray
+        val pathId = arguments.optString("path_id") ?: arguments.optString("id") ?: error("Missing path_id")
+        val key = arguments.reqObject("key")
+        val movedPoints = arguments.reqArray("moved_points")
 
         return buildJsonObject {
             put("op", "path_deform")
