@@ -85,6 +85,27 @@ internal object CanvasCursors {
         })
     }
 
+    /** Cursor mapping for the unified [TransformCage] handles. */
+    fun cage(handle: CageHandle, angleDeg: Float): Cursor = when (handle) {
+        CageHandle.Body -> Cursor.getPredefinedCursor(Cursor.MOVE_CURSOR)
+        CageHandle.Anchor -> Cursor.getPredefinedCursor(Cursor.CROSSHAIR_CURSOR)
+        is CageHandle.BezierAnchor, is CageHandle.BezierTangent -> Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
+        is CageHandle.Edge -> {
+            val base = when (handle.edge) {
+                CageEdge.LEFT, CageEdge.RIGHT -> 0f
+                CageEdge.TOP, CageEdge.BOTTOM -> 90f
+            }
+            val axis = Math.floorMod(Math.round((base + angleDeg) / 45f), 4)
+            Cursor.getPredefinedCursor(when (axis) {
+                0 -> Cursor.E_RESIZE_CURSOR
+                1 -> Cursor.NW_RESIZE_CURSOR
+                2 -> Cursor.N_RESIZE_CURSOR
+                else -> Cursor.NE_RESIZE_CURSOR
+            })
+        }
+        CageHandle.Rotate, CageHandle.None -> Cursor.getDefaultCursor()
+    }
+
     private fun cursor(name: String, hotX: Int, hotY: Int, paint: (Graphics2D) -> Unit): Cursor {
         val size = Toolkit.getDefaultToolkit().getBestCursorSize(32, 32).let { dim ->
             if (dim.width <= 0 || dim.height <= 0) 32 else maxOf(dim.width, dim.height)

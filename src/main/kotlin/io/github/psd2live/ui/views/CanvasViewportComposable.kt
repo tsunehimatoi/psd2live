@@ -1144,8 +1144,14 @@ fun CanvasViewportComposable(
 				true.also { editor.mirrorKeyform(CanvasEditor.KeyformMirrorAction.TO_OPPOSITE_KEY) }
 			ShortcutAction.SOFT_SELECTION_TOGGLE -> (editor.hierarchyMode == EditHierarchyMode.DEFORM) && true.also { editor.softSelection = !editor.softSelection }
 			ShortcutAction.TEMPORARY_DEFORM -> when {
-				editor.temporaryWarp != null -> { editor.endTemporaryWarp(); true }
-				editor.canBeginTemporaryWarp() -> { editor.beginTemporaryWarp(); true }
+				!editor.showTransformControls && editor.canBeginTemporaryWarp() -> {
+					editor.showTransformControls = true
+					true
+				}
+				editor.canBeginTemporaryWarp() -> {
+					editor.changeTransformCageDivisions(if (editor.transformCageDivisions == 1) 2 else 1)
+					true
+				}
 				else -> false
 			}
 			ShortcutAction.KEYFORM_COPY -> editor.canCopyKeyform() && true.also { editor.copyKeyform() }
@@ -1185,7 +1191,6 @@ fun CanvasViewportComposable(
 			}
 			ShortcutAction.FINISH_PATH -> {
 				when {
-					editor.activeTemporaryWarp() != null -> { editor.endTemporaryWarp(); true }
 					editor.hasActiveInflatePin -> { editor.confirmInflatePin(); true }
 					viewModel.swingSession != null -> { viewModel.commitSwing(); true }
 					editor.hierarchyMode == EditHierarchyMode.PAINT && editor.paintTransform != null -> { editor.applyPaintTransform(); true }

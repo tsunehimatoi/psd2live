@@ -84,7 +84,7 @@ class CanvasUxInteractionTest {
             val preview = requireNotNull(vm.state.value.previewModel)
             val defaults = preview.rig.puppet.parameters.associate { it.id to it.default }
             if (vm.state.value.parameterValues != defaults) {
-                vm.setParameterValuesFromPanel(defaults)
+                vm.setParameterValues(defaults)
                 awaitState(
                     description = "reset parameter values",
                     timeoutMs = 5_000L,
@@ -92,6 +92,10 @@ class CanvasUxInteractionTest {
                 ) { !vm.state.value.poseCommitBusy && !vm.state.value.isBusy }
             }
             val editor = vm.canvasEditorFor(canvasId)
+            editor.selectDeformationParameters(emptyList())
+            editor.showTransformControls = true
+            editor.transformCageDivisions = 1
+            editor.resetTransformCage()
             editor.setHierarchyMode(EditHierarchyMode.DEFORM)
             editor.exitElementFocus()
             editor.activateTool(CanvasTool.SELECT)
@@ -947,6 +951,78 @@ class CanvasUxInteractionTest {
             assertFalse(editor.drawsTransformBox)
             editor.showTransformControls = true
             assertTrue(editor.drawsTransformBox)
+        }
+    }
+
+    @Test
+    fun unifiedTransformCageSupportsModelessBezierAndRigidEditsWithoutFinishButton() = runBlocking {
+        withHeadEditor { vm, editor, viewport ->
+            val (_, layers) = findOverlappingScreenPoint(editor, viewport, minCount = 1)
+            assertTrue(layers.isNotEmpty())
+            val layerA = layers.first()
+
+            editor.objects = setOf(layerA)
+            editor.setHierarchyMode(EditHierarchyMode.DEFORM)
+            editor.activateTool(CanvasTool.SELECT)
+            editor.snapDeformationToKeys = false
+            assertTrue(editor.showTransformControls)
+            assertEquals(1, editor.transformCageDivisions, "Unified TransformCage defaults to clean 1x1")
+
+            // Zero modal "Finish" button in top options; grid selector is exposed right beside Transform Box.
+            val topIds = io.github.psd2live.ui.tooloptions.topOptions(editor).map { it.id }
+            assertFalse("tempWarp.end" in topIds, "Unified TransformCage must not require a modal Finish button")
+            assertTrue("select.showTransformBox" in topIds)
+            assertTrue("cage.divisions" in topIds)
+
+            val cage0 = assertNotNull(editor.activeTransformCage())
+            val tl = assertNotNull(cage0.screenGeometry(viewport).anchors[0 to 0])
+
+            // 1. Direct corner Bezier drag commits immediately on release (1 history step) with zero modal lock.
+            val head0 = workspace.history().headNodeId
+            assertTrue(editor.press(tl, viewport, shift = false, alt = false, ctrl = false))
+            assertTrue(editor.inGesture)
+            editor.move(tl + Offset(-20f, -15f), viewport, shift = false, alt = false, ctrl = false)
+            editor.release()
+            awaitState(
+                description = "unified cage corner warp commit",
+                timeoutMs = 15_000L,
+                failureMessage = { editor.error ?: vm.state.value.errorMessage },
+            ) {
+                workspace.history().headNodeId != head0 &&
+                    !editor.busy && !vm.state.value.isBusy && !vm.state.value.workspaceEditBusy
+            }
+            val warpedCage = assertNotNull(editor.activeTransformCage())
+            assertTrue(warpedCage.warped, "Cage stays in its bent shape across continuous edits")
+            assertTrue(
+                io.github.psd2live.ui.tooloptions.topOptions(editor).any { it.id == "cage.reset" },
+                "Modified cage reveals conditional Reset Box chip",
+            )
+
+            // 2. Immediately follow with whole-box Body move (still no Finish button!).
+            val head1 = workspace.history().headNodeId
+            val geom = warpedCage.screenGeometry(viewport)
+            val bodyPos = geom.anchor + Offset(18f, 18f)
+            assertTrue(editor.press(bodyPos, viewport, shift = false, alt = false, ctrl = false))
+            editor.move(bodyPos + Offset(24f, 12f), viewport, shift = false, alt = false, ctrl = false)
+            editor.release()
+            awaitState(
+                description = "unified cage body move commit",
+                timeoutMs = 15_000L,
+                failureMessage = { editor.error ?: vm.state.value.errorMessage },
+            ) {
+                workspace.history().headNodeId != head1 &&
+                    !editor.busy && !vm.state.value.isBusy && !vm.state.value.workspaceEditBusy
+            }
+
+            // 3. Reset Box snaps cage back to a fresh upright rectangle without undoing edits.
+            editor.resetTransformCage()
+            val resetCage = assertNotNull(editor.activeTransformCage())
+            assertFalse(resetCage.warped)
+            assertEquals(0f, resetCage.frameAngleDeg)
+
+            // 4. Switching divisions to 2x2 immediately produces 3x3=9 Bezier anchors.
+            editor.changeTransformCageDivisions(2)
+            assertEquals(9, editor.temporaryWarpScreen(viewport).size)
         }
     }
 }

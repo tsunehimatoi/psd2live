@@ -673,53 +673,62 @@ internal fun BoxScope.CanvasEditorOverlay(
             }
         }
 
-        // 2b. The temporary warp's lattice, in the mesh look with square control points, as a warp's level-1 lattice.
-        editor.activeTemporaryWarp()?.let { warp ->
-            val pts = editor.temporaryWarpScreen(viewport)
-            val columns = warp.columns + 1
-            val wires = ArrayList<Offset>()
-            pts.indices.forEach { i ->
-                if (i % columns < columns - 1) { wires += pts[i]; wires += pts[i + 1] }
-                if (i + columns < pts.size) { wires += pts[i]; wires += pts[i + columns] }
-            }
-            drawMeshWires(wires, MeshLook.Structure)
-            pts.forEach { p -> drawMeshHandle(p, MeshLook.Structure, colors.accent, selected = false, hovered = false, shape = HandleShape.SQUARE) }
-        }
-
-        // 3. Transform box: solid primary box in Object Focus; sleek thinner solid local box when >=2 vertices selected in Element Focus / Edit.
+        // 3. Unified Transform-Warp Cage (or rigid TransformBox fallback for Rotation Deformers):
+        //    replaces the old overlapping TransformBox + modal TemporaryWarp with one modeless component.
         if (editor.drawsTransformBox) {
-            editor.transformFrame(viewport)?.let { frame ->
-                val localVertexBox = editor.inElementFocus || editor.hierarchyMode == EditHierarchyMode.EDIT
-                if (localVertexBox) {
-                    val b = frame.bounds
-                    rotate(frame.angleDeg, frame.pivot) {
-                        val tl = Offset(b.minX, b.minY)
-                        val sz = Size(b.width, b.height)
-                        drawRect(MeshLook.Halo.copy(alpha = 0.24f), tl, sz, style = Stroke(2.0f, join = StrokeJoin.Round))
-                        drawRect(colors.accent.copy(alpha = 0.72f), tl, sz, style = Stroke(1.1f, join = StrokeJoin.Round))
-                    }
+            val localVertexBox = editor.inElementFocus || editor.hierarchyMode == EditHierarchyMode.EDIT
+            val cage = editor.activeTransformCage()
+            if (cage != null) {
+                val activeOrHovered = if (editor.inGesture && editor.activeCageHandle != CageHandle.None) {
+                    editor.activeCageHandle
+                } else {
+                    editor.hoveredCageHandle
                 }
-                drawTransformBox(
-                    frame,
-                    editor.hoveredHandle,
-                    colors,
+                drawTransformCage(
+                    cage = cage,
+                    viewport = viewport,
+                    hovered = activeOrHovered,
+                    selectedAnchor = editor.selectedCageAnchor,
+                    revealedAnchors = editor.revealedCageAnchors(),
+                    colors = colors,
                     axis = editor.axis.takeIf { editor.inGesture },
                     pointer = editor.cursor,
-                    outline = !localVertexBox,
                     active = editor.inGesture,
+                    localVertexBox = localVertexBox,
                 )
-                // The drag's numbers beside the pointer, in the brush readout's pill.
-                val readout = editor.transformReadout(viewport)
-                val cur = editor.cursor
-                if (readout != null && cur != null) {
-                    val layout = textMeasurer.measure(readout, TextStyle(color = colors.textPrimary, fontSize = 11.sp, fontFamily = FontFamily.Monospace))
-                    val origin = Offset(cur.x + 18f, cur.y + 14f)
-                    val extent = Size(layout.size.width + 14f, layout.size.height + 6f)
-                    drawRoundRect(Color.Black.copy(alpha = 0.3f), origin + Offset(0f, 1f), extent, CornerRadius(5f))
-                    drawRoundRect(colors.panelElevated.copy(alpha = 0.94f), origin, extent, CornerRadius(5f))
-                    drawRoundRect(colors.divider, origin, extent, CornerRadius(5f), style = Stroke(1f))
-                    drawText(layout, topLeft = Offset(origin.x + 7f, origin.y + 3f))
+            } else {
+                editor.transformFrame(viewport)?.let { frame ->
+                    if (localVertexBox) {
+                        val b = frame.bounds
+                        rotate(frame.angleDeg, frame.pivot) {
+                            val tl = Offset(b.minX, b.minY)
+                            val sz = Size(b.width, b.height)
+                            drawRect(MeshLook.Halo.copy(alpha = 0.24f), tl, sz, style = Stroke(2.0f, join = StrokeJoin.Round))
+                            drawRect(colors.accent.copy(alpha = 0.72f), tl, sz, style = Stroke(1.1f, join = StrokeJoin.Round))
+                        }
+                    }
+                    drawTransformBox(
+                        frame,
+                        editor.hoveredHandle,
+                        colors,
+                        axis = editor.axis.takeIf { editor.inGesture },
+                        pointer = editor.cursor,
+                        outline = !localVertexBox,
+                        active = editor.inGesture,
+                    )
                 }
+            }
+            // The drag's numbers beside the pointer, in the brush readout's pill.
+            val readout = editor.transformReadout(viewport)
+            val cur = editor.cursor
+            if (readout != null && cur != null) {
+                val layout = textMeasurer.measure(readout, TextStyle(color = colors.textPrimary, fontSize = 11.sp, fontFamily = FontFamily.Monospace))
+                val origin = Offset(cur.x + 18f, cur.y + 14f)
+                val extent = Size(layout.size.width + 14f, layout.size.height + 6f)
+                drawRoundRect(Color.Black.copy(alpha = 0.3f), origin + Offset(0f, 1f), extent, CornerRadius(5f))
+                drawRoundRect(colors.panelElevated.copy(alpha = 0.94f), origin, extent, CornerRadius(5f))
+                drawRoundRect(colors.divider, origin, extent, CornerRadius(5f), style = Stroke(1f))
+                drawText(layout, topLeft = Offset(origin.x + 7f, origin.y + 3f))
             }
         }
 

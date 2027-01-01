@@ -59,8 +59,9 @@ internal val DEFORMATION_KEY_POLICY = ChoiceOption("deformation.keyPolicy", "edi
     { it.snapDeformationToKeys }, { e, snap -> e.snapDeformationToKeys = snap }, inline = false, place = OptionPlace.BAR,
     description = { _, snap -> tr(if (snap) "editor.deformation.keyPolicy.nearest.desc" else "editor.deformation.keyPolicy.current.desc") }, advanced = true)
 
-internal val TEMPORARY_WARP_DIVISIONS = ChoiceOption("tempWarp.divisions", "editor.tempWarp.divisions", { (1..4).toList() },
-    { _, n -> "$n×$n" }, { it.temporaryWarpDivisions }, { e, n -> e.changeTemporaryWarpDivisions(n) }, place = OptionPlace.BAR)
+internal val TRANSFORM_CAGE_DIVISIONS = ChoiceOption("cage.divisions", "editor.cage.divisions", { (1..4).toList() },
+    { _, n -> "$n×$n" }, { it.transformCageDivisions }, { e, n -> e.changeTransformCageDivisions(n) },
+    inline = false, place = OptionPlace.TOP)
 
 internal val SHOW_TRANSFORM_BOX = ToggleOption("select.showTransformBox", "editor.showTransformBox",
     { it.showTransformControls }, { e, on -> e.showTransformControls = on }, place = OptionPlace.TOP)
@@ -327,7 +328,16 @@ internal fun toolOptions(editor: CanvasEditor): List<ToolOption> = buildList {
     }
     when (editor.hierarchyMode) {
         EditHierarchyMode.SELECT -> {
-            if (editor.tool == CanvasTool.SELECT || editor.tool == CanvasTool.TRANSFORM) add(SHOW_TRANSFORM_BOX)
+            if (editor.tool == CanvasTool.SELECT || editor.tool == CanvasTool.TRANSFORM) {
+                add(SHOW_TRANSFORM_BOX)
+                if (editor.supportsTransformCage()) {
+                    add(TRANSFORM_CAGE_DIVISIONS)
+                    if (editor.transformCage?.isModified == true) {
+                        add(ActionOption("cage.reset", "editor.cage.reset", { it.transformCage?.isModified == true },
+                            { it.resetTransformCage() }, OptionIcon.RESET, place = OptionPlace.TOP))
+                    }
+                }
+            }
             addRigMenuActions(editor)
             val target = editor.selectionTarget()
             if (target != null) {
@@ -646,7 +656,16 @@ private fun MutableList<ToolOption>.addPointModes(editor: CanvasEditor) {
     if (!editing && target != null) { add(GEOMETRY_EDIT_STAGE); add(DEFORMATION_KEY_POLICY); add(GEOMETRY_CORRECTION_MODE) }
     val mesh = target?.kind == "mesh"
     if (mesh && (editor.tool in SELECTION_TOOLS || editor.tool == CanvasTool.TRANSFORM)) add(ELEMENT_MODE)
-    if (editor.tool == CanvasTool.SELECT || editor.tool == CanvasTool.TRANSFORM) add(SHOW_TRANSFORM_BOX)
+    if (editor.tool == CanvasTool.SELECT || editor.tool == CanvasTool.TRANSFORM) {
+        add(SHOW_TRANSFORM_BOX)
+        if (editor.supportsTransformCage()) {
+            add(TRANSFORM_CAGE_DIVISIONS)
+            if (editor.transformCage?.isModified == true) {
+                add(ActionOption("cage.reset", "editor.cage.reset", { it.transformCage?.isModified == true },
+                    { it.resetTransformCage() }, OptionIcon.RESET, place = OptionPlace.TOP))
+            }
+        }
+    }
     when (editor.tool) {
         CanvasTool.BRUSH_SELECT -> add(BRUSH_RADIUS)
         CanvasTool.BRUSH, CanvasTool.SMOOTH -> {
@@ -760,12 +779,6 @@ private fun MutableList<ToolOption>.addPointModes(editor: CanvasEditor) {
             OptionIcon.TOPOLOGY, place = OptionPlace.MENU))
         // The whole mesh, made again from the layer's pixels, beside the edits to its points.
         addLayerActions(editor, editor.targetLayerId(target), target?.id)
-    }
-    if (!editing && editor.activeTemporaryWarp() != null) {
-        add(TEMPORARY_WARP_DIVISIONS)
-        add(ActionOption("tempWarp.end", "editor.tempWarp.end", { true }, { it.endTemporaryWarp() }, OptionIcon.CONFIRM, primary = true, place = OptionPlace.TOP))
-    } else if (!editing && editor.canBeginTemporaryWarp()) {
-        add(ActionOption("tempWarp.begin", "editor.tempWarp.begin", { it.editable }, { it.beginTemporaryWarp() }, OptionIcon.WARP, place = OptionPlace.MENU))
     }
     if (!editing && target != null) {
         addKeyformTools(editor)

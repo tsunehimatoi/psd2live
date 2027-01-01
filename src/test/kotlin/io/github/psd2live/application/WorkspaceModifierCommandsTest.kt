@@ -1318,7 +1318,7 @@ class WorkspaceModifierCommandsTest {
                 val position = if (temporary) {
                     editor.tool = io.github.psd2live.ui.CanvasTool.SELECT
                     editor.beginTemporaryWarp()
-                    editor.temporaryWarpScreen(viewport)[4]
+                    editor.temporaryWarpScreen(viewport)[0]
                 } else {
                     editor.tool = io.github.psd2live.ui.CanvasTool.TRANSFORM
                     assertNotNull(editor.transformFrame(viewport)).bounds.at(androidx.compose.ui.geometry.Offset(1f, 1f))

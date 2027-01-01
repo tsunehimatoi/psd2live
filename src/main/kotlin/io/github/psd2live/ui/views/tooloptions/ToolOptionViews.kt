@@ -185,7 +185,7 @@ internal fun BoxScope.ToolOptionsBar(editor: CanvasEditor, focus: () -> Unit) {
 }
 
 @Composable
-private fun BarOption(editor: CanvasEditor, option: ToolOption, focus: () -> Unit) {
+private fun BarOption(editor: CanvasEditor, option: ToolOption, focus: () -> Unit, rise: Boolean = true) {
     val colors = LocalToolColors.current
     when (option) {
         is SectionOption -> BarDivider()
@@ -198,9 +198,9 @@ private fun BarOption(editor: CanvasEditor, option: ToolOption, focus: () -> Uni
             scrub = { start, dx -> option.scrubbed(start, dx, editor.brushSizeLimit) },
             logarithmic = option.logarithmic,
             onCommit = { option.finish?.invoke(editor); focus() },
-            rise = true,
+            rise = rise,
         )
-        is ChoiceOption<*> -> BarChoice(editor, option, focus)
+        is ChoiceOption<*> -> BarChoice(editor, option, focus, rise = rise)
         is ToggleOption -> BarChip(tr(option.labelKey), selected = option.get(editor), onClick = {
             option.set(editor, !option.get(editor)); focus()
         })
@@ -228,7 +228,7 @@ private fun variantKey(editor: CanvasEditor, index: Int): String =
     ShortcutAction.pickActions.getOrNull(index)?.let(editor.state.keymap::labelFor)?.let { "  ($it)" }.orEmpty()
 
 @Composable
-private fun <T> BarChoice(editor: CanvasEditor, option: ChoiceOption<T>, focus: () -> Unit) {
+private fun <T> BarChoice(editor: CanvasEditor, option: ChoiceOption<T>, focus: () -> Unit, rise: Boolean = true) {
     val current = option.get(editor)
     val choices = option.choices(editor)
     if (option.variant) {
@@ -251,7 +251,7 @@ private fun <T> BarChoice(editor: CanvasEditor, option: ChoiceOption<T>, focus: 
     Box {
         BarChip("${tr(option.labelKey)}  ${option.label(editor, current)}", selected = false, onClick = { open = !open },
             chevron = true, open = open, icon = if (choiceHasIcon(current)) { tint -> ChoiceIcon(current, tint) } else null)
-        FloatingMenu(open, { open = false }, alignment = Alignment.BottomStart, rise = true) {
+        FloatingMenu(open, { open = false }, alignment = if (rise) Alignment.BottomStart else Alignment.TopStart, rise = rise) {
             choices.forEach { choice ->
                 FloatingMenuRadio(option.label(editor, choice), selected = choice == current,
                     onSelect = { option.set(editor, choice); open = false; focus() },
@@ -272,7 +272,7 @@ internal fun ModeBarToolOptions(editor: CanvasEditor, focus: () -> Unit) {
     if (options.isEmpty()) return
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
         BarDivider()
-        options.forEach { option -> BarOption(editor, option, focus) }
+        options.forEach { option -> BarOption(editor, option, focus, rise = false) }
     }
 }
 
