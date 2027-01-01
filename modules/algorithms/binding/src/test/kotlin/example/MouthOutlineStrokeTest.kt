@@ -1,3 +1,4 @@
+/** Verifies traced mouth outline artwork generation, ribbon topology, and closure symmetry. */
 package example
 
 import io.github.psd2live.algorithms.binding.MouthColumn

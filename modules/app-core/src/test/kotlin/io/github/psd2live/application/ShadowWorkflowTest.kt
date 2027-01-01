@@ -1,3 +1,7 @@
+/**
+ * Integration tests covering cast/form/world shadow editing, auto-generation,
+ * baking, depth-split retargeting, export round-trip, and worker resolution.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.*

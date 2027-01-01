@@ -1,3 +1,6 @@
+/**
+ * Renders eye and mouth feature-fit overlays and logs fallback reasons for a sample PSD.
+ */
 package io.github.psd2live.tools
 
 import io.github.psd2live.document.Bounds

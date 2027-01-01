@@ -1,3 +1,4 @@
+/** Verifies scaffold frame context serialization, schema/coordinate validation, and cancellation. */
 package example
 
 import io.github.psd2live.algorithms.binding.Bounds

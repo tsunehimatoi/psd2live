@@ -1,3 +1,7 @@
+/**
+ * Verifies Cubism preview session lifecycle, GPU/native resource ownership,
+ * context-loss fallback, and chunked async texture upload superseding.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

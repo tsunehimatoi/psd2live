@@ -1,3 +1,6 @@
+/**
+ * Verifies live modifier bindings, pasted mesh textures, and reference pins survive ID renames and layer splits.
+ */
 package io.github.psd2live.scenario
 
 import io.github.psd2live.application.WorkspaceInitialModifiers
@@ -9,7 +12,6 @@ import io.github.psd2live.project.ReferencePins
 import io.github.psd2live.ui.EditHierarchyMode
 import io.github.psd2live.ui.canvasGeometryCommand
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.io.TempDir
 import io.github.psd2live.rig.model.RigIrMapper
 import io.github.psd2live.targets.cubism.cmo3.Cmo3Import

@@ -1,3 +1,6 @@
+/**
+ * Gated desktop window activation, GPU receipt, pixel readback, and document-edit latency acceptance tool.
+ */
 package io.github.psd2live.tools
 
 import io.github.psd2live.document.*
@@ -39,7 +42,6 @@ import io.github.psd2live.ui.views.LocalAwtWindow
 import io.github.psd2live.ui.views.PSD2LiveApp
 import io.github.psd2live.util.PresentationMeasurements
 import io.github.psd2live.util.PresentationReceipt
-import io.github.psd2live.util.PresentationToken
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.first

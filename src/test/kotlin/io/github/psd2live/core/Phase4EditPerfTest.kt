@@ -1,3 +1,7 @@
+/**
+ * Verifies direct geometry editing parity, reference-preserving see-through refreshes,
+ * lazy deform stroke command compilation, and incremental transient evaluation.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.core.scene.SceneCommandApplier

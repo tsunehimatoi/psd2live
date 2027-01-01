@@ -1,7 +1,10 @@
+/**
+ * Verifies empty-raster layers survive PSD round-trips, history persistence,
+ * and v3 archiving while corrupted empty blobs are still rejected.
+ */
 package io.github.psd2live.project
 
 import io.github.psd2live.document.*
-import io.github.psd2live.document.RigEditOverlay
 import io.github.psd2live.history.WorkspaceHistoryTree
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject

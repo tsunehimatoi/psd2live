@@ -1,3 +1,7 @@
+/**
+ * Verifies lazy import, mesh/rect packing, budget/auto transitions, undo/redo,
+ * v3 persistence, and export parity for unpacked CMO3 atlas pages.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.application.atlas.WorkspaceTextureEdit
@@ -11,7 +15,6 @@ import io.github.psd2live.core.PSD2LivePipeline
 import io.github.psd2live.core.PackedAtlas
 import io.github.psd2live.core.RigIrCompiler
 import io.github.psd2live.core.RigPreviewModel
-import io.github.psd2live.document.PipelineConfig
 import io.github.psd2live.document.art.RasterImage
 import io.github.psd2live.document.atlas.AtlasIslandKind
 import io.github.psd2live.document.atlas.AtlasMode
@@ -42,7 +45,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.double
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray

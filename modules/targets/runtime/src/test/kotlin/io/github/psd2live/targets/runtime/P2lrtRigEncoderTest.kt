@@ -1,3 +1,6 @@
+/**
+ * Verifies that ServiceLoader discovers the P2lrt RuntimeRigEncoder implementation.
+ */
 package io.github.psd2live.targets.runtime
 
 import io.github.psd2live.format.eval.RuntimeRigEncoder

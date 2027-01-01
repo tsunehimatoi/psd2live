@@ -1,3 +1,4 @@
+/** Verifies simulation texture-direction baking, persistence, and canonical revision invariance across scene and modifier-stack modes. */
 package io.github.psd2live.project
 
 import io.github.psd2live.algorithms.motion.MotionClip
@@ -8,7 +9,6 @@ import io.github.psd2live.application.WorkspacePreviewBuilder
 import io.github.psd2live.application.WorkspaceSimulationEdits
 import io.github.psd2live.application.WorkspaceSimulationResultSchemas
 import io.github.psd2live.application.validateOperationSchema
-import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.core.modifier.ModifierAuthorEdits
 import io.github.psd2live.core.modifier.ModifierStatus
 import io.github.psd2live.core.modifier.RigModifierStack

@@ -1,3 +1,7 @@
+/**
+ * Verifies native skeleton bones, DQS skinning, depth-split surface slices,
+ * pose evaluation, rebased blend shapes, bone colliders, and cross-space welds.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

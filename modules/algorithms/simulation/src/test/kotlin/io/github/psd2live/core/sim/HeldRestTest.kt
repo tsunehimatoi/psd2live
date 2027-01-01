@@ -1,3 +1,7 @@
+/**
+ * Verifies XpbdSolver with cached fixed-rest topology produces identical particle
+ * positions to the uncached solver across held poses and resets.
+ */
 package io.github.psd2live.core.sim
 
 import kotlin.test.Test

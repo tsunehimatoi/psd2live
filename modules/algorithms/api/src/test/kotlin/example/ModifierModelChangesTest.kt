@@ -1,3 +1,7 @@
+/**
+ * Verifies ModifierModelChanges atomic application, ordering preservation, rejection
+ * of stale/duplicate/identity-changing edits, cancellation safety, and write-kind checks.
+ */
 package example
 
 import io.github.psd2live.core.modifier.*

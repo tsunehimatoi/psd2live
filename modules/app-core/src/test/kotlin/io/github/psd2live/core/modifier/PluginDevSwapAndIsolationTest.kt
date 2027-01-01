@@ -1,3 +1,7 @@
+/**
+ * Verifies dev artifact candidate TTL isolation, worker execution generation isolation,
+ * modifier stack rebinding, code swap planning/application, and dependency-lock reloads.
+ */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.application.WorkspaceBackend

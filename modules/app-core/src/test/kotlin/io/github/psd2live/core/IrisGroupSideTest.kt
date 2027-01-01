@@ -1,3 +1,7 @@
+/**
+ * Unit tests for iris left/right side inference from ancestor group names,
+ * ambiguity handling, raster checks, and explicit classification overrides.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

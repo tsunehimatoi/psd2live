@@ -1,3 +1,6 @@
+/**
+ * Standardized GLFW + headless Compose benchmark measuring frame pacing, compositor replays, and GC overhead.
+ */
 package io.github.psd2live.tools
 
 import io.github.psd2live.core.PreviewBackend

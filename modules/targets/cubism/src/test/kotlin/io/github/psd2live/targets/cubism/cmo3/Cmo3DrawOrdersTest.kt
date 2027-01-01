@@ -1,3 +1,6 @@
+/**
+ * Verifies CMO3 draw-order renumbering for fractional values and upper-bound overflow.
+ */
 package io.github.psd2live.targets.cubism.cmo3
 
 import kotlin.test.Test

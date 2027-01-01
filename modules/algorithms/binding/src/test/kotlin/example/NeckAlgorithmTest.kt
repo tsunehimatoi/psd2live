@@ -1,3 +1,4 @@
+/** Verifies neck tilt algorithm lowering, keygrid merging, carrier fallback, and capability validation. */
 package example
 
 import io.github.psd2live.algorithms.binding.*

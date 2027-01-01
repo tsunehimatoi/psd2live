@@ -1,3 +1,7 @@
+/**
+ * Verifies modifier deformation ownership, override caching, auto-deform routing,
+ * simulation fast-path checks, and parameter keyframe mark/stage consistency.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.application.WorkspaceDocumentCommands
@@ -9,7 +13,6 @@ import io.github.psd2live.application.WorkspaceRuntime
 import io.github.psd2live.core.modifier.*
 import io.github.psd2live.document.PipelineConfig
 import io.github.psd2live.document.RigEditOverlay
-import io.github.psd2live.document.RigParameterEdit
 import io.github.psd2live.format.model.*
 import io.github.psd2live.ui.parameterKeyMarks
 import io.github.psd2live.project.MutationAuthor

@@ -1,3 +1,4 @@
+/** Integration tests for physics3 export, simulation baking/clearing, swing target cleanup, and kernel parity with Cubism. */
 package io.github.psd2live.scenario
 
 import io.github.psd2live.core.*

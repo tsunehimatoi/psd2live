@@ -1,3 +1,7 @@
+/**
+ * Contract tests for immediate-mode editing boundaries across painting, mesh rebuilds,
+ * deformer edits, reference expansion, and atlas UV decoupling.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.application.HeadlessPresentation
@@ -35,10 +39,7 @@ import io.github.psd2live.document.scene.SceneReferenceNode
 import io.github.psd2live.document.scene.SceneState
 import io.github.psd2live.document.scene.SceneVertexGroupNode
 import io.github.psd2live.format.compile.FrameSpec
-import io.github.psd2live.history.WorkspaceHistoryTree
 import io.github.psd2live.project.MutationAuthor
-import io.github.psd2live.project.WorkspaceRevisions
-import io.github.psd2live.project.WorkspaceStore
 import io.github.psd2live.project.config
 import io.github.psd2live.scenario.Characters
 import kotlinx.coroutines.runBlocking
@@ -282,7 +283,7 @@ class ImmediateModeEditingBoundaryTest {
 		val projectedKf = afterRebuild.keyforms.single { it.targetId == "mesh_a" }
 		assertEquals(rebuiltA.restPositions.size, projectedKf.vertexDeltas!!.size)
 		for (v in 0 until rebuiltA.vertexCount) {
-			assertEquals(5f, projectedKf.vertexDeltas!![v * 2], 0.1f, "Constant +5 X keyform delta must project accurately")
+			assertEquals(5f, projectedKf.vertexDeltas[v * 2], 0.1f, "Constant +5 X keyform delta must project accurately")
 		}
 		val projectedVg = afterRebuild.vertexGroups.single { it.meshId == "mesh_a" }
 		assertEquals(rebuiltA.vertexCount, projectedVg.weights.size)

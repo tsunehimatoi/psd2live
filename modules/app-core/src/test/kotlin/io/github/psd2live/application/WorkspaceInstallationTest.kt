@@ -1,3 +1,7 @@
+/**
+ * Tests lock-free workspace installation preparation, concurrent edit rejection,
+ * dirty-state protection, failed projection rollback, and history mismatch checks.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.history.WorkspaceHistoryTree

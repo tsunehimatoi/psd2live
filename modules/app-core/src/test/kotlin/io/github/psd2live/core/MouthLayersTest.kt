@@ -1,3 +1,6 @@
+/**
+ * Verifies layered mouth rigging, lip/teeth/tongue movement, contour fitting, and outline ownership rules.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

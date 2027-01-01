@@ -1,3 +1,7 @@
+/**
+ * Verifies DirectPendulumCompiler frequency/damping realization, ramp and tilt
+ * envelopes, and independent horizontal, vertical, and rotational physics drives.
+ */
 package io.github.psd2live.core.sim
 
 import io.github.psd2live.algorithms.physics.PhysicsInput

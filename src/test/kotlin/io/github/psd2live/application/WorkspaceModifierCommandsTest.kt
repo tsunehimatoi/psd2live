@@ -1,3 +1,7 @@
+/**
+ * Integration tests verifying workspace modifier commands, presets, motion/simulation edits,
+ * history replay, and preview caching on [WorkspaceDocumentCommands].
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.*
@@ -6,7 +10,6 @@ import io.github.psd2live.algorithms.physics.*
 import io.github.psd2live.algorithms.swing.*
 import io.github.psd2live.algorithms.simulation.*
 import io.github.psd2live.algorithms.binding.BindingProjection
-import io.github.psd2live.algorithms.binding.EyeFittedSourceAlgorithm
 import io.github.psd2live.core.*
 import io.github.psd2live.core.modifier.*
 import io.github.psd2live.core.sim.*

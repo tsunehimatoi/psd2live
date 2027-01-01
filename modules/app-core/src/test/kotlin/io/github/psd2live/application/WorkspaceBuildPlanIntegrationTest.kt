@@ -1,3 +1,7 @@
+/**
+ * Integration tests verifying workspace build plan cache reuse, fallback behavior,
+ * failed modifier isolation, and geometry cache preservation during metadata edits.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.*

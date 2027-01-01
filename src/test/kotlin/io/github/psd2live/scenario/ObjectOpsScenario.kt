@@ -1,3 +1,6 @@
+/**
+ * Verifies pasted copies, ID conversion, sidecar migration, skeleton boundaries, and see-through copy protection.
+ */
 package io.github.psd2live.scenario
 
 import io.github.psd2live.application.WorkspaceFailure
@@ -5,7 +8,6 @@ import io.github.psd2live.application.WorkspaceHitAreaEdits
 import io.github.psd2live.application.WorkspaceObjectEdits
 import io.github.psd2live.core.ModelExpressions
 import io.github.psd2live.core.SeeThroughLayers
-import kotlinx.serialization.json.jsonPrimitive
 import io.github.psd2live.rig.model.DrawableId
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path

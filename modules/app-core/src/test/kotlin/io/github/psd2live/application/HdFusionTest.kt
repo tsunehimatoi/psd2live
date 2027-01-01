@@ -1,3 +1,7 @@
+/**
+ * Verifies HD fusion SVG normalization, edge-color cleaning, density routing,
+ * and gradient stop canonicalization.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.SemanticTag

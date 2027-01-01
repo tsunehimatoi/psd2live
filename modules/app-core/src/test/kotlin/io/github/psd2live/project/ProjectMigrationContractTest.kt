@@ -1,3 +1,7 @@
+/**
+ * Contract tests for explicit one-shot conversion from legacy v1 and v2 `.psd2live` archives
+ * to single-source v3 via [ProjectMigrationGateway], including backups, read-only inspection, and cancellation.
+ */
 package io.github.psd2live.project
 
 import io.github.psd2live.algorithms.motion.MotionClip
@@ -44,15 +48,6 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/**
- * Contract tests for explicit one-shot conversion from legacy `.psd2live` formats (v1 and v2) to single-source v3
- * via [ProjectMigrationGateway]:
- * - v1 (`manifest.version == 1`: chunked journal, bakes, legacy rasters)
- * - v2 (`manifest.version == 2`: split nodes, clips, payloads, external bakes)
- * - Backup preservation (`keepBackup = true` -> `.bak.psd2live`) vs cleanup (`keepBackup = false`)
- * - Read-only inspection path (`ProjectMigrationPath.READ_ONLY_INSPECT`) leaves original untouched
- * - Zero corruption of original file on cancellation
- */
 class ProjectMigrationContractTest {
 	@TempDir
 	lateinit var temp: Path
@@ -373,8 +368,8 @@ class ProjectMigrationContractTest {
 		assertTrue(resKeep.converted)
 		assertEquals(2, resKeep.sourceContainerVersion)
 		assertNotNull(resKeep.backupFile)
-		assertEquals("legacy-two-keep.bak.psd2live", resKeep.backupFile!!.fileName.toString())
-		assertTrue(Files.isRegularFile(resKeep.backupFile!!))
+		assertEquals("legacy-two-keep.bak.psd2live", resKeep.backupFile.fileName.toString())
+		assertTrue(Files.isRegularFile(resKeep.backupFile))
 
 		// Mode 2: keepBackup = false
 		val resClean = ProjectMigrationGateway.convertLegacyArchive(v2CleanupFile, keepBackup = false)

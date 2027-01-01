@@ -1,3 +1,6 @@
+/**
+ * Verifies the SkSL software composite blender matches reference blending for all mode pairs.
+ */
 package io.github.psd2live.ui
 
 import org.jetbrains.skia.*

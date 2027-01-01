@@ -1,3 +1,7 @@
+/**
+ * Integration tests for manual mesh topology commands and interior effect rebaking
+ * shared between the canvas and MCP.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.*

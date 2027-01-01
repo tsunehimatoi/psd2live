@@ -1,3 +1,6 @@
+/**
+ * Verifies parameter panel UI contracts including key marks, repeating track wrapping, and middle-click selection.
+ */
 package io.github.psd2live.ui
 
 import io.github.psd2live.document.ParameterKind

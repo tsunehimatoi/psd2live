@@ -1,3 +1,6 @@
+/**
+ * Verifies long generated parameter IDs remain distinct through MOC3 export and Cubism preview reload.
+ */
 package io.github.psd2live.core
 
 import java.lang.foreign.MemorySegment

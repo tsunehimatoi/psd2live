@@ -1,3 +1,4 @@
+/** Verifies RigHitAreas point coverage, hit precedence, mesh replacement/renaming, ID generation, and JSON/archive round-tripping. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

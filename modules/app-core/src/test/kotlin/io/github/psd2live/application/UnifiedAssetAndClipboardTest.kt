@@ -1,3 +1,7 @@
+/**
+ * Verification suite for single asset authority and unified copy/cut/paste/delete
+ * semantics across meshes, deformers, parts, layers, references, assets, and parameters.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.application.asset.AssetReferenceGraph
@@ -9,13 +13,10 @@ import io.github.psd2live.application.scene.SceneDeleteMutation
 import io.github.psd2live.application.scene.SceneDeleteTarget
 import io.github.psd2live.codec.image.PngCodec
 import io.github.psd2live.core.atlas.AtlasEngine
-import io.github.psd2live.core.scene.SceneStateMapper
 import io.github.psd2live.document.atlas.AtlasMode
 import io.github.psd2live.document.atlas.AtlasPackConfig
 import io.github.psd2live.document.atlas.AtlasState
 import io.github.psd2live.project.MutationAuthor
-import io.github.psd2live.project.WorkspaceRevisions
-import io.github.psd2live.project.WorkspaceStore
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
@@ -58,7 +59,6 @@ import io.github.psd2live.project.WorkspaceLayout
 import io.github.psd2live.rig.eval.rotationXform
 import io.github.psd2live.rig.eval.warpApply
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject

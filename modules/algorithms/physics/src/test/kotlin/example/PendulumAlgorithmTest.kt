@@ -1,3 +1,6 @@
+/**
+ * Verifies [PendulumAlgorithm] evaluation, collision rejection, cancellation handling, and minimal physics diffs.
+ */
 package example
 
 import io.github.psd2live.algorithms.physics.PendulumAlgorithm

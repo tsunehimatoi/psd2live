@@ -1,3 +1,6 @@
+/**
+ * Renders the draw-order and depth-split modal dialogs in Chinese across themes and font scales for visual inspection.
+ */
 package io.github.psd2live.tools
 
 import io.github.psd2live.core.PSD2LivePipeline

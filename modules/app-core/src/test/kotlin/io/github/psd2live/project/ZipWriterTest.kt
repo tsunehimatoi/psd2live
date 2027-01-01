@@ -1,3 +1,4 @@
+/** Verifies archives written by ZipWriter read back via java.util.zip, including beyond the classic entry-count limit. */
 package io.github.psd2live.project
 
 import org.junit.jupiter.api.io.TempDir
@@ -14,7 +15,6 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 
-/** Archives [ZipWriter] writes read back with `java.util.zip`, past the classic entry-count limit too. */
 class ZipWriterTest {
 	@TempDir lateinit var temp: Path
 

@@ -1,3 +1,4 @@
+/** Verifies mouth outline rasterization translation, perimeter color sampling, and cancellation. */
 package example
 
 import io.github.psd2live.algorithms.binding.MouthColumn

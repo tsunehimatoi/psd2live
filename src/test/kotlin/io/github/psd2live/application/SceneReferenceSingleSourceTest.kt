@@ -1,3 +1,7 @@
+/**
+ * Verifies reference image SSOT lifecycle strictly on SceneState.references:
+ * v3 persistence, paint expansion UV/rect sync, clipboard, delete, click-through, and undo/redo.
+ */
 package io.github.psd2live.application
 
 import androidx.compose.ui.geometry.Offset
@@ -55,11 +59,6 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/**
- * Focused Single Source of Truth verification for P1-4:
- * Every reference image lifecycle (v3 persistence, paint canvas-expansion UV/rect sync, copy/cut/paste,
- * true delete, locked click-through, and undo/redo) operates strictly on `SceneState.references`.
- */
 class SceneReferenceSingleSourceTest {
 	@TempDir
 	lateinit var temp: Path

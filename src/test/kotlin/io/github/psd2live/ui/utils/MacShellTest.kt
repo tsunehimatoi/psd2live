@@ -1,3 +1,4 @@
+/** Verifies macOS shell GUI file filtering and sequential file-open request queueing. */
 package io.github.psd2live.ui.utils
 
 import kotlinx.coroutines.CompletableDeferred

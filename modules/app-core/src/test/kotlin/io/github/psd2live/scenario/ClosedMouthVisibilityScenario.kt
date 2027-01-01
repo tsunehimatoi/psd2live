@@ -1,3 +1,7 @@
+/**
+ * Integration scenario verifying closed-mouth visibility curves stay independent of geometry,
+ * persist across undo/redo, reopen, and in-place modifier baking, and respect archived plugins.
+ */
 package io.github.psd2live.scenario
 
 import io.github.psd2live.core.modifier.ClosedMouthVisibility

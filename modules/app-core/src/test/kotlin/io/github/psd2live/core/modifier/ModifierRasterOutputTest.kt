@@ -1,3 +1,7 @@
+/**
+ * Verifies attaching modifier raster outputs as editable sources and atlas bindings,
+ * and rejecting stale owners, duplicates, or cancellations cleanly.
+ */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.document.PipelineConfig

@@ -1,3 +1,7 @@
+/**
+ * Integration tests covering project save, close, discard, concurrent edits, session recovery,
+ * editor field draft rebasing, timeline key drag, and authored pose persistence.
+ */
 package io.github.psd2live.scenario
 
 import io.github.psd2live.document.*

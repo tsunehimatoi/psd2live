@@ -1,3 +1,7 @@
+/**
+ * Verifies that brow and eye-highlight binding algorithms consume authoring landmarks,
+ * register authoring read keys, and defer carrier warp creation to stack-end lowering.
+ */
 package example
 
 import io.github.psd2live.algorithms.binding.*

@@ -1,3 +1,7 @@
+/**
+ * Verifies CMO3 export and readback after [MeshSplitAlgorithm] retain split meshes,
+ * masks, paths, texture sampling, posed geometry, and explicit loss reports.
+ */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.algorithms.binding.MeshSplitAlgorithm

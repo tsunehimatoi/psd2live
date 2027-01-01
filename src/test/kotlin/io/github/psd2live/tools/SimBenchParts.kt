@@ -1,6 +1,8 @@
+/**
+ * Loads simulation benchmark parts from a sample using model presets and a top-pinned back-hair setup.
+ */
 package io.github.psd2live.tools
 
-import io.github.psd2live.core.applyTo
 import io.github.psd2live.core.PSD2LivePipeline
 import io.github.psd2live.document.PipelineConfig
 import io.github.psd2live.core.PrimitiveSkins

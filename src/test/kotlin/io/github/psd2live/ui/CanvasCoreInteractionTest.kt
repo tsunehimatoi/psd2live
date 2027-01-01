@@ -1,3 +1,4 @@
+/** Verifies unified rig mode tool palettes, pie menu hit testing/state machine, and shortcut registration. */
 package io.github.psd2live.ui
 
 import androidx.compose.ui.geometry.Offset
@@ -7,7 +8,6 @@ import io.github.psd2live.ui.components.PIE_DEADZONE_DP
 import io.github.psd2live.ui.components.PieMenuController
 import io.github.psd2live.ui.components.clampPieCenter
 import io.github.psd2live.ui.components.hitTestPieSlice
-import io.github.psd2live.ui.state.CanvasMode
 import io.github.psd2live.ui.state.CanvasModeSession
 import io.github.psd2live.ui.state.Keymap
 import io.github.psd2live.ui.state.KeymapPreset

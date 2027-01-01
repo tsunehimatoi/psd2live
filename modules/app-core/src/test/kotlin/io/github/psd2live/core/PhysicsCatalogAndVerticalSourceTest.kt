@@ -1,3 +1,7 @@
+/**
+ * Verifies multi-writer physics group cataloging and blending, vertical (Y) source type
+ * round-tripping in Physics3 JSON, and empty-input vs. outputless group activation rules.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.algorithms.physics.*

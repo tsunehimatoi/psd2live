@@ -1,3 +1,6 @@
+/**
+ * Verifies desktop editor and MCP agent co-editing, conflict handling, undo/redo, paint, and save/reopen consistency.
+ */
 package io.github.psd2live.scenario
 
 import androidx.compose.ui.graphics.Color

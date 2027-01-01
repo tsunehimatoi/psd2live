@@ -1,3 +1,7 @@
+/**
+ * Verifies that the Java2D and Skia canvas painters render masks, tint colors,
+ * blend modes, and isolated shadow groups consistently with the preview.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*
@@ -13,7 +17,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/** The Java2D painter draws masks, colours and blends as the preview does. */
 class CanvasMaskPaintTest {
 	private fun quad(x0: Float, x1: Float) = DrawableMesh(floatArrayOf(x0, 0f, x1, 0f, x0, 16f, x1, 16f),
 		floatArrayOf(0f, 0f, 1f, 0f, 0f, 1f, 1f, 1f), intArrayOf(0, 1, 2, 1, 3, 2))

@@ -1,9 +1,12 @@
+/**
+ * Tests legacy and fitted binding modifiers, preset initialization,
+ * turn-style preview isolation, and deformation parity against native builds.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.*
 import io.github.psd2live.algorithms.motion.*
 import io.github.psd2live.algorithms.physics.*
-import io.github.psd2live.algorithms.binding.ModelIdRemap
 import io.github.psd2live.core.*
 import io.github.psd2live.core.modifier.*
 import io.github.psd2live.document.settings.BaseChoice

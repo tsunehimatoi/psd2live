@@ -1,3 +1,7 @@
+/**
+ * Verifies [EvaluationGraph] topological sorting, cycle handling, stage order, built-in clip
+ * and pendulum hooks, and parity between [CompiledRig] and the IR geometry evaluator.
+ */
 package io.github.psd2live.rig.live
 
 import io.github.psd2live.core.IrGeometryEvaluator

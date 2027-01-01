@@ -1,3 +1,4 @@
+/** Verifies legacy eye blink motion and EyeLegacyAlgorithm emitted geometry, channels, masks, and gaze lattices. */
 package example
 
 import io.github.psd2live.algorithms.binding.*

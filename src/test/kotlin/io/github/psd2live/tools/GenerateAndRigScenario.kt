@@ -1,3 +1,6 @@
+/**
+ * Verifies the end-to-end character workflow from PSD import and classification through rigging, motion, save/reopen, and moc3 export.
+ */
 package io.github.psd2live.tools
 
 import io.github.psd2live.document.*

@@ -1,3 +1,6 @@
+/**
+ * Verifies skeleton joint sampling rejection and repeated point-insertion refinement against reference ops.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

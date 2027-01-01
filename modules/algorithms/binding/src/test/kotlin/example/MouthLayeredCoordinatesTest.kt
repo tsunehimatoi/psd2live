@@ -1,3 +1,4 @@
+/** Verifies layered mouth coordinate alignment, seam closure, corner sharing, and rasterized aperture collapse. */
 package example
 
 import io.github.psd2live.algorithms.binding.*

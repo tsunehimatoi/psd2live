@@ -1,3 +1,4 @@
+/** Integration tests for Screen and Add blend mode preservation across generation, Cubism 5.0/5.3 moc3, and posed PSD export. */
 package io.github.psd2live.scenario
 
 import io.github.psd2live.document.WorkspaceSourceArt

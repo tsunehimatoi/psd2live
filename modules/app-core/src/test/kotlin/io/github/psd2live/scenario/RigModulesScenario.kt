@@ -1,3 +1,4 @@
+/** Integration tests for rig modules, recipes, feature handles, blend-shape legality, and layer part roles. */
 package io.github.psd2live.scenario
 
 import io.github.psd2live.document.*
@@ -142,7 +143,7 @@ class RigModulesScenario {
 		fun shape(parameter: String, keys: FloatArray, neutral: Int, limit: String? = null) = io.github.psd2live.rig.model.BlendShapeBinding(
 			io.github.psd2live.rig.model.ParameterId(parameter), keys, neutral,
 			keys.indices.map { k -> if (k == neutral) null else io.github.psd2live.rig.model.MeshForm(random.nextFloat().let { phase -> FloatArray(size) { i ->
-				val p = face.mesh!!.positions
+				val p = face.mesh.positions
 				val xs = p.filterIndexed { idx, _ -> idx % 2 == 0 }; val ys = p.filterIndexed { idx, _ -> idx % 2 == 1 }
 				val x = (p[i - i % 2] - xs.min()) / (xs.max() - xs.min()); val y = (p[i - i % 2 + 1] - ys.min()) / (ys.max() - ys.min())
 				(if (i % 2 == 0) xs.max() - xs.min() else ys.max() - ys.min()) / 50f * kotlin.math.sin(3f * x + 2f * y + 6f * phase + i % 2) } }, face.drawOrder, face.opacity) },

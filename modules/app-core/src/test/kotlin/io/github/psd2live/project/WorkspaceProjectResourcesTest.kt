@@ -1,3 +1,4 @@
+/** Verifies orphan directory reclamation preserves recovery, live, and unregistered workspace directories. */
 package io.github.psd2live.project
 
 import kotlinx.serialization.json.*

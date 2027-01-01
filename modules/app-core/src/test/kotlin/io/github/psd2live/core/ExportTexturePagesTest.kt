@@ -1,3 +1,6 @@
+/**
+ * Verifies Spine, DragonBones, and glTF exports map each mesh to its corresponding texture page bytes.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

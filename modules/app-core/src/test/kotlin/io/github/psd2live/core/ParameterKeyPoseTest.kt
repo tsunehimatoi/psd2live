@@ -1,3 +1,7 @@
+/**
+ * Verifies nearest-key pose snapping across ordered, disjoint, multi-parameter,
+ * already-snapped, and tied keyform axes.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.rig.model.*

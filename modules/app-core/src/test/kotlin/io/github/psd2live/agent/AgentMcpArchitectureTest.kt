@@ -1,9 +1,11 @@
+/**
+ * Verifies MCP tool shapes, capability scopes, strict enforcement, error hints,
+ * view file sandboxing, per-session HTTP overrides, and legacy settings migration.
+ */
 package io.github.psd2live.agent
 
 import io.github.psd2live.application.*
 import io.modelcontextprotocol.kotlin.sdk.server.ClientConnection
-import io.modelcontextprotocol.kotlin.sdk.types.CallToolRequest
-import io.modelcontextprotocol.kotlin.sdk.types.CallToolRequestParams
 import io.modelcontextprotocol.kotlin.sdk.types.ImageContent
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*

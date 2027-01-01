@@ -1,3 +1,4 @@
+/** Verifies brow spring binding survives changed parent frames while preserving authored motion and channels. */
 package example
 
 import io.github.psd2live.algorithms.binding.*

@@ -1,3 +1,7 @@
+/**
+ * Integration tests for mouth artwork selection, explicit opening activation,
+ * clipping retention, undo/redo, and round-trip export in workspace documents.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.*
@@ -16,7 +20,6 @@ import io.github.psd2live.rig.model.FormChannel
 import io.github.psd2live.rig.model.visibleDrawableIds
 import java.nio.file.Files
 import kotlin.test.*
-import io.github.psd2live.core.import.Cmo3ImportMode
 import io.github.psd2live.core.import.Cmo3ModelImport
 import io.github.psd2live.document.settings.WorkspaceSettingsCodec
 

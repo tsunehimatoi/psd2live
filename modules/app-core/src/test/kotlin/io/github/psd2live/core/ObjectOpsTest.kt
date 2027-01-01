@@ -1,3 +1,7 @@
+/**
+ * Verifies rig ID conversion, forwarding through journal entries, mesh
+ * topology duplication with keyform migration, and export ID conflict checks.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.core.scene.SceneCommandApplier

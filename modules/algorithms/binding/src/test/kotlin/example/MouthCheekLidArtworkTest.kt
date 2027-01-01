@@ -1,3 +1,4 @@
+/** Verifies [MouthCheekLidAlgorithm] moves white-only eye artwork with cheek motion while preserving blink. */
 package example
 
 import io.github.psd2live.algorithms.binding.*

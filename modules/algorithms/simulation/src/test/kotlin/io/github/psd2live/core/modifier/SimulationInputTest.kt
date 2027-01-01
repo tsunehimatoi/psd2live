@@ -1,3 +1,6 @@
+/**
+ * Verifies [SimulationInput.bakeModel] scopes meshes/deformers while preserving posed vertices across glue chains.
+ */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.algorithms.simulation.RigSimEdit

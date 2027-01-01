@@ -1,3 +1,4 @@
+/** Verifies blend-shape lowering preserves unchanged inputs, folds bindings across IR nodes, and keeps authored blend draw orders. */
 package example
 
 import io.github.psd2live.algorithms.binding.BlendShapeLowering

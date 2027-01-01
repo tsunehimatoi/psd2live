@@ -1,3 +1,7 @@
+/**
+ * Integration tests for asset bridge operations including material image replacement
+ * without forking, undo/redo, batch guardrails, and read-only layer PNG export.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.art.LayerRaster

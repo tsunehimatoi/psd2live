@@ -1,3 +1,7 @@
+/**
+ * Verifies concurrency safety, idempotent cleanup, closed-state rejection,
+ * and retryable disposal errors in [ModifierWorkerResourceFiles].
+ */
 package io.github.psd2live.core.modifier
 
 import java.nio.file.AccessDeniedException

@@ -1,3 +1,6 @@
+/**
+ * Verifies import preset continuation gating, consumption, cancellation, and project-switch discarding.
+ */
 package io.github.psd2live.ui
 
 import io.github.psd2live.application.WorkspaceInitialModifiers

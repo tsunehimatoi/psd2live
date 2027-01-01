@@ -1,3 +1,4 @@
+/** Verifies manual mesh boundary connect and vertex delete topology edits and refusal reasons. */
 package io.github.psd2live.core
 
 import io.github.psd2live.rig.edit.MeshElement

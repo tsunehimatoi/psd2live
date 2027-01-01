@@ -1,3 +1,7 @@
+/**
+ * Verifies interior surface and propagation handle math, guide editing invariants,
+ * draft dirty/sync behavior, and canvas-to-raster coordinate mapping.
+ */
 package io.github.psd2live.core.interior
 
 import io.github.psd2live.document.*

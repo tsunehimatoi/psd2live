@@ -1,3 +1,6 @@
+/**
+ * Verifies that `splitKeyBindingList` preserves semicolon key bindings when splitting serialized keymap lists.
+ */
 package io.github.psd2live.ui.state
 
 import androidx.compose.ui.input.key.Key

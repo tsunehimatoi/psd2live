@@ -1,3 +1,4 @@
+/** Verifies interior basis keyform baking, additive evaluation, axis swapping, and moc3 round-trip parity. */
 package io.github.psd2live.core.interior
 import io.github.psd2live.document.ParameterKind
 

@@ -1,3 +1,4 @@
+/** Verifies keyform reset, interpolate, paste, flip, multi-key, and unbind tools with replay. */
 package io.github.psd2live.core
 
 import io.github.psd2live.core.scene.SceneBezierEdits

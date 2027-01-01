@@ -1,3 +1,4 @@
+/** Verifies chain modifier inputs preserve measurements across localized labels and reject unknown or malformed fields. */
 package io.github.psd2live.algorithms.binding
 
 import io.github.psd2live.core.modifier.ModifierAlgorithmContext

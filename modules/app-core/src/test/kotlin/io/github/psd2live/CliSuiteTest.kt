@@ -1,8 +1,8 @@
+/** Tests CLI subcommands for server, call, stdio MCP, help, target resolution, and Windows detached process quoting. */
 package io.github.psd2live
 
 import com.sun.net.httpserver.HttpServer
 import io.github.psd2live.agent.AgentToolProfile
-import io.github.psd2live.application.AppInstanceRegistry
 import io.github.psd2live.application.RunningInstanceInfo
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -25,7 +25,6 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
-import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 

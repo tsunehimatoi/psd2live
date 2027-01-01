@@ -1,3 +1,4 @@
+/** Verifies mesh component splitting preserves pixel boundaries across islands and agrees with the modifier algorithm. */
 package io.github.psd2live.core
 
 import io.github.psd2live.algorithms.binding.MeshSplitAlgorithm

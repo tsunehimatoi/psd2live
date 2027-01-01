@@ -1,3 +1,4 @@
+/** Verifies ExpressionChannels ordering, staggered switch key ranges, and single-variant off keys. */
 package example
 
 import io.github.psd2live.algorithms.binding.ExpressionChannels

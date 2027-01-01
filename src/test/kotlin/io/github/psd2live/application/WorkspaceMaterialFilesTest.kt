@@ -1,3 +1,7 @@
+/**
+ * Verifies folder import nesting/filtering/sorting and multi-format image
+ * decoding (PNG, BMP, progressive JPEG, lossy WebP, TIFF, SVG, and stb fallback).
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.codec.image.BmpCodec
@@ -24,7 +28,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
-/** A folder imports with its nesting: subfolders become material folders, hidden ones are left out, names read in number order. */
 @org.junit.jupiter.api.Tag("integration")
 class WorkspaceMaterialFilesTest {
 	@TempDir lateinit var temp: Path

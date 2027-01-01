@@ -1,3 +1,7 @@
+/**
+ * Unit tests verifying PSD guide classification, paired wing skeleton splitting,
+ * co-located eye side inference, and conflict reporting.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.*

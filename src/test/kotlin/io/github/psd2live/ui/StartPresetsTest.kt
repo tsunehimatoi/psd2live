@@ -1,3 +1,6 @@
+/**
+ * Unit tests for encoding and decoding start quick-preset preferences, including unknown fields and invalid input.
+ */
 package io.github.psd2live.ui
 
 import io.github.psd2live.ui.state.HairMode

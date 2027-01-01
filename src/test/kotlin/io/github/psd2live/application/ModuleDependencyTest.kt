@@ -1,3 +1,7 @@
+/**
+ * Verifies Gradle module boundaries: MIT contracts never reference GPL code,
+ * generic algorithms exclude Cubism, and :app-core stays pure JVM headless.
+ */
 package io.github.psd2live.application
 
 import java.nio.file.Files

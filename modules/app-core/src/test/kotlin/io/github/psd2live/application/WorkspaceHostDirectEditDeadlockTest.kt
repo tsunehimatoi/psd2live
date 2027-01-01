@@ -1,3 +1,7 @@
+/**
+ * Verifies that `WorkspaceHost.submitDirectEdit`, `captureForMutation`,
+ * and `discardEditorQueues` avoid AB-BA deadlocks and preserve queue ordering.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.project.MutationAuthor

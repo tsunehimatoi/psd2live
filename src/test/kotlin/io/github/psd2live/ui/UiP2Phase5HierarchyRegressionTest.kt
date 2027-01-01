@@ -1,3 +1,7 @@
+/**
+ * Regression tests for P2-14, P2-15, and P2-22: collapsed-island badges, shared-asset counting,
+ * paint make-unique commits, monotonic atlas progress, and hierarchy Skia viewport interactions.
+ */
 package io.github.psd2live.ui
 
 import androidx.compose.ui.graphics.Color
@@ -25,7 +29,6 @@ import io.github.psd2live.document.scene.ArtMeshNode
 import io.github.psd2live.document.scene.SceneReferenceNode
 import io.github.psd2live.document.scene.SceneState
 import io.github.psd2live.i18n.tr
-import io.github.psd2live.project.WorkspaceLayout
 import io.github.psd2live.render.SkiaShelfAtlas
 import io.github.psd2live.rig.model.Bone
 import io.github.psd2live.rig.model.BoneId

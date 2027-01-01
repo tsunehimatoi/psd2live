@@ -1,3 +1,6 @@
+/**
+ * Verifies identity, translation invariance, and rim accuracy for the mouth skin deformation field.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

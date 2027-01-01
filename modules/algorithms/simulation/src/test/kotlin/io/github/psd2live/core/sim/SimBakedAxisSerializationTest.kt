@@ -1,3 +1,7 @@
+/**
+ * Verifies SimBakedAxis fast JSON serialization matches standard six-significant-digit
+ * float formatting bit-for-bit across edge cases and random finite values.
+ */
 package io.github.psd2live.core.sim
 
 import io.github.psd2live.algorithms.simulation.*

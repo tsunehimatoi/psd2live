@@ -1,3 +1,7 @@
+/**
+ * Verifies graphics startup crash recovery, live-process sentinel handling, noexec LWJGL extraction
+ * redirection, OpenGL capability/failure classification, and single-shot p2lrt renderer error latching.
+ */
 package io.github.psd2live.render
 
 import io.github.psd2live.core.*
@@ -6,7 +10,6 @@ import io.github.psd2live.rig.model.*
 import io.github.psd2live.util.PresentationFrame
 import java.awt.image.BufferedImage
 import java.nio.file.Files
-import java.nio.file.Path
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch

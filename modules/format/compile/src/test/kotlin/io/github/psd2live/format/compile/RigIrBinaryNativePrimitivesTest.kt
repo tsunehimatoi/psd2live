@@ -1,3 +1,4 @@
+/** Verifies binary and split-object round-tripping for bones, influences, surface slices, modulators, and advanced IR fields. */
 package io.github.psd2live.format.compile
 
 import io.github.psd2live.format.model.*

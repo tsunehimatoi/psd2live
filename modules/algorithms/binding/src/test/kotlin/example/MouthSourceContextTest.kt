@@ -1,3 +1,4 @@
+/** Verifies mouth source context encoding/decoding preserves motion and rejects malformed resources. */
 package example
 
 import io.github.psd2live.algorithms.binding.Bounds

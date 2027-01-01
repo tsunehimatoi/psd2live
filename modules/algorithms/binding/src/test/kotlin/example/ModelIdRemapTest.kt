@@ -1,3 +1,4 @@
+/** Verifies [ModelIdRemap] preserves structural sharing for folder and unrelated parameter renames. */
 package example
 
 import io.github.psd2live.algorithms.binding.ModelIdRemap

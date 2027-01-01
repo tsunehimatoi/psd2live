@@ -1,3 +1,4 @@
+/** Verifies [LegacyBodyAlgorithm] scaffold alias updates, error guards, and sibling isolation. */
 package example
 
 import io.github.psd2live.algorithms.binding.*

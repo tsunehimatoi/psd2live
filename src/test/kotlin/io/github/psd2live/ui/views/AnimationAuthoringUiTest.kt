@@ -1,3 +1,4 @@
+/** Verifies animation authoring defaults, controller recording, physics/lip-sync baking, and modal focus. */
 package io.github.psd2live.ui.views
 
 import io.github.psd2live.application.WorkspaceBackend

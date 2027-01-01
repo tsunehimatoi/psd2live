@@ -1,3 +1,4 @@
+/** Verifies safe folding rules and preservation of identities, aliases, and configs in RigPartFolding. */
 package io.github.psd2live.core.modifier
 
 import kotlinx.serialization.json.*

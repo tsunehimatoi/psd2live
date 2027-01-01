@@ -1,3 +1,7 @@
+/**
+ * Verifies canonical parameter folder organization, ordering, uniqueness,
+ * and localized naming across presets, swing, simulation, and modifier apply paths.
+ */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.document.*
@@ -23,7 +27,6 @@ import io.github.psd2live.i18n.tr
 import io.github.psd2live.project.*
 import io.github.psd2live.scenario.Characters
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import io.github.psd2live.document.art.LayerId

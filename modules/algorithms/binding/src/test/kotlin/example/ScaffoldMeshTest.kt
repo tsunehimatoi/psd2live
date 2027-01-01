@@ -1,3 +1,4 @@
+/** Verifies scaffold mesh normalization, signed-zero rest deltas, centering roundoff, and cancellation. */
 package example
 
 import io.github.psd2live.algorithms.binding.Bounds

@@ -1,3 +1,4 @@
+/** Verifies compact history tree grouping, fork splitting, full view preservation, and layout. */
 package io.github.psd2live.ui.views
 
 import io.github.psd2live.project.WorkspaceHistoryNodeSnapshot
@@ -7,10 +8,6 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/**
- * The compact history view: linear runs of versions share one card, forks stay separate, and the
- * full view keeps the per-version cards the tree has always drawn.
- */
 class HistoryTreeCompressionTest {
 	private fun node(id: String, parentId: String?, head: Boolean = false) = WorkspaceHistoryNodeSnapshot(
 		id = id,

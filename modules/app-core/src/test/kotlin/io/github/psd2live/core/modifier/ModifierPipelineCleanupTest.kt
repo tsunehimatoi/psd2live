@@ -1,3 +1,7 @@
+/**
+ * Verifies patch replay semantics, equality short-circuiting, and mesh/mask contribution
+ * ordering and validation in the modifier pipeline.
+ */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.format.model.Canvas

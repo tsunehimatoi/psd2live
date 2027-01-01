@@ -1,12 +1,11 @@
+/** Verifies bone skinning (LBS/DQS), weighted-sum multi-source blending, surface slices, and parameter normalization. */
 package io.github.psd2live.rig
 
 import io.github.psd2live.rig.eval.CpuDeformationEvaluator
 import io.github.psd2live.rig.eval.renderOrder
 import io.github.psd2live.rig.model.*
 import kotlin.math.abs
-import kotlin.math.cos
 import kotlin.math.hypot
-import kotlin.math.sin
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertSame

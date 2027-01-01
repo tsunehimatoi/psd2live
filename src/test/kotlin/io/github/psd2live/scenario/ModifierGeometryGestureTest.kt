@@ -1,3 +1,6 @@
+/**
+ * Verifies skeleton pose drags, intermediate-pose gesture locks, and default key-snapping on live modifier meshes.
+ */
 package io.github.psd2live.scenario
 
 import io.github.psd2live.document.*

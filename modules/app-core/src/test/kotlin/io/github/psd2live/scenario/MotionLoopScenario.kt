@@ -1,3 +1,4 @@
+/** Integration tests for repeating parameters, closed motion loops, trajectories, auto-keying, and Cubism export. */
 package io.github.psd2live.scenario
 
 import io.github.psd2live.core.*

@@ -1,3 +1,4 @@
+/** Verifies BrowFit and BrowRig produce height, angle, and coupled shape bindings while respecting cancellation. */
 package example
 
 import io.github.psd2live.algorithms.binding.*

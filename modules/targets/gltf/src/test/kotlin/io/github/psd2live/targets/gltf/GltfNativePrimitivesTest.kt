@@ -1,3 +1,6 @@
+/**
+ * Verifies glTF/GLB export of bones, skinning weights, surface slice primitives, depth ordering, and overflow guards.
+ */
 package io.github.psd2live.targets.gltf
 
 import io.github.psd2live.format.compile.*

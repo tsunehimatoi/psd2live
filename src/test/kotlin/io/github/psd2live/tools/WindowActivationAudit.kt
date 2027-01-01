@@ -1,3 +1,6 @@
+/**
+ * Bookkeeping verifier for window activation tokens, superseding rules, and GPU presentation receipts.
+ */
 package io.github.psd2live.tools
 
 import io.github.psd2live.util.PresentationReceipt

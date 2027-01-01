@@ -1,3 +1,4 @@
+/** Verifies [GloomAlgorithm] channel output, authored color/opacity preservation, replacement, and highlight fade. */
 package example
 
 import io.github.psd2live.algorithms.binding.GloomAlgorithm

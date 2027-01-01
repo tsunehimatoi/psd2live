@@ -1,3 +1,6 @@
+/**
+ * Verifies CanvasRenderWake coalescing and rescheduling semantics during active render frames.
+ */
 package io.github.psd2live.core
 
 import kotlin.test.Test

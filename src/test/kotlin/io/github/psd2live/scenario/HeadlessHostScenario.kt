@@ -1,3 +1,6 @@
+/**
+ * Verifies headless WorkspaceHost MCP authoring, rendering, export, and parity with the desktop host defaults.
+ */
 package io.github.psd2live.scenario
 
 import io.github.psd2live.agent.AgentToolProfile

@@ -1,3 +1,6 @@
+/**
+ * Verifies CMO3 PNG scanline unfilter fast paths match reference decoding for bpp=3 and bpp=4.
+ */
 package io.github.psd2live.core
 
 import kotlin.math.abs

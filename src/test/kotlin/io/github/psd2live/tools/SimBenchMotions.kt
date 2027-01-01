@@ -1,3 +1,6 @@
+/**
+ * Provides unseen benchmark parameter motion tracks (tracking, roll, clips, steps, legacy) for simulation bake tests.
+ */
 package io.github.psd2live.tools
 
 import io.github.psd2live.document.settings.MotionPresetSettings

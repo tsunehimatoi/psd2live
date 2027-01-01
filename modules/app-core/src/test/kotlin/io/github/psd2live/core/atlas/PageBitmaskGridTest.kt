@@ -1,3 +1,4 @@
+/** Verifies PageBitmaskGrid free-spot search against exhaustive scanning on dense and sparse pages. */
 package io.github.psd2live.core.atlas
 
 import kotlin.random.Random

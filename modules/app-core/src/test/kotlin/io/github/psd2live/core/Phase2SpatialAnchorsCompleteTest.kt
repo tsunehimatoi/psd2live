@@ -1,3 +1,7 @@
+/**
+ * Verifies spatial anchoring and resampling for deform paths, glue edits, surface slices, and keyforms
+ * across mesh topology changes, plus unified legacy mesh ID alias lookup.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.application.WorkspaceCanvasWeightEdits

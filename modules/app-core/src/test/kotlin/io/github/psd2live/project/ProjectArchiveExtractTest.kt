@@ -1,3 +1,4 @@
+/** Malformed archives must not make distinct entries overwrite the same extracted file. */
 package io.github.psd2live.project
 
 import kotlinx.serialization.json.buildJsonObject
@@ -14,7 +15,6 @@ import kotlin.test.assertContains
 import kotlin.test.assertContentEquals
 import kotlin.test.assertFailsWith
 
-/** Malformed archives must not make distinct entries overwrite the same extracted file. */
 class ProjectArchiveExtractTest {
     @TempDir lateinit var temp: Path
 

@@ -1,3 +1,6 @@
+/**
+ * Verifies DragonBones export fidelity against the DragonBones 5.7 runtime core.
+ */
 package io.github.psd2live.tools
 
 import io.github.psd2live.core.ExportService

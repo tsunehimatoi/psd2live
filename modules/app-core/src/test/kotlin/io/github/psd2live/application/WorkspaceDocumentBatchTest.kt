@@ -1,3 +1,7 @@
+/**
+ * Integration tests for batched document edits covering dry-run validation,
+ * atomic rollback on failure, variable alias resolution, and save/reopen replay.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.agent.AgentToolCatalog

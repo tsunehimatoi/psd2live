@@ -1,8 +1,9 @@
+/**
+ * Verifies Phase 3 architecture governance contracts: strict drift failure, migration gateway backups
+ * and solidification paths, settings schema validation/MCP sync, typed preset remapping, and export loss reporting.
+ */
 package io.github.psd2live.core
 
-import io.github.psd2live.application.HeadlessPresentation
-import io.github.psd2live.application.WorkspaceDocumentEdits
-import io.github.psd2live.application.WorkspaceHost
 import io.github.psd2live.application.WorkspaceModelPresetEntry
 import io.github.psd2live.application.WorkspaceOperations
 import io.github.psd2live.application.WorkspacePresetSwitch
@@ -17,7 +18,6 @@ import io.github.psd2live.core.quality.GeneratedOverrideQuality
 import io.github.psd2live.core.quality.GeneratedOverrideRule
 import io.github.psd2live.core.scene.SceneCommandApplier
 import io.github.psd2live.document.PipelineConfig
-import io.github.psd2live.document.RigEditOverlay
 import io.github.psd2live.document.SupersededEntryNote
 import io.github.psd2live.document.settings.WorkspaceSettingsCodec
 import io.github.psd2live.document.settings.WorkspaceSettingsSchema
@@ -48,7 +48,6 @@ import io.github.psd2live.format.model.PhysicsNormalization
 import io.github.psd2live.format.model.PhysicsOutput
 import io.github.psd2live.format.model.PhysicsSegment
 import io.github.psd2live.format.model.PhysicsSource
-import io.github.psd2live.format.model.Pivot
 import io.github.psd2live.format.model.RigIR
 import io.github.psd2live.migration.ProjectMigrationGateway
 import io.github.psd2live.migration.ProjectMigrationPath
@@ -85,8 +84,6 @@ import kotlinx.serialization.json.put
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
-import java.util.zip.ZipEntry
-import java.util.zip.ZipOutputStream
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith

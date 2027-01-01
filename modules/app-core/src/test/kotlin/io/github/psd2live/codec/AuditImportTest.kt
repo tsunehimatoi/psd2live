@@ -1,3 +1,6 @@
+/**
+ * Verifies 16-bit Lr16 layer reading, raster/vector mask handling, and TIFF orientation import.
+ */
 package io.github.psd2live.codec
 
 import io.github.psd2live.codec.image.TiffReader

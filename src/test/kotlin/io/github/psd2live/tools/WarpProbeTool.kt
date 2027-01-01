@@ -1,3 +1,6 @@
+/**
+ * Probe tool generating reference TSV tables for warp mapping, rotation deformers, flips, blend shapes, and sparse grids.
+ */
 package io.github.psd2live.tools
 
 import io.github.psd2live.core.IrGeometryEvaluator

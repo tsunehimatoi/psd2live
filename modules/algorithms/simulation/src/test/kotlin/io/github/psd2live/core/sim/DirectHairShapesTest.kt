@@ -1,3 +1,7 @@
+/**
+ * Verifies DirectHairShapes motion modes (sway, turn, follow-through, compression),
+ * weld constraints, curl-width preservation, and keyform slope/tangent properties.
+ */
 package io.github.psd2live.core.sim
 
 import io.github.psd2live.algorithms.simulation.*

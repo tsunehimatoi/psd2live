@@ -1,3 +1,6 @@
+/**
+ * Verifies [DirectBlendGeometry] and [DirectGeometryLimit] prevent triangle flips while preserving solo motion.
+ */
 package io.github.psd2live.core.sim
 
 import io.github.psd2live.algorithms.simulation.*

@@ -1,3 +1,6 @@
+/**
+ * Verifies paused preview simulation stepping and independent rig instance lifetimes on the native runtime.
+ */
 package io.github.psd2live.targets.runtime
 
 import io.github.psd2live.format.eval.P2lRuntime

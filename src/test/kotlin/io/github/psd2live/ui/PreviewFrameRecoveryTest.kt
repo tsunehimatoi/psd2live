@@ -1,3 +1,6 @@
+/**
+ * Verifies preview frame recovery backoff and reset behavior on new inputs or successful frames.
+ */
 package io.github.psd2live.ui
 
 import io.github.psd2live.ui.state.PreviewFrameRecovery

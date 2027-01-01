@@ -1,3 +1,4 @@
+/** Verifies canvas breadcrumb ancestor resolution, collapsing, and mode menu mapping. */
 package io.github.psd2live.ui.views
 
 import io.github.psd2live.rig.model.BlendMode

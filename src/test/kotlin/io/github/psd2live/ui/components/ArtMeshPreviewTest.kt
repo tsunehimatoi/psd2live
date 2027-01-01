@@ -1,3 +1,7 @@
+/**
+ * Verifies `ArtMeshThumbnailCache` DPI tiering, rotated/split/sparse/hidden mesh rendering,
+ * progressive cache fallback, concurrent deduplication, and stable cache keys across rebuilds.
+ */
 package io.github.psd2live.ui.components
 
 import androidx.compose.ui.graphics.toPixelMap

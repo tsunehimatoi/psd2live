@@ -1,3 +1,6 @@
+/**
+ * Verifies [ScaffoldPartsContext] captures classifications, rejects invalid/duplicate entries, and checks cancellation.
+ */
 package example
 
 import io.github.psd2live.algorithms.binding.ScaffoldParts

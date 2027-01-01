@@ -1,3 +1,7 @@
+/**
+ * Verifies Unity export including token sanitization, prefab folder structure,
+ * native bones with skin weights, surface slice sub-meshes, and >4-bone skinning loss reporting.
+ */
 package io.github.psd2live.targets.unity
 
 import io.github.psd2live.format.compile.Compiler

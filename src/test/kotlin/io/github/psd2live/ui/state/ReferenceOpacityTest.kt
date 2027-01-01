@@ -1,3 +1,4 @@
+/** Verifies reference opacity scrubbing previews without history and commits only the final value. */
 package io.github.psd2live.ui.state
 
 import io.github.psd2live.application.WorkspaceDocumentOperation
@@ -19,7 +20,6 @@ import java.nio.file.Path
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
-import kotlin.test.assertNull
 
 @Tag("integration")
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)

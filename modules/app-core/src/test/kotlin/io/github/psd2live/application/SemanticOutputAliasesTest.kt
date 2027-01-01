@@ -1,3 +1,7 @@
+/**
+ * Unit tests verifying concise Cubism-style semantic output alias generation
+ * and preservation for swing modifiers.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.algorithms.swing.RigSwingEdit

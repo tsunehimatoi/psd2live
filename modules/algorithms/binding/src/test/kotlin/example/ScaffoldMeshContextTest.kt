@@ -1,3 +1,4 @@
+/** Verifies scaffold mesh context round-trips topology and neutral bits and rejects invalid payloads. */
 package example
 
 import io.github.psd2live.algorithms.binding.Bounds

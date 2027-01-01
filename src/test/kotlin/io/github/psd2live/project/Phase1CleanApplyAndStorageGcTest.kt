@@ -1,3 +1,7 @@
+/**
+ * Verifies clean modifier apply-through, physical GC of unreachable plugins and historical rasters,
+ * four-ledger storage accounting, and DCC theme/i18n compliance for the project storage panel.
+ */
 package io.github.psd2live.project
 
 import io.github.psd2live.core.modifier.ModifierAlgorithmPlugin

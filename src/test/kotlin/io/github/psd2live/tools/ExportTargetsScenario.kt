@@ -1,3 +1,6 @@
+/**
+ * Verifies an authored character exports accurately and repeatably through every export target (moc3, cmo3, p2lrt, etc.).
+ */
 package io.github.psd2live.tools
 import io.github.psd2live.rig.model.RigIrMapper
 

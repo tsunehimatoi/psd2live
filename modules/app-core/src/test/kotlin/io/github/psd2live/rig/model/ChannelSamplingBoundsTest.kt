@@ -1,3 +1,7 @@
+/**
+ * Verifies [ChannelGrids] falls back to static colors or null/default scalars when sampling
+ * empty color or scalar keyform tracks.
+ */
 package io.github.psd2live.rig.model
 
 import kotlin.test.Test

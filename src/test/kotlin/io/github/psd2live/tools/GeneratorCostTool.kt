@@ -1,3 +1,6 @@
+/**
+ * Profiles runtime cost of rig generators versus input hashing to evaluate generation caching trade-offs.
+ */
 package io.github.psd2live.tools
 
 import io.github.psd2live.document.*

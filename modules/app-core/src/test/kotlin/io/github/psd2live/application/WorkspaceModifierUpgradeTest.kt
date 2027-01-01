@@ -1,3 +1,4 @@
+/** Verifies modifier plugin upgrade detection, strict schemas, atomic single/all upgrades, undo/redo, and freeze behavior. */
 package io.github.psd2live.application
 
 import io.github.psd2live.algorithms.motion.MotionClip
@@ -15,7 +16,6 @@ import io.github.psd2live.core.modifier.ModifierTarget
 import io.github.psd2live.core.modifier.RigModifierStack
 import io.github.psd2live.document.PipelineConfig
 import io.github.psd2live.document.RigEditOverlay
-import io.github.psd2live.document.RigParameterEdit
 import io.github.psd2live.document.settings.WorkspaceSettingsCodec
 import io.github.psd2live.project.MutationAuthor
 import io.github.psd2live.project.SyntheticProject

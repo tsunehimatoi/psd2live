@@ -1,3 +1,6 @@
+/**
+ * Verifies repeating-axis wrapping, turn unwrapping, and seamless loop closing for motion clips.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.algorithms.motion.*

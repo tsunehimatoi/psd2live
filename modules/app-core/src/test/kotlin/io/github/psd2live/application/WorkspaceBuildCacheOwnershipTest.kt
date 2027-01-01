@@ -1,8 +1,11 @@
+/**
+ * Integration tests verifying modifier build cache ownership isolation,
+ * release on runtime close, and non-blocking retryable worker retirement.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.*
 import io.github.psd2live.core.modifier.*
-import io.github.psd2live.project.WorkspaceDocument
 import io.github.psd2live.scenario.Characters
 import kotlinx.coroutines.runBlocking
 import java.nio.file.Files

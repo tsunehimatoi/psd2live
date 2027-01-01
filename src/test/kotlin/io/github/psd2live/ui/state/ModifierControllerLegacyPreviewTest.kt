@@ -1,3 +1,4 @@
+/** Verifies that legacy conversion preview survives tab switches and dismisses on context changes. */
 package io.github.psd2live.ui.state
 
 import io.github.psd2live.application.WorkspaceQueries

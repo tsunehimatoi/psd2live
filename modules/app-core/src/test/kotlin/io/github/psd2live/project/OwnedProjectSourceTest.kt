@@ -1,3 +1,7 @@
+/**
+ * Verifies OwnedProjectSource captures, streams, and adopts source files into
+ * absolute owned store paths without losing bytes or leaving duplicates.
+ */
 package io.github.psd2live.project
 
 import java.io.ByteArrayInputStream

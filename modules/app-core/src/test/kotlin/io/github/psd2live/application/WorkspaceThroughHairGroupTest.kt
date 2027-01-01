@@ -1,3 +1,7 @@
+/**
+ * Integration tests for source group clipping and blend-mode compositing on
+ * through-hair eye overlays and fringe cast shadows.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.IrFrameRenderer

@@ -1,3 +1,7 @@
+/**
+ * Unit tests for [WorkspacePoseQueue] covering generation/workspace isolation,
+ * gesture projection, owned commit lineage, and busy-state accounting.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.finished

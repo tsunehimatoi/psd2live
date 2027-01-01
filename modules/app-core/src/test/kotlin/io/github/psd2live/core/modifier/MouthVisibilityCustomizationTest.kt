@@ -1,3 +1,7 @@
+/**
+ * Verifies [MouthVisibilityCustomization] preserves opacity axes and alpha,
+ * rebases blend-shape opacity without altering geometry, and clamps moved endpoints.
+ */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.algorithms.binding.BindingAxes

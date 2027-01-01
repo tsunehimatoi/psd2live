@@ -1,3 +1,6 @@
+/**
+ * Verifies MOC3 safety bounds for 16-bit indices and mixed parameter type encoding.
+ */
 package io.github.psd2live.targets.cubism
 
 import io.github.psd2live.format.model.*

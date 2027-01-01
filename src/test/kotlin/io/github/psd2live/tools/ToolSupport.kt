@@ -1,3 +1,6 @@
+/**
+ * Shared helpers, sample loading, timing, rendering, and PNG output utilities for PSD2LIVE_TOOLS=1 development tools.
+ */
 package io.github.psd2live.tools
 
 import androidx.compose.runtime.Composable

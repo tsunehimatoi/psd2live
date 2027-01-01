@@ -1,3 +1,7 @@
+/**
+ * Integration tests for [InProcessPluginRuntime] child-first isolation, multi-version
+ * coexistence, zero-IPC evaluation, legacy worker fallback, and bundled plugin loading.
+ */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.core.RigBuildProfile

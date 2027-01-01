@@ -1,3 +1,6 @@
+/**
+ * Verifies PSD import tolerance for compression modes, corruption isolation, cancellation, and streaming reads.
+ */
 package io.github.psd2live.codec
 
 import io.github.psd2live.codec.psd.PsdLayerRecords

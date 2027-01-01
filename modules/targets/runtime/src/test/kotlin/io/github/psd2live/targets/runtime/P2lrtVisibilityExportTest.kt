@@ -1,3 +1,6 @@
+/**
+ * Verifies that P2lrtTarget omits hidden meshes, hidden parts, and unreferenced texture pages when disabled.
+ */
 package io.github.psd2live.targets.runtime
 
 import io.github.psd2live.format.compile.Compiler

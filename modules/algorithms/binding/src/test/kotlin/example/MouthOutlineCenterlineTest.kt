@@ -1,3 +1,4 @@
+/** Verifies mouth outline centerline closure across angles, continuous drawing approach, and lip-parting control. */
 package example
 
 import io.github.psd2live.algorithms.binding.*

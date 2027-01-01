@@ -1,3 +1,7 @@
+/**
+ * Verifies content-addressed bundled algorithm blobs inside fat JARs retain,
+ * pass SHA-256 verification, and load cleanly into [InProcessPluginRuntime].
+ */
 package io.github.psd2live.core.modifier
 
 import org.junit.jupiter.api.Assumptions

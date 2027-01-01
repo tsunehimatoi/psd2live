@@ -1,3 +1,7 @@
+/**
+ * Verifies workspace settings inspection result schemas, codec round-trips,
+ * and legacy draw-order step fallback behavior.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.DRAW_ORDER_STEP

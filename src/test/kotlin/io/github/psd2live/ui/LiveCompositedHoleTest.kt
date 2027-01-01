@@ -1,3 +1,6 @@
+/**
+ * Verifies live composited hole lifecycle, Skia cache recovery, pose channel precedence, and formatting helpers.
+ */
 package io.github.psd2live.ui
 
 import androidx.compose.foundation.layout.size

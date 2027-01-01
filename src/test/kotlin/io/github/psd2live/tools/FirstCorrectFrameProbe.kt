@@ -1,3 +1,6 @@
+/**
+ * Provides receipt validation and nearest-rank distribution helpers for first-correct-frame latency probes.
+ */
 package io.github.psd2live.tools
 
 /** Tool-only receipt validation. Publication/build completion alone cannot complete a sample. */

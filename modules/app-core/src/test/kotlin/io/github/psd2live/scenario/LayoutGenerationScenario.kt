@@ -1,3 +1,7 @@
+/**
+ * Integration scenario verifying layout-first workflows: generating on existing imported topology,
+ * explicit presets, sparse/empty layouts, and merging pending layers or reclassifications.
+ */
 package io.github.psd2live.scenario
 
 import io.github.psd2live.document.*

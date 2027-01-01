@@ -1,3 +1,4 @@
+/** Verifies PSD guide camera framing, panning, zooming, input handling, and shortcut dispatch. */
 package io.github.psd2live.ui.views
 
 import androidx.compose.foundation.clickable
@@ -40,12 +41,10 @@ import io.github.psd2live.ui.state.parseKeyBinding
 import kotlin.math.pow
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** The camera the PSD guide's steps share, moved by the mouse and the keys on a bare canvas. */
 class PsdGuideCameraTest {
 	/**
 	 * Shows an image of 200 by 100 on a canvas of 400 by 300 in the top left corner of a larger scene, with a control of

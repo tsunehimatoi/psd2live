@@ -1,3 +1,7 @@
+/**
+ * Verifies that ModifierPluginDerivedOutput matches only the exact instance alias,
+ * output kind, and canonical numbered suffix pattern.
+ */
 package example
 
 import io.github.psd2live.core.modifier.*

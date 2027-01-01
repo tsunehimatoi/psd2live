@@ -1,3 +1,6 @@
+/**
+ * Tests [ClosedMouthVisibility] key editing, sampling, JSON round-tripping, and input validation.
+ */
 package io.github.psd2live.core.modifier
 
 import kotlinx.serialization.json.*

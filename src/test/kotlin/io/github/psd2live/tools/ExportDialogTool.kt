@@ -1,3 +1,6 @@
+/**
+ * Visual snapshot tool rendering the File menu, export dialogs, and export-success dialog.
+ */
 package io.github.psd2live.tools
 
 import androidx.compose.foundation.background

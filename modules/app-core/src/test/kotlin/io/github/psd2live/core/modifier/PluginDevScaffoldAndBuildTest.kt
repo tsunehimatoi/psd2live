@@ -1,3 +1,7 @@
+/**
+ * Verifies plugin dev SDK discovery, host capability contracts, scaffolding, source store,
+ * managed builds, Python entrypoint resolution, and compiler diagnostics parsing.
+ */
 package io.github.psd2live.core.modifier
 
 import kotlinx.serialization.json.boolean
@@ -343,8 +347,8 @@ class PluginDevScaffoldAndBuildTest {
         }
         assertEquals("build_failed", failed.code)
         assertNotNull(failed.logRef)
-        assertTrue(Files.isRegularFile(Path.of(failed.logRef!!)))
-        assertTrue(failed.diagnostics.isNotEmpty(), "Expected compiler diagnostics, log=${Files.readString(Path.of(failed.logRef!!))}")
+        assertTrue(Files.isRegularFile(Path.of(failed.logRef)))
+        assertTrue(failed.diagnostics.isNotEmpty(), "Expected compiler diagnostics, log=${Files.readString(Path.of(failed.logRef))}")
         assertTrue(failed.diagnostics.any { it.details["file"]?.jsonPrimitive?.content?.contains("PluginWorker.kt") == true })
     }
 

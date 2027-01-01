@@ -1,3 +1,4 @@
+/** Integration tests for see-through eyebrow copies and eye windows across edits, reopen, and moc3/cmo3/p2lrt exports. */
 package io.github.psd2live.scenario
 
 import io.github.psd2live.application.WorkspaceFailure

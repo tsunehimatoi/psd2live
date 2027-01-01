@@ -1,3 +1,6 @@
+/**
+ * Verifies export menu target coverage, category structure, i18n keys, and dedicated model export modes.
+ */
 package io.github.psd2live.ui
 
 import io.github.psd2live.application.ModelExportMode

@@ -1,3 +1,4 @@
+/** Verifies WorkerRetirementQueue shutdown disposal, failure retry, and deadline reporting. */
 package io.github.psd2live.core.modifier
 
 import java.nio.file.Path

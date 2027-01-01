@@ -1,3 +1,6 @@
+/**
+ * Verifies that physics3.json decoding handles empty inputs, BOMs, and missing optional fields cleanly.
+ */
 package io.github.psd2live.targets.cubism.moc3
 
 import io.github.psd2live.targets.cubism.moc3.format.Moc3

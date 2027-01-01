@@ -1,3 +1,7 @@
+/**
+ * Verifies embedded plugin deduplication, embed-policy enforcement, lazy on-demand
+ * extraction, GC/shallow pruning, and single-copy PSD preservation in v3 archives.
+ */
 package io.github.psd2live.project
 
 import io.github.psd2live.core.modifier.ModifierPluginReference

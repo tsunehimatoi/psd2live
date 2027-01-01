@@ -1,3 +1,4 @@
+/** Tests headless MCP CLI option parsing, env fallbacks, export/targets CLI, and instance token file cleanup. */
 package io.github.psd2live
 
 import io.github.psd2live.agent.AgentToolProfile

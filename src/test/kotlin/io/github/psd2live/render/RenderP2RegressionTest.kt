@@ -1,3 +1,4 @@
+/** Regression tests for GPU window rendering, compositing, redrawer attachment, and P2 render edge cases. */
 package io.github.psd2live.render
 
 import androidx.compose.runtime.mutableStateOf

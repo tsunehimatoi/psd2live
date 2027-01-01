@@ -1,3 +1,7 @@
+/**
+ * Tests [TextureStructure] line classification on synthetic strokes, tone steps,
+ * patterns, noise, shadow wedges, downsampled minimum lengths, and alpha outlines.
+ */
 package io.github.psd2live.core.mesh.structure
 
 import io.github.psd2live.document.interior.*

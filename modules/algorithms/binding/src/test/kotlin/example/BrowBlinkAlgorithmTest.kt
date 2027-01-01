@@ -1,3 +1,4 @@
+/** Verifies brow blink binding preserves authored axes, matches eye opening parameter ranges, and rejects invalid ranges. */
 package example
 
 import io.github.psd2live.algorithms.binding.*

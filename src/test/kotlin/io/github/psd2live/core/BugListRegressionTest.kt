@@ -1,10 +1,13 @@
+/**
+ * Regression tests covering CLI argument parsing, window placement and modes,
+ * IK/GIF/Bezier/clip math, flood fill opacity, export rollback, and parameter unbinding.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.algorithms.motion.*
 import io.github.psd2live.commandArguments
 import io.github.psd2live.core.scene.SceneBezierEdits
 import io.github.psd2live.core.scene.SceneCommandApplier
-import io.github.psd2live.document.RigEditOverlay
 import io.github.psd2live.format.compile.ClipSampler
 import io.github.psd2live.format.eval.IrDeformationEvaluator
 import io.github.psd2live.format.model.Clip
@@ -52,7 +55,6 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
-import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue

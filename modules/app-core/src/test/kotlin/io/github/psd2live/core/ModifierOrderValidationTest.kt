@@ -1,3 +1,6 @@
+/**
+ * Verifies modifier stack order validation, provider resolution caching, and capability scope rules.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.core.modifier.*

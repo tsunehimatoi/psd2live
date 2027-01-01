@@ -1,3 +1,4 @@
+/** Verifies SimExport handling for stationary bakes, invalid scenes, disabled edits, and live p2lrt export. */
 package io.github.psd2live.core.sim
 
 import io.github.psd2live.algorithms.simulation.*

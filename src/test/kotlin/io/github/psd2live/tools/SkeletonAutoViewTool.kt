@@ -1,3 +1,6 @@
+/**
+ * Renders the auto-generated skeleton overlaid on sample models to inspect joint placement visually.
+ */
 package io.github.psd2live.tools
 
 import io.github.psd2live.core.PSD2LivePipeline

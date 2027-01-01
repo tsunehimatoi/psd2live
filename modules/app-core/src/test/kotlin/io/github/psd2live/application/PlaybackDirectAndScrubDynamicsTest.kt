@@ -1,3 +1,7 @@
+/**
+ * Integration tests for direct playback/physics evaluation, JSON contract parity,
+ * and preserving physics momentum across restart and author pose commits.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.algorithms.physics.PhysicsInput

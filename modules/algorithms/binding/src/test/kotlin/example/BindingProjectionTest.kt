@@ -1,3 +1,7 @@
+/**
+ * Verifies that BindingProjection retains interpolated geometry when removing axes,
+ * preserves source poses without mutating inputs, and rejects invalid poses or cancellation.
+ */
 package example
 
 import io.github.psd2live.algorithms.binding.BindingProjection

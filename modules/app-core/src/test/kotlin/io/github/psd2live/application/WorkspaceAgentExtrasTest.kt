@@ -1,3 +1,7 @@
+/**
+ * Integration tests for agent inspection scopes, batch queries, spatial queries,
+ * workspace audit, and CPU motion capture rendering operations.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.project.MutationAuthor

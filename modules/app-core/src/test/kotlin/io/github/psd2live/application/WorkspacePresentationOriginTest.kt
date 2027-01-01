@@ -1,3 +1,7 @@
+/**
+ * Integration tests verifying [WorkspaceTextureView.presentationOrigin] preserves adopted
+ * observations only for the exact captured model, state, loading identity, and project.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.RigPreviewModel

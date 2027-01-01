@@ -1,3 +1,6 @@
+/**
+ * Verifies mouth outline caching, persistence across Cubism readback, and continuous closed-seam contours.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

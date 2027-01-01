@@ -1,3 +1,7 @@
+/**
+ * Verifies that layout workspace uses the temporary animated preview model only while preview mode
+ * is visible and leaves project history untouched.
+ */
 package io.github.psd2live.ui.state
 
 import io.github.psd2live.algorithms.motion.MotionClip

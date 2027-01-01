@@ -1,3 +1,7 @@
+/**
+ * Verifies that remeshing target and collider meshes resamples all spatial
+ * rig structures (colliders, open edges, weights, sim paint, and bakes) losslessly.
+ */
 package io.github.psd2live.project
 
 import io.github.psd2live.algorithms.simulation.*
@@ -6,15 +10,10 @@ import io.github.psd2live.core.*
 import io.github.psd2live.core.modifier.*
 import io.github.psd2live.core.sim.*
 import io.github.psd2live.document.*
-import io.github.psd2live.rig.model.BoneId
-import io.github.psd2live.rig.model.DrawableId
-import io.github.psd2live.rig.model.InfluenceBlendMode
-import io.github.psd2live.rig.model.InfluenceSource
 import io.github.psd2live.rig.model.restMeshesToCanvasSpaceRig
 import io.github.psd2live.scenario.Characters
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
-import kotlin.math.abs
 import kotlin.test.*
 
 class Phase1SpatialResamplingTest {
@@ -241,7 +240,7 @@ class Phase1SpatialResamplingTest {
 		assertEquals(expectedCanvasBx, newLegMesh.positions[newCol.vertexB * 2] + newCol.bx, 1e-3f)
 		assertEquals(expectedCanvasBy, newLegMesh.positions[newCol.vertexB * 2 + 1] + newCol.by, 1e-3f)
 		val compiledIr = RigIrCompiler.compile(rebuiltModel)
-		assertTrue(compiledIr.advanced!!.colliders.any { it.id == "col_leg" }, "Remeshed RigCollider must never be dropped during IR compilation")
+		assertTrue(compiledIr.advanced.colliders.any { it.id == "col_leg" }, "Remeshed RigCollider must never be dropped during IR compilation")
 
 		// Verify 2: RigMeshCollider.openEdges remapped to valid top boundary edges!
 		val newMc = ov.meshColliders.single()

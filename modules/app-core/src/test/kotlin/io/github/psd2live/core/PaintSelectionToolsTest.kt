@@ -1,3 +1,7 @@
+/**
+ * Verifies quick selection, magic wand transparency handling, selection
+ * grow/shrink distance operations, and alpha-based opaque pixel selection.
+ */
 package io.github.psd2live.core
 
 import java.awt.Rectangle

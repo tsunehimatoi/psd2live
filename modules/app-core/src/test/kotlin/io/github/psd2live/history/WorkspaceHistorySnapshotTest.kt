@@ -1,3 +1,4 @@
+/** Verifies immutability of captured WorkspaceHistoryTree pages across appends, checkouts, and restoration. */
 package io.github.psd2live.history
 
 import kotlin.test.*

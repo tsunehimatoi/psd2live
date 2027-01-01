@@ -1,3 +1,6 @@
+/**
+ * Verifies rendered pixel output of [SeeThroughBinding] eye windows inside positive and inverted masks.
+ */
 package example
 
 import io.github.psd2live.algorithms.binding.SeeThroughBinding

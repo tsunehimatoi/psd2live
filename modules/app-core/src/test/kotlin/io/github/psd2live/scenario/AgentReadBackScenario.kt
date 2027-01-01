@@ -1,3 +1,7 @@
+/**
+ * Integration scenario verifying MCP read-back of parameter flags, converted IDs, mesh topology,
+ * structured refusals, hit areas, guides, reference imports, and expression previews.
+ */
 package io.github.psd2live.scenario
 
 import io.github.psd2live.agent.AgentToolProfile

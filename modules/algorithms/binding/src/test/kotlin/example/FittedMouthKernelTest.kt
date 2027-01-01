@@ -1,3 +1,4 @@
+/** Verifies that the bundled fitted mouth rig kernel evaluates closed and open poses cleanly. */
 package example
 
 import io.github.psd2live.algorithms.binding.MouthFit

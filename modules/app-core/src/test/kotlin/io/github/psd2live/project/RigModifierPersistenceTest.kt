@@ -1,3 +1,7 @@
+/**
+ * Verifies modifier stack JSON round-tripping, revision hashing, derived raster
+ * persistence across cold reopen, and per-instance Merkle tree splitting in v3.
+ */
 package io.github.psd2live.project
 
 import io.github.psd2live.application.WorkspacePreviewBuilder

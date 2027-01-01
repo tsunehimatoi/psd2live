@@ -1,3 +1,6 @@
+/**
+ * Renders before/after/MOC3-readback silhouette comparisons for deformer deletion.
+ */
 package io.github.psd2live.tools
 
 import io.github.psd2live.core.scene.SceneCommandApplier

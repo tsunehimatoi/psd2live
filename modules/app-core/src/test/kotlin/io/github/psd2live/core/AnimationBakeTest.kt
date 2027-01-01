@@ -1,3 +1,6 @@
+/**
+ * Verifies physics motion baking and stereo PCM audio lip-sync envelope baking.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.algorithms.motion.*

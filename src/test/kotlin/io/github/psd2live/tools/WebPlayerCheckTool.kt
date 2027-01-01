@@ -1,3 +1,6 @@
+/**
+ * Development tool exporting a synthetic compositing rig and HTML check page to verify the web player against editor math.
+ */
 package io.github.psd2live.tools
 
 import io.github.psd2live.format.compile.Compiler

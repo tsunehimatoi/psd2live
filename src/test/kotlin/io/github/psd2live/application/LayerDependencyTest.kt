@@ -1,17 +1,16 @@
+/**
+ * Verifies headless layer boundaries: application, agent, project, core, and
+ * history packages never reference the UI package or Compose, and layers stay acyclic.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.testing.SourceScanCache
-import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.readText
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/**
- * The layers a host without a window runs on never reach into the editor: the application layer and the agent,
- * project, core and history packages and the headless entry do not name the UI package or Compose.
- */
 class LayerDependencyTest {
 	companion object {
 		private val forbidden = Regex("""\bio\.github\.psd2live\.ui\b|\bandroidx\.compose\b""")

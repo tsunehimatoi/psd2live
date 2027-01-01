@@ -1,3 +1,7 @@
+/**
+ * Verifies strict schemas and end-to-end execution for Git-style
+ * workspace history operations (branch, tag, diff, cherry-pick, squash, gc).
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.project.MutationAuthor

@@ -1,3 +1,7 @@
+/**
+ * Integration test verifying the bundled eye.lid-fade plugin worker preserves
+ * authored blend-shape opacity relative to the generated fade channel.
+ */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.algorithms.binding.LidFadeInputs

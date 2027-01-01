@@ -1,3 +1,7 @@
+/**
+ * Verifies multilingual MCP help pages, section extraction, search indexing,
+ * strict schema validation for help operations, and CLI call syntax formatting.
+ */
 package io.github.psd2live.help
 
 import io.github.psd2live.agent.AgentOperationDoc

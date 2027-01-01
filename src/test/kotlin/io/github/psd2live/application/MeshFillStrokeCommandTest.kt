@@ -1,3 +1,7 @@
+/**
+ * Verifies mesh fill/stroke workspace commands, texture updates with preserved
+ * mesh topology, paint session contour undo, and option validation.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.*

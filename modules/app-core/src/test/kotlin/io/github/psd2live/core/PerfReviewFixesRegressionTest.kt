@@ -1,3 +1,7 @@
+/**
+ * Regression tests for modifier landmark caching, mouth alpha-coverage cache
+ * invalidation, mesh cache LRU prefetch, seed validation, and BindingMerge.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.algorithms.binding.BindingComparison
@@ -6,7 +10,6 @@ import io.github.psd2live.core.atlas.AtlasEngine
 import io.github.psd2live.core.modifier.*
 import io.github.psd2live.core.scene.SceneMutations
 import io.github.psd2live.document.*
-import io.github.psd2live.document.art.LayerBounds
 import io.github.psd2live.format.eval.VertexSource
 import io.github.psd2live.format.model.*
 import io.github.psd2live.project.SyntheticProject

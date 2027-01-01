@@ -1,3 +1,7 @@
+/**
+ * Verifies `SimulationTextureDirectionGeometry` axis solving, brush sweeping, uniform fill,
+ * topology checks, and triangle/mesh budget enforcement.
+ */
 package io.github.psd2live.ui.simulation
 
 import androidx.compose.ui.geometry.Offset

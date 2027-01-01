@@ -1,3 +1,7 @@
+/**
+ * Tests that `source_split_curves` is supported and splits an ArtMesh
+ * into two drawables with deterministic pipeline replay.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.*

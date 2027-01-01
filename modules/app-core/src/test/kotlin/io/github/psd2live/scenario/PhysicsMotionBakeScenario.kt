@@ -1,3 +1,4 @@
+/** Integration tests for physics pendulum and PCM audio lip-sync motion baking, reopen, editing, and motion3 export. */
 package io.github.psd2live.scenario
 
 import io.github.psd2live.agent.AgentToolCatalog

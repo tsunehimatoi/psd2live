@@ -1,3 +1,4 @@
+/** Verifies ExpressionAlgorithm preserves authored opacity and untargeted meshes while respecting cancellation. */
 package example
 
 import io.github.psd2live.algorithms.binding.ExpressionAlgorithm

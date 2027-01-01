@@ -1,3 +1,6 @@
+/**
+ * Verifies Cubism preview texture page resolution, lazy PNG matching, and deterministic stored ZIP encoding.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.codec.image.PngCodec

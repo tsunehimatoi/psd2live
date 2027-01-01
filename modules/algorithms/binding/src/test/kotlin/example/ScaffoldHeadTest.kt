@@ -1,3 +1,4 @@
+/** Verifies scaffold head hierarchy pivots, feature/hair routing, and source part tree ordering. */
 package example
 
 import io.github.psd2live.algorithms.binding.Bounds

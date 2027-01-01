@@ -1,3 +1,4 @@
+/** Verifies [MouthFittedAlgorithm] and [MouthFittedSourceAlgorithm] preserve topology, capture frames, and lowering parity. */
 package example
 
 import io.github.psd2live.algorithm.worker.AlgorithmChanges
@@ -27,7 +28,6 @@ import io.github.psd2live.core.modifier.RigModifierInstance
 import io.github.psd2live.format.model.*
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue

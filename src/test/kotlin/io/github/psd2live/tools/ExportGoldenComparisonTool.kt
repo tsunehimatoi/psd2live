@@ -1,3 +1,6 @@
+/**
+ * Compares export golden digest reports while normalizing companion CMO3 part GUIDs in CAN3 XML.
+ */
 package io.github.psd2live.tools
 
 import io.github.psd2live.targets.cubism.cmo3.Cmo3GraphIndex

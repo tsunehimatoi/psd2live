@@ -1,3 +1,6 @@
+/**
+ * Verifies [DirectBlendArea.minimum] finds interior flips, edge minima, saddle corners, and singular valleys.
+ */
 package io.github.psd2live.core.sim
 
 import kotlin.test.Test

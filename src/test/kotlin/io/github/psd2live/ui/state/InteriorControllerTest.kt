@@ -1,3 +1,7 @@
+/**
+ * Verifies that `InteriorController` pointer routing rejects inactive canvases,
+ * stale project generations, and preview mode.
+ */
 package io.github.psd2live.ui.state
 
 import io.github.psd2live.document.interior.*

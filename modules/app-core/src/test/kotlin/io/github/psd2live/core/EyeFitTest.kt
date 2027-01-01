@@ -1,3 +1,6 @@
+/**
+ * Verifies eye feature fitting primitives: thin-plate spline, biharmonic field, eyelid model, and eye rig closure.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

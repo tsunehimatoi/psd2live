@@ -1,3 +1,7 @@
+/**
+ * Verifies BindingCoordinates frame conversions match runtime evaluation, track only
+ * ancestor inputs, preserve Y-down canvas coordinates, and reparent meshes losslessly.
+ */
 package example
 
 import io.github.psd2live.algorithms.binding.BindingCoordinates

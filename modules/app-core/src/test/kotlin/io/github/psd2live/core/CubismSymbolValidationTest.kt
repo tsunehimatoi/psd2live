@@ -1,3 +1,6 @@
+/**
+ * Verifies Cubism native symbol lookup validation requires all mandatory Core symbols.
+ */
 package io.github.psd2live.core
 
 import java.lang.foreign.MemorySegment

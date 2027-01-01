@@ -1,3 +1,7 @@
+/**
+ * Verifies read-cache normalization, read-ahead execution, reference revalidation,
+ * cancellation safety, and protocol-2 worker parity for modifier evaluation.
+ */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.algorithm.worker.AlgorithmWorker

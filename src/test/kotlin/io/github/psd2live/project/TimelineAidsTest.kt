@@ -1,3 +1,7 @@
+/**
+ * Verifies timeline aid edits (bookmarks, shy, freeze, markers), auxiliary persistence and codecs,
+ * strict operation schemas, and collision-free motion ID allocation.
+ */
 package io.github.psd2live.project
 
 import io.github.psd2live.algorithms.motion.*

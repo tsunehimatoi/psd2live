@@ -1,3 +1,7 @@
+/**
+ * Verifies ModifierSourceInputs context round-tripping, immutable raster snapshots,
+ * coordinate transforms, and rejection of malformed source descriptors.
+ */
 package example
 
 import io.github.psd2live.core.modifier.*

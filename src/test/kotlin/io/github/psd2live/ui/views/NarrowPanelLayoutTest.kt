@@ -1,3 +1,4 @@
+/** Verifies narrow panel toolbar wrapping, parameter track widths, and dock minimum sizing across display scales. */
 package io.github.psd2live.ui.views
 
 import androidx.compose.foundation.layout.Box
@@ -64,7 +65,6 @@ import org.jetbrains.skia.Bitmap
 import org.junit.jupiter.api.Assumptions.assumeFalse
 import org.junit.jupiter.api.Tag
 
-/** Panels dragged narrow keep every toolbar control and the parameter tracks in view, at every display scale. */
 @Tag("integration")
 class NarrowPanelLayoutTest {
 	/** Windows display scales, and what the UI scale makes of them. */

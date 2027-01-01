@@ -1,3 +1,7 @@
+/**
+ * Verifies release notes parity across all supported languages, valid tutorial marks,
+ * and `WhatsNew.parse` entry extraction.
+ */
 package io.github.psd2live.ui
 
 import io.github.psd2live.i18n.AppLanguage

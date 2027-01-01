@@ -1,3 +1,4 @@
+/** Verifies inflate tool options, pin live preview/cancel/commit history edits, and brush stroke behavior. */
 package io.github.psd2live.ui
 
 import androidx.compose.ui.geometry.Offset

@@ -1,3 +1,4 @@
+/** Verifies RigModifierSource layer membership caching, skin-clip context caching, and source-local applied capability prefixes. */
 package io.github.psd2live.core
 
 import io.github.psd2live.core.atlas.AtlasEngine

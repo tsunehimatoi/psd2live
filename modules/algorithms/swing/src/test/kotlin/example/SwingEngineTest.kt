@@ -1,3 +1,7 @@
+/**
+ * Verifies standalone SwingGenerator application preserves the rest pose,
+ * pinned fulcrum edge, and immutability of the input RigIR.
+ */
 package example
 
 import io.github.psd2live.algorithms.swing.*

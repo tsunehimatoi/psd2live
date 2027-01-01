@@ -1,3 +1,6 @@
+/**
+ * Regression tests for atlas repack invalidation, texture edit collision checks, paint cache keys, and external modifiers.
+ */
 package io.github.psd2live.core.atlas
 
 import io.github.psd2live.application.WorkspaceFailure

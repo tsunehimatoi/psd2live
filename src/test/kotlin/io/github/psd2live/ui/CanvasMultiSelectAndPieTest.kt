@@ -1,3 +1,4 @@
+/** Verifies direct deformer picking, multi-select marquee/transform/brush/element editing, and view option codec defaults. */
 package io.github.psd2live.ui
 
 import androidx.compose.ui.geometry.Offset

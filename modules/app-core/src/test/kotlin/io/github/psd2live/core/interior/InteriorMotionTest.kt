@@ -1,3 +1,4 @@
+/** Verifies interior motion generation, static-off identity, pointer gain, and physics round-trip settling. */
 package io.github.psd2live.core.interior
 import io.github.psd2live.document.ParameterKind
 

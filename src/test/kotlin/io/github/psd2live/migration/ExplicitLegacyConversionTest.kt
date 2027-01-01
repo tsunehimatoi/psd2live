@@ -1,3 +1,7 @@
+/**
+ * Verifies explicit one-shot conversion of legacy v1, v2, pre-refactor v3, and imported CMO3 archives
+ * into clean v3 projects with backup preservation, zero re-entry, and pixel-level fidelity.
+ */
 package io.github.psd2live.migration
 
 import io.github.psd2live.MigrateCli

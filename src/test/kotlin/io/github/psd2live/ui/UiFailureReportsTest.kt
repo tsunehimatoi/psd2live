@@ -1,3 +1,7 @@
+/**
+ * Verifies that `reportingWindowExceptionHandler` records the full cause chain before delegating
+ * and still runs the original handler if writing the diagnostic log fails.
+ */
 package io.github.psd2live.ui
 
 import androidx.compose.ui.window.WindowExceptionHandler

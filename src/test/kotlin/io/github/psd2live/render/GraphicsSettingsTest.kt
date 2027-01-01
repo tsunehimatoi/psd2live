@@ -1,3 +1,6 @@
+/**
+ * Verifies graphics settings persistence, restart detection, presets, frame-rate caps, and GPU routing.
+ */
 package io.github.psd2live.render
 
 import io.github.psd2live.core.applyTo

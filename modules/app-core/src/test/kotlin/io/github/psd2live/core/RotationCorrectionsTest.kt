@@ -1,3 +1,4 @@
+/** Verifies RotationCorrections capture/replay composition for angles, positive scale, orphan detection, and intermediate key insertion. */
 package io.github.psd2live.core
 
 import kotlinx.serialization.json.*

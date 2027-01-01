@@ -1,3 +1,7 @@
+/**
+ * Verifies Spine export of native bones, weighted skinning (JSON and binary),
+ * and surface slices with independent draw order, blend mode, UVs, and clipping masks.
+ */
 package io.github.psd2live.targets.spine
 
 import io.github.psd2live.format.compile.Compiler

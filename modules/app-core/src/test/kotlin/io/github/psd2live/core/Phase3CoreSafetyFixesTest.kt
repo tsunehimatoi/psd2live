@@ -1,25 +1,18 @@
+/**
+ * Verifies Phase 3 core safety fixes: source polygon partitioning, modifier-stack preset guards,
+ * deformer owner lookup on layer insertion, exact drawable lookup, and partial settings codec decoding.
+ */
 package io.github.psd2live.core
 
-import io.github.psd2live.algorithms.simulation.RigSimEdit
-import io.github.psd2live.algorithms.simulation.SimCollider
-import io.github.psd2live.algorithms.simulation.SimColliderMode
-import io.github.psd2live.algorithms.simulation.SimKind
-import io.github.psd2live.algorithms.simulation.SimWallCollider
 import io.github.psd2live.application.WorkspaceDocumentOperation
 import io.github.psd2live.application.WorkspaceLayerInsertionEdits
 import io.github.psd2live.application.WorkspacePreviewBuilder
 import io.github.psd2live.application.WorkspaceSimulationEdits
 import io.github.psd2live.core.modifier.ModifierTarget
 import io.github.psd2live.core.modifier.RigModifierStack
-import io.github.psd2live.core.sim.CollisionVertexKind
-import io.github.psd2live.core.sim.CollisionVertexPaint
-import io.github.psd2live.core.sim.SimMeshCollisionPaint
-import io.github.psd2live.core.sim.SimMeshTextureDirections
-import io.github.psd2live.core.sim.SimTextureDirections
 import io.github.psd2live.core.sim.SimTriangleDirection
 import io.github.psd2live.document.settings.ModuleChoice
 import io.github.psd2live.document.PipelineConfig
-import io.github.psd2live.document.RigEditOverlay
 import io.github.psd2live.document.settings.RigRecipe
 import io.github.psd2live.document.settings.WorkspaceSettingsCodec
 import io.github.psd2live.format.model.Floats
@@ -43,15 +36,11 @@ import io.github.psd2live.rig.model.Parameter
 import io.github.psd2live.rig.model.ParameterId
 import io.github.psd2live.rig.model.PuppetAtlas
 import io.github.psd2live.rig.model.PuppetModel
-import io.github.psd2live.rig.model.RigDeformationEvaluator
 import io.github.psd2live.rig.model.SourceLayerRef
 import io.github.psd2live.rig.model.withDerivedRenderRoot
 import kotlinx.coroutines.runBlocking
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
@@ -59,17 +48,12 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
-import kotlinx.serialization.json.putJsonObject
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
-import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
-import kotlin.test.assertFalse
-import kotlin.test.assertNotNull
-import kotlin.test.assertNotSame
 import kotlin.test.assertTrue
 
 class Phase3CoreSafetyFixesTest {

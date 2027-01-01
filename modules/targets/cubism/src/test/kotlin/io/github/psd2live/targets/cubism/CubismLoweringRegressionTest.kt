@@ -1,3 +1,6 @@
+/**
+ * Regression tests for Cubism lowering across bones, influences, slices, glue, and blend shapes.
+ */
 package io.github.psd2live.targets.cubism
 
 import io.github.psd2live.format.model.AdvancedIR

@@ -1,3 +1,4 @@
+/** Verifies modifier parameter rebinding and host/add-on order hierarchy computation. */
 package io.github.psd2live.ui.state
 
 import io.github.psd2live.algorithms.motion.MotionClip

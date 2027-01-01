@@ -1,3 +1,7 @@
+/**
+ * Verifies straight-alpha hygiene, alpha bleeding, split RGB/alpha upscaling,
+ * chroma-key despill, alignment drift correction, LRU disk caching, and secret redaction.
+ */
 package io.github.psd2live.application.assetbridge
 
 import io.github.psd2live.document.art.LayerRaster

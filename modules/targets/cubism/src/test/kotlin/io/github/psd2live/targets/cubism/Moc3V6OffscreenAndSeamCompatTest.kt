@@ -1,3 +1,6 @@
+/**
+ * Verifies MOC3 v6 offscreen composite and seam compatibility lowering and round-tripping.
+ */
 package io.github.psd2live.targets.cubism
 
 import io.github.psd2live.format.compile.ExportOptions

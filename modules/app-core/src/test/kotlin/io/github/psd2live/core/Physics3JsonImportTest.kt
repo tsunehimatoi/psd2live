@@ -1,3 +1,7 @@
+/**
+ * Verifies Physics3 JSON parsing and stepping for edge cases such as many inputs/outputs,
+ * anchor-only strands, degenerate normalization, and empty input.
+ */
 package io.github.psd2live.core
 
 import kotlin.test.Test

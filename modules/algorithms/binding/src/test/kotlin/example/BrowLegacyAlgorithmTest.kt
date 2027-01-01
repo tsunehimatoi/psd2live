@@ -1,3 +1,4 @@
+/** Verifies legacy brow algorithm generates signed height offsets, preserves unselected objects, and adds to authored offsets. */
 package example
 
 import io.github.psd2live.algorithms.binding.BrowLegacyAlgorithm

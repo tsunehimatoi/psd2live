@@ -1,3 +1,4 @@
+/** Verifies tightly spaced step-switch keyform keys resolve without collapsing during bracket lookup and compiled sampling. */
 package io.github.psd2live.rig
 
 import io.github.psd2live.format.model.ChannelValue as IrChannelValue

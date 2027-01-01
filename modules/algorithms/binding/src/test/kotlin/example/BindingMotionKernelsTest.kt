@@ -1,3 +1,7 @@
+/**
+ * Verifies numerical accuracy, neutral-pose preservation, rigid attachment behavior,
+ * and cancellation handling across ThinPlateSpline, HeadTurn, BustRig, and BiharmonicField.
+ */
 package example
 
 import io.github.psd2live.algorithms.binding.*

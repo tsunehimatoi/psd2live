@@ -1,3 +1,6 @@
+/**
+ * Opt-in performance and IR-consistency tool for end-to-end PSD import, modifier presets, and simulation baking.
+ */
 package io.github.psd2live.tools
 
 import io.github.psd2live.document.*

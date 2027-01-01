@@ -1,3 +1,4 @@
+/** Verifies per-page dock layout defaults, persistence, fallbacks, and legacy PSD guide upgrades. */
 package io.github.psd2live.ui.views
 
 import io.github.psd2live.ui.state.AppPage

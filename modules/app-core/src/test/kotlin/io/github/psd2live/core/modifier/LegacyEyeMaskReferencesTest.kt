@@ -1,9 +1,12 @@
+/**
+ * Verifies legacy eye mask references remain bound to live drawable IDs
+ * both for original IDs and after drawable renaming.
+ */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.core.atlas.AtlasEngine
 import io.github.psd2live.document.*
 import io.github.psd2live.algorithms.binding.EyeLegacyInputs
-import io.github.psd2live.algorithms.binding.ModelIdRemap
 import io.github.psd2live.core.*
 import io.github.psd2live.project.rawConfig
 import io.github.psd2live.scenario.Characters

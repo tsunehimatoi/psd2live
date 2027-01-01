@@ -1,3 +1,4 @@
+/** Verifies Git-like refs, branches, tags, diff, squash, reset/GC, cherry-pick, and lazy loading in WorkspaceHistoryTree. */
 package io.github.psd2live.history
 
 import java.time.Instant

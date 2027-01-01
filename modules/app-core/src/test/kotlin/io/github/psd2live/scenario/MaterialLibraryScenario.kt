@@ -1,3 +1,4 @@
+/** Integration tests for material library import, organization, painting, linking/forking, SVG splitting, and PSD export. */
 package io.github.psd2live.scenario
 
 import io.github.psd2live.document.*

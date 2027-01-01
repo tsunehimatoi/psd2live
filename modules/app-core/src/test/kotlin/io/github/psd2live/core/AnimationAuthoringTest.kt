@@ -1,3 +1,6 @@
+/**
+ * Verifies animation authoring, template retargeting, deferred motion tracks, and Cubism JSON normalization.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

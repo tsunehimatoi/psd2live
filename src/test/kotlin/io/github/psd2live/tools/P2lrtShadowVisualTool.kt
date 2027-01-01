@@ -1,3 +1,6 @@
+/**
+ * Opt-in OpenGL pixel regression suite verifying mask coverage, blending, and generated shadows for p2lrt exports.
+ */
 package io.github.psd2live.tools
 
 import io.github.psd2live.application.WorkspaceDocumentOperation

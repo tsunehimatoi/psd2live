@@ -1,3 +1,4 @@
+/** Verifies capability scan loss reporting across default, runtime, Cubism, glTF, and raster profiles. */
 package io.github.psd2live.format.compile
 
 import io.github.psd2live.format.model.*

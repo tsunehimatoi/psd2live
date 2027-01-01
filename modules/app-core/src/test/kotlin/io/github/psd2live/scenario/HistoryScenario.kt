@@ -1,3 +1,7 @@
+/**
+ * Integration scenario verifying branching history, undo/redo, topology undo, and v3 archive
+ * persistence with content-addressed commit trees and no legacy rig/revisions entries.
+ */
 package io.github.psd2live.scenario
 
 import io.github.psd2live.project.ProjectRepository

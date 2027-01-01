@@ -1,3 +1,7 @@
+/**
+ * Verifies reference migration, validation, deterministic overrides, and history replay
+ * when splitting meshes with the `mesh.split` modifier.
+ */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.document.*
@@ -6,7 +10,6 @@ import io.github.psd2live.algorithms.binding.MeshSplitAlgorithm
 import io.github.psd2live.algorithms.binding.MeshSplitRejected
 import io.github.psd2live.core.*
 import io.github.psd2live.core.scene.SceneStateMapper
-import io.github.psd2live.document.asset.AssetPool
 import io.github.psd2live.format.compile.RigIrBinary
 import io.github.psd2live.format.model.*
 import io.github.psd2live.project.*

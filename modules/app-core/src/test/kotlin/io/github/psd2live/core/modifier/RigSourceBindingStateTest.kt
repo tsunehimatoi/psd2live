@@ -1,3 +1,4 @@
+/** Verifies RigSourceBindingState indexing, tuning precedence, defaults, and legacy resolution parity. */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.document.settings.RigTuning

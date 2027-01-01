@@ -1,3 +1,7 @@
+/**
+ * Verifies eye widening deformation, iris stability, lash/white seam continuity,
+ * wing fold safety, and closed-drawing opacity gating.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

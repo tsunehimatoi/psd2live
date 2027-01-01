@@ -1,3 +1,6 @@
+/**
+ * Opt-in end-to-end scenario verifying built-in motion editing, parameter range narrowing, duplication, and export.
+ */
 package io.github.psd2live.tools
 
 import io.github.psd2live.document.*

@@ -1,3 +1,4 @@
+/** Verifies scaffold pair grouping builds normalized lattices and handles non-ASCII semantic fallbacks. */
 package example
 
 import io.github.psd2live.algorithms.binding.Bounds

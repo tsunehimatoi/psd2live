@@ -1,3 +1,7 @@
+/**
+ * Verifies `CanvasBackgroundRecovery` fallback behavior on failed transitions, legacy saved modes,
+ * normal exit persistence, and inaccessible preferences.
+ */
 package io.github.psd2live.ui.state
 
 import java.util.UUID

@@ -1,3 +1,7 @@
+/**
+ * Unit tests for [MeshSplitAlgorithm] verifying disconnected island splitting,
+ * reference updates across parts/rootChildren/renderRoot, and single-island no-ops.
+ */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.algorithms.binding.MeshSplitAlgorithm
@@ -19,7 +23,6 @@ import io.github.psd2live.format.model.RenderMesh
 import io.github.psd2live.format.model.Rgb
 import io.github.psd2live.format.model.RigIR
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlin.test.Test
 import kotlin.test.assertEquals

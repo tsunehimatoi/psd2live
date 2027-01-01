@@ -1,3 +1,4 @@
+/** Verifies Skia shelf atlas packing, snapshot batching, LRU eviction, dead-context retention, and UiThreadDispatch routing. */
 package io.github.psd2live.render
 
 import io.github.psd2live.util.UiThreadDispatch

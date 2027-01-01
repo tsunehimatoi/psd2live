@@ -1,3 +1,7 @@
+/**
+ * Verifies stable drawable IDs across sibling deletion and reclassification,
+ * and ensures unified ID conversion updates all side tables and modifier configs.
+ */
 package io.github.psd2live.project
 
 import io.github.psd2live.core.PhysicsGenerator
@@ -221,9 +225,10 @@ class Phase1IdentityAndRebaseTest {
 		assertEquals(newMesh, ov.dynamicSurfaces.single().meshId)
 		assertEquals(newColliderMesh, ov.colliders.first { it.id == "c_mesh" }.meshId)
 		assertEquals(newDeformer, ov.colliders.first { it.id == "c_def" }.deformerId)
-		assertEquals("float x = $newParam * 0.5;", ov.logicGraph!!.script)
-		assertEquals(newParam, ov.logicGraph!!.nodes.single().config["parameter"])
-		assertEquals(setOf(newParam), ov.logicGraph!!.nodes.single().defaults.keys)
+		val logicGraph = assertNotNull(ov.logicGraph)
+		assertEquals("float x = $newParam * 0.5;", logicGraph.script)
+		assertEquals(newParam, logicGraph.nodes.single().config["parameter"])
+		assertEquals(setOf(newParam), logicGraph.nodes.single().defaults.keys)
 
 		val fwdSim = ov.simEdits.single()
 		assertEquals(listOf(newMesh), fwdSim.targets)

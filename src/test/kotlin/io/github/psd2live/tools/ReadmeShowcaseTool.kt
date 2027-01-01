@@ -1,12 +1,14 @@
+/**
+ * Generates synthetic mesh stress plates, parameter grids, wrap comparisons, rig head/face/body poses,
+ * knee-bend close-ups, body-orbit frames, and animated cloth/hair simulation showcase strips under build/tools/readme-plates/.
+ */
 package io.github.psd2live.tools
 import io.github.psd2live.rig.model.DrawableId
 import io.github.psd2live.rig.model.RigIrMapper
 
 import io.github.psd2live.core.AdaptiveMeshGenerator
-import io.github.psd2live.core.applyTo
 import io.github.psd2live.core.CanvasDensity
 import io.github.psd2live.document.MeshEdgeMode
-import io.github.psd2live.document.MeshFillAlgorithm
 import io.github.psd2live.core.MeshResolution
 import io.github.psd2live.document.MeshSettings
 import io.github.psd2live.document.MeshTrace
@@ -24,7 +26,6 @@ import java.awt.Graphics2D
 import java.awt.RenderingHints
 import java.awt.geom.Ellipse2D
 import java.awt.geom.Line2D
-import java.awt.geom.Rectangle2D
 import java.awt.geom.RoundRectangle2D
 import java.awt.image.BufferedImage
 import java.io.File

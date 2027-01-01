@@ -1,3 +1,4 @@
+/** Verifies repeated [MoodBinding] evaluation replaces generated colors without duplicating parameters. */
 package example
 
 import io.github.psd2live.algorithms.binding.MoodBinding

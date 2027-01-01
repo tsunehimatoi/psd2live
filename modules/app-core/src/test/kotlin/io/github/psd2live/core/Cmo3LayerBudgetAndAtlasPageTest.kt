@@ -1,3 +1,6 @@
+/**
+ * Verifies CMO3 raster size budgets, UV span clamping, and lazy PNG decoding on AtlasPage.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.codec.image.PngCodec

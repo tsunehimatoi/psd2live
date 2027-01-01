@@ -1,3 +1,6 @@
+/**
+ * End-to-end tool verifying split layers survive hair simulation, reclassification, skeleton application, reopen, and export.
+ */
 package io.github.psd2live.tools
 
 import io.github.psd2live.document.*

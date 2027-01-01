@@ -1,3 +1,6 @@
+/**
+ * Opt-in microbenchmark comparing per-frame pendulum simulation cost across PhysicsEngine and PhysicsKernel modes.
+ */
 package io.github.psd2live.tools
 
 import io.github.psd2live.core.PhysicsEngine

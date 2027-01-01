@@ -1,3 +1,6 @@
+/**
+ * Verifies float-bit preservation for identity binding mappings and residual geometry corrections.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.algorithms.binding.BindingFrames

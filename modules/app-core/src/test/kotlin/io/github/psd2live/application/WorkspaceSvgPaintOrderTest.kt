@@ -1,3 +1,7 @@
+/**
+ * Integration tests for SVG paint-order prefix rendering and explicit named-group
+ * splitting semantics.
+ */
 package io.github.psd2live.application
 
 import kotlin.test.*

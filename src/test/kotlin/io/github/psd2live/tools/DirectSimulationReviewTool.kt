@@ -1,7 +1,9 @@
+/**
+ * Compares full XPBD simulation trajectories against exported MOC3 and physics3 readback.
+ */
 package io.github.psd2live.tools
 import io.github.psd2live.rig.model.RigIrMapper
 
-import io.github.psd2live.core.applyTo
 import io.github.psd2live.application.WorkspaceViewRenderer
 import io.github.psd2live.document.Bounds
 import io.github.psd2live.core.PSD2LivePipeline

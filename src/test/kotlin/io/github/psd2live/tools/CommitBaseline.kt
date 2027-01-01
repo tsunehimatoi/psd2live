@@ -1,3 +1,6 @@
+/**
+ * Stage-by-stage commit path baseline runner for geometry, paint, topology, and generation edits.
+ */
 package io.github.psd2live.tools
 import io.github.psd2live.rig.model.RigIrMapper
 

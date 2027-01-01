@@ -1,3 +1,7 @@
+/**
+ * Renders side-by-side pose sheets and animated physics GIFs comparing the modern and legacy rig recipes
+ * across the standard ReviewClips areas.
+ */
 package io.github.psd2live.tools
 import io.github.psd2live.rig.model.RigIrMapper
 

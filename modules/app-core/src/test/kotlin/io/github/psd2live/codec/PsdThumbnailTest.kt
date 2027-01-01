@@ -1,3 +1,6 @@
+/**
+ * Verifies PSD thumbnail extraction from composites, embedded JPEGs, and alpha-preserving reads.
+ */
 package io.github.psd2live.codec
 
 import io.github.psd2live.codec.psd.PsdThumbnail

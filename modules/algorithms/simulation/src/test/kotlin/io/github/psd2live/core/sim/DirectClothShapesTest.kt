@@ -1,3 +1,6 @@
+/**
+ * Verifies [DirectClothShapes] preserves pins/welds, prevents thin-triangle flips, and follows slanted fabric grain.
+ */
 package io.github.psd2live.core.sim
 
 import io.github.psd2live.algorithms.simulation.*

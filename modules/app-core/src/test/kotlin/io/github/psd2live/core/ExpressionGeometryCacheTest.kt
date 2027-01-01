@@ -1,3 +1,6 @@
+/**
+ * Verifies expression and facial module geometry caching reuses unaffected fits and invalidates on pixel changes.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.core.atlas.AtlasEngine

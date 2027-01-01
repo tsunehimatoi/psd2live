@@ -1,3 +1,6 @@
+/**
+ * Verifies deformer deletion replays consistently across history, project reopen, and MOC3 export.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.core.scene.SceneCommandApplier
@@ -13,7 +16,6 @@ import io.github.psd2live.format.eval.canvasToParentSpaceFor
 import io.github.psd2live.targets.cubism.moc3.export.Moc3Export
 import io.github.psd2live.targets.cubism.moc3.format.Moc3
 import io.github.psd2live.targets.cubism.moc3.import.Moc3Import
-import io.github.psd2live.rig.model.canvasToParentSpaceForRig
 import io.github.psd2live.rig.model.RigDeformationEvaluator
 import io.github.psd2live.rig.model.restMeshesToCanvasSpaceRig
 import io.github.psd2live.rig.model.*

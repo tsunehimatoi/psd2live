@@ -1,3 +1,6 @@
+/**
+ * Verifies CMO3 model import rasterization, rotated UV handling, default restoration, and physics ID disambiguation.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.algorithms.physics.*

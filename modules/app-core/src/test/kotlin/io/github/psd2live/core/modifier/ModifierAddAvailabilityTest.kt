@@ -1,3 +1,7 @@
+/**
+ * Verifies modifier add-catalog availability rules for overlapping targets,
+ * disabled instances, composable entries, required bases, and applied capabilities.
+ */
 package io.github.psd2live.core.modifier
 
 import kotlin.test.*

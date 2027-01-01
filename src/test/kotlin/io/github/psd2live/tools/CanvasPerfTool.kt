@@ -1,3 +1,7 @@
+/**
+ * Developer profiling tool (`PSD2LIVE_TOOLS=1`) comparing real-window edit-canvas frame pacing
+ * and JFR UI-thread hotspots between GPU and software rendering paths.
+ */
 package io.github.psd2live.tools
 
 import androidx.compose.runtime.LaunchedEffect

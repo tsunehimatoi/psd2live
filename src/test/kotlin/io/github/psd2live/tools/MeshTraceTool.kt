@@ -1,3 +1,6 @@
+/**
+ * Compares canvas vs texture mesh tracing and wrap sizes on synthetic eyes, hair strands, and hands for coverage and speed.
+ */
 package io.github.psd2live.tools
 
 import io.github.psd2live.core.CanvasDensity

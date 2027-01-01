@@ -1,3 +1,7 @@
+/**
+ * Verifies smart-tiered enhance planning, shared-material deduplication, vector
+ * and reference handling, 16 MP clamping, overrides, and atomic commit planning.
+ */
 package io.github.psd2live.application.assetbridge
 
 import io.github.psd2live.application.atlas.WorkspaceImageFit

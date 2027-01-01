@@ -1,3 +1,4 @@
+/** Verifies expression, pose, and motion clip sidecar conversions, validation, renaming, and export filtering. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

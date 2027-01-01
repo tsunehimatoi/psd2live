@@ -1,3 +1,7 @@
+/**
+ * Analyzes finished Cubism .model3.json models into structural profiles, per-parameter effect reports,
+ * default/sweep/grid renders, and wireframe overlays.
+ */
 package io.github.psd2live.tools
 import io.github.psd2live.rig.model.RigIrMapper
 
@@ -24,7 +28,6 @@ import io.github.psd2live.targets.cubism.moc3.format.Moc3
 import io.github.psd2live.targets.cubism.moc3.import.Moc3Import
 import io.github.psd2live.rig.model.Deformer
 import io.github.psd2live.rig.model.Drawable
-import io.github.psd2live.rig.model.FormChannel
 import io.github.psd2live.rig.model.KeyformGrid
 import io.github.psd2live.rig.model.OrgChild
 import io.github.psd2live.rig.model.Parameter
@@ -42,7 +45,6 @@ import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.sqrt
 import kotlin.test.Test
 
 /**

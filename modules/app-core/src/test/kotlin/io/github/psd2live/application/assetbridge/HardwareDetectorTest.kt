@@ -1,3 +1,7 @@
+/**
+ * Verifies GPU/hardware output parsing across Windows, macOS, and Linux,
+ * model/tile recommendation tiers, and live probe logging.
+ */
 package io.github.psd2live.application.assetbridge
 
 import kotlinx.coroutines.runBlocking

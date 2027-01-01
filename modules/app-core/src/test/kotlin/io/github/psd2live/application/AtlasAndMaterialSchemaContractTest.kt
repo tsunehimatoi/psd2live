@@ -1,3 +1,4 @@
+/** Contract tests for atlas settings three-way sync, material queries, pixel auto-expansion, and clipboard cut schema. */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.PSD2LivePipeline
@@ -7,26 +8,20 @@ import io.github.psd2live.document.RigEditOverlay
 import io.github.psd2live.document.settings.WorkspaceSettingsCodec
 import io.github.psd2live.document.settings.WorkspaceSettingsSchema
 import io.github.psd2live.document.WorkspaceSourceArt
-import io.github.psd2live.document.WorkspaceSourceLayer
-import io.github.psd2live.document.art.ChannelMask
-import io.github.psd2live.document.art.LayerBlend
 import io.github.psd2live.document.art.LayerBounds
 import io.github.psd2live.document.art.LayerId
 import io.github.psd2live.document.art.LayerRaster
-import io.github.psd2live.document.art.SourceLayerKind
 import io.github.psd2live.document.asset.AssetBackedSourceArt
 import io.github.psd2live.document.asset.AssetId
 import io.github.psd2live.document.asset.AssetKind
 import io.github.psd2live.document.asset.AssetOrigin
 import io.github.psd2live.document.asset.AssetPool
-import io.github.psd2live.document.asset.AssetPoolBuilder
 import io.github.psd2live.document.asset.DirectRasterPixelData
 import io.github.psd2live.document.asset.ImageAsset
 import io.github.psd2live.document.asset.SceneLayerRecord
 import io.github.psd2live.document.atlas.AtlasRotationMode
 import io.github.psd2live.document.scene.SceneReferenceNode
 import io.github.psd2live.document.scene.SceneState
-import io.github.psd2live.project.MutationAuthor
 import io.github.psd2live.project.WorkspaceDocument
 import io.github.psd2live.project.WorkspaceLayout
 import io.github.psd2live.project.config
@@ -45,7 +40,6 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import java.nio.file.Files
-import java.nio.file.Path
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith

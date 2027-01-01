@@ -1,3 +1,4 @@
+/** Verifies CMO3 physics export round-trips X/Y/angle sources and skips missing or blank parameters. */
 package io.github.psd2live.targets.cubism
 
 import io.github.psd2live.format.compile.Compiler

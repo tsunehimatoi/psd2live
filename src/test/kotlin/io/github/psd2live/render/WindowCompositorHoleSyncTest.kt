@@ -1,3 +1,4 @@
+/** Verifies WindowCompositor hole invalidation, identity-checked hide semantics, and steady-state caching behavior. */
 package io.github.psd2live.render
 
 import androidx.compose.foundation.background

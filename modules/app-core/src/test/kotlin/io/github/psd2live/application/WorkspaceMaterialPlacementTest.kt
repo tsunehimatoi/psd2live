@@ -1,3 +1,4 @@
+/** Verifies targeted material/folder placement, draw-order boundaries, generated-warp bindings, and persistence/export. */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.settings.HistoryCompactionSettings

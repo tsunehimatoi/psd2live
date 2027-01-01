@@ -1,3 +1,7 @@
+/**
+ * Unit tests verifying strict schemas and headless/fake-backend behavior for project
+ * parity operations (open copy, plugin status/trust, and cross-project object clipboard).
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.project.MutationAuthor

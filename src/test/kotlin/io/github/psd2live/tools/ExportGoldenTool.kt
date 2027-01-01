@@ -1,3 +1,6 @@
+/**
+ * Generates SHA-256 golden digest reports for exported files and preview bundles across sample variants.
+ */
 package io.github.psd2live.tools
 
 import io.github.psd2live.application.run

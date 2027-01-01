@@ -1,3 +1,7 @@
+/**
+ * Verifies DesktopHostNative symbol validation and missing-library handling, plus exact
+ * command-word encoding and buffer growth in DesktopOverlayEncoder.
+ */
 package io.github.psd2live.render
 
 import java.io.File

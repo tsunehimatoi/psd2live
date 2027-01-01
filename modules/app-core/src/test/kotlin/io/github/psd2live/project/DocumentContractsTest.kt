@@ -1,3 +1,7 @@
+/**
+ * Verifies AtlasStateCodec round-trips and revision identity preservation for
+ * extracted document values across workspace persistence.
+ */
 package io.github.psd2live.project
 
 import io.github.psd2live.document.*

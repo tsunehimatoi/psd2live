@@ -1,8 +1,11 @@
+/**
+ * Verifies AgentMcpController falls back to an available port without mutating
+ * the preferred setting and publishes live instance metadata to the registry.
+ */
 package io.github.psd2live.agent
 
 import io.github.psd2live.application.AppInstanceRegistry
 import io.github.psd2live.application.HeadlessPresentation
-import io.github.psd2live.application.RunningInstanceInfo
 import io.github.psd2live.application.WorkspaceHost
 import io.github.psd2live.application.WorkspaceOperations
 import kotlinx.coroutines.runBlocking

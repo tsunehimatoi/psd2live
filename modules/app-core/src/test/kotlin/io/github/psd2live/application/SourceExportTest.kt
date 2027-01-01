@@ -1,3 +1,7 @@
+/**
+ * Integration tests verifying standalone source export paths preserve CLI aliases,
+ * parameter ordering, explicit modifier stacks, and static mesh exports.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.*

@@ -1,3 +1,6 @@
+/**
+ * Verifies Bezier cut splitting, overlap/feather handling, local mesh rebuilds, and open-cut region partitioning.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.WorkspaceSourceLayer

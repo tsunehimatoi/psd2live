@@ -1,3 +1,7 @@
+/**
+ * Integration tests verifying source layer component and polygon splits operate on
+ * authored topology even when active modifiers rewrite the evaluated mesh.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.*

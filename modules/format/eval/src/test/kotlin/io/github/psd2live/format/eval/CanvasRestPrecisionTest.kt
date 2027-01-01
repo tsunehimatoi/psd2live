@@ -1,3 +1,4 @@
+/** Verifies canvas-pixel rest precision under large warps against double-precision sums. */
 package io.github.psd2live.format.eval
 
 import io.github.psd2live.format.model.BlendBinding
@@ -23,11 +24,6 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertTrue
 
-/**
- * Rigs imported from `.cmo3` rest in canvas pixels under a warp too, so each key takes away nearly all of the rest.
- * Those pixels must not leave their rounding on the 0..1 coordinate the warp then scales up by its size. Checked
- * against the same sums in double precision.
- */
 class CanvasRestPrecisionTest {
 	private val rest = FloatArray(18) { if (it % 2 == 0) 2000.37f + 13.71f * (it / 2) else 4500.61f - 27.33f * (it / 2) }
 

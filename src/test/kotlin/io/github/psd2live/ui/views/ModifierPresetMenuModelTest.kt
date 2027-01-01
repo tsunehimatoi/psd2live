@@ -1,3 +1,4 @@
+/** Verifies modifier preset menu selection persistence, resolution, parameter estimates, and conflict checks. */
 package io.github.psd2live.ui.views
 
 import io.github.psd2live.application.WorkspaceInitialHair

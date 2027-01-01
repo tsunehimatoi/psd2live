@@ -1,3 +1,4 @@
+/** Verifies RigModifierSource required-parts index caching, isolation across models/captures, cycle detection, and duplicate-key semantics. */
 package io.github.psd2live.core
 
 import io.github.psd2live.core.atlas.AtlasEngine

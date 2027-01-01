@@ -1,3 +1,6 @@
+/**
+ * End-to-end feature-matrix tests verifying RigIR to .p2lrt to native runtime rendering and deformation parity.
+ */
 package io.github.psd2live.targets.runtime
 
 import io.github.psd2live.format.compile.Feature

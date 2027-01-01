@@ -1,3 +1,4 @@
+/** Verifies cheek algorithm matches legacy mood tracks, retains authored multiply residuals, and reuses compatible parameters. */
 package example
 
 import io.github.psd2live.algorithms.binding.CheekAlgorithm

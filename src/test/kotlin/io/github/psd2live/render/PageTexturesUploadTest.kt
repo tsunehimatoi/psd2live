@@ -1,3 +1,7 @@
+/**
+ * Verifies premultiplied ARGB pixel extraction across BufferedImage types, parallel byte-interleaved
+ * extraction for large and ImageIO-decoded pages, and native texture uploads.
+ */
 package io.github.psd2live.render
 
 import io.github.psd2live.format.eval.P2lRuntime

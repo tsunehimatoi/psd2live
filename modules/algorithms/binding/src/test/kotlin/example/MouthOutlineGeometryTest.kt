@@ -1,3 +1,4 @@
+/** Verifies [MouthContour] and [MouthStrokeMesh] generate pure ribbon geometry with exact width and rounded caps. */
 package example
 
 import io.github.psd2live.algorithms.binding.MouthContour

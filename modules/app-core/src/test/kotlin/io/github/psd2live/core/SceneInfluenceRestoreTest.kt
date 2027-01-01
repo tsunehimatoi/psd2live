@@ -1,3 +1,6 @@
+/**
+ * Verifies that mesh influences, glue, and blend shapes survive SceneState round-trips and remeshing.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.codec.image.PngCodec

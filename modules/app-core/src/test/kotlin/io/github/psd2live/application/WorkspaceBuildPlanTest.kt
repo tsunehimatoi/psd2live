@@ -1,3 +1,7 @@
+/**
+ * Unit tests for [WorkspaceBuildPlanner] invalidation rules, pilot selection,
+ * plugin identity read contracts, and conservative fallbacks.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.PipelineConfig

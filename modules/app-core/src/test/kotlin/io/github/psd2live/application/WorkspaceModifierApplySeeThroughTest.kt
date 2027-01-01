@@ -1,3 +1,4 @@
+/** Verifies `modifier_apply` with `scope=prefix` preserves source UVs, atlas positions, and density for see-through copies. */
 package io.github.psd2live.application
 
 import io.github.psd2live.application.atlas.WorkspaceTextureEdits
@@ -30,7 +31,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
-/** `modifier_apply` with `scope=prefix` on a character whose eyes or brows show through the bangs. */
 @Tag("integration")
 class WorkspaceModifierApplySeeThroughTest {
 	private data class ShortStackFixture(val document: WorkspaceDocument, val stack: RigModifierStack, val model: RigPreviewModel)

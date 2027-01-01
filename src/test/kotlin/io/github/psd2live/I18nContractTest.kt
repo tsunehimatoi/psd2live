@@ -1,3 +1,4 @@
+/** Architectural contract tests for the 3-layer i18n bundles, glossary interpolation, and UI string hygiene. */
 package io.github.psd2live
 
 import io.github.psd2live.core.LayerTags

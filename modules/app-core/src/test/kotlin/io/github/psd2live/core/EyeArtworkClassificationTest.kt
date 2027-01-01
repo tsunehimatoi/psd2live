@@ -1,3 +1,6 @@
+/**
+ * Verifies eye artwork component classification, branching, region tagging, and source-bound override retention.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

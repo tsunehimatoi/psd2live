@@ -1,3 +1,4 @@
+/** Verifies alpha-coverage adaptive meshing preserves faint pixels, holes, notches, and per-layer overrides. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

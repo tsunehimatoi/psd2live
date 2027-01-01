@@ -1,3 +1,7 @@
+/**
+ * Integration tests verifying start page navigation, preset application on PSD import,
+ * and automatic or manual mesh-split prompts.
+ */
 package io.github.psd2live.scenario
 
 import io.github.psd2live.core.modifier.RigModifierStack

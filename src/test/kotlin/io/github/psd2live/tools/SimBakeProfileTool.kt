@@ -1,7 +1,9 @@
+/**
+ * Profiles simulation baking timings, thread stacks, and raw simulation step cost on a back-hair target.
+ */
 package io.github.psd2live.tools
 import io.github.psd2live.rig.model.RigIrMapper
 
-import io.github.psd2live.core.applyTo
 import io.github.psd2live.core.PSD2LivePipeline
 import io.github.psd2live.document.SemanticTag
 import io.github.psd2live.algorithms.simulation.RigSimEdit

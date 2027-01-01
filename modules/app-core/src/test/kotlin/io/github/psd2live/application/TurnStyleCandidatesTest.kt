@@ -1,3 +1,7 @@
+/**
+ * Unit tests verifying nearby and random face-depth-turn style candidate generation
+ * respects slider bounds, distance bands, and preset coverage.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.application.TurnStyleCandidates.Distance

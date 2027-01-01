@@ -1,3 +1,7 @@
+/**
+ * Verifies PreviewRenderer layer flattening against full compositing, canvas cropping with
+ * preserved opacity, empty/out-of-canvas handling, and cancellation support.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.WorkspaceSourceArt

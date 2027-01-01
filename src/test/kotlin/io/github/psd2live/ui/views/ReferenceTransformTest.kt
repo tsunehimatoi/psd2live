@@ -1,3 +1,4 @@
+/** Verifies reference node canvas transforms, interaction drafts, locking, and context menu picking. */
 package io.github.psd2live.ui.views
 
 import androidx.compose.ui.geometry.Offset

@@ -1,3 +1,7 @@
+/**
+ * Verifies meshes without offsets remain at rest in both the CPU editor evaluator and live graph,
+ * including missing/empty key cells, default poses outside keys, and unkeyed influences.
+ */
 package io.github.psd2live.rig.eval
 
 import io.github.psd2live.format.model.BlendBinding

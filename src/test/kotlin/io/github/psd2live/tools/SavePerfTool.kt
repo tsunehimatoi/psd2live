@@ -1,3 +1,6 @@
+/**
+ * Profiles save and reopen timings for a generated multi-revision project archive.
+ */
 package io.github.psd2live.tools
 
 import io.github.psd2live.project.ProjectRepository

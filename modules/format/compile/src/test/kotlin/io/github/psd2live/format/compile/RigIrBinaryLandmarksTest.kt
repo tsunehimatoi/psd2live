@@ -1,3 +1,4 @@
+/** Verifies binary and split-object round-tripping for meta-rig landmarks and head alignment coordinate inverses. */
 package io.github.psd2live.format.compile
 
 import io.github.psd2live.format.model.*

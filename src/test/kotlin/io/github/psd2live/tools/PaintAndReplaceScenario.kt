@@ -1,3 +1,6 @@
+/**
+ * Opt-in end-to-end scenario verifying brush painting, mesh rebuild, image replacement, and off-mesh layer cutting.
+ */
 package io.github.psd2live.tools
 
 import io.github.psd2live.document.*

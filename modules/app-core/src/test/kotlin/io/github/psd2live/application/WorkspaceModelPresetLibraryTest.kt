@@ -1,3 +1,4 @@
+/** Verifies model preset library JSON round-tripping, baseline configuration, and template reference rebinding on switch. */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.*

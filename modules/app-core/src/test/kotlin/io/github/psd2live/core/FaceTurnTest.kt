@@ -1,3 +1,7 @@
+/**
+ * Verifies face, eye, brow, ear, mouth, nose, and hair depth-turn deformation,
+ * mirror symmetry, style presets, and VTS angle range contracts.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.core.recipe.turnStyle

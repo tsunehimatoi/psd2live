@@ -1,3 +1,6 @@
+/**
+ * Verifies that BinaryReader rejects reads exceeding available bytes.
+ */
 package io.github.psd2live.targets.cubism.cmo3.format.io
 
 import kotlin.test.Test

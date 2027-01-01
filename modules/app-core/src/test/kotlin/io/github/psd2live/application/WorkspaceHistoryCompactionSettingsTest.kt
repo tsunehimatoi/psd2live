@@ -1,8 +1,11 @@
+/**
+ * Tests history compaction settings defaults, threshold evaluation,
+ * codec round-trips, backward compatibility, and strict JSON merging.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.settings.HistoryCompactionSettings
 import io.github.psd2live.document.settings.WorkspaceSettingsCodec
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put

@@ -1,3 +1,7 @@
+/**
+ * Verifies installed worker plugins returning raster pixel outputs and geometry
+ * across the host resource boundary.
+ */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.algorithm.worker.AlgorithmChanges

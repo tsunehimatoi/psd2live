@@ -1,3 +1,7 @@
+/**
+ * Verifies that BindingComparison accepts only clipping-mask changes while detecting
+ * modifications to opacity, geometry array contents, channels, and ancestor deformers.
+ */
 package example
 
 import io.github.psd2live.algorithms.binding.BindingComparison

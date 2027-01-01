@@ -1,3 +1,7 @@
+/**
+ * Verifies `FileDropRouter` zone priority dispatch under the pointer and fallback behavior
+ * when no registered zone accepts the dropped files.
+ */
 package io.github.psd2live.ui.state
 
 import io.github.psd2live.application.ImageLayerInsertion

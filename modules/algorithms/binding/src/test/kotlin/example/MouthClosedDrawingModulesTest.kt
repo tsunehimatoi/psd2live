@@ -1,3 +1,4 @@
+/** Verifies downstream mouth vowel, capture, tongue, depth, and spring modules across closed-drawing and fallback cases. */
 package example
 
 import io.github.psd2live.algorithms.binding.*

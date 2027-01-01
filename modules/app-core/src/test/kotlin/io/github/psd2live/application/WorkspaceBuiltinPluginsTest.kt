@@ -1,3 +1,7 @@
+/**
+ * Integration tests for bundled modifier plugin management, entrypoint pinning,
+ * legacy version resolution, and installed plugin dependency locking.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.modifier.*

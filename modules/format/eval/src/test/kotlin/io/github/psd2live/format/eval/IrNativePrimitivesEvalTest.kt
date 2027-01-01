@@ -1,3 +1,4 @@
+/** Verifies evaluation of DQS bone skinning, weighted-sum influences, surface slices, isolated parts, and glues. */
 package io.github.psd2live.format.eval
 
 import io.github.psd2live.format.model.*

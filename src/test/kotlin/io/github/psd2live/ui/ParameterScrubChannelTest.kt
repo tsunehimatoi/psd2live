@@ -1,3 +1,6 @@
+/**
+ * Verifies live pose channel scrubbing, atomic scrub commit, and view-model pose version updates.
+ */
 package io.github.psd2live.ui
 
 import io.github.psd2live.application.PendingPoseCommit

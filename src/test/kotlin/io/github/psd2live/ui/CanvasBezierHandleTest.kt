@@ -1,3 +1,4 @@
+/** Verifies warp Bezier handle hover corridor and persistent anchor selection stay clickable. */
 package io.github.psd2live.ui
 
 import androidx.compose.ui.geometry.Offset

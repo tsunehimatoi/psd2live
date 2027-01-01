@@ -1,3 +1,4 @@
+/** Real source fitting with no product layer types or generation callbacks. */
 package example
 
 import io.github.psd2live.algorithms.binding.*
@@ -5,7 +6,6 @@ import io.github.psd2live.core.modifier.*
 import kotlin.math.abs
 import kotlin.test.*
 
-/** Real source fitting with no product layer types or generation callbacks. */
 class EyeSourceInputsTest {
     @Test fun capturedPixelsProduceTheSameEyeAfterContextTransport() {
         val width = 80; val height = 60

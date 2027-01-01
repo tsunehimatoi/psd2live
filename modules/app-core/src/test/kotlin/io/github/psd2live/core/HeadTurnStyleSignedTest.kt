@@ -1,3 +1,6 @@
+/**
+ * Unit tests verifying symmetric (unsigned) versus asymmetric (signed) [TurnStyle] evaluation.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.core.fit.TurnStyle

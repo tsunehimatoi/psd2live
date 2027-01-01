@@ -1,3 +1,4 @@
+/** Verifies dock group merging, splitting, and legacy canvas layout restoration. */
 package io.github.psd2live.ui.views
 
 import kotlin.test.Test

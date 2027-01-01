@@ -1,3 +1,7 @@
+/**
+ * Verifies ModifierPartConfig rejection of unsupported child config versions
+ * and non-mutating legacy lid coupling flag migration.
+ */
 package example
 
 import io.github.psd2live.core.modifier.ModifierPartConfig

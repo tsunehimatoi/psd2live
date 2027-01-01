@@ -1,3 +1,6 @@
+/**
+ * Verifies PSD user mask coordinates, flags, feather/density parameters, and truncation bounds checks.
+ */
 package io.github.psd2live.codec
 
 import io.github.psd2live.codec.psd.PsdReader

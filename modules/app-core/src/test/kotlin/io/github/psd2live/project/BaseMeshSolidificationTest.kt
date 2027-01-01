@@ -1,3 +1,7 @@
+/**
+ * End-to-end tests for SSOT base mesh solidification, v3 archive round-trips,
+ * and explicit per-layer mesh override refreshes.
+ */
 package io.github.psd2live.project
 
 import io.github.psd2live.application.*

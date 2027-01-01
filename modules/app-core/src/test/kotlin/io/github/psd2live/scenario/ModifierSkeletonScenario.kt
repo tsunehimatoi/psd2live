@@ -1,3 +1,4 @@
+/** Integration tests for skeleton binding, canvas accessories, modifier stacking, and export round-trips. */
 package io.github.psd2live.scenario
 
 import io.github.psd2live.core.CanvasWeightAuthoring

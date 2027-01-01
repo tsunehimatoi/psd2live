@@ -1,3 +1,6 @@
+/**
+ * Verifies that AlphaEdgePreprocessor retains fine strokes while filtering transparent gaps and feather tails.
+ */
 package io.github.psd2live.core
 
 import kotlin.test.Test

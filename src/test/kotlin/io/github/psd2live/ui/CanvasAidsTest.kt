@@ -1,3 +1,4 @@
+/** Verifies canvas grid stepping, snapping, guides persistence, random pose sampling, and onion-skin helpers. */
 package io.github.psd2live.ui
 
 import io.github.psd2live.application.WorkspaceAuxiliaryEdit

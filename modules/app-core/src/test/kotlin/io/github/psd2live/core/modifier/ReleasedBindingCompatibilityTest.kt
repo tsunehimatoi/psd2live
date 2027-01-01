@@ -1,3 +1,4 @@
+/** Verifies built-in modifier plugin adapter contracts, parameter ranges, localization, and dynamic axes. */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.algorithms.binding.Bounds

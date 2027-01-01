@@ -1,3 +1,6 @@
+/**
+ * Captures and compares skeleton bake keyform positions and extreme-pose limb renders across builds.
+ */
 package io.github.psd2live.tools
 
 import io.github.psd2live.core.RigBuildProfile

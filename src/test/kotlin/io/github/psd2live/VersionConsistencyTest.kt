@@ -1,3 +1,4 @@
+/** Verifies consistency between the stamped build version, CLI usage strings, and What's New entries across languages. */
 package io.github.psd2live
 
 import io.github.psd2live.i18n.AppLanguage

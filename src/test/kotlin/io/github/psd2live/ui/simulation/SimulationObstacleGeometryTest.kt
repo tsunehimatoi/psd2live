@@ -1,3 +1,7 @@
+/**
+ * Verifies `SimulationObstacleGeometry` coordinate round-trips, tapered capsule contours,
+ * signed distance, vertex picking, and collider rebinding.
+ */
 package io.github.psd2live.ui.simulation
 
 import androidx.compose.ui.geometry.Offset

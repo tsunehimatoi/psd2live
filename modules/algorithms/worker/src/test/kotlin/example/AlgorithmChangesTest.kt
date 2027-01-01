@@ -1,3 +1,7 @@
+/**
+ * Verifies AlgorithmChanges encoding/decoding for raster outputs, sparse model
+ * deltas, collection preconditions, and rejection of invalid or corrupted payloads.
+ */
 package example
 
 import io.github.psd2live.algorithm.worker.*

@@ -1,3 +1,6 @@
+/**
+ * Unit tests for [KeyformMirror] mirroring warp deformers, eye meshes, and side-swapped keys.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.core.scene.SceneCommandApplier

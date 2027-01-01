@@ -1,3 +1,4 @@
+/** Verifies point-tool mesh topology journal commands migrate keys, weights, and glue and replay deterministically. */
 package io.github.psd2live.core
 
 import io.github.psd2live.core.scene.SceneCommandApplier

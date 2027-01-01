@@ -1,3 +1,7 @@
+/**
+ * Regression tests for classification patch merging, typed image replacement
+ * propagating to linked materials, and shared asset make-unique semantics.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.*

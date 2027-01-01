@@ -1,3 +1,7 @@
+/**
+ * Verifies FFmpeg download source pinning, mirror expansion, version/encoder parsing,
+ * archive entry selection, discovery precedence, local install/HTTP verification, and CLI usage.
+ */
 package io.github.psd2live.core
 
 import com.sun.net.httpserver.HttpServer

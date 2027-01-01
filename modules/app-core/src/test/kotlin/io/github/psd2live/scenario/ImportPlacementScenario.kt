@@ -1,3 +1,7 @@
+/**
+ * Integration scenario verifying imported accessory images render immediately, rebuild cleanly,
+ * move/scale/reparent without rest drift, insert in draw order, and survive reopen and export.
+ */
 package io.github.psd2live.scenario
 
 import io.github.psd2live.application.ImageLayerInsertion

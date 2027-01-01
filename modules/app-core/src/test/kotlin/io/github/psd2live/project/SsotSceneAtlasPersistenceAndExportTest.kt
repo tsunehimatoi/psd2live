@@ -1,3 +1,7 @@
+/**
+ * Verifies SSOT persistence (assets, scene, atlas), zero-decode canonical SHA-256 PNG deduplication,
+ * lazy CMO3 preview/compile, direct SceneState export roundtrips (moc3/p2lrt/cmo3), and solid-color border alpha.
+ */
 package io.github.psd2live.project
 
 import io.github.psd2live.codec.image.PngCodec
@@ -71,11 +75,6 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
-/**
- * Verifies SSOT persistence (`assets` + `scene` + `atlas`), zero-decode canonical SHA-256 PNG
- * deduplication, lazy CMO3 0-page-decode import + preview, direct `SceneState -> RigIrCompiler.compileScene ->
- * moc3/p2lrt/cmo3` export roundtrips, and zero border-alpha fade on collapsed uniform solid-color meshes.
- */
 class SsotSceneAtlasPersistenceAndExportTest {
 	@TempDir
 	lateinit var temp: Path

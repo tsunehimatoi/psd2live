@@ -1,3 +1,6 @@
+/**
+ * Renders and checks automatic, merged, and directional shadow outputs across scales and runtime targets.
+ */
 package io.github.psd2live.tools
 import io.github.psd2live.rig.model.RigIrMapper
 

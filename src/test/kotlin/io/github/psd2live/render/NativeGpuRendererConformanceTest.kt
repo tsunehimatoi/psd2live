@@ -1,3 +1,6 @@
+/**
+ * End-to-end pixel-conformance tests for NativeCanvasRenderer and NativeP2lrtRenderer on p2l_runtime GpuEngine.
+ */
 package io.github.psd2live.render
 
 import io.github.psd2live.application.WorkspaceDocumentOperation
@@ -52,7 +55,6 @@ import java.lang.foreign.ValueLayout
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**

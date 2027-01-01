@@ -1,3 +1,7 @@
+/**
+ * Verifies SimTextureDirections partial paint updates, bake fingerprinting,
+ * topology-change invalidation, and per-mesh patch/clear semantics.
+ */
 package io.github.psd2live.core.sim
 
 import io.github.psd2live.algorithms.physics.PhysicsInput

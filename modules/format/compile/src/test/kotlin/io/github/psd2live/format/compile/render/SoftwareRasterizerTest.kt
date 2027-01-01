@@ -1,3 +1,4 @@
+/** Verifies software rasterizer texture page and binding inheritance for surface slices. */
 package io.github.psd2live.format.compile.render
 
 import io.github.psd2live.format.compile.FrameSpec

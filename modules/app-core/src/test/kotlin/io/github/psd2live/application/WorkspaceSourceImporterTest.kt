@@ -1,3 +1,7 @@
+/**
+ * Integration tests for PSD import modifier preset installation, single-history-node
+ * replay, background preparation threading, and cancellation safety.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.RigBuilder

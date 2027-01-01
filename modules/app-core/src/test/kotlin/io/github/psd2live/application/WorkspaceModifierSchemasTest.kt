@@ -1,3 +1,4 @@
+/** Verifies strict schemas, round-trip serialization, and atomic batch/MCP contracts for registered modifiers and simulation. */
 package io.github.psd2live.application
 
 import io.github.psd2live.algorithms.motion.*

@@ -1,3 +1,6 @@
+/**
+ * Development tool that remeshes sample layers along texture structure and renders before/after comparison PNGs.
+ */
 package io.github.psd2live.tools
 
 import io.github.psd2live.document.*

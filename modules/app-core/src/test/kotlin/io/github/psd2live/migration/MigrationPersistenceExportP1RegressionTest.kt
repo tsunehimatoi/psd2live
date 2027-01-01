@@ -1,3 +1,7 @@
+/**
+ * Regression tests for workspace world-metric revision hashing, read-only archive probes,
+ * legacy materialized-rig/checkpoint solidification, and generated-scene export presets.
+ */
 package io.github.psd2live.migration
 
 import io.github.psd2live.MigrateCli

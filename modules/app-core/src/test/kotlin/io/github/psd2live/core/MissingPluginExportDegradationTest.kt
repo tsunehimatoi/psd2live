@@ -1,3 +1,4 @@
+/** Integration test verifying export rejects missing external plugins by default and degrades with losses when allowed. */
 package io.github.psd2live.core
 
 import io.github.psd2live.core.modifier.ModifierPluginReference

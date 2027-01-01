@@ -1,3 +1,4 @@
+/** Tests agent editor gesture parity for soft selection deformation and mirrored raster strokes. */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.RigGeometryTools

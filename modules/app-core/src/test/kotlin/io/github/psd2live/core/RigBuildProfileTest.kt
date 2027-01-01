@@ -1,3 +1,4 @@
+/** Verifies RigBuildProfile sample isolation, executor/coroutine propagation, failure recovery, and algorithm stage observer lifecycle. */
 package io.github.psd2live.core
 
 import io.github.psd2live.core.modifier.ModifierAlgorithmStages

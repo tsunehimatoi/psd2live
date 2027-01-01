@@ -1,3 +1,7 @@
+/**
+ * Verifies PackFileV3 Zstd/Deflate codecs, byte-shuffle float encoding, seekable
+ * random reads, corruption detection, cache byte budgets, and path-grouped repacking.
+ */
 package io.github.psd2live.project
 
 import kotlinx.serialization.json.JsonArray

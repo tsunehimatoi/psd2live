@@ -1,3 +1,4 @@
+/** Verifies EyeBand closed targets, neutral identity, thickness preservation, derivative continuity, and EyeRig widening. */
 package example
 
 import io.github.psd2live.algorithms.binding.*

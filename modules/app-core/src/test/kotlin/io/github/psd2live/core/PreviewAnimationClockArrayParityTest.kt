@@ -1,3 +1,7 @@
+/**
+ * Verifies bit-for-bit parity between legacy array-based and map-based preview animation clock
+ * sampling, as well as modifier-model dispatch and repeat-parameter wrapping.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.core.modifier.RigModifierStack

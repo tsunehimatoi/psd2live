@@ -1,3 +1,6 @@
+/**
+ * Shared test fixture that locates the native p2l_runtime library and skips parity tests when optional.
+ */
 package io.github.psd2live.targets.runtime
 
 import io.github.psd2live.format.eval.P2lRuntime

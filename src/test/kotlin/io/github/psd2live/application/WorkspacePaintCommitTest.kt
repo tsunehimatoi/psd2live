@@ -1,3 +1,7 @@
+/**
+ * Verifies workspace weight-painting commit behavior, auto-bake toggling,
+ * stroke batch boundaries, stale background rejection, and desktop gesture persistence.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.*

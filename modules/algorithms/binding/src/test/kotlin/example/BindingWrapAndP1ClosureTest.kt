@@ -1,3 +1,7 @@
+/**
+ * Verifies BindingWrap ancestor detection and lossless wrapping, plus live landmark
+ * responsiveness and Cubism lowering parity for mouth and neck binding algorithms.
+ */
 package example
 
 import io.github.psd2live.algorithms.binding.*

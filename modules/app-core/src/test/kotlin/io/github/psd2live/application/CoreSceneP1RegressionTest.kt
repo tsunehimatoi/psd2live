@@ -1,3 +1,4 @@
+/** Regression tests for scene deletion, Bezier preservation, reparent flip parity, clipboard, and rig extensions. */
 package io.github.psd2live.application
 
 import io.github.psd2live.application.clipboard.ClipboardSelection
@@ -48,7 +49,6 @@ import io.github.psd2live.rig.edit.withParameterDeleted
 import io.github.psd2live.rig.model.AlphaBlendMode
 import io.github.psd2live.rig.model.BlendMode
 import io.github.psd2live.rig.model.BlendShapeBinding
-import io.github.psd2live.rig.model.ChannelGrids
 import io.github.psd2live.rig.model.ColorRgb
 import io.github.psd2live.rig.model.DeformInfluence
 import io.github.psd2live.rig.model.Deformer
@@ -62,7 +62,6 @@ import io.github.psd2live.rig.model.KeyformAxis
 import io.github.psd2live.rig.model.KeyformCell
 import io.github.psd2live.rig.model.KeyformGrid
 import io.github.psd2live.rig.model.MeshForm
-import io.github.psd2live.rig.model.OrgChild
 import io.github.psd2live.rig.model.Parameter
 import io.github.psd2live.rig.model.ParameterId
 import io.github.psd2live.rig.model.Part
@@ -84,7 +83,6 @@ import kotlinx.serialization.json.putJsonObject
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull

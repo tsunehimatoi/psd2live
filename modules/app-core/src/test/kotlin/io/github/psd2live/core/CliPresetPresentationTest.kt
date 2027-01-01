@@ -1,3 +1,6 @@
+/**
+ * Verifies CLI preset lowering preserves carrier deformer chains and reserves existing export IDs.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.core.modifier.RigModifierInstance

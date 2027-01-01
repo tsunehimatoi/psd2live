@@ -1,3 +1,6 @@
+/**
+ * Opt-in screenshot tool driving the real editor window to capture workspace, mesh, physics, and logic-graph views.
+ */
 package io.github.psd2live.tools
 import io.github.psd2live.rig.model.RigIrMapper
 
@@ -220,7 +223,6 @@ class ReadmeShotsTool {
 			log.appendLine("layers: ${vm.state.value.previewModel!!.analysis.layers.map { it.source.name }}")
 			canvasClick(); mode(KeyEvent.VK_1); key(KeyEvent.VK_HOME); mode(KeyEvent.VK_5); capture("30-skeleton")
 			fun drag(from: java.awt.Point, to: java.awt.Point, steps: Int = 24) {
-				val M = java.awt.event.MouseEvent::class.java
 				fun send(id: Int, at: java.awt.Point, mods: Int, button: Int, clicks: Int) = SwingUtilities.invokeAndWait {
 					val target = SwingUtilities.getDeepestComponentAt(win, at.x, at.y) ?: return@invokeAndWait
 					val p = SwingUtilities.convertPoint(win, at, target)

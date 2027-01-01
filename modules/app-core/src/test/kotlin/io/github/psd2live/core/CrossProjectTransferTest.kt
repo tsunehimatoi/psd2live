@@ -1,3 +1,6 @@
+/**
+ * Verifies cross-project clipboard serialization, unified paste with missing parameters, and keyform snapshot round-trips.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.application.atlas.WorkspaceTextureEdits

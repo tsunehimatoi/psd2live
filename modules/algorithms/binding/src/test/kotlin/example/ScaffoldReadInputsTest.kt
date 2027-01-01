@@ -1,3 +1,6 @@
+/**
+ * Verifies [ScaffoldAlgorithm] read-input tracking for reuse on unrelated edits and invalidation on structural changes.
+ */
 package example
 
 import io.github.psd2live.algorithms.binding.ScaffoldAlgorithm

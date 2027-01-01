@@ -1,3 +1,6 @@
+/**
+ * Verifies sculpted mouth keyform and blend-shape deformations persist across regeneration, undo/redo, and reopen.
+ */
 package io.github.psd2live.scenario
 import io.github.psd2live.document.ParameterKind
 
@@ -6,7 +9,6 @@ import io.github.psd2live.core.*
 import io.github.psd2live.ui.keyformAxesFor
 import io.github.psd2live.ui.parameterKeyMarks
 import io.github.psd2live.core.modifier.RigModifierStack
-import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
 import org.junit.jupiter.api.io.TempDir
 import io.github.psd2live.rig.model.RigDeformationEvaluator

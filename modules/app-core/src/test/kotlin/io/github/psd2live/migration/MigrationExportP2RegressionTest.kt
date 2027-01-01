@@ -1,3 +1,4 @@
+/** Regression tests for legacy migration solidification, CMO3 conversion, archive validation, and CLI Bezier export. */
 package io.github.psd2live.migration
 
 import io.github.psd2live.ExportCli

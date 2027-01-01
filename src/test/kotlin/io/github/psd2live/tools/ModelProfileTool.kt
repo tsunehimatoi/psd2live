@@ -1,3 +1,6 @@
+/**
+ * Exports parameter, deformer, band-profile, physics, and silhouette diagnostics for .cmo3 files and sample PSD rigs.
+ */
 package io.github.psd2live.tools
 import io.github.psd2live.rig.model.RigIrMapper
 

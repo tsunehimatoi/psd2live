@@ -1,3 +1,7 @@
+/**
+ * Verifies absolute projection precision of [DrawableSpaceMapping] across canvas extents
+ * and rejection of invalid tolerances or degenerate cages.
+ */
 package io.github.psd2live.rig.eval
 
 import kotlin.math.abs

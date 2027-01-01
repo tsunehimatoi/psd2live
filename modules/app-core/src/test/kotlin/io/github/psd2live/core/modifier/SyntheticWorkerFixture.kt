@@ -1,3 +1,4 @@
+/** Shared synthetic protocol-2 worker process, plugin zip packager, and minimal RigIR fixture for modifier tests. */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.algorithm.worker.AlgorithmWorker

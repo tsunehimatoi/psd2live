@@ -1,3 +1,4 @@
+/** Integration tests verifying depth-split slices survive modifier evaluation, undo/redo, painting, reopen, and CMO3 export. */
 package io.github.psd2live.scenario
 
 import io.github.psd2live.application.WorkspaceDocumentOperation

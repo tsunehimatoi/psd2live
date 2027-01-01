@@ -1,3 +1,6 @@
+/**
+ * Opt-in benchmark measuring project open and head preview rebuild time across archive cache variants.
+ */
 package io.github.psd2live.tools
 
 import io.github.psd2live.document.*

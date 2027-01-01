@@ -1,3 +1,7 @@
+/**
+ * Verifies raster paint selection shapes, feathering, wand, masked and alpha-locked
+ * strokes, flood fill, gradients, blur strokes, pixel patch confinement, and stabilizer.
+ */
 package io.github.psd2live.core
 
 import java.awt.Rectangle

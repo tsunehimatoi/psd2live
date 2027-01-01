@@ -1,3 +1,7 @@
+/**
+ * End-to-end ViewModel and workspace regression tests for atomic cut/paste of meshes and deformers,
+ * rapid atlas drag convergence, and purging unused assets.
+ */
 package io.github.psd2live.ui.state
 
 import io.github.psd2live.application.WorkspaceMaterialEdits

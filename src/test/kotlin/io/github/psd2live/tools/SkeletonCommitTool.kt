@@ -1,3 +1,6 @@
+/**
+ * Profiles skeleton document commit timings and verifies incremental builds match cold rebuilds across undo/branching.
+ */
 package io.github.psd2live.tools
 
 import io.github.psd2live.document.*

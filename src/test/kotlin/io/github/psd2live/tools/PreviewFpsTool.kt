@@ -1,3 +1,6 @@
+/**
+ * Opt-in frame-rate and latency profiler measuring the real editor window during playback, scrubbing, and gestures.
+ */
 package io.github.psd2live.tools
 
 import androidx.compose.runtime.Composer

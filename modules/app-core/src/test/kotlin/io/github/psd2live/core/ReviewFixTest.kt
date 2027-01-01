@@ -1,3 +1,4 @@
+/** Verifies ffmpeg executable name validation and constant-time bearer token comparison against prefix matches. */
 package io.github.psd2live.core
 
 import io.github.psd2live.agent.bearerMatches

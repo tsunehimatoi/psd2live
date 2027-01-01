@@ -1,3 +1,6 @@
+/**
+ * Dumps geometry-safety evaluation reports for seeded random edits on a skeletal sample for regression comparison.
+ */
 package io.github.psd2live.tools
 
 import io.github.psd2live.core.*

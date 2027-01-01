@@ -1,3 +1,6 @@
+/**
+ * Generates a synthetic p2lrt rig and expected premultiplied RGBA table covering blend, alpha, group, and mask compositing.
+ */
 package io.github.psd2live.tools
 
 import io.github.psd2live.format.model.*

@@ -1,3 +1,6 @@
+/**
+ * Verifies Cubism SDK installer platform handling, WASM Cubism host integration, and grouped/isolated native preview.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.PipelineConfig

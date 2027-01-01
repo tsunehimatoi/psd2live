@@ -1,3 +1,6 @@
+/**
+ * Profiles application command commit times for importing, transforming, reparenting, rebuilding, and deleting an image layer.
+ */
 package io.github.psd2live.tools
 
 import io.github.psd2live.application.*

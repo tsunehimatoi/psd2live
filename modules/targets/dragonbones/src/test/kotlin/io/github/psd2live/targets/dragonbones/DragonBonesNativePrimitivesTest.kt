@@ -1,3 +1,6 @@
+/**
+ * Verifies DragonBones export of native bones, skin weights, surface slices, and deformer-parented transforms.
+ */
 package io.github.psd2live.targets.dragonbones
 
 import io.github.psd2live.format.compile.*

@@ -1,3 +1,6 @@
+/**
+ * Verifies atlas page reuse, ARGB resize destination clearing, and shape-sensitive page sharing.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.core.atlas.AtlasEngine

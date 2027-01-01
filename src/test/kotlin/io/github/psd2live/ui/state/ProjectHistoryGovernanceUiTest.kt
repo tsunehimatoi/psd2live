@@ -1,3 +1,4 @@
+/** Verifies history compaction preferences, legacy migration prompts, and v3 solidification UI flows. */
 package io.github.psd2live.ui.state
 
 import io.github.psd2live.document.settings.HistoryCompactionSettings

@@ -1,3 +1,4 @@
+/** Verifies LogicGraphScript compilation, decompilation round-trips, and visual node graph editing. */
 package io.github.psd2live.core.graph
 
 import io.github.psd2live.format.model.*

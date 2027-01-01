@@ -1,3 +1,7 @@
+/**
+ * Contract tests enforcing repository test hygiene, Gradle Configuration Cache safety,
+ * EDT synchronization, LF line endings, and worker isolation.
+ */
 package io.github.psd2live.testing
 
 import java.nio.file.FileVisitResult

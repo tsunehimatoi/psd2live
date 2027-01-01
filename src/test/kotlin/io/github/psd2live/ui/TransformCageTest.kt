@@ -1,3 +1,7 @@
+/**
+ * Unit tests for TransformCage fitting, hit-testing priority, rigid transforms,
+ * edge/corner/Bezier deformation, and sequential drag state synchronization.
+ */
 package io.github.psd2live.ui
 
 import androidx.compose.ui.geometry.Offset

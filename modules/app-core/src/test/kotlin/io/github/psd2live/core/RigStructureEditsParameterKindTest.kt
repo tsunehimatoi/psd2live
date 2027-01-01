@@ -1,3 +1,4 @@
+/** Verifies RigStructureEdits validation for switching parameter kinds between normal and blend shape, linking rules, and moc3 round-trip. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.ParameterKind

@@ -1,3 +1,6 @@
+/**
+ * Verifies vertex dragging and topology merging with painted vertex weights on live-scaffold meshes across undo and reopen.
+ */
 package io.github.psd2live.scenario
 
 import io.github.psd2live.application.*

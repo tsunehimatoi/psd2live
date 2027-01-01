@@ -1,3 +1,6 @@
+/**
+ * Unit tests for [RigBuilder.HairRoll] tilt cancellation below the chin line.
+ */
 package io.github.psd2live.core
 
 import kotlin.math.abs

@@ -1,3 +1,7 @@
+/**
+ * Verifies neutral-pose validation, .cmo3 round-trip rest spaces, UV preservation
+ * when moving vertices, and canvas-space layer extraction for parented meshes.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.codec.image.PngCodec

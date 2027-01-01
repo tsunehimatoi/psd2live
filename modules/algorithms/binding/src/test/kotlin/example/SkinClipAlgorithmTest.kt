@@ -1,3 +1,6 @@
+/**
+ * Verifies [SkinClipAlgorithm] clips only eligible captured targets and rejects authored mask conflicts.
+ */
 package example
 
 import io.github.psd2live.algorithms.binding.SkinClipAlgorithm

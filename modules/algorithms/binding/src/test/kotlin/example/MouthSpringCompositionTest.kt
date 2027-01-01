@@ -1,3 +1,4 @@
+/** Verifies mouth spring composition preserves authored tracks and press/capture motion across carrier changes. */
 package example
 
 import io.github.psd2live.algorithms.binding.*

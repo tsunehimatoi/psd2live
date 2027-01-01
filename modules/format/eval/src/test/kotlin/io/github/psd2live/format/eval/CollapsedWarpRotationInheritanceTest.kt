@@ -1,10 +1,10 @@
+/** Verifies that a collapsed zero-area parent warp contributes zero degrees to child rotation and bone frames. */
 package io.github.psd2live.format.eval
 
 import io.github.psd2live.format.model.*
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-/** A collapsed zero-area parent Warp must contribute 0 degrees (not +90) to child Rotation and Bone frames. */
 class CollapsedWarpRotationInheritanceTest {
 
 	@Test

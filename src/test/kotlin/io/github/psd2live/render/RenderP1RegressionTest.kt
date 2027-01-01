@@ -1,3 +1,7 @@
+/**
+ * Regression tests for P1 rendering fixes, including backend-specific Skia read flushes before
+ * native reuse and GpuThumbKey equality/hashCode semantics.
+ */
 package io.github.psd2live.render
 
 import androidx.compose.foundation.layout.Box

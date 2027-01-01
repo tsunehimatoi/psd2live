@@ -1,3 +1,4 @@
+/** Verifies canvas focus modes, warp guides, mesh wireframe toggles, selection visuals, and codec defaults. */
 package io.github.psd2live.ui
 
 import io.github.psd2live.core.RigCanvasSupport

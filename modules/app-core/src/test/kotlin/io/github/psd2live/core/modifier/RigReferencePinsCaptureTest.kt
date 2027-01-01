@@ -1,3 +1,4 @@
+/** Verifies capturing pinned reference grid layers as PNG resources in RigReferencePinsCapture. */
 package io.github.psd2live.core.modifier
 
 import kotlinx.serialization.json.float

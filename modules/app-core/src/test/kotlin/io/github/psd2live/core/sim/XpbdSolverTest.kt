@@ -1,3 +1,4 @@
+/** Verifies XpbdSolver bending and dynamic pin behavior matches the golden position digest. */
 package io.github.psd2live.core.sim
 
 import kotlin.test.Test

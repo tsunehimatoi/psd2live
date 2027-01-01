@@ -1,3 +1,4 @@
+/** Verifies material folder context menu actions include nested items and exclude siblings. */
 package io.github.psd2live.ui.views
 
 import androidx.compose.foundation.layout.*

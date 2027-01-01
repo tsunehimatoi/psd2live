@@ -1,3 +1,7 @@
+/**
+ * Integration tests for legacy rig bake/stack conversion, explicit manual edit stages,
+ * override extraction, and deterministic reordering around see-through modifiers.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.algorithms.motion.*

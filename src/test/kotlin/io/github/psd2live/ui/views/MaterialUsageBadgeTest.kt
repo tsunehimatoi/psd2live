@@ -1,3 +1,4 @@
+/** Verifies material usage preview entries for shared, pending, and unknown layers. */
 package io.github.psd2live.ui.views
 
 import androidx.compose.foundation.layout.*

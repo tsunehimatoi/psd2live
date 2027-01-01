@@ -1,3 +1,6 @@
+/**
+ * Verifies paint transform box hit testing, proportional/free scaling, center scaling, move, and snapped rotation.
+ */
 package io.github.psd2live.ui
 
 import androidx.compose.ui.geometry.Offset

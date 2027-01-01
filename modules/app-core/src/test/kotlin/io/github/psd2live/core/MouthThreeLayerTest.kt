@@ -1,3 +1,6 @@
+/**
+ * Verifies the three-layer mouth model symmetry, jaw carry falloff, continuous transfer, and Frenet frames.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.algorithms.binding.MouthThreeLayerModel

@@ -1,3 +1,6 @@
+/**
+ * Renders and exercises the headless Layout materials panel, layer table, generation bar, drag-to-canvas, and material editor.
+ */
 package io.github.psd2live.tools
 
 import androidx.compose.foundation.background

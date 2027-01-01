@@ -1,3 +1,6 @@
+/**
+ * Verifies sparse layer canvas density checks, classifier bounds scaling, and PNG/Zstd round-trips.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.codec.image.PngCodec

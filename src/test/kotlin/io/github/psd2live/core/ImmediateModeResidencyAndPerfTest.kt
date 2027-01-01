@@ -1,3 +1,7 @@
+/**
+ * Verifies immediate-mode residency, identity reuse, lazy PNG decoding, modifier asset packing,
+ * and array-based fast paths for motion, physics, and live pose evaluation.
+ */
 package io.github.psd2live.core
 
 import androidx.compose.ui.graphics.asSkiaBitmap
@@ -34,7 +38,6 @@ import io.github.psd2live.document.scene.SceneState
 import io.github.psd2live.document.scene.WarpDeformerNode
 import io.github.psd2live.history.WorkspaceHistoryTree
 import io.github.psd2live.migration.ProjectMigrationGateway
-import io.github.psd2live.project.MutationAuthor
 import io.github.psd2live.project.ProjectRepository
 import io.github.psd2live.project.ProjectSaveCapture
 import io.github.psd2live.project.WorkspaceDocument

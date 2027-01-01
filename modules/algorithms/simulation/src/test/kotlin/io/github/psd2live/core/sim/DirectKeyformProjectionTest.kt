@@ -1,3 +1,7 @@
+/**
+ * Verifies SimSpace keyform projection maps world-space deltas accurately through
+ * a curved warp deformer while keeping rest vertices fixed.
+ */
 package io.github.psd2live.core.sim
 
 import io.github.psd2live.algorithms.simulation.*

@@ -1,3 +1,7 @@
+/**
+ * Unit tests for [WorkspaceDeformPrimitiveEdits] covering influence, surface slice,
+ * bone journal commands, cross-layer weight painting, and cycle/range validation.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.rig.model.*
@@ -6,8 +10,6 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
-import kotlin.test.assertFalse
-import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class WorkspaceDeformPrimitiveEditsTest {

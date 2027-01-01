@@ -1,3 +1,6 @@
+/**
+ * Verifies fitted mouth source topology invariance, upgrades, input encoding, and large-canvas export outlines.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.core.atlas.AtlasEngine

@@ -1,3 +1,6 @@
+/**
+ * Verifies headless simulation bake cancellation propagates cleanly from job context.
+ */
 package io.github.psd2live.application
 
 import kotlinx.coroutines.*

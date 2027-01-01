@@ -1,3 +1,4 @@
+/** Verifies presentation token tracking, GPU/publish delivery ordering, invalidation, and observer isolation. */
 package io.github.psd2live.util
 
 import kotlin.test.*

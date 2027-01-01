@@ -1,3 +1,4 @@
+/** Verifies [MouthMaskAssociation] selects the right cavity mask by coverage and tightness across separate mouths. */
 package example
 
 import io.github.psd2live.algorithms.binding.Bounds

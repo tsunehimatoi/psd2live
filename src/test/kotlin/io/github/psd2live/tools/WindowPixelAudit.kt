@@ -1,3 +1,6 @@
+/**
+ * Pixel oracle verifying synthetic four-tile fixture colors and previous-revision negative controls in window readbacks.
+ */
 package io.github.psd2live.tools
 
 import io.github.psd2live.util.PresentationCamera

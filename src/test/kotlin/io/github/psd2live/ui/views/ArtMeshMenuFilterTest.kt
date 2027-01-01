@@ -1,3 +1,4 @@
+/** Verifies ArtMesh context menu filtering, submenu layout, hierarchy drag guards, and i18n keys. */
 package io.github.psd2live.ui.views
 
 import androidx.compose.ui.geometry.Offset

@@ -1,3 +1,4 @@
+/** Verifies CLI launcher detection, symlink conflict handling, and macOS GUI file filtering. */
 package io.github.psd2live.ui.utils
 
 import org.junit.jupiter.api.Assumptions.assumeTrue

@@ -1,3 +1,4 @@
+/** Verifies `modifier_apply` with `scope=prefix` preserves compiled RigIR, tracks, and preset validation contracts. */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.RigIrCompiler
@@ -48,7 +49,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
-/** `modifier_apply` with `scope=prefix` on a PSD imported with the recommended modifiers: every apply keeps the result. */
 @Tag("integration")
 class WorkspaceModifierApplyPrefixTest {
 	@TempDir lateinit var directory: Path

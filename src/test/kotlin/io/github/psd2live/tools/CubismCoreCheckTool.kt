@@ -1,3 +1,6 @@
+/**
+ * Validates generated preview moc3 bundles against the official Cubism Core consistency check.
+ */
 package io.github.psd2live.tools
 
 import io.github.psd2live.core.PSD2LivePipeline

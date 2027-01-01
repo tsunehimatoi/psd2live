@@ -1,3 +1,7 @@
+/**
+ * Integration scenario verifying layout manifest import (density, order, groups, tags, variants,
+ * reference layers, zip archives, validation refusals, and vector SVG materials).
+ */
 package io.github.psd2live.scenario
 
 import io.github.psd2live.document.*

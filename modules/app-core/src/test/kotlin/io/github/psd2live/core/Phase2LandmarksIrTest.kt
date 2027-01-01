@@ -1,3 +1,7 @@
+/**
+ * Verifies landmark solidification, persistence, rename forwarding, and live RigIR geometry reactivity
+ * across modifier stages and binding algorithms.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.application.WorkspaceInitialHair
@@ -54,9 +58,7 @@ import io.github.psd2live.project.WorkspaceRevisions
 import io.github.psd2live.project.rawConfig
 import io.github.psd2live.scenario.Characters
 import kotlinx.coroutines.runBlocking
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import kotlin.math.abs

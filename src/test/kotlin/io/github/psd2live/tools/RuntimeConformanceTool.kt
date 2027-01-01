@@ -1,9 +1,10 @@
+/**
+ * Generates conformance reference poses, physics traces, and XPBD simulation traces for the Rust runtime.
+ */
 package io.github.psd2live.tools
 import io.github.psd2live.rig.model.RigIrMapper
 
-import io.github.psd2live.core.applyTo
 import io.github.psd2live.algorithms.simulation.*
-import io.github.psd2live.core.ExportService
 import io.github.psd2live.core.IrGeometryEvaluator
 import io.github.psd2live.core.PSD2LivePipeline
 import io.github.psd2live.core.RigIrCompiler

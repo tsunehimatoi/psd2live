@@ -1,9 +1,9 @@
+/** Contract tests for the single-source AssetPool, lazy PNG decoding, ref-counting, and legacy snapshot upgrade. */
 package io.github.psd2live.application
 
 import io.github.psd2live.application.asset.AssetReferenceGraph
 import io.github.psd2live.codec.image.PngCodec
 import io.github.psd2live.document.LayerCanvasRect
-import io.github.psd2live.document.art.LayerBounds
 import io.github.psd2live.document.art.LayerRaster
 import io.github.psd2live.document.art.RasterImage
 import io.github.psd2live.document.asset.AssetBackedSourceArt
@@ -18,18 +18,14 @@ import io.github.psd2live.document.scene.ArtMeshNode
 import io.github.psd2live.document.scene.SceneReferenceNode
 import io.github.psd2live.document.scene.SceneState
 import io.github.psd2live.migration.legacy.LegacyAssetSnapshotConverter
-import io.github.psd2live.project.MutationAuthor
 import io.github.psd2live.project.ProjectRepository
 import io.github.psd2live.project.ProjectSaveCapture
-import io.github.psd2live.project.WorkspaceDocument
-import io.github.psd2live.project.WorkspaceLayout
 import io.github.psd2live.project.WorkspaceRevisions
 import io.github.psd2live.project.WorkspaceStore
 import io.github.psd2live.scenario.Characters
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject

@@ -1,3 +1,4 @@
+/** Verifies key-grid bracket binding, empty-channel fallbacks, channel sampling, and geometry grid blending. */
 package io.github.psd2live.format.eval
 
 import io.github.psd2live.format.model.Channel

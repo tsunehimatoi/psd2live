@@ -1,3 +1,7 @@
+/**
+ * Verifies MCP request/result schemas, validation rules, and agent tool family
+ * exposure for plugin development and modifier code-swap operations.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.agent.AGENT_TOOL_FAMILIES

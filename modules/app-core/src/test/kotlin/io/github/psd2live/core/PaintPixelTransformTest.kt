@@ -1,3 +1,7 @@
+/**
+ * Verifies raster pixel transforms including translation, scaling, quarter turns,
+ * selection-masked lifting, smooth edge blending, and singular matrix handling.
+ */
 package io.github.psd2live.core
 
 import java.awt.Rectangle

@@ -1,3 +1,4 @@
+/** Verifies canonical revision hashing invariance, lossless archive round-trips, and buffer capacity limits. */
 package io.github.psd2live.project
 
 import io.github.psd2live.document.RigEditOverlay

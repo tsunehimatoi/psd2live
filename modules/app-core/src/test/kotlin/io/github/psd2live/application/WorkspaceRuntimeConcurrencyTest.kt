@@ -1,3 +1,7 @@
+/**
+ * Integration tests for [WorkspaceRuntime] concurrency covering dependency refresh,
+ * non-blocking reads during projection, and rejection of stale candidates.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.project.*

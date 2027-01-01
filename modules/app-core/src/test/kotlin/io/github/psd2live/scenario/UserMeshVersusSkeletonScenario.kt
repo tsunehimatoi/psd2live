@@ -1,3 +1,4 @@
+/** Integration tests verifying that user mesh topology edits and skeleton regeneration commute and stay settled. */
 package io.github.psd2live.scenario
 
 import io.github.psd2live.document.*

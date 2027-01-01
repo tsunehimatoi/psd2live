@@ -1,3 +1,7 @@
+/**
+ * Verifies facial landmark extraction from eye/brow fits, eyelid strokes,
+ * sparse hair columns, forehead coverage, and layered or cross-side ear layers.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

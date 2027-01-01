@@ -1,3 +1,7 @@
+/**
+ * Verifies DAG wave scheduling, parallel evaluation parity with serial execution,
+ * conservative serialization, and failure isolation in [RigModifierEvaluator].
+ */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.core.RigBuildProfile

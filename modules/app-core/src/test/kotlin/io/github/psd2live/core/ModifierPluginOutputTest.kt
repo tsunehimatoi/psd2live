@@ -1,3 +1,6 @@
+/**
+ * Verifies modifier plugin output validation for mesh positions, dynamic parameters, and vertex weights.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.core.modifier.*

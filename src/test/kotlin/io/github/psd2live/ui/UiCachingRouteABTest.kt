@@ -1,3 +1,7 @@
+/**
+ * Verifies UI caching and fast-path contracts: `LivePoseChannel` per-slot versioning,
+ * `SkiaMonoValuePainter` quantization, hierarchy row hit-testing/scrolling, and fallback ticks.
+ */
 package io.github.psd2live.ui
 
 import androidx.compose.ui.geometry.Offset

@@ -1,15 +1,15 @@
+/**
+ * Verifies v3 project archive invariants: STORED outer ZIP, lazy open, Merkle tree splitting,
+ * version governance, incremental/append-only saves, WAL recovery, and concurrent inspection.
+ */
 package io.github.psd2live.project
 
-import io.github.psd2live.algorithms.physics.RigPhysicsEdit
 import io.github.psd2live.core.modifier.ModifierTarget
 import io.github.psd2live.core.modifier.RigModifierStack
 import io.github.psd2live.document.RigObjects
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put

@@ -1,3 +1,4 @@
+/** Verifies visibility filtering, atlas page compaction and dead-pixel clearing, and pruning of unused rig nodes. */
 package io.github.psd2live.format.compile
 
 import io.github.psd2live.format.model.*

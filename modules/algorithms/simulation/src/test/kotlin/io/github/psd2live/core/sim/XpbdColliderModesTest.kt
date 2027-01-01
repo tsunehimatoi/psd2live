@@ -1,3 +1,7 @@
+/**
+ * Verifies XpbdSolver collider modes including contain, force field, directional
+ * one-way barriers, painted collision rules, freehand walls, and open pockets.
+ */
 package io.github.psd2live.core.sim
 
 import kotlin.test.Test

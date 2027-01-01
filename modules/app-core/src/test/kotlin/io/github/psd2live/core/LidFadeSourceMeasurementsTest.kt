@@ -1,3 +1,4 @@
+/** Verifies numeric lid-fade source capture retains the native fit without discarded animated scaffolds. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

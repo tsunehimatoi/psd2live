@@ -1,3 +1,7 @@
+/**
+ * Unit tests for atlas tile dragging/rotation clamping, snapshot deduplication,
+ * lazy material thumbnail caching, and deformer deletion row options.
+ */
 package io.github.psd2live.ui
 
 import io.github.psd2live.application.WorkspaceCapture

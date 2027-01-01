@@ -1,3 +1,6 @@
+/**
+ * Verifies PSD reloading over MCP and UI preserves rig edits, handles errors safely, and updates geometry/layers cleanly.
+ */
 package io.github.psd2live.scenario
 
 import io.github.psd2live.document.*

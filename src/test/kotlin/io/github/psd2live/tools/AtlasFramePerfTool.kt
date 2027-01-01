@@ -1,3 +1,7 @@
+/**
+ * Developer profiling tool (`PSD2LIVE_TOOLS=1`) measuring headless software-rendered frame cost
+ * of the texture atlas page and inspector panel under pointer input.
+ */
 package io.github.psd2live.tools
 
 import androidx.compose.foundation.layout.Box

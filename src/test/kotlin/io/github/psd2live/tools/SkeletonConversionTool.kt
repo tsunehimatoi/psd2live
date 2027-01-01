@@ -1,3 +1,6 @@
+/**
+ * Development tool verifying legacy skeleton conversion and modifier upgrade parity, editing, reopening, and export.
+ */
 package io.github.psd2live.tools
 
 import io.github.psd2live.document.*

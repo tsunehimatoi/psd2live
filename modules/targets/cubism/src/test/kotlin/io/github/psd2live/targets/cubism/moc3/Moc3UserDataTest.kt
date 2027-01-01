@@ -1,3 +1,6 @@
+/**
+ * Verifies that ArtMesh user data is exported deterministically into userdata3.json and referenced by model3.json.
+ */
 package io.github.psd2live.targets.cubism.moc3
 
 import io.github.psd2live.format.model.*

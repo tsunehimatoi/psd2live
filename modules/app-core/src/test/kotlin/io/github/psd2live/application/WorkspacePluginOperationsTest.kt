@@ -1,3 +1,7 @@
+/**
+ * Unit tests verifying strict request and result schema contracts for plugin management
+ * queries, jobs, and dynamic modifier operations.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.modifier.BuiltinModifierPlugins

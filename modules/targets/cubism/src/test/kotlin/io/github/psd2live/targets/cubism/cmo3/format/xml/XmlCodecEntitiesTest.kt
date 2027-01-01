@@ -1,3 +1,6 @@
+/**
+ * Verifies that XmlCodec rejects DOCTYPE and external entity declarations.
+ */
 package io.github.psd2live.targets.cubism.cmo3.format.xml
 
 import kotlin.test.Test

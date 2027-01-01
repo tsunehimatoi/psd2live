@@ -1,3 +1,7 @@
+/**
+ * Verifies legacy v2 archive detection, strict rejection under explicit conversion policy,
+ * read-only inspection, and explicit one-shot conversion to single-source v3 via [ProjectMigrationGateway].
+ */
 package io.github.psd2live.project
 
 import io.github.psd2live.codec.image.PngCodec
@@ -31,11 +35,6 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
-/**
- * Verifies legacy v2 archive detection, strict rejection under [LegacyMigrationPolicy.REQUIRE_EXPLICIT_CONVERSION],
- * read-only legacy inspection, and explicit one-shot conversion to single-source v3 via [ProjectMigrationGateway]
- * using raw ZIP/JSON v2 fixtures.
- */
 class ProjectFormatV2SchemaTest {
 	@TempDir
 	lateinit var temp: Path

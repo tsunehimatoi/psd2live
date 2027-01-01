@@ -1,3 +1,7 @@
+/**
+ * Verifies HD vector controls: lock configuration, matte alignment, source routing,
+ * banding rejection, geometry gating, and bounded retries.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.LayerCanvasRect

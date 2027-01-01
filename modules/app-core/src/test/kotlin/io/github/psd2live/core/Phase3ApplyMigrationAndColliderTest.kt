@@ -1,3 +1,7 @@
+/**
+ * Verifies modifier apply-through cleanup, preset switching after full apply, lossless solidification
+ * with vertex weight resampling, and 64-bit mesh collider simulation masks.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.algorithms.motion.MotionClip
@@ -54,21 +58,13 @@ import io.github.psd2live.rig.model.DrawableId
 import io.github.psd2live.rig.model.VertexGroup
 import io.github.psd2live.rig.model.VertexGroupKind
 import kotlinx.coroutines.runBlocking
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.float
-import kotlinx.serialization.json.int
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue

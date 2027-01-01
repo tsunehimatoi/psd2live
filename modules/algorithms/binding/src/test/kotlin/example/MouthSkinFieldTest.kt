@@ -1,3 +1,4 @@
+/** Verifies mouth skin displacement fields follow their respective lip contours smoothly without extrapolation. */
 package example
 
 import io.github.psd2live.algorithms.binding.Bounds

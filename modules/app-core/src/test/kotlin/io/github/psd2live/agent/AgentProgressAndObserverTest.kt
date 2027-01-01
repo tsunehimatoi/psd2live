@@ -1,3 +1,7 @@
+/**
+ * Verifies AgentCallObserver lifecycle callbacks, MCP progress notifications,
+ * and running job snapshot reporting when wait_ms expires before completion.
+ */
 package io.github.psd2live.agent
 
 import io.github.psd2live.application.*

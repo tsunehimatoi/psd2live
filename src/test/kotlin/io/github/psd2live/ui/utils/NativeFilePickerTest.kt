@@ -1,3 +1,4 @@
+/** Verifies NativeFilePicker EDT dispatch, Linux chooser filters, and save extension handling. */
 package io.github.psd2live.ui.utils
 
 import java.awt.EventQueue

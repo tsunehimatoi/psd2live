@@ -1,3 +1,7 @@
+/**
+ * Tests streamline-based adaptive mesh generation for interior graph connectivity,
+ * crease preservation, downsampling stability, edge modes, and parameter tuning.
+ */
 package io.github.psd2live.core.mesh
 
 import io.github.psd2live.core.AdaptiveMeshGenerator

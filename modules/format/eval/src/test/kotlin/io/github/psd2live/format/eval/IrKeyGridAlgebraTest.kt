@@ -1,3 +1,4 @@
+/** Verifies key-grid seeding, capture, move, compaction, multi-axis blending, and axis collapsing algebra. */
 package io.github.psd2live.format.eval
 
 import io.github.psd2live.format.model.Channel

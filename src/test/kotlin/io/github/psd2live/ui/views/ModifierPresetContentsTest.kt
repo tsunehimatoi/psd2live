@@ -1,3 +1,4 @@
+/** Verifies modifier preset grouping preserves active, disabled, missing, and unresolved instances. */
 package io.github.psd2live.ui.views
 
 import io.github.psd2live.core.modifier.BuiltinModifierPlugins

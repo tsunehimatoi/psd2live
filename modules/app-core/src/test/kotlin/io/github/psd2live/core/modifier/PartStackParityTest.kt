@@ -1,3 +1,7 @@
+/**
+ * Verifies parity between expanded and folded part modifier stacks across RigIR evaluation,
+ * declared parameters, stage profiling, and installed plugin worker execution.
+ */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.document.*

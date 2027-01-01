@@ -1,3 +1,4 @@
+/** Verifies rig areas, modules, project recipe upgrades/defaults, budget trimming, and settings encoding. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*
@@ -22,7 +23,6 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import io.github.psd2live.document.settings.RigTuning
 
-/** The rig's areas and modules, a project's recipe and its settings encoding (docs/zh/spec/RIG_PRESETS.md). */
 class RigRecipeTest {
 	@Test fun newProjectsAreModernAndProjectsSavedBeforeReadAsLegacy() {
 		val settings = WorkspaceSettingsCodec.encode(PipelineConfig())

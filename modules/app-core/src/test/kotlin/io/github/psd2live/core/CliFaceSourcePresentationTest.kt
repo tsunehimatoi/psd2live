@@ -1,3 +1,6 @@
+/**
+ * Verifies CLI face source presentation preserves evaluated brow forms and see-through copies.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.core.atlas.AtlasEngine
@@ -62,14 +65,14 @@ class CliFaceSourcePresentationTest {
             val actual = result.rig.puppet.drawables.single { it.id == native.id }
             val packed = shown.rig.puppet.drawables.single { it.id == native.id }
             assertContentEquals(native.mesh!!.positions, actual.mesh!!.positions)
-            assertContentEquals(packed.mesh!!.uvs, actual.mesh!!.uvs)
-            assertContentEquals(packed.mesh!!.indices, actual.mesh!!.indices)
+            assertContentEquals(packed.mesh!!.uvs, actual.mesh.uvs)
+            assertContentEquals(packed.mesh.indices, actual.mesh.indices)
             assertEquals(RigIrMapper.meshToIr(native).offsets, RigIrMapper.meshToIr(actual).offsets)
             assertEquals(RigIrMapper.meshToIr(native).shapes, RigIrMapper.meshToIr(actual).shapes)
             val copy = result.rig.puppet.drawables.single { it.id == SeeThroughLayers.copyId(native.id) }
             val oldCopy = shown.rig.puppet.drawables.single { it.id == copy.id }
-            assertContentEquals(actual.mesh!!.positions, copy.mesh!!.positions)
-            assertContentEquals(actual.mesh!!.uvs, copy.mesh!!.uvs)
+            assertContentEquals(actual.mesh.positions, copy.mesh!!.positions)
+            assertContentEquals(actual.mesh.uvs, copy.mesh.uvs)
             assertEquals(actual.geometryGrid, copy.geometryGrid)
             assertEquals(oldCopy.drawOrder, copy.drawOrder)
             assertEquals(oldCopy.opacity, copy.opacity)

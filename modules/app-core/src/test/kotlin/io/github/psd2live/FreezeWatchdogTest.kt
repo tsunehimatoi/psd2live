@@ -1,3 +1,4 @@
+/** Tests that FreezeWatchdog emits one thread dump per stall and reports recovery. */
 package io.github.psd2live
 
 import kotlin.test.Test

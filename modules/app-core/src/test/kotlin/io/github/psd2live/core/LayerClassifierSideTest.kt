@@ -1,3 +1,4 @@
+/** Verifies layer semantic classification, part roles, and side detection across naming conventions. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

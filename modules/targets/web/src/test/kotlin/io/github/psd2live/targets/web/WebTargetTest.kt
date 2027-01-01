@@ -1,3 +1,7 @@
+/**
+ * Verifies Web export URL encoding for reserved characters in rig names
+ * and forwarding of compression, name-stripping, compact-float, and advanced options.
+ */
 package io.github.psd2live.targets.web
 
 import io.github.psd2live.format.compile.Compiler

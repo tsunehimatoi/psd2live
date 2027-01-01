@@ -1,3 +1,7 @@
+/**
+ * Verifies in-process plugin JAR version isolation, Windows-safe shadow-copy hot-swap,
+ * trust registry evaluation, Ed25519 overlays, embedded plugin gating, and embed policies.
+ */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.format.model.RigIR

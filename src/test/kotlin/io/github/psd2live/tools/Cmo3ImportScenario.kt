@@ -1,3 +1,7 @@
+/**
+ * Developer end-to-end scenario (`PSD2LIVE_TOOLS=1`) verifying cmo3 import, layer splitting,
+ * material tinting, project reopen, and round-trip cmo3 export.
+ */
 package io.github.psd2live.tools
 import io.github.psd2live.rig.model.RigIrMapper
 

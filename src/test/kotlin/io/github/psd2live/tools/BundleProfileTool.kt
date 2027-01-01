@@ -1,3 +1,7 @@
+/**
+ * Developer profiling tool (`PSD2LIVE_TOOLS=1`) breaking down preview moc3 bundle build time
+ * and geometry safety evaluation time on the skeletal sample.
+ */
 package io.github.psd2live.tools
 import io.github.psd2live.rig.model.DrawableId
 import io.github.psd2live.rig.model.RigIrMapper

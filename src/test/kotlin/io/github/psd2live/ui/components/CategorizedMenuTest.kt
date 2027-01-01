@@ -1,3 +1,7 @@
+/**
+ * Verifies balanced multi-column distribution for categorized menus and semantic tags,
+ * including layout and pointer selection in `CategorizedMenuGrid`.
+ */
 package io.github.psd2live.ui.components
 
 import androidx.compose.foundation.layout.Box

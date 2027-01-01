@@ -1,3 +1,7 @@
+/**
+ * End-to-end tests verifying parity between built-in JVM algorithms and the native core
+ * plugin for batch evaluation, dependency locking, and full preset initialization.
+ */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.core.recipe.of
@@ -14,7 +18,6 @@ import io.github.psd2live.document.settings.RecipeSubject
 import io.github.psd2live.document.settings.RigModules
 import io.github.psd2live.core.sim.*
 import io.github.psd2live.format.model.*
-import io.github.psd2live.rig.model.RigIrMapper
 import io.github.psd2live.project.WorkspaceDocument
 import io.github.psd2live.document.settings.WorkspaceSettingsCodec
 import io.github.psd2live.project.rawConfig

@@ -1,3 +1,4 @@
+/** Verifies recovery checkpoint persistence skips redundant HEAD.json rewrites when the history tree is unchanged. */
 package io.github.psd2live.project
 
 import io.github.psd2live.document.*

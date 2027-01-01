@@ -1,3 +1,7 @@
+/**
+ * Verifies that BindingMerge merges captured channel edits without application services,
+ * preserves input immutability, and honors cancellation checkpoints.
+ */
 package example
 
 import io.github.psd2live.algorithms.binding.*

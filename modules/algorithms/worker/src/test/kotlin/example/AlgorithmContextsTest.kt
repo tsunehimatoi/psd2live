@@ -1,3 +1,7 @@
+/**
+ * Verifies AlgorithmContexts resource transport, defensive byte copying, typed
+ * source inputs, and versioned upstream capability round-tripping.
+ */
 package example
 
 import io.github.psd2live.algorithm.worker.*

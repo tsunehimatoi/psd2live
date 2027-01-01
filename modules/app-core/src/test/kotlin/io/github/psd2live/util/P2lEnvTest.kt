@@ -1,3 +1,4 @@
+/** Verifies P2L environment variable fallback precedence and project file extension recognition. */
 package io.github.psd2live.util
 
 import java.nio.file.Path

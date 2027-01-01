@@ -1,3 +1,7 @@
+/**
+ * Unit tests for [WorkspaceRenderCoordinator] covering lock-free GPU-first observer
+ * notification, candidate invalidation, shared view retention, and independent streams.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.PreviewFrame

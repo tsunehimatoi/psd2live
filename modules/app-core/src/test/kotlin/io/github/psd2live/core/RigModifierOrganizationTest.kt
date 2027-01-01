@@ -1,3 +1,4 @@
+/** Verifies RigModifierOrganization default folders, reordering round-trips, stale row cleanup, and cycle/missing-instance rejection. */
 package io.github.psd2live.core
 
 import io.github.psd2live.core.modifier.*

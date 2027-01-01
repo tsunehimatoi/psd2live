@@ -1,3 +1,6 @@
+/**
+ * Verifies built-in manual index structure, multilingual coverage, cross-references, MCP mappings, and block parsing.
+ */
 package io.github.psd2live.ui
 
 import io.github.psd2live.agent.agentOperationDocs

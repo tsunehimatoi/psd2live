@@ -1,3 +1,6 @@
+/**
+ * Verifies VTube Studio target parameter mapping, hotkeys, icons, and idle animation wiring.
+ */
 package io.github.psd2live.targets.cubism
 
 import io.github.psd2live.format.compile.Compiler

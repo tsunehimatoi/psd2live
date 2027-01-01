@@ -1,9 +1,12 @@
+/**
+ * Verifies historical built-in definition resolution, third-party plugin versioning,
+ * and shared worker reference counting during install and uninstall.
+ */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.format.model.*
 import kotlinx.serialization.json.buildJsonObject
 import java.nio.file.Files
-import java.nio.file.Path
 import java.util.UUID
 import java.util.prefs.Preferences
 import kotlin.test.Test

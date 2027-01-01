@@ -1,3 +1,7 @@
+/**
+ * Verifies late lowering of ordinary-parameter blend shapes between native
+ * p2lrt RigIR and Cubism exports across reordered and coupled modifier stacks.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.algorithm.worker.AlgorithmResultValidation
@@ -42,9 +46,7 @@ import io.github.psd2live.format.model.KeyGrid
 import io.github.psd2live.format.model.Mesh
 import io.github.psd2live.format.model.MeshGeometry
 import io.github.psd2live.format.model.MeshOffsets
-import io.github.psd2live.format.model.MeshShape
 import io.github.psd2live.format.model.Parameter
-import io.github.psd2live.format.model.Rgb
 import io.github.psd2live.format.model.RigIR
 import io.github.psd2live.project.rawConfig
 import io.github.psd2live.rig.model.BlendShapeBinding

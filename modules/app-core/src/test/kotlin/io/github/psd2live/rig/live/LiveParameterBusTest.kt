@@ -1,3 +1,7 @@
+/**
+ * Verifies [ParameterSlotTable] indexing and [LiveParameterBus] clamping, repeat wrapping,
+ * overrides, locks, and bitmask flag isolation.
+ */
 package io.github.psd2live.rig.live
 
 import io.github.psd2live.format.model.Canvas

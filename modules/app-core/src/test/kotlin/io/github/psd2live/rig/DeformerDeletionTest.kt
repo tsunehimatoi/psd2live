@@ -1,3 +1,4 @@
+/** Verifies deleting rotation or warp deformers preserves child world transforms across defaults and reflections. */
 package io.github.psd2live.rig
 
 import io.github.psd2live.rig.edit.*

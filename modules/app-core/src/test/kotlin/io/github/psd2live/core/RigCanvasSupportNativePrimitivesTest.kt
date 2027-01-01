@@ -1,3 +1,4 @@
+/** Verifies RigCanvasSupport incremental evaluation invalidation for bones and surface slices, and host texture page fallback during painting. */
 package io.github.psd2live.core
 
 import io.github.psd2live.application.WorkspacePreviewBuilder

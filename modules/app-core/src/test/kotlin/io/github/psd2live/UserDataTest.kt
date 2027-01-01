@@ -1,3 +1,4 @@
+/** Tests UserData cleanup locking, active-instance protection, and complete ~/.psd2live removal. */
 package io.github.psd2live
 
 import io.github.psd2live.util.AppPreferences

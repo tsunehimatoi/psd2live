@@ -1,3 +1,7 @@
+/**
+ * Integration tests for asset runtime manifest verification, Zip-Slip and SHA-256
+ * enforcement, mirror fallback, progress logging, and cancellation propagation.
+ */
 package io.github.psd2live.application.assetbridge
 
 import com.sun.net.httpserver.HttpServer
@@ -15,7 +19,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
-import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 @org.junit.jupiter.api.Tag("integration")

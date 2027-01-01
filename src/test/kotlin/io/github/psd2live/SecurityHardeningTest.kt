@@ -1,3 +1,4 @@
+/** Verifies URL sanitization, release payload validation, plugin path/protocol rejection, and Zip Slip guards. */
 package io.github.psd2live
 
 import io.github.psd2live.core.CubismSdkInstaller

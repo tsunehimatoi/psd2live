@@ -1,3 +1,7 @@
+/**
+ * Verifies the standalone algorithm API contract: plugin version range precedence,
+ * stable modifier output IDs, checkpoint invocation, and legacy/pinned JSON round-trips.
+ */
 package example
 
 import io.github.psd2live.core.modifier.*

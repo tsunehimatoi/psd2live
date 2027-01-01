@@ -1,3 +1,6 @@
+/**
+ * Drives the Layout workspace inside a real Compose window, verifying folder drag-and-drop placement and generation.
+ */
 package io.github.psd2live.tools
 
 import androidx.compose.ui.unit.DpSize

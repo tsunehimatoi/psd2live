@@ -1,3 +1,7 @@
+/**
+ * Integration tests verifying PSD layers recognized by name retain their inferred
+ * highlight and blush parameter tracks when rebuilt from the scene until reclassified.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.RigIrCompiler

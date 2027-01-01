@@ -1,3 +1,4 @@
+/** Verifies RasterMeshCoverage uncovered-pixel ratio calculations across partial, full, overlapping, and empty rasters. */
 package io.github.psd2live.core
 
 import io.github.psd2live.rig.model.DrawableMesh

@@ -1,3 +1,7 @@
+/**
+ * Integration test verifying MCP authoring, persistence, and P2LRT compilation of
+ * ABI 1.6 dynamic surfaces, touch policies, logic graphs, and standalone colliders.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.agent.AgentToolCatalog

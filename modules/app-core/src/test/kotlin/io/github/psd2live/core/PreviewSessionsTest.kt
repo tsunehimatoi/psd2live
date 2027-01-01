@@ -1,3 +1,4 @@
+/** Verifies that PreviewSessions falls back to P2LRT when Cubism fails during model creation or drawing. */
 package io.github.psd2live.core
 
 import java.lang.foreign.MemorySegment

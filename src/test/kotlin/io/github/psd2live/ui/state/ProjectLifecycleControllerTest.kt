@@ -1,3 +1,4 @@
+/** Verifies save ordering, stale failure isolation, and project-switch cancellation in ProjectLifecycleController. */
 package io.github.psd2live.ui.state
 
 import kotlinx.coroutines.*

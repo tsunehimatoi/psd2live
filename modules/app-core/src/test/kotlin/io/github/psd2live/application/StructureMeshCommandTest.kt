@@ -1,3 +1,7 @@
+/**
+ * Integration tests verifying structure-guided remeshing, interior effect rebaking,
+ * atomic batch execution, and history/project persistence round-trips.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.*

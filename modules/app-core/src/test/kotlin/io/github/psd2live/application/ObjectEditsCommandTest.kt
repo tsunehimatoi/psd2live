@@ -1,3 +1,7 @@
+/**
+ * Integration tests for shared object edit commands including paste, mesh duplication,
+ * side-swapping rename, ID conversion, and blend-shape/repeat parameter contracts.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.*
@@ -66,8 +70,8 @@ class ObjectEditsCommandTest {
 		// Mesh duplication: the closed eye takes the open eye's topology.
 		apply(WorkspaceObjectEdits.MESH_DUPLICATE, buildJsonObject { put("source", "mesh:${eye.id.raw}"); putJsonArray("targets") { add("mesh:${closed.id.raw}") } })
 		val duplicated = model.rig.puppet.drawables.single { it.id == closed.id }.mesh!!
-		assertContentEquals(eye.mesh!!.indices, duplicated.indices)
-		for (i in duplicated.positions.indices) assertEquals(eye.mesh!!.positions[i], duplicated.positions[i], 1e-3f)
+		assertContentEquals(eye.mesh.indices, duplicated.indices)
+		for (i in duplicated.positions.indices) assertEquals(eye.mesh.positions[i], duplicated.positions[i], 1e-3f)
 
 		// Find and replace: names swap sides, the copy and both eyes alike.
 		val found = WorkspaceObjectEdits.find(model.rig.puppet, buildJsonObject { putJsonArray("kinds") { add("mesh") }; put("swap_sides", true) })

@@ -1,3 +1,4 @@
+/** Verifies interior-key compaction stays the exact inverse of refinement and completes in linear time. */
 package io.github.psd2live.rig
 
 import io.github.psd2live.rig.model.*
@@ -18,9 +19,6 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
-/**
- * Interior-key compaction stays the exact inverse of refinement and finishes in time linear in the grid.
- */
 class KeyformGridCompactionTest {
 	private val angleX = ParameterId("ParamAngleX")
 	private val angleY = ParameterId("ParamAngleY")

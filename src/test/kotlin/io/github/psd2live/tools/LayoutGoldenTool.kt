@@ -1,3 +1,6 @@
+/**
+ * Dumps byte-level golden hashes and cmo3 readback summaries for synthetic characters across pipeline and workspace export paths.
+ */
 package io.github.psd2live.tools
 
 import io.github.psd2live.application.run

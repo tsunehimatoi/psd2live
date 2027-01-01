@@ -1,3 +1,4 @@
+/** Verifies direct scaffold changes match full binding, preserve untouched objects, and honor cancellation. */
 package example
 
 import io.github.psd2live.algorithms.binding.ScaffoldBinding

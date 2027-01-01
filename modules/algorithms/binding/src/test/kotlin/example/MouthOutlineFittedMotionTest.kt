@@ -1,3 +1,4 @@
+/** Verifies [MouthOutlineFittedMotion] converts fitted samples into ribbon keyforms with limits and opacity. */
 package example
 
 import io.github.psd2live.algorithms.binding.MouthColumn

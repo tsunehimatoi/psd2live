@@ -1,3 +1,7 @@
+/**
+ * Regression tests for atlas packing bounds, asset pixel shrinking, drawable overflow detection,
+ * texture edit cancellation/baseline packing, and settings-to-atlas-config synchronization.
+ */
 package io.github.psd2live.core.atlas
 
 import io.github.psd2live.application.WorkspaceDocumentEdits
@@ -56,7 +60,6 @@ import io.github.psd2live.rig.model.WarpLatticeForm
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject

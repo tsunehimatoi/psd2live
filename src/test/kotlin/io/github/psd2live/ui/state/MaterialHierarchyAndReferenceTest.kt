@@ -1,3 +1,4 @@
+/** Verifies material hierarchy drop placement commands and open-field suppression. */
 package io.github.psd2live.ui.state
 
 import io.github.psd2live.application.ImageLayerInsertion

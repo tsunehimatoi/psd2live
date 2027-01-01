@@ -1,3 +1,7 @@
+/**
+ * Unit tests verifying resource exhaustion errors (OOM, stack overflow) are classified
+ * by type and fail jobs cleanly unless a durable commit has already completed.
+ */
 package io.github.psd2live.application
 
 import kotlinx.coroutines.*

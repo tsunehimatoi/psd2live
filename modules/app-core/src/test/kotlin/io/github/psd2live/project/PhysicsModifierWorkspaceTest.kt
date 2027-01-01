@@ -1,3 +1,7 @@
+/**
+ * Verifies workspace handling of unavailable physics modifier plugins and
+ * ownership transfer when applying physics modifiers to authored edits and exports.
+ */
 package io.github.psd2live.project
 
 import io.github.psd2live.document.*

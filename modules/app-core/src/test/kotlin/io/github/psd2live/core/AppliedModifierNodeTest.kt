@@ -1,3 +1,6 @@
+/**
+ * Verifies applied modifier node evaluation, patch safety, retained capabilities, and plugin clip editing.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

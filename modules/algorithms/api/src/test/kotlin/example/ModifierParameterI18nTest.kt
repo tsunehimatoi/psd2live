@@ -1,3 +1,7 @@
+/**
+ * Verifies modifier parameter localization fallbacks, manifest deserialization,
+ * parameter-folder alias resolution, canonical group ordering, and folder insertion rules.
+ */
 package example
 
 import io.github.psd2live.core.modifier.ModifierAlgorithmContext

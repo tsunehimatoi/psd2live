@@ -1,3 +1,4 @@
+/** Unit tests for file-backed AppPreferences persistence, legacy migration, concurrency, overrides, and error recovery. */
 package io.github.psd2live.util
 
 import io.github.psd2live.agent.AgentMcpCredentials

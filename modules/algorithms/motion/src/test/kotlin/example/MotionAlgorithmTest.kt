@@ -1,3 +1,6 @@
+/**
+ * Verifies [MotionAlgorithm] interpolation evaluation, sparse output read tracking, collision checks, and cancellation.
+ */
 package example
 
 import io.github.psd2live.algorithms.motion.*

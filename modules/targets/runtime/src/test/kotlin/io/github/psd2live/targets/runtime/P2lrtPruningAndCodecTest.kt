@@ -1,3 +1,6 @@
+/**
+ * Verifies .p2lrt chunk pruning, sparse zero-delta offset omission, and F16/UNORM16 compact float encoding.
+ */
 package io.github.psd2live.targets.runtime
 
 import io.github.psd2live.format.compile.Compiler

@@ -1,3 +1,7 @@
+/**
+ * Integration tests verifying headless OpenGL RenderGroup, masking, and auto-shadow rendering match
+ * SkiaRigPainter, including zero-readback GpuTarget wrapping with Skia DirectContext.makeGL().
+ */
 package io.github.psd2live.render
 
 import io.github.psd2live.application.WorkspaceDocumentOperation

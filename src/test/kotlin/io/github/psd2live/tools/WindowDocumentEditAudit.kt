@@ -1,3 +1,6 @@
+/**
+ * Shared duration helper computing end-to-end window document edit latency from a committed presentation receipt.
+ */
 package io.github.psd2live.tools
 
 import io.github.psd2live.util.PresentationReceipt

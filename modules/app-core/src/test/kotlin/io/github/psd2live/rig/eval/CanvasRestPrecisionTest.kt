@@ -1,3 +1,7 @@
+/**
+ * Verifies every evaluator preserves precision for meshes resting in canvas pixels under a large warp,
+ * compared against the same sum in double precision.
+ */
 package io.github.psd2live.rig.eval
 
 import io.github.psd2live.core.RigGeometryTools
@@ -30,11 +34,6 @@ import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertTrue
 
-/**
- * Every evaluator of the app on a mesh that rests in canvas pixels under a large warp, as rigs imported from `.cmo3`
- * do: the pixels its keys take away must not leave their rounding on the 0..1 coordinate. Checked against the same
- * sum in double precision.
- */
 class CanvasRestPrecisionTest {
 	private val rest = FloatArray(18) { if (it % 2 == 0) 2000.37f + 13.71f * (it / 2) else 4500.61f - 27.33f * (it / 2) }
 

@@ -1,3 +1,4 @@
+/** Verifies WindowFramePresentation receipt capture, deferred dispatch clock handling, and invalidation guards. */
 package io.github.psd2live.render
 
 import io.github.psd2live.util.PresentationReceipt

@@ -1,3 +1,7 @@
+/**
+ * Tests edit observation correlation, publication stamping, cancellation,
+ * conflict handling, and mutex release behavior across runtime and host entries.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.*

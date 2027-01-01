@@ -1,3 +1,6 @@
+/**
+ * Opt-in visual inspection tool rendering contact sheets and frame sequences for generated character motions.
+ */
 package io.github.psd2live.tools
 
 import io.github.psd2live.document.BoneRole

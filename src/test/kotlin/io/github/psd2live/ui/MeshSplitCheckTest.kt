@@ -1,3 +1,6 @@
+/**
+ * Verifies mesh split check failure handling, cancellation, stale-result isolation, and timeout behavior.
+ */
 package io.github.psd2live.ui
 
 import io.github.psd2live.application.WorkspaceCheckTimeout

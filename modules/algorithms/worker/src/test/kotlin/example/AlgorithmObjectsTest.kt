@@ -1,3 +1,7 @@
+/**
+ * Verifies AlgorithmObjects delta encoding keeps unchanged meshes intact and
+ * rejects corrupted resource hashes or path traversal references.
+ */
 package example
 
 import io.github.psd2live.algorithm.worker.AlgorithmObjects

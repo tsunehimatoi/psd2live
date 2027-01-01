@@ -1,3 +1,6 @@
+/**
+ * Verifies PngCodec fast-path compression and decoding across all five PNG scanline filters.
+ */
 package io.github.psd2live.targets.cubism.internal
 
 import java.util.zip.Deflater

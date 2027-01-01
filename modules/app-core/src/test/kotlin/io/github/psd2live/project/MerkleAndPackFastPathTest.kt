@@ -1,3 +1,7 @@
+/**
+ * Verifies fast ASCII JSON string encoding/decoding with fallback on escapes/Unicode
+ * and RAW frame storage for large incompressible blobs in PackFileV3.
+ */
 package io.github.psd2live.project
 
 import kotlinx.serialization.json.Json

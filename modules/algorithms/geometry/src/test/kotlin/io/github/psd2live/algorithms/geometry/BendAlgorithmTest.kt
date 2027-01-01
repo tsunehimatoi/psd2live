@@ -1,3 +1,6 @@
+/**
+ * Verifies [BendAlgorithm] bends only the rest positions of the selected mesh and rejects invalid targets or angles.
+ */
 package io.github.psd2live.algorithms.geometry
 
 import io.github.psd2live.core.modifier.ModifierTarget

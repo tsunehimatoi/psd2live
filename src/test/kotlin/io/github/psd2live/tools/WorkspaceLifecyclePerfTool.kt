@@ -1,3 +1,4 @@
+/** Opt-in performance tool measuring workspace history reopen, snapshot, and identity lifecycle costs. */
 package io.github.psd2live.tools
 
 import io.github.psd2live.application.HeadlessPresentation
@@ -7,7 +8,6 @@ import io.github.psd2live.application.WorkspaceHostPresentation
 import io.github.psd2live.application.WorkspacePreviewBuilder
 import io.github.psd2live.application.WorkspaceProjectStep
 import io.github.psd2live.core.RigIrCompiler
-import io.github.psd2live.document.RigParameterEdit
 import io.github.psd2live.format.compile.document.ContentHash
 import io.github.psd2live.history.WorkspaceHistorySelection
 import io.github.psd2live.history.WorkspaceHistoryTree

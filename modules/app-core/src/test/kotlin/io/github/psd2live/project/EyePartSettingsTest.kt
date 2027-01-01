@@ -1,3 +1,7 @@
+/**
+ * Verifies typed eye-part override encoding, gesture coalescing, validation,
+ * history/archive persistence, and MerkleTreeV3 settings subtree round-trips.
+ */
 package io.github.psd2live.project
 
 import io.github.psd2live.document.*

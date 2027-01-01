@@ -1,3 +1,7 @@
+/**
+ * Verifies modifier-derived raster assets stay durable across projection,
+ * state codec capture, and v3 save/reopen while ephemeral previews are stripped.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.application.asset.AssetPoolProjection

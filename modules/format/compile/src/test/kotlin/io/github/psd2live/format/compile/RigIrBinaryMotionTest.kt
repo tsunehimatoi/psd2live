@@ -1,3 +1,4 @@
+/** Verifies binary and split-object serialization for motion clips, events, target curves, and v6 compatibility. */
 package io.github.psd2live.format.compile
 
 import io.github.psd2live.format.model.*

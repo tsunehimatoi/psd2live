@@ -1,3 +1,7 @@
+/**
+ * Verifies single-pass target indexing, short-circuit missing-target checks,
+ * and index refreshes across modifier evaluations.
+ */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.format.model.Canvas

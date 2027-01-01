@@ -1,3 +1,7 @@
+/**
+ * Integration scenario verifying hit area presets, reordering, hit-testing, hidden meshes,
+ * splits, deletions, dangling references, and export to model3.json, p2lrt, and psd-pose.
+ */
 package io.github.psd2live.scenario
 
 import io.github.psd2live.application.WorkspaceHitAreaEdits

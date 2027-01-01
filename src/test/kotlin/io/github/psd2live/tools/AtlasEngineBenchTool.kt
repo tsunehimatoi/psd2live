@@ -1,3 +1,7 @@
+/**
+ * Developer benchmark harness (`PSD2LIVE_TOOLS=1`) profiling the hollow-aware AtlasEngine
+ * across synthetic ring and concave ArtMeshes for each rotation mode.
+ */
 package io.github.psd2live.tools
 
 import io.github.psd2live.core.atlas.AtlasEngine

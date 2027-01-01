@@ -1,3 +1,7 @@
+/**
+ * Integration tests for modifier part initialization, localized outfit/creature contexts,
+ * mouth preset schema round-trips, CLI source export lowering, and version/override handling.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.*

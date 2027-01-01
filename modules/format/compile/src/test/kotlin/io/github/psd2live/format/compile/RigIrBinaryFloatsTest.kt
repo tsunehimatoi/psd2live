@@ -1,3 +1,4 @@
+/** Verifies exact bit preservation for planar float encoding and backward-compatible reads of earlier versions. */
 package io.github.psd2live.format.compile
 
 import io.github.psd2live.format.model.Floats
@@ -8,7 +9,6 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 
-/** Float arrays keep their exact bits in the planar encoding, and objects written before it still read. */
 class RigIrBinaryFloatsTest {
 	private val values = floatArrayOf(0f, -0f, 1.5f, -2.25e-9f, Float.NaN, Float.fromBits(0x7fc00123), Float.MAX_VALUE, 3f)
 

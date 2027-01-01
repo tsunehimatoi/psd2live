@@ -1,3 +1,7 @@
+/**
+ * Verifies fine-grained read tracking, snapshot isolation, parent-chain validation,
+ * and transported read-key capture for ModifierEvaluationInput and ModifierReadSet.
+ */
 package example
 
 import io.github.psd2live.core.modifier.*

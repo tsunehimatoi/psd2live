@@ -1,3 +1,7 @@
+/**
+ * Verifies identity-based LRU eviction, memory budget accounting, oversized entry handling,
+ * and failed-encoding isolation in [ModifierGeometryCache].
+ */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.format.model.*

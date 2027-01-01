@@ -1,3 +1,7 @@
+/**
+ * Verifies CMO3 mesh coordinate spaces across import, export, and retained edits, keeping base
+ * vertices on the canvas in pixels and forms in the parent deformer's local space.
+ */
 package io.github.psd2live.targets.cubism
 
 import io.github.psd2live.format.compile.ExportOptions
@@ -29,11 +33,6 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/**
- * A .cmo3 keeps the base of a mesh on the canvas, in pixels, and its forms in the space of the parent deformer,
- * 0..1 under a warp. A float near 4500 steps by 0.0005, so a form taken relative to those pixels is off by up
- * to 0.8 px under a warp 3200 px high.
- */
 class Cmo3MeshSpaceTest {
 	private val random = Random(20_260_102)
 

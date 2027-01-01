@@ -1,3 +1,7 @@
+/**
+ * Developer profiling tool (`PSD2LIVE_TOOLS=1`) measuring real-window GPU frame pacing,
+ * JFR UI-thread hotspots, and live drag behavior in the texture workspace.
+ */
 package io.github.psd2live.tools
 
 import androidx.compose.runtime.LaunchedEffect

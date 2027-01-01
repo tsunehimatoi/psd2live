@@ -1,3 +1,6 @@
+/**
+ * Benchmark tool measuring wall-clock commit timings across application and desktop UI paths.
+ */
 package io.github.psd2live.tools
 
 import io.github.psd2live.application.WorkspaceDocumentCommands

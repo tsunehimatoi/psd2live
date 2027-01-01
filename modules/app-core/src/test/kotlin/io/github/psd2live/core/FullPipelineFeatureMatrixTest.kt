@@ -1,3 +1,7 @@
+/**
+ * End-to-end full-pipeline feature matrix regression tests for standard Cubism
+ * and extended P2LRT rigs across export, round-trip, physics, and CPU/GPU rendering.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.algorithms.physics.PhysicsInput
@@ -101,7 +105,6 @@ import io.github.psd2live.rig.model.RigIrMapper
 import io.github.psd2live.rig.model.RotationForm
 import io.github.psd2live.rig.model.RotationPivotForm
 import io.github.psd2live.rig.model.SurfaceSlice
-import io.github.psd2live.rig.model.WarpForm
 import io.github.psd2live.rig.model.WarpLatticeForm
 import io.github.psd2live.rig.model.withDerivedRenderRoot
 import io.github.psd2live.targets.cubism.Cmo3Target

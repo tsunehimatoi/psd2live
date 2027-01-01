@@ -1,3 +1,7 @@
+/**
+ * Verifies AgentSessionDiagnostics ignores rejected deletes and observer errors
+ * so subsequent transport closures are reported accurately.
+ */
 package io.github.psd2live.agent
 
 import kotlin.test.*

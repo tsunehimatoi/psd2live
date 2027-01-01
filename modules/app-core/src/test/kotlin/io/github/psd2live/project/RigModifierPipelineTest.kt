@@ -1,3 +1,4 @@
+/** Verifies explicit rig modifier stack evaluation, empty-stack isolation, and round-trip persistence. */
 package io.github.psd2live.project
 
 import io.github.psd2live.document.*

@@ -1,3 +1,6 @@
+/**
+ * Verifies modifier plugin semver parsing, dependency locking, conflict rejection, and atomic installation.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.core.modifier.*

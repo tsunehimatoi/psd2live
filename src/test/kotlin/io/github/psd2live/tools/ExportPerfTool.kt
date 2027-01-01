@@ -1,3 +1,6 @@
+/**
+ * Profiles export target timings and records output digests across upscaled sample resolutions.
+ */
 package io.github.psd2live.tools
 
 import io.github.psd2live.core.ExportService

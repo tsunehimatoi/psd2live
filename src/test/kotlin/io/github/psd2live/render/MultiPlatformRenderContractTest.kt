@@ -1,3 +1,6 @@
+/**
+ * Cross-platform contract tests for Metal, GLFW OpenGL, Windows VSync, P2lRuntime loading, and recovery persistence.
+ */
 package io.github.psd2live.render
 
 import io.github.psd2live.format.eval.P2lRuntime

@@ -1,3 +1,7 @@
+/**
+ * End-to-end integration tests verifying v2-to-v3 archive migration, MCP Git history refs,
+ * GC repacking, compaction thresholds, and shallow copy saves.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.settings.HistoryCompactionSettings
@@ -16,7 +20,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive

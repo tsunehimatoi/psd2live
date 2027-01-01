@@ -1,3 +1,4 @@
+/** Verifies legacy mouth outline motion shares a closed seam and preserves the open pose. */
 package example
 
 import io.github.psd2live.algorithms.binding.MouthColumn

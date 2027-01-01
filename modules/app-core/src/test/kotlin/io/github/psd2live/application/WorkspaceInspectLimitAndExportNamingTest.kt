@@ -1,3 +1,7 @@
+/**
+ * Verifies unbounded query limits on MCP inspect/list operations and
+ * deterministic export filenames before save-as, after save-as, and after reopen.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.agent.AgentToolCatalog

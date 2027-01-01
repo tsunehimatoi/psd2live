@@ -1,3 +1,6 @@
+/**
+ * End-to-end integration tests for AtlasPackConfig controls in the unified AtlasEngine pipeline.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.application.atlas.atlasBudgetNotices

@@ -1,3 +1,7 @@
+/**
+ * Developer visual-sheet tool (`PSD2LIVE_TOOLS=1`) rendering MeshLook handle/wire states
+ * and canvas tool icons to PNGs for manual inspection.
+ */
 package io.github.psd2live.tools
 
 import androidx.compose.foundation.Canvas

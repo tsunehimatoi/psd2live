@@ -1,3 +1,4 @@
+/** Verifies fitted brow algorithm output matches expected left/right height grids and leaves unrelated meshes untouched. */
 package example
 
 import io.github.psd2live.algorithms.binding.*

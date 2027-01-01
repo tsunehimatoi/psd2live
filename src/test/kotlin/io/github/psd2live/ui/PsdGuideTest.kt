@@ -1,3 +1,7 @@
+/**
+ * Integration tests for the PSD import guide workflow, including step routing,
+ * split/mesh/binding/preset/face previews, camera interactions, and project persistence.
+ */
 package io.github.psd2live.ui
 
 import androidx.compose.foundation.layout.Box

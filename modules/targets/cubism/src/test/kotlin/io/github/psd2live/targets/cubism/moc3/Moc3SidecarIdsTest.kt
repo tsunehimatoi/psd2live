@@ -1,3 +1,6 @@
+/**
+ * Verifies that Cubism sidecar files rewrite shortened IDs to match the written moc3 and omit unwritten parts.
+ */
 package io.github.psd2live.targets.cubism.moc3
 
 import io.github.psd2live.format.compile.Handling

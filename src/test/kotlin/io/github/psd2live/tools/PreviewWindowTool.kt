@@ -1,3 +1,6 @@
+/**
+ * Opt-in OpenGL smoke tool checking edit and preview canvas rendering and capturing GPU textures in the real window.
+ */
 package io.github.psd2live.tools
 
 import androidx.compose.runtime.CompositionLocalProvider

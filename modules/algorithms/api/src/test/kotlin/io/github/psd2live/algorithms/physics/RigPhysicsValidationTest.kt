@@ -1,3 +1,7 @@
+/**
+ * Verifies RigPhysicsEdit validation relaxations (large counts, zero segments,
+ * degenerate/inverted normalization, duplicate links) and JSON round-trip behavior.
+ */
 package io.github.psd2live.algorithms.physics
 
 import kotlinx.serialization.json.buildJsonObject

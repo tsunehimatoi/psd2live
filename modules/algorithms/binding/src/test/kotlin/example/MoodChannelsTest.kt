@@ -1,3 +1,4 @@
+/** Verifies [MoodChannels] combines cheek warmth and gloom in canonical axis order while preserving tracks. */
 package example
 
 import io.github.psd2live.algorithms.binding.MoodChannels

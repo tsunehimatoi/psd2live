@@ -1,3 +1,4 @@
+/** Verifies p2l_runtime symbol/ABI validation and ABI 1.7 GPU renderer FFM round-tripping. */
 package io.github.psd2live.format.eval
 
 import java.io.File

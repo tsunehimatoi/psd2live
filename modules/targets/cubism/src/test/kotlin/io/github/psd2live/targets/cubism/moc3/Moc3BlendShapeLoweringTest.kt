@@ -1,3 +1,6 @@
+/**
+ * Verifies MOC3 blend-shape lowering notices, glue blend-shape round-trips, and precision.
+ */
 package io.github.psd2live.targets.cubism.moc3
 
 import io.github.psd2live.format.compile.Compiler

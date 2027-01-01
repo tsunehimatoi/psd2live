@@ -1,3 +1,7 @@
+/**
+ * Verifies stage MCP tool availability in headless mode, companion window lifecycle
+ * management, and CLI daemon/instance-priority selection.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.McpTargetResolver

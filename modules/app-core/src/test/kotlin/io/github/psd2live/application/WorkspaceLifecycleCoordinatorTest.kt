@@ -1,3 +1,7 @@
+/**
+ * Tests `WorkspaceLifecycleCoordinator` stale save isolation,
+ * dirty-state preservation, and unchanged/busy observation handling.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.PipelineConfig

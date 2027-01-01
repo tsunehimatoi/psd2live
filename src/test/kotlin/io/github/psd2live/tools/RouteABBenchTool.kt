@@ -1,3 +1,7 @@
+/**
+ * Standardized AWT UI and compositor benchmark measuring frame intervals, render latency, replay counts,
+ * and GC pressure across live playback, parameter scrub, scroll, and hover scenarios.
+ */
 package io.github.psd2live.tools
 
 import androidx.compose.runtime.CompositionLocalProvider

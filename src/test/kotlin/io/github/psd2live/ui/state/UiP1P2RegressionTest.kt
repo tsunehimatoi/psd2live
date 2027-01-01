@@ -1,3 +1,4 @@
+/** Regression suite for UI state, paint session, atlas cancel, clipboard, and external atlas read-only rules. */
 package io.github.psd2live.ui.state
 
 import androidx.compose.runtime.mutableStateOf

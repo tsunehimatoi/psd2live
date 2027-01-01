@@ -1,3 +1,4 @@
+/** Verifies recent file path classification and retention for project and PSD files. */
 package io.github.psd2live.ui.state
 
 import kotlin.test.Test

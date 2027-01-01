@@ -1,3 +1,7 @@
+/**
+ * Architectural anti-regression guard for the Immediate-Mode SSOT refactor:
+ * enforces retired path/symbol bans, line budgets, LF line endings, and wildcard-free packages.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.testing.SourceScanCache
@@ -8,14 +12,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/**
- * DoD Gate 1 architectural anti-regression guard for the Immediate-Mode Single Source of Truth refactor.
- *
- * Enforces that ALL retired parallel implementations, legacy replay/journal/checkpoint classes,
- * hidden black-box state pools, dual-source fields, and explicit legacy conversion internals
- * (`migration.legacy.*`) never leak back into active product packages, and that refactored modules
- * remain wired via primary production APIs within strict line, hygiene, and wildcard budgets.
- */
 class SingleStateArchitectureContractTest {
 	companion object {
 		private val wildcardImport = Regex("""(?m)^\s*import\s+.+\.\*\s*$""")

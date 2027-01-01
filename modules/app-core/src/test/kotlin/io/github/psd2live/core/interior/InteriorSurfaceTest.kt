@@ -1,3 +1,4 @@
+/** Verifies synthetic interior surface deformation contracts including contour pinning, alpha holes, folds, and scaling. */
 package io.github.psd2live.core.interior
 
 import io.github.psd2live.document.interior.*

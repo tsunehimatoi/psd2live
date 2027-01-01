@@ -1,3 +1,6 @@
+/**
+ * Verifies hollow-aware AtlasEngine packing, margin/bleed, rotation modes, solid/empty collapsing, and manual stability.
+ */
 package io.github.psd2live.core.atlas
 
 import io.github.psd2live.application.WorkspaceCmo3Importer
@@ -46,7 +49,6 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.max
-import kotlin.math.min
 import kotlin.math.sin
 import kotlin.test.Test
 import kotlin.test.assertEquals

@@ -1,3 +1,7 @@
+/**
+ * Tests v3 embedded plugin packaging, trust verification, materialized-only
+ * handling for untrusted plugins, and external-only plugin hints on open.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.modifier.ExternalArtifactRef
@@ -12,11 +16,9 @@ import io.github.psd2live.core.modifier.PluginTrustRegistry
 import io.github.psd2live.core.modifier.PluginTrustStatus
 import io.github.psd2live.core.modifier.RigModifierStack
 import io.github.psd2live.core.modifier.VerifiedPluginEntry
-import io.github.psd2live.document.PipelineConfig
 import io.github.psd2live.history.WorkspaceHistoryTree
 import io.github.psd2live.project.ProjectEmbeddedPlugins
 import io.github.psd2live.project.ProjectPluginEmbedPolicy
-import io.github.psd2live.project.WorkspaceDocument
 import io.github.psd2live.project.WorkspaceStore
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json

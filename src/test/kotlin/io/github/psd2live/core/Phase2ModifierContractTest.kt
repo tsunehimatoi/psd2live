@@ -1,3 +1,7 @@
+/**
+ * Verifies modifier taxonomy, dependency relation and move validation, diagnostics and
+ * one-click fixes, apply-plan schema compliance, and override pruning.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.application.WorkspaceModifierEdits

@@ -1,3 +1,6 @@
+/**
+ * Rendering tool capturing the texture workspace atlas view, inspector panel, and edit canvas in atlas/source pixels.
+ */
 package io.github.psd2live.tools
 
 import androidx.compose.foundation.background

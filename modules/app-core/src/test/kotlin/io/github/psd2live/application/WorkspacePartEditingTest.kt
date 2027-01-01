@@ -1,3 +1,7 @@
+/**
+ * Integration tests verifying modifier part edits (jaw enabling and brow lid coupling)
+ * preserve configuration values across public queries, undo/redo, and store reopen.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.*
@@ -46,7 +50,7 @@ class WorkspacePartEditingTest {
             })), MutationAuthor.USER)
         val edited = runtime.capture()
         assertTrue(RigModifierStack.fromJson(edited.document.rigEdits.modifierStack!!).instances.last().enabled)
-        assertEquals(hairConfig, RigModifierStack.fromJson(edited.document.rigEdits.modifierStack!!).instances.single { it.id == "hair" }.config)
+        assertEquals(hairConfig, RigModifierStack.fromJson(edited.document.rigEdits.modifierStack).instances.single { it.id == "hair" }.config)
         runtime.checkout(edited.projectId, edited.state, before.historyHead)
         runtime.checkout(edited.projectId, runtime.capture().state, edited.historyHead)
         val store = WorkspaceStore(temp.resolve("hair-store"))

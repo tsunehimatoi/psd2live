@@ -1,3 +1,7 @@
+/**
+ * Verifies bundled part and non-part plugin manifests declare explicit creates/modifies
+ * without wildcards and fold legacy stacks non-destructively into unified parts.
+ */
 package io.github.psd2live.core.modifier
 
 import kotlinx.serialization.json.Json

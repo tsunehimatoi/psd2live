@@ -1,3 +1,7 @@
+/**
+ * Integration scenario verifying stacked manual authoring (rotation, glue, blend shape, channels,
+ * and parameter range changes) replays, reopens, and matches moc3 export.
+ */
 package io.github.psd2live.scenario
 
 import org.junit.jupiter.api.io.TempDir

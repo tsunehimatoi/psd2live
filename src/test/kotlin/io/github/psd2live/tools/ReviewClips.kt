@@ -1,3 +1,6 @@
+/**
+ * Standard Cubism-parameter poses, moving clips, and GIF/side-by-side frame helpers shared by rig review tools.
+ */
 package io.github.psd2live.tools
 
 import java.awt.image.BufferedImage

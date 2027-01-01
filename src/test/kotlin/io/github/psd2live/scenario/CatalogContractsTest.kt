@@ -1,3 +1,4 @@
+/** Integration tests verifying i18n bundle completeness, tool/shortcut labels, collision-free keymaps, and CLI option coverage. */
 package io.github.psd2live.scenario
 
 import io.github.psd2live.CliOptions

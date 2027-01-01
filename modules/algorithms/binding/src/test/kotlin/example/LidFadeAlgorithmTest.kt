@@ -1,3 +1,4 @@
+/** Verifies [LidFadeAlgorithm] opacity residuals preserve masks, other channels, and authored keys. */
 package example
 
 import io.github.psd2live.algorithms.binding.LidFadeAlgorithm

@@ -1,3 +1,6 @@
+/**
+ * Verifies Cubism MOC3 and CMO3 round-trip edge cases for blend shapes, seams, and deformers.
+ */
 package io.github.psd2live.targets.cubism
 
 import io.github.psd2live.format.model.BlendBinding

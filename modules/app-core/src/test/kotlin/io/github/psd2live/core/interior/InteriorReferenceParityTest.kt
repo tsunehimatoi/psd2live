@@ -1,3 +1,4 @@
+/** Verifies Kotlin interior surface compilation and evaluation against independent JS oracle fixtures. */
 package io.github.psd2live.core.interior
 
 import io.github.psd2live.document.interior.*

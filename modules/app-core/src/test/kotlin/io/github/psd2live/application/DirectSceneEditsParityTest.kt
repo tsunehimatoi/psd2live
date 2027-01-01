@@ -1,9 +1,12 @@
+/**
+ * Verifies direct-scene edits match CanvasEdits parity across rotation handles,
+ * mesh rest drags with preserve_image, and bound warp drags with blend shapes.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.CanvasEdits
 import io.github.psd2live.core.IrFrameRenderer
 import io.github.psd2live.core.PSD2LivePipeline
-import io.github.psd2live.core.RigGeometryTools
 import io.github.psd2live.core.RigIrCompiler
 import io.github.psd2live.core.atlas.AtlasEngine
 import io.github.psd2live.core.scene.SceneStateMapper
@@ -61,7 +64,6 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**

@@ -1,3 +1,6 @@
+/**
+ * Verifies generated parameter key edits (mouth and eye ranges) persist across modifier stacks, undo/redo, and reopen.
+ */
 package io.github.psd2live.scenario
 
 import io.github.psd2live.application.WorkspaceInitialModifiers

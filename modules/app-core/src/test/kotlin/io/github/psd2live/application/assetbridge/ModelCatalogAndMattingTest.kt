@@ -1,3 +1,7 @@
+/**
+ * Integration tests for the provider model catalog, profile auto-creation,
+ * external HTTP/ComfyUI/CLI matting pipelines, and log secret redaction.
+ */
 package io.github.psd2live.application.assetbridge
 
 import com.sun.net.httpserver.HttpServer

@@ -1,3 +1,6 @@
+/**
+ * Verifies relative geometry corrections, connectivity checks, keyframe insertion, and shared warp child preservation.
+ */
 package io.github.psd2live.core
 import io.github.psd2live.document.ParameterKind
 

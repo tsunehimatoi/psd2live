@@ -1,3 +1,7 @@
+/**
+ * Integration scenario verifying pending layout layers preview existing motion playback without
+ * mutating history or authored hierarchy, then bind cleanly upon rig generation.
+ */
 package io.github.psd2live.scenario
 
 import io.github.psd2live.application.WorkspaceLayoutPreview

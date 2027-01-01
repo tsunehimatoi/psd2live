@@ -1,3 +1,4 @@
+/** Verifies constrained Delaunay triangulation recovery of loops, holes, interior constraints, and deterministic refinement. */
 package io.github.psd2live.core.mesh
 
 import kotlin.math.PI

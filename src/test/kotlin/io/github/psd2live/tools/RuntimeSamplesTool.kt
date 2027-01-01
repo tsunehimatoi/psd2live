@@ -1,3 +1,6 @@
+/**
+ * Builds a synthetic feature-showcase rig and software-rasterized reference image for runtime player inspection.
+ */
 package io.github.psd2live.tools
 
 import io.github.psd2live.core.IrGeometryEvaluator

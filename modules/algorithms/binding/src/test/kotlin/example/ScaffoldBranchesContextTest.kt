@@ -1,3 +1,4 @@
+/** Verifies scaffold branch context derives pair and arm parents and rejects invalid enums. */
 package example
 
 import io.github.psd2live.algorithms.binding.*

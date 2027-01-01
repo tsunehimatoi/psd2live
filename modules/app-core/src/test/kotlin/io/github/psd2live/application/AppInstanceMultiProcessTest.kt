@@ -1,3 +1,4 @@
+/** Tests multi-process instance locking, peer registry pruning, loopback focus IPC, and crash recovery isolation. */
 package io.github.psd2live.application
 
 import io.github.psd2live.AppInstanceLock

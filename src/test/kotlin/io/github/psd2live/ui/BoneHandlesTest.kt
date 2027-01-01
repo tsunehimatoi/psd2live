@@ -1,3 +1,4 @@
+/** Verifies bone limit handle round-trip conversion between parameter angles and pointer coordinates. */
 package io.github.psd2live.ui
 
 import androidx.compose.ui.geometry.Offset

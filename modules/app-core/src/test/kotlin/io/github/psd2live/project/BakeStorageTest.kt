@@ -1,3 +1,7 @@
+/**
+ * Verifies packed JSON float encoding and deduplicated BAKE object persistence
+ * across working stores and v3 archives.
+ */
 package io.github.psd2live.project
 
 import io.github.psd2live.algorithms.simulation.*
@@ -7,7 +11,6 @@ import kotlinx.serialization.json.*
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
-import java.util.zip.ZipFile
 import kotlin.random.Random
 import kotlin.test.*
 

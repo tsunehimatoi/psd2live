@@ -1,3 +1,7 @@
+/**
+ * Tests for the texture enhancement controller, provider/model/matting selection,
+ * runtime installation, atomic commit batching, i18n keys, and workspace shortcuts.
+ */
 package io.github.psd2live.ui
 
 import com.sun.net.httpserver.HttpServer

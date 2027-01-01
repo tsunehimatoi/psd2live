@@ -1,3 +1,7 @@
+/**
+ * Integration scenario verifying expression, pose group, and motion event authoring across undo,
+ * reopen, moc3/exp3/pose3/motion3/VTube Studio export, and dangling reference handling.
+ */
 package io.github.psd2live.scenario
 
 import io.github.psd2live.document.*

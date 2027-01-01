@@ -1,3 +1,4 @@
+/** Verifies ArtMesh structural PSLG extraction invariants, topology filtering, planar validity, and ribbon/fill generation. */
 package io.github.psd2live.core.mesh
 
 import io.github.psd2live.core.AdaptiveMeshGenerator

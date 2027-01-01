@@ -1,3 +1,4 @@
+/** Verifies applying split eye/mouth base modifiers keeps dependent modules, outline ribbons, and source bounds intact. */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.RigIrCompiler
@@ -27,10 +28,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/**
- * The recommended modifiers of a character whose eye and mouth modules cannot be folded into their bases: applying the
- * base leaves its modules in the stack, and they keep their result.
- */
 @Tag("integration")
 class WorkspaceModifierApplySplitBaseTest {
 	private data class Project(val document: WorkspaceDocument, val model: RigPreviewModel) {

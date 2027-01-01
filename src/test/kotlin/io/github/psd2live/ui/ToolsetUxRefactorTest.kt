@@ -1,3 +1,7 @@
+/**
+ * Unit tests for mode tool-slot separation, per-mode shortcut scopes across presets,
+ * and lossless SceneStateCodec round-tripping of explicit meshing data.
+ */
 package io.github.psd2live.ui
 
 import io.github.psd2live.document.asset.AssetId

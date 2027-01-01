@@ -1,3 +1,7 @@
+/**
+ * Verifies v2-to-v3 legacy migration solidification, schema version governance,
+ * deterministic revision hashing, atlas-repack-safe override bindings, and legacy key gates.
+ */
 package io.github.psd2live.project
 
 import io.github.psd2live.codec.image.PngCodec

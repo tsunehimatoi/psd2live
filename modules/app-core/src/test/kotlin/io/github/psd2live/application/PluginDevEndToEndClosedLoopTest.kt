@@ -1,3 +1,7 @@
+/**
+ * End-to-end plugin development closed-loop test covering scaffold, register, build,
+ * code swap, undo/redo, detach, source deletion, and archive reopen replay.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.modifier.ModifierPluginReference

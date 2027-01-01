@@ -1,3 +1,4 @@
+/** Integration tests ensuring untrusted libraries, programs, and scripts in the working directory are never loaded or run. */
 package io.github.psd2live
 
 import io.github.psd2live.core.CubismSdkInstaller

@@ -1,8 +1,8 @@
+/** Verifies lossless round-trip serialization of runtime extension specs through MerkleTreeV3. */
 package io.github.psd2live.project
 
 import io.github.psd2live.document.*
 import kotlinx.serialization.json.*
-import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
 

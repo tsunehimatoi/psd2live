@@ -1,3 +1,4 @@
+/** Verifies scaffold binding keeps deterministic identities across shared and historical hierarchies. */
 package example
 
 import io.github.psd2live.algorithms.binding.ScaffoldAlgorithm

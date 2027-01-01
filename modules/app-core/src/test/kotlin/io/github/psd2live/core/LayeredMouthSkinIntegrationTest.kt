@@ -1,3 +1,4 @@
+/** Integration tests verifying layered mouth capture persists through history, save/reopen, and Cubism readback. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

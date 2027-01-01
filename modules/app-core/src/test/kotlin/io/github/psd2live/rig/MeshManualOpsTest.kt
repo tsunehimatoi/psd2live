@@ -1,3 +1,4 @@
+/** Verifies manual mesh editing operations, edge role transitions, legality checks, and retriangulation. */
 package io.github.psd2live.rig
 
 import io.github.psd2live.rig.edit.*

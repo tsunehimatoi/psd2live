@@ -1,3 +1,4 @@
+/** Verifies solid fill, edge stroke placement, dominant color sampling, and dense-layer alignment on meshes. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

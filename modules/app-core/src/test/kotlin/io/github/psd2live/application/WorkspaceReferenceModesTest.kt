@@ -1,3 +1,7 @@
+/**
+ * Integration tests verifying public reference mode transitions keep rotated reference
+ * geometry, opacity, and placement intact across project save and reopen.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.LayerCanvasRect

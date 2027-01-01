@@ -1,3 +1,6 @@
+/**
+ * Verifies applied motion file persistence, revision identity, filename stems, and captured range round-trips.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

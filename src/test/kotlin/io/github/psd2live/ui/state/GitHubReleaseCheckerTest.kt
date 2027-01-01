@@ -1,3 +1,7 @@
+/**
+ * Verifies `GitHubReleaseChecker` semantic version comparison and release JSON payload parsing
+ * for available updates, up-to-date responses, and missing tags.
+ */
 package io.github.psd2live.ui.state
 
 import kotlin.test.Test

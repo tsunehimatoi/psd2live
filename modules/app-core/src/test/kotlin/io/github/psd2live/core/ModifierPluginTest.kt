@@ -1,3 +1,6 @@
+/**
+ * Verifies modifier plugin installation, worker execution, failure/cancellation handling, caching, and Git transport.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.algorithms.physics.*

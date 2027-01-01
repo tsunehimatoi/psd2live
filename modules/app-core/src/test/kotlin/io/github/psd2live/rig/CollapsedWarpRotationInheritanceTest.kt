@@ -1,3 +1,4 @@
+/** Verifies collapsed zero-area parent Warps inherit 0 degrees across DeformerCascade, BoneSkinEval, and EvaluationGraph. */
 package io.github.psd2live.rig
 
 import io.github.psd2live.format.model.Canvas
@@ -22,7 +23,6 @@ import kotlin.test.assertEquals
 import io.github.psd2live.format.model.Deformer as IrDeformer
 import io.github.psd2live.format.model.Parameter as IrParameter
 
-/** Collapsed zero-area parent Warp must inherit 0 degrees (not +90) across DeformerCascade, BoneSkinEval, and EvaluationGraph. */
 class CollapsedWarpRotationInheritanceTest {
 	private val evaluator = CpuDeformationEvaluator()
 	private val paramCollapse = ParameterId("Collapse")

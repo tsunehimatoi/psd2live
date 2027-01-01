@@ -1,3 +1,4 @@
+/** Contract tests verifying desktop Skiko and Compose internal reflection hooks and dead-context teardown safety. */
 package io.github.psd2live.render
 
 import io.github.psd2live.ui.RenderPreviewBridge

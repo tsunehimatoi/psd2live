@@ -1,3 +1,7 @@
+/**
+ * Integration tests for workspace preset initialization, template tiers, scaffold group
+ * compositing, modifier validation, split-before-init flows, and bundled plugin retention.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.*

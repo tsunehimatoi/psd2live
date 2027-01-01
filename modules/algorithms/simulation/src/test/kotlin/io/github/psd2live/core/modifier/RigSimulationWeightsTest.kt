@@ -1,3 +1,6 @@
+/**
+ * Verifies [RigSimulationWeights] spatial resampling, legacy vertex-drift recovery, hair-island pins, and authored precedence.
+ */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.format.model.*

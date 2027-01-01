@@ -1,3 +1,7 @@
+/**
+ * Verifies binary compatibility of legacy host ABI constructors, copy$default signatures,
+ * component positions, enum ordinals, LinkageError wrapping, and plugin classloader isolation.
+ */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.format.model.*

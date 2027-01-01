@@ -1,3 +1,6 @@
+/**
+ * Verifies [SeeThroughBinding] nested window masking, refresh behavior, ID collision handling, and runtime feature checks.
+ */
 package example
 
 import io.github.psd2live.algorithms.binding.SeeThroughBinding

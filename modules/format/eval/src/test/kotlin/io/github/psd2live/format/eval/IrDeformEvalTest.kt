@@ -1,9 +1,8 @@
+/** Verifies IR deformation evaluation, projection precision, deformer cascades, blend shapes, glue, and rest-space rebasing. */
 package io.github.psd2live.format.eval
 
 import io.github.psd2live.format.model.BlendBinding
 import io.github.psd2live.format.model.Canvas
-import io.github.psd2live.format.model.Channel
-import io.github.psd2live.format.model.ChannelValue
 import io.github.psd2live.format.model.Deformer
 import io.github.psd2live.format.model.Floats
 import io.github.psd2live.format.model.Glue

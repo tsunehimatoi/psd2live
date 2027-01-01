@@ -1,3 +1,4 @@
+/** Verifies auto-skeleton limb tracing on synthetic geometry with known centerlines, caps, and forks. */
 package io.github.psd2live.core
 
 import kotlin.math.abs

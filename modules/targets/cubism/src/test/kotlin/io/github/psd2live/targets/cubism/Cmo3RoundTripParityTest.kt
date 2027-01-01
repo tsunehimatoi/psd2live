@@ -1,3 +1,4 @@
+/** Verifies CMO3 round-trip parity for step-switch keyforms, visibility flags, canvas PPU, and origin. */
 package io.github.psd2live.targets.cubism
 
 import io.github.psd2live.format.compile.Compiler

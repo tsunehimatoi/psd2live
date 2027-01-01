@@ -1,3 +1,4 @@
+/** Verifies nested modifier part editing, edge color sampling, and descriptor adaptation. */
 package io.github.psd2live.ui.state
 
 import io.github.psd2live.application.WorkspaceModifierSchemas

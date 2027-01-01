@@ -1,3 +1,4 @@
+/** Verifies batch parameter deletion matches sequential deletion including lifted part channels and render tree. */
 package io.github.psd2live.rig
 
 import io.github.psd2live.rig.edit.*

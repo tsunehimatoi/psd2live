@@ -1,3 +1,7 @@
+/**
+ * Verifies portable plugin dev artifact export retains exact transitive dependency locks
+ * and rejects replacement or mismatched dependencies on installation.
+ */
 package io.github.psd2live.core.modifier
 
 import kotlinx.serialization.json.Json

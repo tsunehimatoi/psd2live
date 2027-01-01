@@ -1,3 +1,7 @@
+/**
+ * Verifies [StructureMesher] preserves outlines and edge bands, aligns crease bands,
+ * stays manifold and deterministic, and enforces vertex budgets across components.
+ */
 package io.github.psd2live.core.mesh.structure
 
 import io.github.psd2live.document.interior.*

@@ -1,10 +1,10 @@
+/** Verifies that SKIN_DQS normalizes blended scale when a vertex's total bone weight exceeds 1. */
 package io.github.psd2live.format.eval
 
 import io.github.psd2live.format.model.*
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-/** SKIN_DQS must normalize the blended scale when a vertex's total bone weight exceeds 1. */
 class IrSkinDqsOverweightTest {
 
 	private val positions = floatArrayOf(50f, -10f, 100f, 0f, 30f, 20f)

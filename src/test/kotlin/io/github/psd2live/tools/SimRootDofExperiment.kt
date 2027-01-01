@@ -1,3 +1,6 @@
+/**
+ * Tests whether simulated body motion is explained purely by rigid root DOF translation and rotation.
+ */
 package io.github.psd2live.tools
 import io.github.psd2live.rig.model.RigIrMapper
 
@@ -6,7 +9,6 @@ import io.github.psd2live.core.sim.SimBaker
 import io.github.psd2live.core.sim.SimScene
 import io.github.psd2live.core.sim.SimVisualCheck
 import io.github.psd2live.core.sim.SimVisualRun
-import io.github.psd2live.rig.model.ParameterId
 import java.io.File
 import kotlin.math.abs
 import kotlin.math.atan2

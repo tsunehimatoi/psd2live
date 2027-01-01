@@ -1,3 +1,4 @@
+/** Verifies bidirectional Cubism lowering between RigIR seams/bones/slices and MOC3 glues/deformers/meshes. */
 package io.github.psd2live.targets.cubism
 
 import io.github.psd2live.format.model.BlendBinding
@@ -10,7 +11,6 @@ import io.github.psd2live.format.model.DeformInfluence
 import io.github.psd2live.format.model.Deformer
 import io.github.psd2live.format.model.Floats
 import io.github.psd2live.format.model.Glue
-import io.github.psd2live.format.model.GluePair
 import io.github.psd2live.format.model.InfluenceBlendMode
 import io.github.psd2live.format.model.InfluenceSource
 import io.github.psd2live.format.model.Ints
@@ -32,8 +32,6 @@ import io.github.psd2live.format.model.Textures
 import io.github.psd2live.targets.cubism.lowering.CubismBoneLowering
 import io.github.psd2live.targets.cubism.lowering.CubismSliceLowering
 import io.github.psd2live.format.eval.IrDeformationEvaluator
-import io.github.psd2live.format.eval.canvasToParentSpaceFor
-import io.github.psd2live.format.eval.restMeshesToCanvasSpace
 import io.github.psd2live.targets.cubism.internal.withDerivedRenderRoot
 import io.github.psd2live.targets.cubism.lowering.CubismInfluenceLowering
 import io.github.psd2live.targets.cubism.lowering.CubismSeamLifter
@@ -42,7 +40,6 @@ import io.github.psd2live.targets.cubism.lowering.CubismSeamRecord
 import io.github.psd2live.targets.cubism.moc3.Moc3ExportOptions
 import io.github.psd2live.targets.cubism.moc3.export.Moc3Export
 import io.github.psd2live.targets.cubism.moc3.format.Moc3
-import io.github.psd2live.targets.cubism.moc3.format.moc.MocVersion
 import io.github.psd2live.targets.cubism.moc3.import.Moc3Import
 import kotlin.math.abs
 import kotlin.test.Test

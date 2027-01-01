@@ -1,3 +1,6 @@
+/**
+ * Renders side-by-side pose comparisons between PSD2Live and the native Cubism runtime.
+ */
 package io.github.psd2live.tools
 
 import io.github.psd2live.document.Bounds

@@ -1,3 +1,4 @@
+/** Verifies native interior effect authoring, caching, project archive history, deletion safety, and export behavior. */
 package io.github.psd2live.core.interior
 
 import io.github.psd2live.document.*

@@ -1,3 +1,6 @@
+/**
+ * Verifies Cubism preview session presentation tokens reject stale frames and failed loads.
+ */
 package io.github.psd2live.core
 
 import java.lang.foreign.MemorySegment

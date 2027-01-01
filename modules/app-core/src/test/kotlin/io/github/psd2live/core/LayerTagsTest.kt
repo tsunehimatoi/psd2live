@@ -1,3 +1,4 @@
+/** Verifies round-trip resolution and normalization of semantic layer tags and user tags. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

@@ -1,3 +1,7 @@
+/**
+ * Integration tests for reference image/layer editing, authoritative scene state codec
+ * round-trips, mode transitions, pin evaluation, guide part placement, and opacity edits.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.LayerCanvasRect
@@ -112,7 +116,7 @@ class WorkspaceReferenceEditsTest {
 		val built = builder.build(placed, model)
 		val mesh = built.rig.puppet.drawables.single { built.rig.layerIdByDrawableId[it.id.raw] == "guide" }
 		assertEquals(8, mesh.mesh!!.positions.size, "A new reference uses four rectangle corners")
-		assertEquals(6, mesh.mesh!!.indices.size)
+		assertEquals(6, mesh.mesh.indices.size)
 		val part = built.rig.puppet.parts.single { it.id.raw == WorkspaceReferenceMeshes.PART_ID }
 		assertTrue(part.isSketch && io.github.psd2live.rig.model.OrgChild.Drawable(mesh.id) in part.children)
 		assertTrue("guide" !in built.referenceLayerIds)

@@ -1,3 +1,7 @@
+/**
+ * Verifies worker geometry cache budgets, session lifecycle isolation,
+ * cancellation safety, and non-blocking uninstall under active requests.
+ */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.format.model.*

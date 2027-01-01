@@ -1,3 +1,6 @@
+/**
+ * Verifies [PhysicsKernel] matches [PhysicsEngine] bit-for-bit across multi-segment, Y-input, and multi-writer setups.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.algorithms.physics.*

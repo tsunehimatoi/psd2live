@@ -1,3 +1,4 @@
+/** Verifies modifier apply planning, dependency tracking, override blocking, and provider contract failure handling. */
 package io.github.psd2live.core
 
 import io.github.psd2live.core.modifier.*

@@ -1,3 +1,7 @@
+/**
+ * Unit tests for [WorkspacePersistenceCoordinator] covering coalesced receipts,
+ * cancellation, destination-scoped failures and retries, and monotonic save state tracking.
+ */
 package io.github.psd2live.application
 
 import kotlinx.coroutines.*

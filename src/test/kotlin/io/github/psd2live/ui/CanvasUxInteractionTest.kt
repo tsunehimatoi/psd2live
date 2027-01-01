@@ -1,3 +1,6 @@
+/**
+ * Verifies canvas UX interactions against an imported PSD workspace fixture.
+ */
 package io.github.psd2live.ui
 
 import androidx.compose.ui.geometry.Offset

@@ -1,3 +1,4 @@
+/** Verifies LegacyJournalReplay conversion of pre-v3 authoring journal records onto PuppetModel rigs. */
 package io.github.psd2live.migration
 
 import io.github.psd2live.core.AuthoredRig
@@ -182,7 +183,7 @@ class LegacyJournalReplayTest {
 		assertContentEquals(rebuild.inside(rebuild.old.positions), drawable.mesh!!.positions)
 		assertContentEquals(rebuild.inside(rebuild.offsets), drawable.geometryGrid!!.cells.single().form.positionDeltas, "the keyform is taken over")
 		assertEquals(2, model.glues.single().pairs.single().indexA)
-		TextureCoordinates(model, drawable).toCanvas(drawable.mesh!!.uvs).forEachIndexed { i, value -> assertEquals(rebuild.inside(rebuild.artwork)[i], value, 1e-2f) }
+		TextureCoordinates(model, drawable).toCanvas(drawable.mesh.uvs).forEachIndexed { i, value -> assertEquals(rebuild.inside(rebuild.artwork)[i], value, 1e-2f) }
 
 		assertFailsWith<IllegalStateException> { replay(Rebuild(parent = null).record.replace("\"glue_map\":[0,", "\"glue_map\":["), model = rebuild.model) }
 	}

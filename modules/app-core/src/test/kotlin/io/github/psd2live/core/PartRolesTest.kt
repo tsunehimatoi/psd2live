@@ -1,3 +1,7 @@
+/**
+ * Verifies part-role inference from layer names, spatial placement, user overrides,
+ * tag resolution, brow-side inference, and scene-rebuild parity.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

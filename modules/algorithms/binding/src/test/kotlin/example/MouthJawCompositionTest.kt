@@ -1,3 +1,4 @@
+/** Verifies [MouthJawAlgorithm] preserves coupled grids, capture share edits, and dense carrier stability. */
 package example
 
 import io.github.psd2live.algorithms.binding.*

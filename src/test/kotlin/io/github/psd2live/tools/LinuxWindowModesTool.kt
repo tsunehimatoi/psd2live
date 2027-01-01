@@ -1,3 +1,6 @@
+/**
+ * Verifies Linux window manager maximize, restore, and partial-maximize geometry handling against an AWT reference frame.
+ */
 package io.github.psd2live.tools
 
 import io.github.psd2live.ui.components.Text

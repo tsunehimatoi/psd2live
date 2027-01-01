@@ -1,3 +1,7 @@
+/**
+ * Verifies ModifierAlgorithmStages observer lifecycle, nested completion order,
+ * non-local returns, and isolation from failing observers.
+ */
 package example
 
 import io.github.psd2live.core.modifier.ModifierAlgorithmStages

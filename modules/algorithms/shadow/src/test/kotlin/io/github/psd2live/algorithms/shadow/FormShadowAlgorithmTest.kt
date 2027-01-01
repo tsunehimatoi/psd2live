@@ -1,3 +1,6 @@
+/**
+ * Verifies [FormShadowAlgorithm] preserves receiver alpha/coordinates and responds to proxy kind and softness.
+ */
 package io.github.psd2live.algorithms.shadow
 
 import io.github.psd2live.core.modifier.ModifierAlgorithmContext

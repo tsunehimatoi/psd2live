@@ -1,3 +1,4 @@
+/** Verifies built-in rig modifier algorithms (simulation weights, swing, physics, motion clips, and baking) through evaluation and apply. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

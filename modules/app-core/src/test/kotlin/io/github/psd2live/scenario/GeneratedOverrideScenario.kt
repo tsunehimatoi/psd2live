@@ -1,3 +1,7 @@
+/**
+ * Integration scenario verifying user overrides on generated swing shapes survive generator
+ * updates via three-way merge with conflict reporting, and reset restores rest geometry.
+ */
 package io.github.psd2live.scenario
 
 import io.github.psd2live.core.GeneratedOverrides
@@ -5,7 +9,6 @@ import kotlinx.serialization.json.*
 import org.junit.jupiter.api.io.TempDir
 import io.github.psd2live.rig.model.RigDeformationEvaluator
 import io.github.psd2live.rig.model.DrawableId
-import io.github.psd2live.rig.model.ParameterId
 import java.nio.file.Path
 import kotlin.math.abs
 import kotlin.test.Test

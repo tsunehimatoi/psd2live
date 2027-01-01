@@ -1,3 +1,4 @@
+/** Verifies RigModifierStack evaluation ordering, caching, failure isolation, dependencies, capabilities, overrides, and apply-through semantics. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

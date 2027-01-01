@@ -1,3 +1,7 @@
+/**
+ * Verifies AlgorithmResultValidation rejects non-finite geometry, out-of-range
+ * indices, deformer cycles, duplicate IDs, and dangling parameter references.
+ */
 package example
 
 import io.github.psd2live.algorithm.worker.AlgorithmResultValidation

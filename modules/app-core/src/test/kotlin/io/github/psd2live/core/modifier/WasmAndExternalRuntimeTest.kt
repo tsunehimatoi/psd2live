@@ -1,10 +1,10 @@
+/** Verifies WebAssembly sandbox execution/unloading, external AI service runtimes, and SourceArtworkViewV1 ABI. */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.format.model.Canvas
 import io.github.psd2live.format.model.Mesh
 import io.github.psd2live.format.model.RigIR
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
@@ -23,7 +23,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
-import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 

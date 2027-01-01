@@ -1,3 +1,4 @@
+/** Verifies legacy rigs authored before the skin modifier preserve their original evaluation path. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

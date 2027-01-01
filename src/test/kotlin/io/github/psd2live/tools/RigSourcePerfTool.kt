@@ -1,3 +1,7 @@
+/**
+ * Profiles pixel-proportional rebuild work on an enlarged document, covering generation-source preparation,
+ * cold/warm atlas packing, and preview PNG encoding.
+ */
 package io.github.psd2live.tools
 
 import io.github.psd2live.core.atlas.AtlasEngine
@@ -12,7 +16,6 @@ import io.github.psd2live.document.WorkspaceSourceArt
 import io.github.psd2live.document.WorkspaceSourceLayer
 import io.github.psd2live.document.art.LayerBounds
 import io.github.psd2live.document.art.LayerRaster
-import io.github.psd2live.document.art.SourceArt
 import io.github.psd2live.document.art.SourceLayer
 import io.github.psd2live.codec.psd.PsdReader
 import java.nio.file.Files

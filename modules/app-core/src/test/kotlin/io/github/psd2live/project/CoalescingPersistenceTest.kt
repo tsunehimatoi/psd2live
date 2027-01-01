@@ -1,3 +1,7 @@
+/**
+ * Verifies CoalescingPersistence ordering around flushes, project isolation,
+ * and retry recovery after write failures.
+ */
 package io.github.psd2live.project
 
 import kotlin.test.*

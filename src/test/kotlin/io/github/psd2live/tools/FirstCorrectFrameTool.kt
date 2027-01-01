@@ -1,3 +1,6 @@
+/**
+ * Measures synthetic offscreen edit-canvas first-correct-frame latency with GPU readback pixel verification.
+ */
 package io.github.psd2live.tools
 
 import io.github.psd2live.document.*

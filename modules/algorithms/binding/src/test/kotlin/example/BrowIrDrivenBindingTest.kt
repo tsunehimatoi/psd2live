@@ -1,3 +1,4 @@
+/** Verifies brow downstream bindings operate directly on incoming RigIR meshes rather than re-derived PSD raw meshes. */
 package example
 
 import io.github.psd2live.algorithms.binding.*
@@ -6,7 +7,6 @@ import io.github.psd2live.format.model.*
 import kotlinx.serialization.json.*
 import kotlin.test.*
 
-/** Verifies brow downstream bindings operate directly on incoming RigIR meshes rather than re-derived PSD raw meshes. */
 class BrowIrDrivenBindingTest {
     private val targetId = "ArtMeshEyebrowL"
     private val config = buildJsonObject { put("scaffold", "structure"); put("base", "fitted") }

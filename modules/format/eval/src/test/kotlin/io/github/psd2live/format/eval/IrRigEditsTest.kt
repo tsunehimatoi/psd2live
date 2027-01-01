@@ -1,3 +1,4 @@
+/** Verifies IR rig editing operations including delta remapping, parameter lifecycle, deformer unwrapping, and runtime capabilities. */
 package io.github.psd2live.format.eval
 
 import io.github.psd2live.format.model.BlendBinding
