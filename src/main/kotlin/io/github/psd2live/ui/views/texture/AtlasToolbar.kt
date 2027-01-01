@@ -75,7 +75,8 @@ import kotlin.math.roundToInt
 /*
  * The atlas page's floating bar primitives, in the edit canvas's language: a frosted bar like its mode bar,
  * an accent button like its mode button, chips like its deform-level chips, gliding segments, and notice banners.
- * Menu primitives live in [AtlasToolbarMenus.kt] and texture-specific icons/progress chrome in [AtlasToolbarChrome.kt].
+ * Menu container/glide primitives live in [AtlasToolbarMenus.kt], menu rows/controls in [AtlasToolbarMenuItems.kt],
+ * and texture-specific icons/progress chrome in [AtlasToolbarChrome.kt].
  */
 
 /**
