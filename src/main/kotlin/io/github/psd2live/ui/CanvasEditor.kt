@@ -2087,6 +2087,8 @@ internal class CanvasEditor(
 
     // Level 2 Bezier Deformer state
     var bezierState by mutableStateOf<BezierDeformerState?>(null)
+    /** Persistently selected Level-2 Bezier anchor whose tangent handles stay visible and clickable after release. */
+    var selectedBezierAnchor by mutableStateOf<Pair<Int, Int>?>(null)
     var activeBezierAnchor by mutableStateOf<Pair<Int, Int>?>(null)
     var activeBezierHandle by mutableStateOf<Triple<Int, Int, BezierHandleDir>?>(null)
     private var activeBezierHandleStart: Offset? = null
@@ -2098,6 +2100,21 @@ internal class CanvasEditor(
     var hoveredBezierHandle: Triple<Int, Int, BezierHandleDir>?
         get() { flushPendingHover(); return hoveredBezierHandleBacking }
         set(value) { if (hoveredBezierHandleBacking != value) { hoveredBezierHandleBacking = value; notifyOverlayDraw() } }
+    /** Hover-corridor anchor kept alive while the pointer travels from an anchor along its handle stems. */
+    @Volatile private var stickyBezierHoverAnchorBacking: Pair<Int, Int>? = null
+    var stickyBezierHoverAnchor: Pair<Int, Int>?
+        get() { flushPendingHover(); return stickyBezierHoverAnchorBacking }
+        set(value) { if (stickyBezierHoverAnchorBacking != value) { stickyBezierHoverAnchorBacking = value; notifyOverlayDraw() } }
+
+    /** Anchors whose tangent handles should be rendered and prioritized for hit-testing right now. */
+    internal fun revealedBezierAnchors(): Set<Pair<Int, Int>> = buildSet {
+        selectedBezierAnchor?.let(::add)
+        activeBezierAnchor?.let(::add)
+        activeBezierHandle?.let { add(it.first to it.second) }
+        hoveredBezierAnchor?.let(::add)
+        hoveredBezierHandle?.let { add(it.first to it.second) }
+        stickyBezierHoverAnchor?.let(::add)
+    }
 
     var warpCreateGridRows by mutableStateOf(5)
     var warpCreateGridCols by mutableStateOf(5)
@@ -4004,6 +4021,7 @@ internal class CanvasEditor(
         glueStrokeB = emptySet()
         poseDrag = null
         activeBezierAnchor = null; activeBezierHandle = null; activeBezierHandleStart = null
+        selectedBezierAnchor = null; stickyBezierHoverAnchor = null
         activeBrushWeights = null; activeBrushCenter = null; endMeshStroke()
         marquee = emptyList(); pendingEditObjectPick = null; draft = emptyList(); draftPathId = null; drawingPath = false
         pathDragging = false
@@ -5005,15 +5023,24 @@ internal class CanvasEditor(
                 val cur = bezierState
                 if (cur == null || bezierTargetId != t.id || cur.bezierRows != bRows || cur.bezierCols != bCols ||
                     (!dragging && !busy && bezierSourcePoints?.contentEquals(t.geometry.points) != true)) {
+                    val targetChanged = bezierTargetId != t.id
                     val controls = SceneBezierEdits.read(model, t.id, coordinate(t), pose)
                     bezierState = controls.state
                     bezierResidual = controls.residual
                     bezierTargetId = t.id
                     bezierSourcePoints = t.geometry.points.copyOf()
+                    if (targetChanged || selectedBezierAnchor !in controls.state.anchors) {
+                        selectedBezierAnchor = null
+                    }
+                    if (targetChanged || stickyBezierHoverAnchorBacking !in controls.state.anchors) {
+                        stickyBezierHoverAnchorBacking = null
+                    }
                 }
             }
         } else {
             bezierState = null
+            selectedBezierAnchor = null
+            stickyBezierHoverAnchorBacking = null
         }
     }
 
@@ -5043,6 +5070,7 @@ internal class CanvasEditor(
             placementHover = BoundingHandle.NONE
             hoveredBezierAnchor = null
             hoveredBezierHandle = null
+            stickyBezierHoverAnchor = null
             poseHover = null
             isHoveringObject = false
             // The hierarchy panel publishes the same pair from its own hover, so only retract a highlight
@@ -5496,6 +5524,7 @@ internal class CanvasEditor(
     ) = batchLiveNotifications(inFrameRender = inFrameRender) {
         val prevBezierAnchor = hoveredBezierAnchorBacking
         val prevBezierHandle = hoveredBezierHandleBacking
+        val prevStickyBezierAnchor = stickyBezierHoverAnchorBacking
         val prevVertex = hoveredVertexBacking
         val prevMeshVertex = hoveredMeshVertexBacking
         val prevPathPoint = hoveredPathPointBacking
@@ -5509,6 +5538,7 @@ internal class CanvasEditor(
         } finally {
             if (hoveredBezierAnchorBacking != prevBezierAnchor ||
                 hoveredBezierHandleBacking != prevBezierHandle ||
+                stickyBezierHoverAnchorBacking != prevStickyBezierAnchor ||
                 hoveredVertexBacking != prevVertex ||
                 hoveredMeshVertexBacking != prevMeshVertex ||
                 hoveredPathPointBacking != prevPathPoint ||
@@ -5563,6 +5593,8 @@ internal class CanvasEditor(
         }
         hoveredBezierAnchorBacking = null
         hoveredBezierHandleBacking = null
+        val prevStickyForBezier = stickyBezierHoverAnchorBacking
+        stickyBezierHoverAnchorBacking = null
         hoveredVertexBacking = null; hoveredMeshVertexBacking = null
         hoveredPathPointBacking = null
         hoveredHandleBacking = BoundingHandle.NONE
@@ -5616,14 +5648,19 @@ internal class CanvasEditor(
                 setHoveredItem(null, null)
                 if (t != null && t.kind == "warp") {
                     if (2 in editLevels) {
-                        val (bestHandle, bestAnchor) = hitTestBezier(pos, t, viewport)
+                        val (bestHandle, bestAnchor) = hitTestBezier(pos, t, viewport, prevStickyForBezier)
                         if (bestHandle != null) {
                             hoveredBezierHandle = bestHandle
+                            stickyBezierHoverAnchor = bestHandle.first to bestHandle.second
                             return
                         }
                         if (bestAnchor != null) {
                             hoveredBezierAnchor = bestAnchor
+                            stickyBezierHoverAnchor = bestAnchor
                             return
+                        }
+                        if (prevStickyForBezier != null && isInBezierHandleCorridor(pos, prevStickyForBezier, t, viewport)) {
+                            stickyBezierHoverAnchor = prevStickyForBezier
                         }
                     }
                     if (drawsTransformBox) {
@@ -5738,37 +5775,86 @@ internal class CanvasEditor(
         }
     }
 
-    /** Fresh hit-test for Level-2 Warp Bezier handles and anchors at [pos]. */
-    private fun hitTestBezier(
+    /**
+     * Fresh hit-test for Level-2 Warp Bezier handles and anchors at [pos].
+     *
+     * Only tangent handles belonging to currently revealed anchors (selected, active, or within the hover
+     * corridor) are hit-tested so clicks always match visible handles and never grab invisible ones.
+     */
+    internal fun hitTestBezier(
         pos: Offset,
         t: CanvasTarget,
         viewport: CanvasViewport,
+        extraRevealedAnchor: Pair<Int, Int>? = null,
     ): Pair<Triple<Int, Int, BezierHandleDir>?, Pair<Int, Int>?> {
         ensureBezierState()
         val bState = bezierState ?: return null to null
+        val revealed = buildSet {
+            selectedBezierAnchor?.let(::add)
+            activeBezierAnchor?.let(::add)
+            activeBezierHandle?.let { add(it.first to it.second) }
+            hoveredBezierAnchorBacking?.let(::add)
+            hoveredBezierHandleBacking?.let { add(it.first to it.second) }
+            stickyBezierHoverAnchorBacking?.let(::add)
+            extraRevealedAnchor?.let(::add)
+        }
         var bestHandleDist = Float.MAX_VALUE
         var bestHandle: Triple<Int, Int, BezierHandleDir>? = null
-        bState.handles.forEach { (key, handle) ->
-            val sp = screen(floatArrayOf(handle.x, handle.y), t, viewport).firstOrNull() ?: return@forEach
-            val dist = (sp - pos).getDistance()
-            if (dist <= 8f && dist < bestHandleDist) {
-                bestHandleDist = dist
-                bestHandle = key
+        if (revealed.isNotEmpty()) {
+            bState.handles.forEach { (key, handle) ->
+                if ((key.first to key.second) !in revealed) return@forEach
+                val sp = screen(floatArrayOf(handle.x, handle.y), t, viewport).firstOrNull() ?: return@forEach
+                val dist = (sp - pos).getDistance()
+                if (dist <= 11f && dist < bestHandleDist) {
+                    bestHandleDist = dist
+                    bestHandle = key
+                }
             }
+            if (bestHandle != null) return bestHandle to null
         }
-        if (bestHandle != null) return bestHandle to null
 
         var bestAnchorDist = Float.MAX_VALUE
         var bestAnchor: Pair<Int, Int>? = null
         bState.anchors.forEach { (key, anchor) ->
             val sp = screen(floatArrayOf(anchor.x, anchor.y), t, viewport).firstOrNull() ?: return@forEach
             val dist = (sp - pos).getDistance()
-            if (dist <= 9f && dist < bestAnchorDist) {
+            if (dist <= 11f && dist < bestAnchorDist) {
                 bestAnchorDist = dist
                 bestAnchor = key
             }
         }
         return null to bestAnchor
+    }
+
+    /**
+     * Keeps hover-revealed tangent handles alive while the pointer moves off [anchor] along one of its
+     * handle stems toward the handle diamond, so hovering an anchor and sliding to its handle never drops it.
+     */
+    internal fun isInBezierHandleCorridor(
+        pos: Offset,
+        anchor: Pair<Int, Int>,
+        t: CanvasTarget,
+        viewport: CanvasViewport,
+    ): Boolean {
+        val bState = bezierState ?: return false
+        val anchorPt = bState.anchors[anchor] ?: return false
+        val ap = screen(floatArrayOf(anchorPt.x, anchorPt.y), t, viewport).firstOrNull() ?: return false
+        if ((pos - ap).getDistance() <= 24f) return true
+        for ((key, handle) in bState.handles) {
+            if (key.first != anchor.first || key.second != anchor.second) continue
+            val hp = screen(floatArrayOf(handle.x, handle.y), t, viewport).firstOrNull() ?: continue
+            if (pointToSegmentDistance(pos, ap, hp) <= 24f) return true
+        }
+        return false
+    }
+
+    private fun pointToSegmentDistance(p: Offset, a: Offset, b: Offset): Float {
+        val ab = b - a
+        val lenSq = ab.x * ab.x + ab.y * ab.y
+        if (lenSq <= 1e-6f) return (p - a).getDistance()
+        val u = (((p.x - a.x) * ab.x + (p.y - a.y) * ab.y) / lenSq).coerceIn(0f, 1f)
+        val proj = Offset(a.x + ab.x * u, a.y + ab.y * u)
+        return (p - proj).getDistance()
     }
 
     /**
@@ -8898,6 +8984,8 @@ internal class CanvasEditor(
                     hoveredBezierAnchor = hitAnchor
                     if (snapDeformationToKeys && snapEditToNearestKeys(t.kind, t.id) { press(pos, viewport, shift, alt, ctrl) }) return true
                     if (hitHandle != null) {
+                        selectedBezierAnchor = hitHandle.first to hitHandle.second
+                        stickyBezierHoverAnchor = hitHandle.first to hitHandle.second
                         activeBezierHandle = hitHandle
                         activeBezierHandleStart = bezierState?.handles?.get(hitHandle)?.let { screen(floatArrayOf(it.x, it.y), t, viewport)[0] }
                         targetAtPress = t
@@ -8906,12 +8994,19 @@ internal class CanvasEditor(
                         return true
                     }
                     if (hitAnchor != null) {
+                        selectedBezierAnchor = hitAnchor
+                        stickyBezierHoverAnchor = hitAnchor
                         activeBezierAnchor = hitAnchor
                         targetAtPress = t
                         original = model
                         dragging = true
                         return true
                     }
+                } else {
+                    selectedBezierAnchor = null
+                    stickyBezierHoverAnchor = null
+                    hoveredBezierAnchor = null
+                    hoveredBezierHandle = null
                 }
             }
         }

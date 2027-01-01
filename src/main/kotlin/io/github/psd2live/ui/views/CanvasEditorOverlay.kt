@@ -649,16 +649,14 @@ internal fun BoxScope.CanvasEditorOverlay(
                         }
                     }
 
-                    // Show Bezier tangent handles ONLY for the currently active or hovered anchor so the Warp
-                    // border stays clean and uncluttered (Figma / Blender / Spine style).
-                    val focusedAnchor = editor.activeBezierAnchor
-                        ?: editor.activeBezierHandle?.let { it.first to it.second }
-                        ?: editor.hoveredBezierAnchor
-                        ?: editor.hoveredBezierHandle?.let { it.first to it.second }
-                    if (focusedAnchor != null) {
+                    // Show Bezier tangent handles for any persistently selected, active, or hover-corridor anchor
+                    // so handles stay visible and clickable after clicking an anchor or sliding from an anchor to its handle.
+                    val revealedAnchors = editor.revealedBezierAnchors()
+                    if (revealedAnchors.isNotEmpty()) {
                         bState.handles.forEach { (key, handle) ->
-                            if (key.first != focusedAnchor.first || key.second != focusedAnchor.second) return@forEach
-                            val anchor = bState.anchors[focusedAnchor] ?: return@forEach
+                            val owner = key.first to key.second
+                            if (owner !in revealedAnchors) return@forEach
+                            val anchor = bState.anchors[owner] ?: return@forEach
                             val ap = screenOf(anchor.x, anchor.y)
                             val hp = screenOf(handle.x, handle.y)
                             val lit = editor.hoveredBezierHandle == key || editor.activeBezierHandle == key
@@ -669,7 +667,7 @@ internal fun BoxScope.CanvasEditorOverlay(
                                 strokeWidth = 1.0f,
                                 cap = StrokeCap.Round,
                             )
-                            val r = if (lit) 4.0f else 3.4f
+                            val r = if (lit) 4.4f else 3.6f
                             val diamond = Path().apply {
                                 moveTo(hp.x, hp.y - r)
                                 lineTo(hp.x + r, hp.y)
@@ -683,10 +681,10 @@ internal fun BoxScope.CanvasEditorOverlay(
                         }
                     }
 
-                    // Anchors: crisp minimal 4.2-5dp circles with subtle 1.1dp stroke.
+                    // Anchors: crisp minimal 4.2-5dp circles with subtle 1.1dp stroke; selected anchor stays accented.
                     bState.anchors.forEach { (key, anchor) ->
                         val ap = screenOf(anchor.x, anchor.y)
-                        val lit = editor.hoveredBezierAnchor == key || editor.activeBezierAnchor == key
+                        val lit = editor.hoveredBezierAnchor == key || editor.activeBezierAnchor == key || editor.selectedBezierAnchor == key
                         val r = if (lit) 5.0f else 4.2f
                         drawCircle(MeshLook.Halo.copy(alpha = 0.32f), r + 0.9f, ap)
                         drawCircle(if (lit) colors.accent else colors.panelElevated, r, ap)
