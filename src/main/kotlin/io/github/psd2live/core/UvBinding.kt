@@ -257,7 +257,7 @@ internal object UvBinding {
 			val texture = LayerTexture.packed(layer, placement, atlas)
 			pages[drawable.id.raw] = placement.page
 			val mesh = drawable.mesh ?: return@map drawable.copy(texturePage = placement.page)
-			drawable.copy(mesh = DrawableMesh(mesh.positions, texture.bind(mesh.uvs), mesh.indices), texturePage = placement.page)
+			drawable.copy(mesh = DrawableMesh(mesh.positions, texture.bind(mesh.uvs), mesh.indices, mesh.meshing), texturePage = placement.page)
 		}
 		val (puppetAtlas, sources) = PuppetSourceAtlas.build(analysis, atlas)
 		return Bound(unbound.copy(drawables = drawables, atlas = puppetAtlas, sources = sources), pages)

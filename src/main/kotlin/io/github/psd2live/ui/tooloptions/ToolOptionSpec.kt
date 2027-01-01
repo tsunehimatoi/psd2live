@@ -42,6 +42,8 @@ internal sealed interface ToolOption {
     /** Unique within one tool's list, for keys and tests. */
     val id: String
     val place: OptionPlace
+    /** Low-frequency bar controls folded into the `⚙` overflow popover on the bottom-left [ToolOptionsBar]. */
+    val advanced: Boolean get() = false
 }
 
 /**
@@ -78,6 +80,7 @@ internal class SliderOption(
     override val place: OptionPlace = OptionPlace.BOTH,
     /** Run when a drag or an entry on the bar ends: what a value that records history closes its one step with. */
     val finish: ((CanvasEditor) -> Unit)? = null,
+    override val advanced: Boolean = false,
 ) : ToolOption {
     fun range(editor: CanvasEditor): ClosedFloatingPointRange<Float> = bounds(editor.brushSizeLimit)
 
@@ -133,6 +136,7 @@ internal class ChoiceOption<T>(
     val captioned: Boolean = true,
     /** Optional side-popover description explaining each choice when hovered in a dropdown list. */
     val description: ((CanvasEditor, T) -> String?)? = null,
+    override val advanced: Boolean = false,
 ) : ToolOption
 
 /** On or off. */
@@ -142,6 +146,7 @@ internal class ToggleOption(
     val get: (CanvasEditor) -> Boolean,
     val set: (CanvasEditor, Boolean) -> Unit,
     override val place: OptionPlace = OptionPlace.BOTH,
+    override val advanced: Boolean = false,
 ) : ToolOption
 
 /**
@@ -161,6 +166,7 @@ internal class ActionOption(
     val labelArgs: (CanvasEditor) -> List<Any> = { emptyList() },
     override val place: OptionPlace = OptionPlace.BOTH,
     val opensDialog: Boolean = false,
+    override val advanced: Boolean = false,
 ) : ToolOption
 
 /**

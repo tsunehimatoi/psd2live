@@ -657,4 +657,81 @@ class CanvasUxInteractionTest {
             assertEquals(setOf(layerA), editor.objects)
         }
     }
+
+    @Test
+    fun meshDeleteProducesPersistentDashedAutomaticEdgesAcrossFullCommitAndModifiers() = runBlocking {
+        withHeadEditor { vm, editor, _ ->
+            val preview0 = requireNotNull(vm.state.value.previewModel)
+            // Pick a mesh with at least one interior vertex (more vertices than outline vertices).
+            val drawable = preview0.rig.puppet.drawables.first { d ->
+                val m = d.mesh ?: return@first false
+                m.vertexCount > io.github.psd2live.rig.edit.MeshManualOps.outlineVertices(m.indices).size
+            }
+            val layerId = preview0.rig.layerIdByDrawableId[drawable.id.raw] ?: drawable.id.raw
+            val initialMesh = requireNotNull(drawable.mesh)
+            val outline = io.github.psd2live.rig.edit.MeshManualOps.outlineVertices(initialMesh.indices)
+            val interiorVertex = (0 until initialMesh.vertexCount).first { it !in outline }
+
+            editor.objects = setOf(layerId)
+            vm.selectLayer(layerId)
+            editor.setHierarchyMode(EditHierarchyMode.EDIT)
+            editor.activateTool(CanvasTool.MESH_DELETE)
+
+            // Delete the interior vertex through the real canvas commit + modifier rebuild pipeline.
+            val beforeHead = workspace.history().headNodeId
+            editor.topology("delete", picked = setOf(interiorVertex))
+            awaitState(
+                description = "mesh delete commit and preview rebuild",
+                timeoutMs = 15_000L,
+                failureMessage = { editor.error ?: vm.state.value.errorMessage },
+            ) {
+                workspace.history().headNodeId != beforeHead &&
+                    !editor.busy &&
+                    !vm.state.value.isBusy &&
+                    !vm.state.value.workspaceEditBusy
+            }
+
+            // Verify topologyFills (the unwanted blue color block) is never set.
+            assertNull(editor.topologyFills, "topologyFills color block must not appear after deleting vertices")
+
+            // Verify the rebuilt previewModel's DrawableMesh STILL carries MeshMeshing with persistent DASHED AUTOMATIC edges!
+            val afterMesh = requireNotNull(
+                vm.state.value.previewModel?.rig?.puppet?.drawables?.firstOrNull { it.id == drawable.id }?.mesh,
+            )
+            assertEquals(initialMesh.vertexCount - 1, afterMesh.vertexCount)
+            assertNotNull(afterMesh.meshing, "DrawableMesh.meshing must persist after commit & modifier evaluation")
+            val roles = io.github.psd2live.rig.edit.MeshMeshingOps.classifyEdges(afterMesh)
+            assertTrue(
+                roles.values.any { it == io.github.psd2live.rig.edit.MeshEdgeRole.AUTOMATIC },
+                "Deleted cavity must persistently retain DASHED AUTOMATIC edges in previewModel",
+            )
+            assertTrue(
+                roles.values.any { it == io.github.psd2live.rig.edit.MeshEdgeRole.BOUNDARY },
+                "Outer contour must remain SOLID BOUNDARY",
+            )
+
+            // Lock one of those DASHED AUTOMATIC edges into a SOLID USER edge and verify it ALSO persists!
+            val dashedEdge = roles.entries.first { it.value == io.github.psd2live.rig.edit.MeshEdgeRole.AUTOMATIC }.key
+            val beforeLockHead = workspace.history().headNodeId
+            editor.topology("constrain_edge", picked = setOf(dashedEdge.endpointLow, dashedEdge.endpointHigh), select = emptySet())
+            awaitState(
+                description = "constrain_edge commit and preview rebuild",
+                timeoutMs = 15_000L,
+                failureMessage = { editor.error ?: vm.state.value.errorMessage },
+            ) {
+                workspace.history().headNodeId != beforeLockHead &&
+                    !editor.busy &&
+                    !vm.state.value.isBusy &&
+                    !vm.state.value.workspaceEditBusy
+            }
+            val afterLockMesh = requireNotNull(
+                vm.state.value.previewModel?.rig?.puppet?.drawables?.firstOrNull { it.id == drawable.id }?.mesh,
+            )
+            assertEquals(
+                io.github.psd2live.rig.edit.MeshEdgeRole.USER,
+                io.github.psd2live.rig.edit.MeshMeshingOps.classifyEdges(afterLockMesh)[dashedEdge],
+                "Constraining a dashed edge must persistently lock it as SOLID USER in previewModel",
+            )
+        }
+    }
 }

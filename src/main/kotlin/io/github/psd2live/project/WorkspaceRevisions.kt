@@ -417,6 +417,11 @@ internal object WorkspaceRevisions {
 		writeFloat(m.drawOrder); writeFloat(m.opacity); writeStringList(m.maskedBy)
 		writeBoolean(m.invertMask); writeString(m.blendMode); writeBoolean(m.visible)
 		writeBoolean(m.locked); writeString(m.userData)
+		if (m.meshingExplicit) {
+			writeBoolean(true)
+			writeIntArray(m.meshingUserEdges)
+			writeIntArray(m.meshingSupportEdges)
+		}
 	}
 
 	private fun digestOfDeformer(d: DeformerNode): ByteArray = sha256Digest {

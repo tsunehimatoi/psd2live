@@ -104,6 +104,8 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.hypot
 import io.github.psd2live.rig.model.DrawableId
+import io.github.psd2live.rig.edit.MeshEdgeRole
+import io.github.psd2live.rig.edit.MeshMeshingOps
 import io.github.psd2live.rig.edit.MeshTopology
 import io.github.psd2live.ui.theme.Motion
 import io.github.psd2live.ui.theme.handCursor
@@ -152,6 +154,9 @@ internal fun BoxScope.CanvasEditorOverlay(
     val colors = LocalToolColors.current
     val textMeasurer = rememberTextMeasurer(cacheSize = 64)
     val plainWireScratch = remember { ArrayList<Offset>(256) }
+    val boundaryWireScratch = remember { ArrayList<Offset>(128) }
+    val userWireScratch = remember { ArrayList<Offset>(128) }
+    val autoWireScratch = remember { ArrayList<Offset>(256) }
     val chosenWireScratch = remember { ArrayList<Offset>(64) }
     val unselectedPointScratch = remember { ArrayList<Offset>(256) }
     val selectedPointScratch = remember { ArrayList<Offset>(256) }
@@ -286,60 +291,6 @@ internal fun BoxScope.CanvasEditorOverlay(
                 }
             }
 
-            // 1b. The faces the last topology op created - a hole fill, so far - washed faintly, so a
-            //     provisional patch reads as a patch rather than as a stain. SRC_OVER, not the weight
-            //     wash's DST: that one modulates the art underneath, this one lays a colour over it.
-            //     Nothing is drawn once the patch marker is gone; it never outlives one commit.
-            val patch = editor.topologyFills
-            val patchTarget = patch?.let { p -> meshTargets.firstOrNull { it.id == p.drawableId } }
-            if (patch != null && patchTarget != null && patchTarget.indices.isNotEmpty()) {
-                val pts = screens.getValue(patchTarget.id)
-                val vertexCount = minOf(patchTarget.count, pts.size)
-                val positions = FloatArray(vertexCount * 2)
-                for (i in 0 until vertexCount) {
-                    positions[i * 2] = pts[i].x
-                    positions[i * 2 + 1] = pts[i].y
-                }
-                val corners = mutableListOf<Short>()
-                val patches = mutableListOf<Path>()
-                for (ordinal in patch.triangles) {
-                    val base = ordinal * 3
-                    if (base + 2 >= patchTarget.indices.size) continue
-                    val a = patchTarget.indices[base]
-                    val b = patchTarget.indices[base + 1]
-                    val c = patchTarget.indices[base + 2]
-                    if (a >= vertexCount || b >= vertexCount || c >= vertexCount) continue
-                    corners.add(a.toShort()); corners.add(b.toShort()); corners.add(c.toShort())
-                    patches.add(Path().apply {
-                        moveTo(pts[a].x, pts[a].y); lineTo(pts[b].x, pts[b].y); lineTo(pts[c].x, pts[c].y); close()
-                    })
-                }
-                if (corners.isNotEmpty()) {
-                    val shortIndices = ShortArray(corners.size) { corners[it] }
-                    drawIntoCanvas { canvas ->
-                        val wash = SkiaPaint().apply {
-                            isAntiAlias = true
-                            color = colors.patchFill.toArgb()
-                        }
-                        try {
-                            canvas.skiaCanvas.drawVertices(
-                                SkiaVertexMode.TRIANGLES,
-                                positions,
-                                null,
-                                null,
-                                shortIndices,
-                                SkiaBlendMode.SRC_OVER,
-                                wash,
-                            )
-                        } finally {
-                            wash.close()
-                        }
-                    }
-                    // Outlined as well, so the patch has a readable edge over artwork of any colour.
-                    patches.forEach { drawPath(it, colors.accent.copy(alpha = 0.35f), style = Stroke(1f)) }
-                }
-            }
-
             // Preview exactly the edges the brush collected and the reducer will split.
             if (primaryMesh != null && editor.tool == CanvasTool.SUBDIVIDE && editor.subdivideEdges.isNotEmpty()) {
                 val pts = screens[primaryMesh.id].orEmpty()
@@ -366,26 +317,52 @@ internal fun BoxScope.CanvasEditorOverlay(
                 }
             }
 
-            // 1c. Edges. Every edited mesh is drawn alike, each in its own colour when there are several.
+            // 1c. Edges. In EDIT mode, render semantic solid vs dashed roles (Boundary / User / Support SOLID;
+            //     Automatic CDT fill edges DASHED so deleted cavities and unconnected inserts read instantly).
             for (t in meshTargets) {
                 if (simulating && !allowMeshWireframe) continue
                 val pts = screens.getValue(t.id)
                 val meshColor = meshColors[t.id] ?: MeshLook.Structure
                 val primary = t.id == primaryMesh?.id
-                // One draw per kind of stroke rather than two per edge: a dense mesh has thousands of edges,
-                // and this runs on every frame the overlay draws (each cursor move).
-                val edges = cachedUniqueEdges(t.indices)
-                plainWireScratch.clear()
-                chosenWireScratch.clear()
                 val selectedEdges = if (primary && editor.elementMode == 1) editor.selectedEdges else emptySet()
-                for (edge in edges) {
-                    val a = pts.getOrNull(edge.endpointLow) ?: continue
-                    val b = pts.getOrNull(edge.endpointHigh) ?: continue
-                    val into = if (selectedEdges.isNotEmpty() && edge in selectedEdges) chosenWireScratch else plainWireScratch
-                    into.add(a); into.add(b)
+                if (editing) {
+                    val drawableMesh = editor.model.drawables.firstOrNull { it.id.raw == t.id }?.mesh
+                    val roles = MeshMeshingOps.classifyEdges(t.indices, drawableMesh?.meshing)
+                    boundaryWireScratch.clear()
+                    userWireScratch.clear()
+                    plainWireScratch.clear()
+                    autoWireScratch.clear()
+                    chosenWireScratch.clear()
+                    for ((edge, role) in roles) {
+                        val a = pts.getOrNull(edge.endpointLow) ?: continue
+                        val b = pts.getOrNull(edge.endpointHigh) ?: continue
+                        if (selectedEdges.isNotEmpty() && edge in selectedEdges) {
+                            chosenWireScratch.add(a); chosenWireScratch.add(b)
+                        } else when (role) {
+                            MeshEdgeRole.BOUNDARY -> { boundaryWireScratch.add(a); boundaryWireScratch.add(b) }
+                            MeshEdgeRole.USER -> { userWireScratch.add(a); userWireScratch.add(b) }
+                            MeshEdgeRole.SUPPORT -> { plainWireScratch.add(a); plainWireScratch.add(b) }
+                            MeshEdgeRole.AUTOMATIC -> { autoWireScratch.add(a); autoWireScratch.add(b) }
+                        }
+                    }
+                    drawMeshDashedWires(autoWireScratch, meshColor, width = 1.15f, dashOn = 5f, dashOff = 4.5f, alpha = 0.84f)
+                    drawMeshWires(plainWireScratch, meshColor, width = MeshLook.WIRE, alpha = 0.72f)
+                    drawMeshWires(userWireScratch, MeshLook.StructureEdge, width = 1.35f, alpha = 0.96f)
+                    drawMeshWires(boundaryWireScratch, meshColor, width = 1.45f, alpha = 0.95f)
+                    drawSelectedWires(chosenWireScratch, colors.accent)
+                } else {
+                    val edges = cachedUniqueEdges(t.indices)
+                    plainWireScratch.clear()
+                    chosenWireScratch.clear()
+                    for (edge in edges) {
+                        val a = pts.getOrNull(edge.endpointLow) ?: continue
+                        val b = pts.getOrNull(edge.endpointHigh) ?: continue
+                        val into = if (selectedEdges.isNotEmpty() && edge in selectedEdges) chosenWireScratch else plainWireScratch
+                        into.add(a); into.add(b)
+                    }
+                    drawMeshWires(plainWireScratch, meshColor)
+                    drawSelectedWires(chosenWireScratch, colors.accent)
                 }
-                drawMeshWires(plainWireScratch, meshColor)
-                drawSelectedWires(chosenWireScratch, colors.accent)
             }
 
             // 1d. Vertices, in the shared look (MeshLook). A glued point is skipped here and drawn once in 1e.
@@ -812,7 +789,8 @@ internal fun BoxScope.CanvasEditorOverlay(
         }
 
         // 3a'. Object Focus hover preview & live Pick Menu candidate outline (clean solid smooth contours, never dashed).
-        if (editor.inObjectFocus && !editor.inGesture) {
+        //      Deform brushes render their lighter contour + outside-ring name pill in 3a'' instead.
+        if (editor.inObjectFocus && !editor.inGesture && editor.tool !in DEFORM_BRUSH_TOOLS) {
             val previewPick = editor.pickMenuHovered ?: editor.hoveredPick
             if (previewPick != null) {
                 val fromMenu = editor.pickMenuHovered != null
@@ -887,22 +865,60 @@ internal fun BoxScope.CanvasEditorOverlay(
             }
         }
 
-        // 3a''. In-edit ArtMesh hover preview (Element Focus & EDIT): smooth solid contour of another ArtMesh
-        //       so the user sees it is directly interactive (click to switch, Shift+click to add) without leaving edit mode.
-        if ((editor.inElementFocus || editor.hierarchyMode == EditHierarchyMode.EDIT) && !editor.inGesture) {
+        // 3a''. In-edit & brush ArtMesh hover preview: smooth solid contour of another ArtMesh, plus a compact
+        //       name pill cleanly outside the brush ring when using Deform / Weight / Paint brushes so double-click
+        //       in-place target switching is unmistakable.
+        val brushHoverActive = !editor.inGesture && (
+            editor.tool in DEFORM_BRUSH_TOOLS ||
+                (editor.hierarchyMode == EditHierarchyMode.SIMULATE && editor.tool in WEIGHT_TOOLS) ||
+                (editor.hierarchyMode == EditHierarchyMode.PAINT && editor.tool in PAINT_BRUSH_TOOLS)
+            )
+        if ((editor.inElementFocus || editor.hierarchyMode == EditHierarchyMode.EDIT || brushHoverActive) && !editor.inGesture) {
             val hoverLayerId = editor.hoveredPick?.layerId
             if (hoverLayerId != null && hoverLayerId !in editor.activeEditMeshLayerIds()) {
                 val previewTarget = editor.target(editor.model, hoverLayerId, null)?.takeIf { it.kind == "mesh" }
                 if (previewTarget != null) {
                     val pts = editor.screen(previewTarget.geometry.points, previewTarget, viewport)
                     if (pts.isNotEmpty() && previewTarget.indices.isNotEmpty()) {
-                        val contour = buildMeshBoundaryPath(previewTarget.indices, pts)
+                        val contour = contourCache.meshPath(previewTarget.id, previewTarget.geometry.points, previewTarget.indices, pts, viewport)
                         drawSmoothContourPath(
                             contour,
-                            colors.accent.copy(alpha = 0.72f),
-                            strokeWidth = 1.25f,
-                            haloAlpha = 0.24f,
+                            colors.accent.copy(alpha = if (brushHoverActive) 0.48f else 0.72f),
+                            strokeWidth = if (brushHoverActive) 1.15f else 1.25f,
+                            haloAlpha = if (brushHoverActive) 0.16f else 0.24f,
                         )
+                        if (brushHoverActive) {
+                            val cur = editor.cursor
+                            val name = previewTarget.geometry.name.ifBlank { previewTarget.id }
+                            if (cur != null && name.isNotBlank()) {
+                                val textArgb = colors.textPrimary.toArgb()
+                                val layout = if (hoverPillCache.label == name && hoverPillCache.colorArgb == textArgb && hoverPillCache.layout != null) {
+                                    hoverPillCache.layout!!
+                                } else {
+                                    textMeasurer.measure(
+                                        name,
+                                        TextStyle(color = colors.textPrimary, fontSize = 10.sp),
+                                    ).also {
+                                        hoverPillCache.label = name
+                                        hoverPillCache.colorArgb = textArgb
+                                        hoverPillCache.layout = it
+                                    }
+                                }
+                                val brushScreenR = when {
+                                    editor.hierarchyMode == EditHierarchyMode.PAINT -> (editor.paintSize * 0.5f * viewport.scale).toFloat()
+                                    else -> (editor.radius * viewport.scale).toFloat()
+                                }.coerceIn(12f, 96f)
+                                val padX = 6f; val padY = 2.5f
+                                val extent = Size(layout.size.width + padX * 2f, layout.size.height + padY * 2f)
+                                val ox = (cur.x + brushScreenR + 10f).coerceIn(8f, (size.width - extent.width - 8f).coerceAtLeast(8f))
+                                val oy = (cur.y - extent.height * 0.5f).coerceIn(8f, (size.height - extent.height - 8f).coerceAtLeast(8f))
+                                val origin = Offset(ox, oy)
+                                drawRoundRect(Color.Black.copy(alpha = 0.22f), origin + Offset(0f, 1f), extent, CornerRadius(4f))
+                                drawRoundRect(colors.panelElevated.copy(alpha = 0.88f), origin, extent, CornerRadius(4f))
+                                drawRoundRect(colors.accent.copy(alpha = 0.45f), origin, extent, CornerRadius(4f), style = Stroke(1f))
+                                drawText(layout, topLeft = Offset(origin.x + padX, origin.y + padY))
+                            }
+                        }
                     }
                 }
             }
@@ -1119,12 +1135,66 @@ internal fun BoxScope.CanvasEditorOverlay(
             }
         }
 
-        // 3g'. The point tool's points: the stroke laying new points, else where a click would land - the vertex it would grab,
-        //      the spot on an edge it would split, or the free point it would add.
-        if (editor.tool == CanvasTool.MESH_POINT && !editor.knifing && currentTarget != null && currentTarget.kind == "mesh") {
-            val stroke = editor.pointStroke
-            if (stroke.size > 1) drawMeshWires(stroke.zipWithNext().flatMap { listOf(it.first, it.second) }, MeshLook.Structure, alpha = 1f)
-            else editor.knifeHover?.let { at -> drawMeshHandle(at, MeshLook.Structure, colors.accent, hovered = true) }
+        // 3g'. Pure Add Vertex & Connect Edge tool: live rubber-band preview from drag start or chain anchor
+        //      (SOLID when dragging, dashed when chaining, RED if crossing a Boundary or User edge).
+        if (editor.tool == CanvasTool.MESH_POINT && currentTarget != null && currentTarget.kind == "mesh") {
+            val pts = editor.screen(currentTarget.geometry.points, currentTarget, viewport)
+            val dragStart = editor.meshAddDragStartVertex?.let { pts.getOrNull(it) }
+            val chainStart = editor.meshAddChainVertex?.let { pts.getOrNull(it) }
+            val endPt = editor.knifeHover ?: editor.meshAddDragCurrent ?: editor.cursor
+            val blocked = editor.meshAddPreviewBlocked
+            val lineColor = if (blocked) colors.error else MeshLook.StructureEdge
+            if (dragStart != null && endPt != null) {
+                drawLine(Color.Black.copy(alpha = 0.5f), dragStart, endPt, 3.0f, cap = StrokeCap.Round)
+                drawLine(lineColor, dragStart, endPt, 1.8f, cap = StrokeCap.Round)
+                drawMeshHandle(dragStart, MeshLook.StructureEdge, colors.accent, selected = true)
+            } else if (editor.meshAddAutoChain && chainStart != null && endPt != null) {
+                drawLine(Color.Black.copy(alpha = 0.4f), chainStart, endPt, 2.4f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(5f, 4f)))
+                drawLine(lineColor.copy(alpha = 0.85f), chainStart, endPt, 1.3f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(5f, 4f)))
+                drawMeshHandle(chainStart, MeshLook.StructureEdge, colors.accent, selected = true)
+            }
+            editor.knifeHover?.let { at ->
+                val snapColor = if (blocked) colors.error else colors.accent
+                drawMeshHandle(at, MeshLook.Structure, snapColor, hovered = true)
+            }
+        }
+
+        // 3g'''. Dedicated Mesh Delete / Eraser tool: red vertex/edge target preview or red eraser brush circle.
+        if (editor.tool == CanvasTool.MESH_DELETE && currentTarget != null && currentTarget.kind == "mesh") {
+            val pts = editor.screen(currentTarget.geometry.points, currentTarget, viewport)
+            if (editor.meshDeleteSubTool == MeshDeleteSubTool.ERASER) {
+                editor.cursor?.let { center ->
+                    val r = (editor.radius * viewport.scale).toFloat()
+                    drawCircle(Color.Black.copy(alpha = 0.5f), r, center, style = Stroke(2.5f))
+                    drawCircle(colors.error, r, center, style = Stroke(1.3f))
+                }
+                editor.meshEraserEdges.forEach { edge ->
+                    val a = pts.getOrNull(edge.endpointLow); val b = pts.getOrNull(edge.endpointHigh)
+                    if (a != null && b != null) drawLine(colors.error.copy(alpha = 0.85f), a, b, 2.2f, cap = StrokeCap.Round)
+                }
+                editor.meshEraserVertices.forEach { idx ->
+                    pts.getOrNull(idx)?.let { p ->
+                        drawCircle(Color.Black.copy(alpha = 0.5f), 5.5f, p, style = Stroke(2.2f))
+                        drawCircle(colors.error, 5.5f, p, style = Stroke(1.5f))
+                    }
+                }
+            } else {
+                editor.meshDeleteHoveredVertex?.let { idx ->
+                    pts.getOrNull(idx)?.let { p ->
+                        drawCircle(Color.Black.copy(alpha = 0.55f), 8.2f, p, style = Stroke(3.0f))
+                        drawCircle(colors.error, 8.2f, p, style = Stroke(1.8f))
+                    }
+                }
+                editor.meshDeleteHoveredEdge?.let { edge ->
+                    val a = pts.getOrNull(edge.endpointLow); val b = pts.getOrNull(edge.endpointHigh)
+                    if (a != null && b != null) {
+                        val isAuto = editor.meshDeleteHoveredEdgeRole == MeshEdgeRole.AUTOMATIC
+                        val tint = if (isAuto) colors.textMuted.copy(alpha = 0.55f) else colors.error
+                        drawLine(Color.Black.copy(alpha = 0.5f), a, b, 3.4f, cap = StrokeCap.Round)
+                        drawLine(tint, a, b, 2.0f, cap = StrokeCap.Round)
+                    }
+                }
+            }
         }
 
         // 3g''. PS-pen ArtMesh Bezier split session (color overlay / solo preview, L/R ribbons, curves & handles).
@@ -2625,109 +2695,7 @@ internal fun BoxScope.CanvasToolBar(
     keymap: Keymap,
     focus: () -> Unit,
 ) {
-    val rows = toolbarRows(editor.hierarchyMode)
-    val shown = rows.flatten().toSet()
-    // A rule opens every group after the first.
-    val groupStarts = rows.drop(1).map { it.first() }.toSet()
-    val placingTool = when (editor.placement?.kind) {
-        CreatePlacementKind.WARP -> CanvasTool.CREATE_WARP
-        CreatePlacementKind.ROTATION -> CanvasTool.CREATE_ROTATION
-        CreatePlacementKind.PATH -> CanvasTool.CREATE_DEFORM_PATH
-        else -> null
-    }
-    // Glue joins exactly two meshes: with any other count it stays in place, disabled, and says why.
-    val glueWaiting = editor.glueMeshCount() != 2 && editor.tool != CanvasTool.GLUE
-    CanvasOptionsRail(
-        modifier = Modifier
-            .align(Alignment.TopStart)
-            .padding(start = 8.dp, top = 44.dp)
-            .tutorialTarget(TutorialTargetId.CANVAS_TOOLBAR),
-        leading = true,
-        expandedWidth = 140.dp,
-        scrollable = true,
-    ) {
-        // Every tool is walked in one fixed order, each row's visibility following the mode. Walking the mode's own
-        // list instead would be shorter, but a row that left the composition has nothing left to animate out of -
-        // the rows a mode change adds or removes would pop while the rest slid.
-        TOOLBAR_TOOL_ORDER.forEach { tool ->
-            RailRows(tool in groupStarts) { RailDivider() }
-            RailRows(tool in shown) {
-                val creating = tool in CREATE_GROUP_TOOLS
-                val waiting = tool == CanvasTool.GLUE && glueWaiting
-                RailItem(
-                    label = tr("editor.tool.${tool.name.lowercase()}"),
-                    selected = if (creating) placingTool == tool || editor.tool == tool else editor.tool == tool,
-                    enabled = (if (creating) editor.editable else !editor.busy) && !waiting,
-                    tooltip = if (waiting) tr("editor.glueNeedTwo", editor.glueMeshCount()) else null,
-                    // The shape and point tools answer to their faces' chords, so their rows show the one that is in hand.
-                    keyLabel = keymap.labelFor(when (tool) {
-                        CanvasTool.PAINT_SHAPE -> editor.paintShape.action
-                        CanvasTool.MESH_POINT -> editor.meshPointMode.action
-                        else -> tool.action
-                    }).orEmpty(),
-                    keyCap = true,
-                    icon = { color ->
-                        ToolIcon(
-                            tool = tool,
-                            color = color,
-                            brushShape = if (tool == CanvasTool.BRUSH || tool == CanvasTool.WEIGHT_PAINT) editor.brushShape else null,
-                            paintShape = if (tool == CanvasTool.PAINT_SHAPE) editor.paintShape else null,
-                            skeletonEditSubTool = if (tool == CanvasTool.SKELETON_EDIT) editor.skeletonEditSubTool else null,
-                            paintSelectShape = if (tool == CanvasTool.PAINT_SELECT) editor.paintSelectShape else null,
-                            meshPointMode = if (tool == CanvasTool.MESH_POINT) editor.meshPointMode else null,
-                        )
-                    },
-                    onClick = {
-                        editor.activateTool(tool)
-                        focus()
-                    },
-                )
-            }
-        }
-
-        // A tool's variants unfold under it while it is in hand - Glue's sub-tools, the skeleton tools' sub-tools,
-        // the brushes' tips, the paint shape's faces and the vertex groups the weight tools write - each with the
-        // number key that picks it.
-        RailVariants(editor.tool == CanvasTool.GLUE, GLUE_SUB_TOOL_LABELS.map { it.first }, { editor.glueSubTool == it },
-            { tr(GLUE_SUB_TOOL_LABELS.first { p -> p.first == it }.second) }, { color, sub -> GlueSubToolIcon(subTool = sub, color = color) },
-            keys = { pickKey(keymap, it) }) { sub ->
-            editor.glueSubTool = sub
-            editor.activateTool(CanvasTool.GLUE)
-            focus()
-        }
-        RailVariants(editor.tool == CanvasTool.SKELETON_EDIT && CanvasTool.SKELETON_EDIT in shown, SkeletonEditSubTool.entries,
-            { editor.skeletonEditSubTool == it }, { tr(it.labelKey) }, { color, sub -> SkeletonEditSubToolIcon(subTool = sub, color = color) },
-            keys = { pickKey(keymap, it) }) { sub -> editor.skeletonEditSubTool = sub; focus() }
-        RailVariants(editor.tool == CanvasTool.SKELETON_POSE && CanvasTool.SKELETON_POSE in shown, SkeletonPoseSubTool.entries,
-            { editor.skeletonPoseSubTool == it }, { tr(it.labelKey) }, { color, sub -> SkeletonPoseSubToolIcon(sub, color) },
-            keys = { pickKey(keymap, it) }) { sub -> editor.skeletonPoseSubTool = sub; focus() }
-        // The deform brushes and the weight brush share their tip. The number keys reach it only where nothing
-        // else of the mode answers to them (Deform's levels on a warp, Simulate's group kinds).
-        val tipKeys = editor.hierarchyMode != EditHierarchyMode.SIMULATE && !editor.deformLevelsShown()
-        RailVariants(editor.tool in DEFORM_BRUSH_TOOLS || editor.tool == CanvasTool.WEIGHT_PAINT, BrushShape.entries,
-            { editor.brushShape == it }, { tr(it.labelKey) }, { color, shape -> BrushShapeIcon(shape = shape, color = color) },
-            keys = { if (tipKeys) pickKey(keymap, it) else "" }) { shape -> editor.brushShape = shape; focus() }
-        // The shape tool's three faces live under it the way the deform brush carries its tips.
-        RailVariants(editor.hierarchyMode == EditHierarchyMode.PAINT && editor.tool == CanvasTool.PAINT_SHAPE, PaintShape.entries,
-            { editor.paintShape == it }, { tr(it.labelKey) }, { color, shape -> PaintShapeIcon(shape = shape, color = color) },
-            keys = { keymap.labelFor(PaintShape.entries[it].action).orEmpty() }) { shape -> editor.selectPaintShape(shape); focus() }
-        // The point tool's two faces, points and a line, each on its own chord.
-        RailVariants(editor.hierarchyMode == EditHierarchyMode.EDIT && editor.tool == CanvasTool.MESH_POINT, MeshPointMode.entries,
-            { editor.meshPointMode == it }, { tr(it.labelKey) }, { color, mode -> MeshPointModeIcon(mode = mode, color = color) },
-            keys = { keymap.labelFor(MeshPointMode.entries[it].action).orEmpty() }) { mode -> editor.selectMeshPointMode(mode); focus() }
-        // The selection tool's faces, under it the same way, on the number keys.
-        RailVariants(editor.hierarchyMode == EditHierarchyMode.PAINT && editor.tool == CanvasTool.PAINT_SELECT, PaintSelectShape.entries,
-            { editor.paintSelectShape == it }, { tr(it.labelKey) }, { color, shape -> PaintSelectShapeIcon(shape = shape, color = color) },
-            keys = { pickKey(keymap, it) }) { shape -> editor.paintSelectShape = shape; focus() }
-        // Picking a group kind is picking which group of the mesh the weight strokes write.
-        RailVariants(editor.hierarchyMode == EditHierarchyMode.SIMULATE && editor.tool in WEIGHT_TOOLS, PAINTED_GROUP_KINDS, { editor.weightGroupKind == it },
-            { tr("sim.group.${it.jsonName}") }, { _, kind -> VertexGroupKindIcon(kind = kind, color = vertexGroupKindColor(kind)) },
-            keys = { pickKey(keymap, it) }) { kind ->
-            editor.weightGroupKind = kind
-            if (editor.tool !in WEIGHT_TOOLS) editor.activateTool(CanvasTool.WEIGHT_PAINT)
-            focus()
-        }
-    }
+    CanvasToolSlotRail(editor = editor, keymap = keymap, focus = focus)
 }
 
 /** The variants of the tool in hand as rows under the palette, behind a rule, sliding in and out with the tool. */
@@ -2944,6 +2912,36 @@ private fun BoxScope.HierarchyModeBar(
                         CreatePlacementKind.ROTATION -> tr("editor.tool.create_rotation")
                         CreatePlacementKind.PATH -> tr("editor.pathDeform")
                         null -> ""
+                    },
+                )
+            }
+        }
+
+        // Conditional actionable off-key warning chip (hidden in all normal states — zero jargon badges!).
+        val offKey = editor.isTargetOffKey()
+        AnimatedVisibility(
+            visible = offKey,
+            enter = expandHorizontally(
+                animationSpec = tween(durationMillis = Motion.Expand, easing = FastOutSlowInEasing),
+                expandFrom = Alignment.Start,
+            ) + fadeIn(animationSpec = tween(Motion.Fade)),
+            exit = shrinkHorizontally(
+                animationSpec = tween(durationMillis = Motion.Fold, easing = FastOutSlowInEasing),
+                shrinkTowards = Alignment.Start,
+            ) + fadeOut(animationSpec = tween(Motion.Quick)),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                BarDivider()
+                BarChip(
+                    label = tr("editor.offKeySnapChip"),
+                    selected = false,
+                    tooltip = tr("editor.keyform.offKey"),
+                    onClick = {
+                        editor.snapSelectedTargetToNearestKey()
+                        focus()
                     },
                 )
             }

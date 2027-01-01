@@ -16,12 +16,14 @@ import io.github.psd2live.document.scene.SceneState
 import io.github.psd2live.document.scene.WarpDeformerNode
 import io.github.psd2live.document.transform
 import io.github.psd2live.format.compile.RigIrBinary
+import io.github.psd2live.rig.edit.MeshMeshingOps
 import io.github.psd2live.rig.edit.MeshTopologyEdit
 import io.github.psd2live.rig.edit.VertexSource
 import io.github.psd2live.rig.edit.withMeshTopologyEdit
 import io.github.psd2live.rig.model.Deformer
 import io.github.psd2live.rig.model.DrawableId
 import io.github.psd2live.rig.model.DrawableMesh
+import io.github.psd2live.rig.model.MeshMeshing
 import io.github.psd2live.rig.model.PuppetModel
 import io.github.psd2live.rig.model.RigIrMapper
 import io.github.psd2live.rig.model.canvasToParentSpaceForRig
@@ -115,12 +117,13 @@ internal object SceneMutations {
 			"Vertex count mismatch on $meshId: expected ${target.restPositions.size}, got ${nextRestPositions.size}"
 		}
 		require(nextRestPositions.all(Float::isFinite)) { "Mesh restPositions must be finite" }
+		val shift = FloatArray(nextRestPositions.size) { nextRestPositions[it] - target.restPositions[it] }
 		val uvs = when {
 			nextAssetUvs != null -> nextAssetUvs
 			preserveImage -> RigGeometryTools.uvsMovedBy(
 				target.restPositions,
 				target.assetUvs,
-				FloatArray(nextRestPositions.size) { nextRestPositions[it] - target.restPositions[it] },
+				shift,
 			)
 			else -> target.assetUvs
 		}
@@ -128,8 +131,19 @@ internal object SceneMutations {
 			"assetUvs length (${uvs.size}) must match restPositions (${nextRestPositions.size})"
 		}
 		require(uvs.all(Float::isFinite)) { "Mesh assetUvs must be finite" }
+		val currentMeshing = if (target.meshingExplicit) MeshMeshing(target.meshingUserEdges, target.meshingSupportEdges) else null
+		val nextMeshing = MeshMeshingOps.afterVertexMove(
+			DrawableMesh(target.restPositions, target.assetUvs, target.indices, currentMeshing),
+			shift,
+		)
 		return scene.updateMesh(meshId) {
-			it.copy(restPositions = nextRestPositions.copyOf(), assetUvs = uvs.copyOf())
+			it.copy(
+				restPositions = nextRestPositions.copyOf(),
+				assetUvs = uvs.copyOf(),
+				meshingExplicit = nextMeshing != null,
+				meshingUserEdges = nextMeshing?.userEdges ?: IntArray(0),
+				meshingSupportEdges = nextMeshing?.supportEdges ?: IntArray(0),
+			)
 		}
 	}
 
@@ -153,6 +167,9 @@ internal object SceneMutations {
 			restPositions = nextRestPositions.copyOf(),
 			assetUvs = nextAssetUvs.copyOf(),
 			indices = nextIndices.copyOf(),
+			meshingExplicit = false,
+			meshingUserEdges = IntArray(0),
+			meshingSupportEdges = IntArray(0),
 		)
 		return rebindMeshDependents(scene.putMesh(updatedMesh), old, updatedMesh)
 	}

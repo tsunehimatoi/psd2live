@@ -211,7 +211,10 @@ internal fun MaterialEditor(item: ImageAsset, state: PSD2LiveState, vm: PSD2Live
 		if (event.key == Key.Spacebar) { editor.space = event.type == KeyEventType.KeyDown; return true }
 		if (event.key == Key.AltLeft || event.key == Key.AltRight) { editor.altHeld = event.type == KeyEventType.KeyDown; return false }
 		if (event.type != KeyEventType.KeyDown) return false
-		val action = keymap.match(event, ShortcutScope.CANVAS) ?: keymap.match(event, ShortcutScope.APP) ?: return false
+		val action = keymap.match(event, ShortcutScope.CANVAS_PAINT)
+			?: keymap.match(event, ShortcutScope.CANVAS)
+			?: keymap.match(event, ShortcutScope.APP)
+			?: return false
 		when (action) {
 			ShortcutAction.UNDO -> if (editor.canUndoPaint()) editor.undoPaint() else vm.undoHistory()
 			ShortcutAction.REDO -> if (editor.canRedoPaint()) editor.redoPaint() else vm.redoHistory()

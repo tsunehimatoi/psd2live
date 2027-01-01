@@ -20,10 +20,26 @@ import androidx.compose.ui.input.key.KeyEvent
  * action ("my tool key does nothing").
  */
 enum class ShortcutScope {
-    APP, CANVAS, TIMELINE;
+    APP,
+    CANVAS,
+    CANVAS_RIG_MESH,
+    CANVAS_SIMULATE,
+    CANVAS_SKELETON,
+    CANVAS_PAINT,
+    TIMELINE;
 
-    /** Whether one chord in both scopes would collide: the same scope, or either is the root's. */
-    fun overlaps(other: ShortcutScope): Boolean = this == other || this == APP || other == APP
+    /** Mode-specific canvas scopes are mutually exclusive siblings under [CANVAS]. */
+    val isCanvasMode: Boolean
+        get() = this == CANVAS_RIG_MESH || this == CANVAS_SIMULATE || this == CANVAS_SKELETON || this == CANVAS_PAINT
+
+    /** Whether one chord in both scopes would collide: same scope, either is APP, or CANVAS vs a canvas mode scope. */
+    fun overlaps(other: ShortcutScope): Boolean = when {
+        this == other -> true
+        this == APP || other == APP -> true
+        this == CANVAS && other.isCanvasMode -> true
+        other == CANVAS && this.isCanvasMode -> true
+        else -> false
+    }
 }
 
 /**
@@ -42,6 +58,10 @@ enum class ShortcutCategory(val scope: ShortcutScope, val labelKey: String) {
     TABS(ShortcutScope.APP, "shortcut.category.tabs"),
     VIEW(ShortcutScope.APP, "shortcut.category.view"),
     CANVAS_TOOLS(ShortcutScope.CANVAS, "shortcut.category.canvasTools"),
+    CANVAS_RIG_TOOLS(ShortcutScope.CANVAS_RIG_MESH, "shortcut.category.canvasRigTools"),
+    CANVAS_SIM_TOOLS(ShortcutScope.CANVAS_SIMULATE, "shortcut.category.canvasSimTools"),
+    CANVAS_SKELETON_TOOLS(ShortcutScope.CANVAS_SKELETON, "shortcut.category.canvasSkeletonTools"),
+    CANVAS_PAINT_TOOLS(ShortcutScope.CANVAS_PAINT, "shortcut.category.canvasPaintTools"),
     CANVAS_EDIT(ShortcutScope.CANVAS, "shortcut.category.canvasEdit"),
     CANVAS_MOUSE(ShortcutScope.CANVAS, "shortcut.category.canvasMouse"),
     TIMELINE(ShortcutScope.TIMELINE, "shortcut.category.timeline"),
@@ -112,44 +132,45 @@ enum class ShortcutAction(
     MODE_PAINT(ShortcutCategory.CANVAS_TOOLS, "editor.mode.paint"),
     MODE_PREVIEW(ShortcutCategory.CANVAS_TOOLS, "editor.mode.preview"),
 
-    // Canvas tools
-    TOOL_SELECT(ShortcutCategory.CANVAS_TOOLS, "editor.tool.select"),
-    TOOL_TRANSFORM(ShortcutCategory.CANVAS_TOOLS, "editor.tool.transform"),
-    TOOL_LASSO_SELECT(ShortcutCategory.CANVAS_TOOLS, "editor.tool.lasso_select"),
-    TOOL_BRUSH_SELECT(ShortcutCategory.CANVAS_TOOLS, "editor.tool.brush_select"),
-    TOOL_BRUSH(ShortcutCategory.CANVAS_TOOLS, "editor.tool.brush"),
-    TOOL_SMOOTH(ShortcutCategory.CANVAS_TOOLS, "editor.tool.smooth"),
-    TOOL_INFLATE(ShortcutCategory.CANVAS_TOOLS, "editor.tool.inflate"),
-    TOOL_SKELETON_POSE(ShortcutCategory.CANVAS_TOOLS, "editor.tool.skeleton_pose"),
-    TOOL_SKELETON_EDIT(ShortcutCategory.CANVAS_TOOLS, "editor.tool.skeleton_edit"),
-    TOOL_CREATE_WARP(ShortcutCategory.CANVAS_TOOLS, "editor.tool.create_warp"),
-    TOOL_CREATE_ROTATION(ShortcutCategory.CANVAS_TOOLS, "editor.tool.create_rotation"),
-    TOOL_CREATE_DEFORM_PATH(ShortcutCategory.CANVAS_TOOLS, "editor.tool.create_deform_path"),
-    TOOL_GLUE(ShortcutCategory.CANVAS_TOOLS, "editor.tool.glue"),
-    TOOL_SUBDIVIDE(ShortcutCategory.CANVAS_TOOLS, "editor.tool.subdivide"),
-    // The point tool's two faces. TOOL_KNIFE keeps its name so saved keymaps still bind the line face.
-    TOOL_KNIFE(ShortcutCategory.CANVAS_TOOLS, "shortcut.meshPointLine"),
-    TOOL_MESH_POINT(ShortcutCategory.CANVAS_TOOLS, "shortcut.meshPointPoint"),
-    TOOL_ARTMESH_SPLIT(ShortcutCategory.CANVAS_TOOLS, "editor.tool.artmesh_split"),
-    TOOL_WEIGHT_PAINT(ShortcutCategory.CANVAS_TOOLS, "editor.tool.weight_paint"),
-    TOOL_WEIGHT_GRADIENT(ShortcutCategory.CANVAS_TOOLS, "editor.tool.weight_gradient"),
-    TOOL_SIM_OBSTACLE(ShortcutCategory.CANVAS_TOOLS, "editor.tool.sim_obstacle"),
-    TOOL_SIM_COLLISION_PAINT(ShortcutCategory.CANVAS_TOOLS, "editor.tool.sim_collision_paint"),
-    TOOL_SIM_TEXTURE_DIRECTION(ShortcutCategory.CANVAS_TOOLS, "editor.tool.sim_texture_direction"),
-    TOOL_PAINT_BRUSH(ShortcutCategory.CANVAS_TOOLS, "editor.tool.paint_brush"),
-    TOOL_PAINT_PENCIL(ShortcutCategory.CANVAS_TOOLS, "editor.tool.paint_pencil"),
-    TOOL_PAINT_ERASER(ShortcutCategory.CANVAS_TOOLS, "editor.tool.paint_eraser"),
-    TOOL_PAINT_BUCKET(ShortcutCategory.CANVAS_TOOLS, "editor.tool.paint_bucket"),
-    TOOL_PAINT_EYEDROPPER(ShortcutCategory.CANVAS_TOOLS, "editor.tool.paint_eyedropper"),
-    TOOL_PAINT_LINE(ShortcutCategory.CANVAS_TOOLS, "editor.tool.paint_line"),
-    TOOL_PAINT_RECT(ShortcutCategory.CANVAS_TOOLS, "editor.tool.paint_rect"),
-    TOOL_PAINT_ELLIPSE(ShortcutCategory.CANVAS_TOOLS, "editor.tool.paint_ellipse"),
-    TOOL_INTERIOR(ShortcutCategory.CANVAS_TOOLS, "editor.tool.interior"),
-    TOOL_FEATURE(ShortcutCategory.CANVAS_TOOLS, "editor.tool.feature"),
-    TOOL_PAINT_SELECT(ShortcutCategory.CANVAS_TOOLS, "editor.tool.paint_select"),
-    TOOL_PAINT_GRADIENT(ShortcutCategory.CANVAS_TOOLS, "editor.tool.paint_gradient"),
-    TOOL_PAINT_BLUR(ShortcutCategory.CANVAS_TOOLS, "editor.tool.paint_blur"),
-    TOOL_PAINT_TRANSFORM(ShortcutCategory.CANVAS_TOOLS, "editor.tool.paint_transform"),
+    // Canvas tools — Rig & Mesh (DEFORM / EDIT)
+    TOOL_SELECT(ShortcutCategory.CANVAS_RIG_TOOLS, "editor.tool.select"),
+    TOOL_TRANSFORM(ShortcutCategory.CANVAS_RIG_TOOLS, "editor.tool.transform"),
+    TOOL_LASSO_SELECT(ShortcutCategory.CANVAS_RIG_TOOLS, "editor.tool.lasso_select"),
+    TOOL_BRUSH_SELECT(ShortcutCategory.CANVAS_RIG_TOOLS, "editor.tool.brush_select"),
+    TOOL_BRUSH(ShortcutCategory.CANVAS_RIG_TOOLS, "editor.tool.brush"),
+    TOOL_SMOOTH(ShortcutCategory.CANVAS_RIG_TOOLS, "editor.tool.smooth"),
+    TOOL_INFLATE(ShortcutCategory.CANVAS_RIG_TOOLS, "editor.tool.inflate"),
+    TOOL_SKELETON_POSE(ShortcutCategory.CANVAS_SKELETON_TOOLS, "editor.tool.skeleton_pose"),
+    TOOL_SKELETON_EDIT(ShortcutCategory.CANVAS_SKELETON_TOOLS, "editor.tool.skeleton_edit"),
+    TOOL_CREATE_WARP(ShortcutCategory.CANVAS_RIG_TOOLS, "editor.tool.create_warp"),
+    TOOL_CREATE_ROTATION(ShortcutCategory.CANVAS_RIG_TOOLS, "editor.tool.create_rotation"),
+    TOOL_CREATE_DEFORM_PATH(ShortcutCategory.CANVAS_RIG_TOOLS, "editor.tool.create_deform_path"),
+    TOOL_GLUE(ShortcutCategory.CANVAS_RIG_TOOLS, "editor.tool.glue"),
+    TOOL_SUBDIVIDE(ShortcutCategory.CANVAS_RIG_TOOLS, "editor.tool.subdivide"),
+    TOOL_KNIFE(ShortcutCategory.CANVAS_RIG_TOOLS, "editor.tool.mesh_knife"),
+    TOOL_MESH_POINT(ShortcutCategory.CANVAS_RIG_TOOLS, "editor.tool.mesh_point"),
+    TOOL_MESH_DELETE(ShortcutCategory.CANVAS_RIG_TOOLS, "editor.tool.mesh_delete"),
+    MESH_RECONNECT(ShortcutCategory.CANVAS_RIG_TOOLS, "editor.reconnect"),
+    TOOL_ARTMESH_SPLIT(ShortcutCategory.CANVAS_RIG_TOOLS, "editor.tool.artmesh_split"),
+    TOOL_WEIGHT_PAINT(ShortcutCategory.CANVAS_SIM_TOOLS, "editor.tool.weight_paint"),
+    TOOL_WEIGHT_GRADIENT(ShortcutCategory.CANVAS_SIM_TOOLS, "editor.tool.weight_gradient"),
+    TOOL_SIM_OBSTACLE(ShortcutCategory.CANVAS_SIM_TOOLS, "editor.tool.sim_obstacle"),
+    TOOL_SIM_COLLISION_PAINT(ShortcutCategory.CANVAS_SIM_TOOLS, "editor.tool.sim_collision_paint"),
+    TOOL_SIM_TEXTURE_DIRECTION(ShortcutCategory.CANVAS_SIM_TOOLS, "editor.tool.sim_texture_direction"),
+    TOOL_PAINT_BRUSH(ShortcutCategory.CANVAS_PAINT_TOOLS, "editor.tool.paint_brush"),
+    TOOL_PAINT_PENCIL(ShortcutCategory.CANVAS_PAINT_TOOLS, "editor.tool.paint_pencil"),
+    TOOL_PAINT_ERASER(ShortcutCategory.CANVAS_PAINT_TOOLS, "editor.tool.paint_eraser"),
+    TOOL_PAINT_BUCKET(ShortcutCategory.CANVAS_PAINT_TOOLS, "editor.tool.paint_bucket"),
+    TOOL_PAINT_EYEDROPPER(ShortcutCategory.CANVAS_PAINT_TOOLS, "editor.tool.paint_eyedropper"),
+    TOOL_PAINT_LINE(ShortcutCategory.CANVAS_PAINT_TOOLS, "editor.tool.paint_line"),
+    TOOL_PAINT_RECT(ShortcutCategory.CANVAS_PAINT_TOOLS, "editor.tool.paint_rect"),
+    TOOL_PAINT_ELLIPSE(ShortcutCategory.CANVAS_PAINT_TOOLS, "editor.tool.paint_ellipse"),
+    TOOL_INTERIOR(ShortcutCategory.CANVAS_RIG_TOOLS, "editor.tool.interior"),
+    TOOL_FEATURE(ShortcutCategory.CANVAS_RIG_TOOLS, "editor.tool.feature"),
+    TOOL_PAINT_SELECT(ShortcutCategory.CANVAS_PAINT_TOOLS, "editor.tool.paint_select"),
+    TOOL_PAINT_GRADIENT(ShortcutCategory.CANVAS_PAINT_TOOLS, "editor.tool.paint_gradient"),
+    TOOL_PAINT_BLUR(ShortcutCategory.CANVAS_PAINT_TOOLS, "editor.tool.paint_blur"),
+    TOOL_PAINT_TRANSFORM(ShortcutCategory.CANVAS_PAINT_TOOLS, "editor.tool.paint_transform"),
     // The numbered choices of the mode or tool in hand: Deform's levels, otherwise the variants the toolbar
     // lists under the tool (brush tips, glue and skeleton sub-tools, the vertex group kinds, paint shapes).
     PICK_OPTION_1(ShortcutCategory.CANVAS_TOOLS, "shortcut.pickOption"),
@@ -170,7 +191,7 @@ enum class ShortcutAction(
     KEYFORM_PASTE(ShortcutCategory.CANVAS_EDIT, "shortcut.keyformPaste"),
     KEYFORM_RESET(ShortcutCategory.CANVAS_EDIT, "shortcut.keyformReset"),
     KEYFORM_INTERPOLATE(ShortcutCategory.CANVAS_EDIT, "shortcut.keyformInterpolate"),
-    SOFT_SELECTION_TOGGLE(ShortcutCategory.CANVAS_EDIT, "shortcut.softSelection"),
+    SOFT_SELECTION_TOGGLE(ShortcutCategory.CANVAS_RIG_TOOLS, "shortcut.softSelection"),
     TEMPORARY_DEFORM(ShortcutCategory.CANVAS_EDIT, "shortcut.temporaryDeform"),
     CANCEL(ShortcutCategory.CANVAS_EDIT, "shortcut.cancel"),
     FINISH_PATH(ShortcutCategory.CANVAS_EDIT, "shortcut.finishPath"),
@@ -197,7 +218,7 @@ enum class ShortcutAction(
     PAINT_OPACITY_UP(ShortcutCategory.CANVAS_EDIT, "shortcut.paintOpacityUp"),
     PAINT_DESELECT(ShortcutCategory.CANVAS_EDIT, "shortcut.paintDeselect"),
     PAINT_FILL_SELECTION(ShortcutCategory.CANVAS_EDIT, "shortcut.paintFillSelection"),
-    PAINT_RESET_COLORS(ShortcutCategory.CANVAS_EDIT, "shortcut.paintResetColors"),
+    PAINT_RESET_COLORS(ShortcutCategory.CANVAS_PAINT_TOOLS, "shortcut.paintResetColors"),
     PAINT_LOCK_ALPHA(ShortcutCategory.CANVAS_EDIT, "shortcut.paintLockAlpha"),
     AXIS_CONSTRAIN_X(ShortcutCategory.CANVAS_EDIT, "shortcut.axisX"),
     AXIS_CONSTRAIN_Y(ShortcutCategory.CANVAS_EDIT, "shortcut.axisY"),
@@ -345,43 +366,37 @@ private val PS_DEFAULTS: Map<ShortcutAction, List<KeyBinding>> = mapOf(
     ShortcutAction.TOOL_BRUSH to keys("B"),
     ShortcutAction.TOOL_SMOOTH to keys("Shift+B"),
     ShortcutAction.TOOL_INFLATE to keys("I"),
-    ShortcutAction.TOOL_SKELETON_POSE to keys("Shift+W"),
-    ShortcutAction.TOOL_SKELETON_EDIT to keys("Alt+W"),
+    ShortcutAction.TOOL_SKELETON_POSE to keys("P", "V", "Shift+W"),
+    ShortcutAction.TOOL_SKELETON_EDIT to keys("E", "Alt+W"),
     ShortcutAction.TOOL_CREATE_WARP to keys("C"),
     ShortcutAction.TOOL_CREATE_ROTATION to keys("R"),
     ShortcutAction.TOOL_CREATE_DEFORM_PATH to keys("P", "D"),
     ShortcutAction.TOOL_GLUE to keys("G"),
-    // M and K were the free letters near the mesh tools. Blender's knife is K, so the paint bucket -
-    // a PAINT-mode tool whose key only matters there - moves aside to Shift+K rather than the knife
-    // losing its conventional key.
     ShortcutAction.TOOL_SUBDIVIDE to keys("M"),
     ShortcutAction.TOOL_KNIFE to keys("K"),
-    // Beside the subdivide brush's M: both add points to a mesh.
-    ShortcutAction.TOOL_MESH_POINT to keys("Alt+M"),
+    ShortcutAction.TOOL_MESH_POINT to keys("A", "Alt+M"),
+    ShortcutAction.TOOL_MESH_DELETE to keys("E", "Shift+X"),
+    ShortcutAction.MESH_RECONNECT to keys("Shift+R"),
     ShortcutAction.TOOL_ARTMESH_SPLIT to keys("Shift+C"),
-    ShortcutAction.TOOL_WEIGHT_PAINT to keys("Shift+V"),
-    ShortcutAction.TOOL_WEIGHT_GRADIENT to keys("Alt+V"),
-    ShortcutAction.TOOL_SIM_OBSTACLE to keys("Alt+C"),
-    ShortcutAction.TOOL_SIM_COLLISION_PAINT to keys("Alt+X"),
-    ShortcutAction.TOOL_SIM_TEXTURE_DIRECTION to keys("Alt+F"),
-    ShortcutAction.TOOL_PAINT_BRUSH to keys("Shift+P", "J"),
+    ShortcutAction.TOOL_WEIGHT_PAINT to keys("B", "Shift+V"),
+    ShortcutAction.TOOL_WEIGHT_GRADIENT to keys("G", "Alt+V"),
+    ShortcutAction.TOOL_SIM_OBSTACLE to keys("O", "Alt+C"),
+    ShortcutAction.TOOL_SIM_COLLISION_PAINT to keys("C", "Alt+X"),
+    ShortcutAction.TOOL_SIM_TEXTURE_DIRECTION to keys("D", "Alt+F"),
+    ShortcutAction.TOOL_PAINT_BRUSH to keys("B", "Shift+P", "J"),
     ShortcutAction.TOOL_PAINT_PENCIL to keys("N"),
     ShortcutAction.TOOL_PAINT_ERASER to keys("E"),
-    ShortcutAction.TOOL_PAINT_BUCKET to keys("Shift+K"),
-    ShortcutAction.TOOL_PAINT_EYEDROPPER to keys("Alt+I"),
+    ShortcutAction.TOOL_PAINT_BUCKET to keys("G", "Shift+K"),
+    ShortcutAction.TOOL_PAINT_EYEDROPPER to keys("I", "Alt+I"),
     ShortcutAction.TOOL_PAINT_LINE to keys("U"),
     ShortcutAction.TOOL_PAINT_RECT to keys("Shift+R"),
     ShortcutAction.TOOL_PAINT_ELLIPSE to keys("Shift+O"),
     ShortcutAction.TOOL_INTERIOR to keys("Shift+I"),
     ShortcutAction.TOOL_FEATURE to keys("Shift+Y"),
-    // Photoshop's M, G and R belong to tools of the other modes here, so the paint tools take Alt chords instead -
-    // the selection Alt+L, after the lasso it starts as.
-    ShortcutAction.TOOL_PAINT_SELECT to keys("Alt+L"),
-    ShortcutAction.TOOL_PAINT_GRADIENT to keys("Alt+G"),
-    ShortcutAction.TOOL_PAINT_BLUR to keys("Alt+J"),
-    // Photoshop's Ctrl+T opens a workspace tab here, so Free Transform takes the transform tool's T with Alt;
-    // in Paint mode the T of the object transform tool picks it too.
-    ShortcutAction.TOOL_PAINT_TRANSFORM to keys("Alt+T"),
+    ShortcutAction.TOOL_PAINT_SELECT to keys("M", "Alt+L"),
+    ShortcutAction.TOOL_PAINT_GRADIENT to keys("Shift+G", "Alt+G"),
+    ShortcutAction.TOOL_PAINT_BLUR to keys("R", "Alt+J"),
+    ShortcutAction.TOOL_PAINT_TRANSFORM to keys("T", "Alt+T"),
     ShortcutAction.PICK_OPTION_1 to keys("1", "NumPad1"),
     ShortcutAction.PICK_OPTION_2 to keys("2", "NumPad2"),
     ShortcutAction.PICK_OPTION_3 to keys("3", "NumPad3"),
@@ -431,7 +446,7 @@ private val PS_DEFAULTS: Map<ShortcutAction, List<KeyBinding>> = mapOf(
     // Photoshop's selection and fill keys; D is the deform path's, so the default colours take Alt+D.
     ShortcutAction.PAINT_DESELECT to keys("Ctrl+D"),
     ShortcutAction.PAINT_FILL_SELECTION to keys("Alt+Backspace", "Alt+Del"),
-    ShortcutAction.PAINT_RESET_COLORS to keys("Alt+D"),
+    ShortcutAction.PAINT_RESET_COLORS to keys("D", "Alt+D"),
     ShortcutAction.PAINT_LOCK_ALPHA to keys("/"),
     ShortcutAction.AXIS_CONSTRAIN_X to keys("X"),
     ShortcutAction.AXIS_CONSTRAIN_Y to keys("Y"),
@@ -487,16 +502,15 @@ private val BLENDER_OVERRIDES: Map<ShortcutAction, List<KeyBinding>> = mapOf(
     // Sculpt-mode brush keys.
     ShortcutAction.TOOL_BRUSH to keys("V"),
     ShortcutAction.TOOL_SMOOTH to keys("S"),
-    ShortcutAction.TOOL_SKELETON_POSE to keys("Shift+A"),
+    ShortcutAction.TOOL_MESH_DELETE to keys("Shift+X"),
+    ShortcutAction.TOOL_SKELETON_POSE to keys("Shift+A", "P", "V"),
     ShortcutAction.TOOL_CREATE_WARP to keys("Shift+W"),
     ShortcutAction.TOOL_GLUE to keys("Shift+G"),
-    ShortcutAction.TOOL_PAINT_ERASER to keys("Shift+E"),
-    // Blender hands Alt + letter to clearing transforms and the like in every mode, and these chords would switch
-    // into Paint from anywhere: the newer paint tools are left to the toolbar there.
-    ShortcutAction.TOOL_PAINT_SELECT to emptyList(),
-    ShortcutAction.TOOL_PAINT_GRADIENT to emptyList(),
-    ShortcutAction.TOOL_PAINT_BLUR to emptyList(),
-    ShortcutAction.TOOL_PAINT_TRANSFORM to emptyList(),
+    ShortcutAction.TOOL_PAINT_ERASER to keys("E", "Shift+E"),
+    ShortcutAction.TOOL_PAINT_SELECT to keys("M"),
+    ShortcutAction.TOOL_PAINT_GRADIENT to keys("Shift+G"),
+    ShortcutAction.TOOL_PAINT_BLUR to keys("R"),
+    ShortcutAction.TOOL_PAINT_TRANSFORM to keys("T"),
     // Numpad-dot = view selected.
     ShortcutAction.FRAME_VIEW to keys("NumPadDot"),
     // Workspace cycling.
@@ -516,6 +530,8 @@ private val BLENDER_OVERRIDES: Map<ShortcutAction, List<KeyBinding>> = mapOf(
 private val CUBISM_OVERRIDES: Map<ShortcutAction, List<KeyBinding>> = mapOf(
     // Arrow/select tool. `V` has no Cubism default, so it survives as a spare.
     ShortcutAction.TOOL_SELECT to keys("A", "V"),
+    // Since Cubism maps A to Select, Mesh Add uses Alt+M there.
+    ShortcutAction.TOOL_MESH_POINT to keys("Alt+M"),
     // Show the whole work area.
     ShortcutAction.RESET_CAMERA to keys("Shift+F", "Home", "0"),
 )

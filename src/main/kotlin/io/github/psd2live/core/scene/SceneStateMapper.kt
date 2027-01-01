@@ -50,6 +50,7 @@ import io.github.psd2live.rig.model.DeformerId
 import io.github.psd2live.rig.model.Drawable
 import io.github.psd2live.rig.model.DrawableId
 import io.github.psd2live.rig.model.DrawableMesh
+import io.github.psd2live.rig.model.MeshMeshing
 import io.github.psd2live.rig.model.FormChannel
 import io.github.psd2live.rig.model.Glue
 import io.github.psd2live.rig.model.GluePair
@@ -260,6 +261,9 @@ internal object SceneStateMapper {
 				visible = drawable.isVisible,
 				locked = !drawable.isSelectable,
 				userData = drawable.userData,
+				meshingExplicit = mesh.meshing != null,
+				meshingUserEdges = mesh.meshing?.userEdges?.copyOf() ?: IntArray(0),
+				meshingSupportEdges = mesh.meshing?.supportEdges?.copyOf() ?: IntArray(0),
 			)
 		}
 
@@ -619,6 +623,9 @@ internal object SceneStateMapper {
 				visible = drawable.isVisible,
 				locked = !drawable.isSelectable,
 				userData = drawable.userData,
+				meshingExplicit = mesh.meshing != null,
+				meshingUserEdges = mesh.meshing?.userEdges?.copyOf() ?: IntArray(0),
+				meshingSupportEdges = mesh.meshing?.supportEdges?.copyOf() ?: IntArray(0),
 			)
 		}
 
@@ -891,7 +898,12 @@ internal object SceneStateMapper {
 				parentDeformerId = mesh.parentDeformerId?.let(::DeformerId),
 				blendMode = blend,
 				maskedBy = mesh.maskedBy.map(::DrawableId),
-				mesh = DrawableMesh(mesh.restPositions.copyOf(), pageUvs, mesh.indices.copyOf()),
+				mesh = DrawableMesh(
+					mesh.restPositions.copyOf(),
+					pageUvs,
+					mesh.indices.copyOf(),
+					meshing = if (mesh.meshingExplicit) MeshMeshing(mesh.meshingUserEdges.copyOf(), mesh.meshingSupportEdges.copyOf()) else null,
+				),
 				geometryGrid = grid,
 				channelGrids = channelGrids,
 				drawOrder = mesh.drawOrder,
@@ -1156,6 +1168,9 @@ internal object SceneStateMapper {
 			visible = drawable.isVisible,
 			locked = !drawable.isSelectable,
 			userData = drawable.userData,
+			meshingExplicit = mesh.meshing != null,
+			meshingUserEdges = mesh.meshing?.userEdges?.copyOf() ?: IntArray(0),
+			meshingSupportEdges = mesh.meshing?.supportEdges?.copyOf() ?: IntArray(0),
 		)
 	}
 

@@ -19,6 +19,7 @@ import io.github.psd2live.ui.BrushShape
 import io.github.psd2live.ui.CanvasTool
 import io.github.psd2live.ui.EditHierarchyMode
 import io.github.psd2live.ui.GlueSubTool
+import io.github.psd2live.ui.MeshDeleteSubTool
 import io.github.psd2live.ui.PaintSelectShape
 import io.github.psd2live.ui.MeshPointMode
 import io.github.psd2live.ui.PaintShape
@@ -75,6 +76,23 @@ internal fun MeshPointModeIcon(mode: MeshPointMode, color: Color, size: Dp = 14.
 }
 
 @Composable
+internal fun MeshDeleteSubToolIcon(subTool: MeshDeleteSubTool, color: Color, size: Dp = 14.dp) {
+    Canvas(Modifier.size(size)) {
+        val pen = IconPen(this, color)
+        when (subTool) {
+            MeshDeleteSubTool.CLICK -> {
+                pen.dot(6f, 6f, 2f)
+                pen.line(6f, 6f, 13f, 6f, ICON_FINE)
+                pen.line(6f, 6f, 6f, 13f, ICON_FINE)
+                pen.line(10.5f, 10.5f, 15.5f, 15.5f, 1.7f)
+                pen.line(15.5f, 10.5f, 10.5f, 15.5f, 1.7f)
+            }
+            MeshDeleteSubTool.ERASER -> pen.eraser()
+        }
+    }
+}
+
+@Composable
 internal fun PaintSelectShapeIcon(shape: PaintSelectShape, color: Color, size: Dp = 14.dp) {
     Canvas(Modifier.size(size)) { IconPen(this, color).paintSelect(shape) }
 }
@@ -128,7 +146,15 @@ internal fun DrawScope.drawToolIcon(
         CanvasTool.CREATE_DEFORM_PATH -> pen.deformPath()
         CanvasTool.GLUE -> pen.glue()
         CanvasTool.SUBDIVIDE -> pen.subdivide()
-        CanvasTool.MESH_POINT -> pen.meshPoint(meshPointMode ?: MeshPointMode.POINT)
+        CanvasTool.MESH_POINT -> pen.meshPoint(MeshPointMode.POINT)
+        CanvasTool.MESH_DELETE -> {
+            pen.dot(5.2f, 5.2f, 2f)
+            pen.line(5.2f, 5.2f, 13f, 5.2f, ICON_FINE)
+            pen.line(5.2f, 5.2f, 5.2f, 13f, ICON_FINE)
+            pen.line(10.2f, 10.2f, 15.6f, 15.6f, 1.7f)
+            pen.line(15.6f, 10.2f, 10.2f, 15.6f, 1.7f)
+        }
+        CanvasTool.MESH_KNIFE -> pen.meshPoint(MeshPointMode.LINE)
         CanvasTool.ARTMESH_SPLIT -> pen.artMeshSplit()
         CanvasTool.WEIGHT_PAINT -> pen.weightPaint()
         CanvasTool.WEIGHT_GRADIENT -> pen.weightGradient()

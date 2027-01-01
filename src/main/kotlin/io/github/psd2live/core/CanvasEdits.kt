@@ -3,6 +3,7 @@ package io.github.psd2live.core
 import io.github.psd2live.document.*
 import kotlinx.serialization.json.*
 import io.github.psd2live.rig.edit.MergeTarget
+import io.github.psd2live.rig.edit.MeshMeshingOps
 import io.github.psd2live.rig.edit.MeshRefinementOps
 import io.github.psd2live.rig.edit.MeshElement
 import io.github.psd2live.rig.edit.MeshTopology
@@ -36,7 +37,7 @@ import kotlin.math.PI
 internal fun DrawableMesh.movedBy(shift: FloatArray): DrawableMesh {
     require(shift.size == positions.size) { "A vertex shift must match the mesh" }
     val moved = FloatArray(positions.size) { positions[it] + shift[it] }
-    return DrawableMesh(moved, RigGeometryTools.uvsMovedBy(positions, uvs, shift), indices)
+    return DrawableMesh(moved, RigGeometryTools.uvsMovedBy(positions, uvs, shift), indices, MeshMeshingOps.afterVertexMove(this, shift))
 }
 
 /** Replayable canvas operations. The preview and persisted history use this same reducer. */
@@ -208,7 +209,7 @@ internal object CanvasEdits {
                     val keepImg = preserveImage ?: true
                     val moved = if (keepImg) mesh.movedBy(shift) else DrawableMesh(
                         FloatArray(mesh.positions.size) { j -> mesh.positions[j] + shift[j] },
-                        mesh.uvs, mesh.indices,
+                        mesh.uvs, mesh.indices, MeshMeshingOps.afterVertexMove(mesh, shift),
                     )
                     it.copy(mesh = moved, geometryGrid = it.geometryGrid)
                 } ?: it
@@ -459,7 +460,7 @@ internal object CanvasEdits {
                 val warp = Deformer.Warp(DeformerId(id), edit.getValue("name").jsonPrimitive.content, parent, partId, rows, cols, true, KeyformGrid(emptyList(), listOf(KeyformCell(intArrayOf(), WarpLatticeForm(points)))))
                 model.copy(deformers=model.deformers+warp,drawables=model.drawables.map { d -> if(d.id.raw !in ids)d else {
                     val mesh=d.mesh!!
-                    d.copy(parentDeformerId=warp.id,mesh=DrawableMesh(FloatArray(mesh.positions.size) { j -> if(j%2==0)(mesh.positions[j]-x)/w else (mesh.positions[j]-y)/h },mesh.uvs,mesh.indices),
+                    d.copy(parentDeformerId=warp.id,mesh=DrawableMesh(FloatArray(mesh.positions.size) { j -> if(j%2==0)(mesh.positions[j]-x)/w else (mesh.positions[j]-y)/h },mesh.uvs,mesh.indices,mesh.meshing),
                         geometryGrid=d.geometryGrid?.let { grid -> KeyformGrid(grid.axes,grid.cells.map { cell -> KeyformCell(cell.coordinate,MeshDeltaForm(FloatArray(cell.form.positionDeltas.size) { j -> cell.form.positionDeltas[j]/if(j%2==0)w else h })) }) },
                         blendShapes=d.blendShapes.map { binding -> binding.copy(forms=binding.forms.map { form -> form?.let { MeshForm(FloatArray(it.positionDeltas.size) { j -> it.positionDeltas[j]/if(j%2==0)w else h },it.drawOrder,it.opacity,it.multiplyColor,it.screenColor) } }) })
                 } }).withDerivedRenderRoot()
@@ -758,7 +759,7 @@ internal object CanvasEdits {
                             }
                         })
                     }
-                    d.copy(mesh = DrawableMesh(newPositions, mesh.uvs, mesh.indices), geometryGrid = newGrid, blendShapes = newBlendShapes)
+                    d.copy(mesh = DrawableMesh(newPositions, mesh.uvs, mesh.indices, mesh.meshing), geometryGrid = newGrid, blendShapes = newBlendShapes)
                 } else {
                     val grid = d.geometryGrid
                     if (grid != null && grid.axes.isNotEmpty()) {

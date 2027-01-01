@@ -1120,9 +1120,15 @@ fun CanvasViewportComposable(
 			ShortcutAction.TOOL_CREATE_DEFORM_PATH -> { editor.activateTool(CanvasTool.CREATE_DEFORM_PATH); true }
 			ShortcutAction.TOOL_GLUE -> { editor.activateTool(CanvasTool.GLUE); true }
 			ShortcutAction.TOOL_SUBDIVIDE -> { editor.activateTool(CanvasTool.SUBDIVIDE); true }
-			// The two chords arm the point tool's two faces, the way the shape chords arm the shape tool's.
-			ShortcutAction.TOOL_KNIFE -> { editor.selectMeshPointMode(MeshPointMode.LINE); true }
-			ShortcutAction.TOOL_MESH_POINT -> { editor.selectMeshPointMode(MeshPointMode.POINT); true }
+			ShortcutAction.TOOL_KNIFE -> { editor.activateTool(CanvasTool.MESH_KNIFE); true }
+			ShortcutAction.TOOL_MESH_POINT -> { editor.activateTool(CanvasTool.MESH_POINT); true }
+			ShortcutAction.TOOL_MESH_DELETE -> { editor.activateTool(CanvasTool.MESH_DELETE); true }
+			ShortcutAction.MESH_RECONNECT -> {
+				if (editor.hierarchyMode == EditHierarchyMode.EDIT && editor.editable) {
+					editor.reconnectMesh()
+					true
+				} else false
+			}
 			ShortcutAction.TOOL_ARTMESH_SPLIT -> { editor.activateTool(CanvasTool.ARTMESH_SPLIT); true }
 			ShortcutAction.TOOL_WEIGHT_PAINT -> { editor.activateTool(CanvasTool.WEIGHT_PAINT); true }
 			ShortcutAction.TOOL_WEIGHT_GRADIENT -> { editor.activateTool(CanvasTool.WEIGHT_GRADIENT); true }
@@ -1555,7 +1561,14 @@ fun CanvasViewportComposable(
 					editor.altHeld = event.type == KeyEventType.KeyDown
 					return@onKeyEvent false
 				}
-				val action = canvasState.keymap.match(event, ShortcutScope.CANVAS)
+				val modeScope = when (editor.hierarchyMode) {
+					EditHierarchyMode.SIMULATE -> ShortcutScope.CANVAS_SIMULATE
+					EditHierarchyMode.SKELETON -> ShortcutScope.CANVAS_SKELETON
+					EditHierarchyMode.PAINT -> ShortcutScope.CANVAS_PAINT
+					else -> ShortcutScope.CANVAS_RIG_MESH
+				}
+				val action = canvasState.keymap.match(event, modeScope)
+					?: canvasState.keymap.match(event, ShortcutScope.CANVAS)
 					?: return@onKeyEvent false
                 if (action == ShortcutAction.PIE_MODE_MENU || action == ShortcutAction.PIE_VIEW_MENU) {
                     if (event.type == KeyEventType.KeyDown && mode == CanvasMode.EDIT && previewModel != null &&
@@ -2895,6 +2908,9 @@ fun CanvasViewportComposable(
 
 		if(mode == CanvasMode.EDIT && previewModel != null && snapshotGeometry == null && sized) {
             SideEffect { syncEditorViewport() }
+            androidx.compose.runtime.CompositionLocalProvider(
+                io.github.psd2live.ui.views.texture.LocalCanvasGestureActive provides (editor.inGesture || editor.adjustingBrush || camera.isDragging),
+            ) {
             CanvasEditorOverlay(
                 editor = editor,
                 viewportFor = viewportFor,
@@ -2917,6 +2933,7 @@ fun CanvasViewportComposable(
                 showGuides = aids.showGuides,
                 showBreadcrumb = viewOptions.showBreadcrumb,
             ) { focusRequester.requestFocus() }
+            }
             CanvasContextMenu(
                 editor = editor,
                 expanded = showContextMenu,

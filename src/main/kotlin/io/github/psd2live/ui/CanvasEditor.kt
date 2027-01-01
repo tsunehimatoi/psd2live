@@ -21,8 +21,10 @@ import io.github.psd2live.ui.utils.toImageBitmapFast
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.*
+import io.github.psd2live.rig.edit.MeshEdgeRole
 import io.github.psd2live.rig.edit.MeshElement
 import io.github.psd2live.rig.edit.MeshManualOps
+import io.github.psd2live.rig.edit.MeshMeshingOps
 import io.github.psd2live.rig.edit.MeshShapes
 import io.github.psd2live.rig.edit.MeshTopology
 import io.github.psd2live.rig.edit.MeshRefinementOps
@@ -148,10 +150,14 @@ internal enum class CanvasTool(val action: ShortcutAction) {
     /** Region subdivide: a radius brush over the mesh's edges. */
     SUBDIVIDE(ShortcutAction.TOOL_SUBDIVIDE),
     /**
-     * The point tool, with a [meshPointMode]: points (click or stroke to add vertices, drag them, Shift-click to
-     * connect, Alt-click to delete) or a line (click anchors along it, every two joined by an edge, commit with Enter).
+     * Pure Add Vertex & Connect Edge tool: click empty/edge to place a vertex (dashed automatic fill),
+     * chain or drag vertex→vertex / vertex→point to create a SOLID `User` edge, Ctrl+click dashed edge to lock SOLID.
      */
     MESH_POINT(ShortcutAction.TOOL_MESH_POINT),
+    /** Dedicated Mesh Delete tool (Click delete or Eraser brush): deleting vertices instantly shows dashed auto-fill. */
+    MESH_DELETE(ShortcutAction.TOOL_MESH_DELETE),
+    /** Dedicated Crease Knife tool: multi-segment polyline cut producing SOLID `User` edges. */
+    MESH_KNIFE(ShortcutAction.TOOL_KNIFE),
     /** PS-pen Bezier ArtMesh split tool: draws cut curves with per-line L/R feather & overlap and splits into multiple ArtMeshes. */
     ARTMESH_SPLIT(ShortcutAction.TOOL_ARTMESH_SPLIT),
     /** Paints a simulation vertex group (pin, stiffness, goal...) on the edited meshes. */
@@ -193,6 +199,33 @@ internal enum class SelectionStyle { BOX, LASSO }
 
 /** Operating mode for [CanvasTool.INFLATE]: fixed-point radial pin vs freehand stroke brush. */
 internal enum class InflateMode { PIN, BRUSH }
+
+/** Sub-modes of [CanvasTool.MESH_DELETE]: precision click deletion vs Cubism-style brush eraser. */
+internal enum class MeshDeleteSubTool(val labelKey: String) {
+    CLICK("editor.meshDelete.click"),
+    ERASER("editor.meshDelete.eraser"),
+}
+
+/** Independent brush tuning preset domains so tuning one tool family never clobbers another. */
+internal enum class BrushPresetDomain { DEFORM, WEIGHT, GLUE, SUBDIVIDE, MESH_DELETE }
+
+internal data class BrushPresetValues(
+    val radius: Float,
+    val strength: Float,
+    val hardness: Float,
+    val brushShape: BrushShape,
+    val brushFalloff: BrushFalloff,
+    val brushAngle: Float,
+)
+
+internal fun brushPresetDomainOf(tool: CanvasTool): BrushPresetDomain? = when (tool) {
+    CanvasTool.BRUSH, CanvasTool.SMOOTH, CanvasTool.INFLATE, CanvasTool.BRUSH_SELECT -> BrushPresetDomain.DEFORM
+    CanvasTool.WEIGHT_PAINT, CanvasTool.WEIGHT_GRADIENT -> BrushPresetDomain.WEIGHT
+    CanvasTool.GLUE -> BrushPresetDomain.GLUE
+    CanvasTool.SUBDIVIDE -> BrushPresetDomain.SUBDIVIDE
+    CanvasTool.MESH_DELETE -> BrushPresetDomain.MESH_DELETE
+    else -> null
+}
 
 /** Interactive handle of the fixed-point radial Inflate/Deflate pin gizmo. */
 internal enum class InflatePinHandle { NONE, CENTER, RADIUS_RING, STRENGTH_HANDLE }
@@ -359,7 +392,9 @@ internal val PAINT_BRUSH_TOOLS = setOf(
 )
 
 /** The topology actions the editor builds before sending, so a refusal reads as the op's own notice. */
-private val MANUAL_TOPOLOGY = setOf("add_points", "delete_edges", "retriangulate", "connect", "delete")
+private val MANUAL_TOPOLOGY = setOf(
+    "add_points", "insert_connected", "constrain_edge", "delete_edges", "release_edges", "retriangulate", "reconnect", "connect", "delete",
+)
 
 /** Above this many triangles the editor leaves the hand-placement pre-check to the reducer, off the UI thread. */
 private const val PREJUDGE_TRIANGLES = 3000
@@ -380,7 +415,8 @@ internal val TOOLBAR_TOOL_ORDER = listOf(
     CanvasTool.SELECT, CanvasTool.TRANSFORM, CanvasTool.LASSO_SELECT, CanvasTool.BRUSH_SELECT,
     CanvasTool.BRUSH, CanvasTool.SMOOTH, CanvasTool.INFLATE,
     CanvasTool.SKELETON_POSE, CanvasTool.SKELETON_EDIT,
-    CanvasTool.MESH_POINT, CanvasTool.SUBDIVIDE, CanvasTool.GLUE, CanvasTool.ARTMESH_SPLIT,
+    CanvasTool.MESH_POINT, CanvasTool.MESH_DELETE, CanvasTool.MESH_KNIFE,
+    CanvasTool.SUBDIVIDE, CanvasTool.GLUE, CanvasTool.ARTMESH_SPLIT,
     CanvasTool.INTERIOR, CanvasTool.FEATURE,
     CanvasTool.WEIGHT_PAINT, CanvasTool.WEIGHT_GRADIENT, CanvasTool.SIM_OBSTACLE, CanvasTool.SIM_COLLISION_PAINT, CanvasTool.SIM_TEXTURE_DIRECTION,
     CanvasTool.PAINT_BRUSH, CanvasTool.PAINT_PENCIL, CanvasTool.PAINT_ERASER, CanvasTool.PAINT_BLUR,
@@ -396,10 +432,6 @@ internal fun toolbarRows(mode: EditHierarchyMode): List<List<CanvasTool>> =
 /**
  * The left toolbar's palette for [mode], in groups the toolbar separates with rules. The creation tools are not part
  * of it: they arm a placement rather than a mode's tool, and follow it in object mode ([toolbarRows]).
- *
- * Object mode is the one without the vertex tools. Deform mode edits points without changing topology.
- * Edit mode handles mesh topology (points and lines / subdivide). Simulate paints the simulation's vertex groups,
- * Skeleton poses or reshapes the armature, and Paint replaces layer pixels.
  */
 internal fun toolbarGroups(mode: EditHierarchyMode): List<List<CanvasTool>> = when (mode) {
     EditHierarchyMode.SELECT, EditHierarchyMode.DEFORM -> listOf(
@@ -409,9 +441,9 @@ internal fun toolbarGroups(mode: EditHierarchyMode): List<List<CanvasTool>> = wh
     )
     EditHierarchyMode.EDIT -> listOf(
         listOf(CanvasTool.SELECT, CanvasTool.LASSO_SELECT, CanvasTool.BRUSH_SELECT),
-        listOf(CanvasTool.BRUSH, CanvasTool.SMOOTH, CanvasTool.INFLATE),
-        listOf(CanvasTool.MESH_POINT, CanvasTool.SUBDIVIDE, CanvasTool.GLUE),
-        listOf(CanvasTool.ARTMESH_SPLIT),
+        listOf(CanvasTool.MESH_POINT, CanvasTool.MESH_DELETE, CanvasTool.MESH_KNIFE),
+        listOf(CanvasTool.SUBDIVIDE, CanvasTool.BRUSH, CanvasTool.SMOOTH, CanvasTool.INFLATE),
+        listOf(CanvasTool.ARTMESH_SPLIT, CanvasTool.GLUE),
     )
     EditHierarchyMode.SIMULATE -> listOf(
         listOf(CanvasTool.WEIGHT_PAINT, CanvasTool.WEIGHT_GRADIENT, CanvasTool.SIM_OBSTACLE, CanvasTool.SIM_COLLISION_PAINT, CanvasTool.SIM_TEXTURE_DIRECTION),
@@ -1665,6 +1697,14 @@ internal class CanvasEditor(
             cancelInflatePin()
             return EscapeStage.CANCEL_GESTURE
         }
+        if (tool == CanvasTool.MESH_POINT && (meshAddChainVertex != null || meshAddDragStartVertex != null)) {
+            meshAddChainVertex = null
+            meshAddDragStartVertex = null
+            meshAddDragCurrent = null
+            meshAddPreviewBlocked = false
+            notifyOverlayDraw()
+            return EscapeStage.CANCEL_GESTURE
+        }
         val hasActiveDraftOrGesture = inGesture || adjustingBrush || drawingPath ||
             draft.isNotEmpty() || knifeDraft.isNotEmpty() || marquee.isNotEmpty() ||
             poseDrag != null || paintTransform != null || paintSelectDraft.isNotEmpty() ||
@@ -1754,14 +1794,19 @@ internal class CanvasEditor(
         val source = editSource
         val target = source?.let { target(it, selectedLayerId, selectedDeformerId) }
         val hintKey = when {
-            tool == CanvasTool.MESH_POINT -> meshPointMode.hintKey
-            tool == CanvasTool.ARTMESH_SPLIT -> "editor.split.hint"
+            tool == CanvasTool.MESH_POINT -> "editor.meshPointHint"
+            tool == CanvasTool.MESH_DELETE -> if (meshDeleteSubTool == MeshDeleteSubTool.ERASER) "editor.meshDelete.eraserHint" else "editor.meshDelete.clickHint"
+            tool == CanvasTool.MESH_KNIFE -> "editor.knifeGestureHint"
+            tool == CanvasTool.ARTMESH_SPLIT -> if (splitSession?.selectedCurve == null) "editor.split.drawHint" else "editor.split.hint"
             tool == CanvasTool.SUBDIVIDE -> "editor.subdivideHint"
             tool == CanvasTool.SELECT && target?.kind == "rotation" -> "editor.rotationGestureHint"
             tool == CanvasTool.CREATE_DEFORM_PATH -> "editor.pathHint"
-            tool == CanvasTool.INFLATE -> "editor.inflateHint"
+            tool == CanvasTool.INFLATE -> if (inflateMode == InflateMode.BRUSH && isRigMode) "editor.brush.switchTargetHint" else "editor.inflateHint"
+            tool in DEFORM_BRUSH_TOOLS && isRigMode -> "editor.brush.switchTargetHint"
             tool == CanvasTool.WEIGHT_PAINT -> "editor.weightHint"
             tool == CanvasTool.WEIGHT_GRADIENT -> "editor.weightGradientHint"
+            tool == CanvasTool.SKELETON_EDIT -> skeletonEditSubTool.hintKey
+            tool == CanvasTool.PAINT_TRANSFORM -> if (paintTransform == null) "editor.paintTransform.start" else "editor.paintTransform.hint"
             hierarchyMode == EditHierarchyMode.PAINT -> "editor.paintHint"
             hierarchyMode == EditHierarchyMode.SELECT && tool == CanvasTool.SELECT -> "editor.objectHint"
             hierarchyMode == EditHierarchyMode.EDIT && tool == CanvasTool.SELECT &&
@@ -2237,6 +2282,36 @@ internal class CanvasEditor(
     var brushAspect by mutableStateOf(1f)
     /** How the deform brushes fade from core to rim. */
     var brushFalloff by mutableStateOf(BrushFalloff.SMOOTH)
+    /** Independent per-domain brush presets so tuning Deform / Weight / Glue / Subdivide / Mesh Delete stay isolated. */
+    private val brushPresetsByDomain = mutableMapOf<BrushPresetDomain, BrushPresetValues>()
+    private var activeBrushPresetDomain: BrushPresetDomain = BrushPresetDomain.DEFORM
+
+    private fun switchBrushPresetDomain(nextTool: CanvasTool) {
+        val nextDomain = brushPresetDomainOf(nextTool) ?: return
+        if (nextDomain == activeBrushPresetDomain) return
+        brushPresetsByDomain[activeBrushPresetDomain] = BrushPresetValues(
+            radius = radius,
+            strength = strength,
+            hardness = hardness,
+            brushShape = brushShape,
+            brushFalloff = brushFalloff,
+            brushAngle = brushAngle,
+        )
+        activeBrushPresetDomain = nextDomain
+        val saved = brushPresetsByDomain[nextDomain] ?: when (nextDomain) {
+            BrushPresetDomain.DEFORM -> BrushPresetValues(48f, 0.5f, 0.35f, BrushShape.CIRCLE, BrushFalloff.SMOOTH, 0f)
+            BrushPresetDomain.WEIGHT -> BrushPresetValues(40f, 0.5f, 0.35f, BrushShape.CIRCLE, BrushFalloff.SMOOTH, 0f)
+            BrushPresetDomain.GLUE -> BrushPresetValues(40f, 0.5f, 0.35f, BrushShape.CIRCLE, BrushFalloff.SMOOTH, 0f)
+            BrushPresetDomain.SUBDIVIDE -> BrushPresetValues(36f, 0.5f, 0.35f, BrushShape.CIRCLE, BrushFalloff.SMOOTH, 0f)
+            BrushPresetDomain.MESH_DELETE -> BrushPresetValues(28f, 0.5f, 0.35f, BrushShape.CIRCLE, BrushFalloff.SMOOTH, 0f)
+        }
+        radius = saved.radius
+        strength = saved.strength
+        hardness = saved.hardness
+        brushShape = saved.brushShape
+        brushFalloff = saved.brushFalloff
+        brushAngle = saved.brushAngle
+    }
     /** The deform brushes only reach what is joined by edges to the part under the pointer. */
     var connectedOnly by mutableStateOf(false)
     /** Persistent direction toggle for the inflate brush; flipped by the options-bar chip and live Alt. */
@@ -2573,21 +2648,73 @@ internal class CanvasEditor(
         get() { flushPendingHover(); return knifeSnapKindBacking }
         set(value) { if (knifeSnapKindBacking != value) { knifeSnapKindBacking = value; notifyOverlayDraw() } }
 
-    /** Which face of the point tool is in hand. Its keys arm both the face and the tool. */
+    /** Legacy face accessor synced with [CanvasTool.MESH_POINT] vs [CanvasTool.MESH_KNIFE]. */
     var meshPointMode by mutableStateOf(MeshPointMode.POINT)
         private set
 
-    /** Takes [mode] in hand. The tool follows, so a face's chord is enough to start with it; a line being drawn is dropped. */
+    /** Activates either [CanvasTool.MESH_POINT] (Add/Connect) or [CanvasTool.MESH_KNIFE] (Knife Cut). */
     fun selectMeshPointMode(mode: MeshPointMode) {
         meshPointMode = mode
-        activateTool(CanvasTool.MESH_POINT)
+        activateTool(if (mode == MeshPointMode.LINE) CanvasTool.MESH_KNIFE else CanvasTool.MESH_POINT)
     }
 
-    /** Whether the point tool is drawing lines: anchors joined by edges, committed with Enter (journalled as `knife`). */
-    val knifing: Boolean get() = tool == CanvasTool.MESH_POINT && meshPointMode == MeshPointMode.LINE
+    /** Whether the dedicated Crease Knife tool is in hand. */
+    val knifing: Boolean get() = tool == CanvasTool.MESH_KNIFE
 
-    /** Whether the point tool is laying points one click or stroke at a time (journalled as `add_points`). */
-    private val pointing: Boolean get() = tool == CanvasTool.MESH_POINT && meshPointMode == MeshPointMode.POINT
+    /** Whether the dedicated Add Vertex & Connect Edge tool is in hand. */
+    private val pointing: Boolean get() = tool == CanvasTool.MESH_POINT
+
+    /** Active chain anchor vertex in [CanvasTool.MESH_POINT]; Esc clears it without leaving the tool. */
+    var meshAddChainVertex by mutableStateOf<Int?>(null)
+    /** When true, clicking empty canvas / another vertex in [CanvasTool.MESH_POINT] auto-connects from [meshAddChainVertex] as a SOLID edge. */
+    var meshAddAutoChain by mutableStateOf(true)
+    /** Start vertex while dragging a live SOLID edge from an existing vertex in [CanvasTool.MESH_POINT]. */
+    var meshAddDragStartVertex by mutableStateOf<Int?>(null)
+        private set
+    @Volatile private var meshAddDragCurrentBacking: Offset? = null
+    var meshAddDragCurrent: Offset?
+        get() { flushPendingHover(); return meshAddDragCurrentBacking }
+        set(value) { if (meshAddDragCurrentBacking != value) { meshAddDragCurrentBacking = value; notifyOverlayDraw() } }
+    @Volatile private var meshAddPreviewBlockedBacking: Boolean = false
+    var meshAddPreviewBlocked: Boolean
+        get() { flushPendingHover(); return meshAddPreviewBlockedBacking }
+        set(value) { if (meshAddPreviewBlockedBacking != value) { meshAddPreviewBlockedBacking = value; notifyOverlayDraw() } }
+    @Volatile private var meshAddHoveredEdgeBacking: MeshElement.Edge? = null
+    var meshAddHoveredEdge: MeshElement.Edge?
+        get() { flushPendingHover(); return meshAddHoveredEdgeBacking }
+        set(value) { if (meshAddHoveredEdgeBacking != value) { meshAddHoveredEdgeBacking = value; notifyOverlayDraw() } }
+    private var meshAddPressPos: Offset = Offset.Zero
+    private var meshAddPressShift: Boolean = false
+    private var meshAddPressCtrl: Boolean = false
+    private var meshAddDragMoved: Boolean = false
+
+    /** Dedicated Mesh Delete sub-mode (Click Delete vs Eraser Brush). */
+    var meshDeleteSubTool by mutableStateOf(MeshDeleteSubTool.CLICK)
+    @Volatile private var meshDeleteHoveredVertexBacking: Int? = null
+    var meshDeleteHoveredVertex: Int?
+        get() { flushPendingHover(); return meshDeleteHoveredVertexBacking }
+        set(value) { if (meshDeleteHoveredVertexBacking != value) { meshDeleteHoveredVertexBacking = value; notifyOverlayDraw() } }
+    @Volatile private var meshDeleteHoveredEdgeBacking: MeshElement.Edge? = null
+    var meshDeleteHoveredEdge: MeshElement.Edge?
+        get() { flushPendingHover(); return meshDeleteHoveredEdgeBacking }
+        set(value) { if (meshDeleteHoveredEdgeBacking != value) { meshDeleteHoveredEdgeBacking = value; notifyOverlayDraw() } }
+    @Volatile private var meshDeleteHoveredEdgeRoleBacking: MeshEdgeRole? = null
+    var meshDeleteHoveredEdgeRole: MeshEdgeRole?
+        get() { flushPendingHover(); return meshDeleteHoveredEdgeRoleBacking }
+        set(value) { if (meshDeleteHoveredEdgeRoleBacking != value) { meshDeleteHoveredEdgeRoleBacking = value; notifyOverlayDraw() } }
+    @Volatile private var meshEraserVerticesBacking: Set<Int> = emptySet()
+    var meshEraserVertices: Set<Int>
+        get() { flushPendingHover(); return meshEraserVerticesBacking }
+        set(value) { if (meshEraserVerticesBacking != value) { meshEraserVerticesBacking = value; notifyOverlayDraw() } }
+    @Volatile private var meshEraserEdgesBacking: Set<MeshElement.Edge> = emptySet()
+    var meshEraserEdges: Set<MeshElement.Edge>
+        get() { flushPendingHover(); return meshEraserEdgesBacking }
+        set(value) { if (meshEraserEdgesBacking != value) { meshEraserEdgesBacking = value; notifyOverlayDraw() } }
+    private var meshErasing = false
+    private var meshDeleteClickPending = false
+    private var meshDeletePressPos: Offset = Offset.Zero
+    private var meshDeletePressVertex: Int? = null
+    private var meshDeletePressEdge: MeshElement.Edge? = null
 
     fun undoDraftPoint() {
         if (busy) return
@@ -4007,6 +4134,12 @@ internal class CanvasEditor(
         knifeDraft = emptyList(); knifeDrawableId = null; subdividing = false; subdivideEdges = emptySet()
         knifeHover = null; knifeSnapKind = null
         pointStroking = false; pointStroke = emptyList()
+        meshAddChainVertex = null; meshAddDragStartVertex = null; meshAddDragCurrent = null
+        meshAddPreviewBlocked = false; meshAddHoveredEdge = null; meshAddDragMoved = false
+        meshErasing = false; meshDeleteClickPending = false
+        meshDeletePressVertex = null; meshDeletePressEdge = null
+        meshDeleteHoveredVertex = null; meshDeleteHoveredEdge = null; meshDeleteHoveredEdgeRole = null
+        meshEraserVertices = emptySet(); meshEraserEdges = emptySet()
         splitDragState = null
         splitSession?.finishCurrentCurve()
         placementInput = null; knifeInput = null; pathInput = null
@@ -4075,7 +4208,10 @@ internal class CanvasEditor(
         // Another tool puts a free transform in hand down where it is, as Photoshop's Apply does.
         if (resolved != CanvasTool.PAINT_TRANSFORM) applyPaintTransform()
         cancel()
+        switchBrushPresetDomain(resolved)
         tool = resolved
+        if (resolved == CanvasTool.MESH_POINT) meshPointMode = MeshPointMode.POINT
+        else if (resolved == CanvasTool.MESH_KNIFE) meshPointMode = MeshPointMode.LINE
         error = null
         // Warp Level 2 + Level 1 coexistence: activating a deform brush or vertex marquee on a Level-2-only Warp
         // automatically enables Level 1 so the user can sculpt/select lattice vertices immediately.
@@ -4888,7 +5024,7 @@ internal class CanvasEditor(
         tool in SKELETON_TOOLS -> EditHierarchyMode.SKELETON
         tool in PAINT_TOOLS -> EditHierarchyMode.PAINT
         tool in WEIGHT_TOOLS || tool == CanvasTool.SIM_OBSTACLE || tool == CanvasTool.SIM_COLLISION_PAINT || tool == CanvasTool.SIM_TEXTURE_DIRECTION -> EditHierarchyMode.SIMULATE
-        tool == CanvasTool.SUBDIVIDE || tool == CanvasTool.MESH_POINT || tool == CanvasTool.ARTMESH_SPLIT -> EditHierarchyMode.EDIT
+        tool == CanvasTool.SUBDIVIDE || tool == CanvasTool.MESH_POINT || tool == CanvasTool.MESH_DELETE || tool == CanvasTool.MESH_KNIFE || tool == CanvasTool.ARTMESH_SPLIT -> EditHierarchyMode.EDIT
         else -> EditHierarchyMode.DEFORM
     }
 
@@ -5067,6 +5203,8 @@ internal class CanvasEditor(
             hoveredVertex = null; hoveredMeshVertex = null
             hoveredPathPoint = null
             hoveredHandle = BoundingHandle.NONE
+            meshDeleteHoveredVertex = null; meshDeleteHoveredEdge = null; meshDeleteHoveredEdgeRole = null
+            meshAddHoveredEdge = null; meshAddPreviewBlocked = false
             placementHover = BoundingHandle.NONE
             hoveredBezierAnchor = null
             hoveredBezierHandle = null
@@ -5558,7 +5696,10 @@ internal class CanvasEditor(
             target()?.takeIf { it.kind == "mesh" }?.let { knifeAnchor(pos, it, viewport, shift) }
         }
         if (pointing && !dragging) {
-            target()?.takeIf { it.kind == "mesh" }?.let { pointSpot(pos, it, viewport, hover = true) }
+            target()?.takeIf { it.kind == "mesh" }?.let { hoverMeshAdd(pos, it, viewport) }
+        }
+        if (tool == CanvasTool.MESH_DELETE && !dragging) {
+            target()?.takeIf { it.kind == "mesh" }?.let { hoverMeshDelete(pos, it, viewport) }
         }
         if (tool == CanvasTool.ARTMESH_SPLIT && !dragging) {
             hoverArtMeshSplit(pos, viewport)
@@ -5710,11 +5851,11 @@ internal class CanvasEditor(
                             return
                         }
                     }
-                    if (tool == CanvasTool.SELECT || tool == CanvasTool.TRANSFORM) {
+                    if (tool == CanvasTool.SELECT || tool == CanvasTool.TRANSFORM || tool in DEFORM_BRUSH_TOOLS) {
                         hoveredOtherArtMeshLayer(pos, viewport)?.let { other ->
                             hoveredPick = HierarchyPick(layerId = other)
                             isHoveringObject = true
-                            setHoveredItem(other, null)
+                            if (tool !in DEFORM_BRUSH_TOOLS) setHoveredItem(other, null)
                         }
                     }
                 } else if (t != null && t.kind == "rotation") {
@@ -5741,12 +5882,33 @@ internal class CanvasEditor(
                 hoveredPick = pick
                 isHoveringObject = pick != null
                 setHoveredItem(pick?.layerId, pick?.deformerId)
+            } else if (tool in DEFORM_BRUSH_TOOLS) {
+                if (t != null) updatePointHover(pos, viewport, t)
+                hoveredOtherArtMeshLayer(pos, viewport)?.let { other ->
+                    hoveredPick = HierarchyPick(layerId = other)
+                    isHoveringObject = true
+                }
             } else if (tool in SELECTION_TOOLS) {
                 val hit = layerCandidates(pos, viewport).firstOrNull()
                 isHoveringObject = hit != null
                 setHoveredItem(hit, null)
             } else if (t != null) {
                 updatePointHover(pos, viewport, t)
+            }
+            return
+        }
+
+        if (hierarchyMode == EditHierarchyMode.SIMULATE && tool in WEIGHT_TOOLS) {
+            hoveredOtherArtMeshLayer(pos, viewport)?.let { other ->
+                hoveredPick = HierarchyPick(layerId = other)
+                isHoveringObject = true
+            }
+            return
+        }
+        if (hierarchyMode == EditHierarchyMode.PAINT && tool in PAINT_BRUSH_TOOLS) {
+            hoveredOtherArtMeshLayer(pos, viewport)?.let { other ->
+                hoveredPick = HierarchyPick(layerId = other)
+                isHoveringObject = true
             }
             return
         }
@@ -5913,9 +6075,9 @@ internal class CanvasEditor(
         if (tool in CREATION_TOOLS) {
             return if (tool == CanvasTool.GLUE) hand else cross
         }
-        if (tool == CanvasTool.BRUSH_SELECT || tool in DEFORM_BRUSH_TOOLS || tool == CanvasTool.SUBDIVIDE || knifing) return cross
-        // Over a vertex the point tool grabs, like the select tool; anywhere else it lays a new point.
-        if (pointing) return if (knifeSnapKind == "vertex") hand else cross
+        if (tool == CanvasTool.BRUSH_SELECT || tool in DEFORM_BRUSH_TOOLS || tool == CanvasTool.SUBDIVIDE || knifing || tool == CanvasTool.MESH_DELETE) return cross
+        // Pure Add/Connect tool always aims with a crisp crosshair (never pretends to be a grab arrow).
+        if (pointing) return cross
         if (tool == CanvasTool.LASSO_SELECT) return cross
         // Painting gets no crosshair: the cursor is exactly where the tip ring already is, and a cross
         // over the pixels being judged is worse than no mark at all.
@@ -6238,6 +6400,37 @@ internal class CanvasEditor(
             !onKey(t, key) -> tr("editor.keyform.offKey")
             else -> null
         }
+    }
+
+    /** True when the current Rig target has bound parameters and the pose sits between keys. */
+    fun isTargetOffKey(): Boolean {
+        if (!isRigMode) return false
+        val (t, key) = keyformTarget() ?: return false
+        return t.geometry.axes.isNotEmpty() && !onKey(t, key)
+    }
+
+    /** Snaps the selected Rig target's parameters to the nearest keyframe coordinate. */
+    fun snapSelectedTargetToNearestKey() {
+        val t = selectionTarget() ?: return
+        snapEditToNearestKeys(t.kind, t.id) {}
+    }
+
+    /** Ancestor deformer IDs from the current selection target upward toward the root. */
+    fun ancestorDeformersOfTarget(): List<String> {
+        val t = selectionTarget() ?: return emptyList()
+        val byId = model.deformers.associateBy { it.id }
+        val start = when (t.kind) {
+            "mesh" -> model.drawables.firstOrNull { it.id.raw == t.id }?.parentDeformerId
+            else -> byId[DeformerId(t.id)]?.parent
+        }
+        val out = ArrayList<String>()
+        var cur = start
+        var guard = model.deformers.size
+        while (cur != null && guard-- > 0) {
+            out += cur.raw
+            cur = byId[cur]?.parent
+        }
+        return out
     }
 
     /** The points a keyform tool keeps to: the picked ones, but none of a warp's without the vertex level or of a rotation. */
@@ -6713,7 +6906,7 @@ internal class CanvasEditor(
             if (anchors.isNotEmpty()) put("anchors", CanvasTopology.encodeAnchors(anchors)) })) {
             vertices = select ?: CanvasTopology.selectedVertices(outcome)
             selectedEdges = emptySet(); selectedFaces = emptySet()
-            topologyFills = CanvasTopology.createdFaces(outcome).takeIf { it.isNotEmpty() }?.let { TopologyFill(t.id, it) }
+            topologyFills = null
         }
     }
 
@@ -6762,36 +6955,255 @@ internal class CanvasEditor(
         return Offset(2f * axis - pos.x, pos.y)
     }
 
-    private fun pressMeshPoint(pos: Offset, t: CanvasTarget, viewport: CanvasViewport, shift: Boolean, alt: Boolean) {
+    private fun wouldCrossSolidEdge(mesh: DrawableMesh, t: CanvasTarget, viewport: CanvasViewport, fromVertex: Int, toScreen: Offset): Boolean {
+        val pts = screen(t.geometry.points, t, viewport)
+        val a = pts.getOrNull(fromVertex) ?: return false
+        val roles = MeshMeshingOps.classifyEdges(mesh.indices, mesh.meshing)
+        fun orient(p: Offset, q: Offset, r: Offset): Float = (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x)
+        for ((edge, role) in roles) {
+            if (role != MeshEdgeRole.BOUNDARY && role != MeshEdgeRole.USER) continue
+            if (edge.endpointLow == fromVertex || edge.endpointHigh == fromVertex) continue
+            val c = pts.getOrNull(edge.endpointLow) ?: continue
+            val d = pts.getOrNull(edge.endpointHigh) ?: continue
+            val o1 = orient(a, toScreen, c); val o2 = orient(a, toScreen, d)
+            val o3 = orient(c, d, a); val o4 = orient(c, d, toScreen)
+            if (((o1 > 1e-3f && o2 < -1e-3f) || (o1 < -1e-3f && o2 > 1e-3f)) &&
+                ((o3 > 1e-3f && o4 < -1e-3f) || (o3 < -1e-3f && o4 > 1e-3f))
+            ) return true
+        }
+        return false
+    }
+
+    private fun hoverMeshAdd(pos: Offset, t: CanvasTarget, viewport: CanvasViewport) {
+        val spot = pointSpot(pos, t, viewport, hover = true)
+        meshAddHoveredEdge = (spot as? PointSpot.Edge)?.edge
+        val origin = meshAddDragStartVertex ?: if (meshAddAutoChain) meshAddChainVertex else null
+        val mesh = editSource?.drawables?.firstOrNull { it.id.raw == t.id }?.mesh
+        val hoverPt = knifeHover ?: pos
+        meshAddPreviewBlocked = origin != null && mesh != null && origin in 0 until mesh.vertexCount &&
+            (spot !is PointSpot.Vertex || spot.index != origin) &&
+            wouldCrossSolidEdge(mesh, t, viewport, origin, hoverPt)
+    }
+
+    private fun hoverMeshDelete(pos: Offset, t: CanvasTarget, viewport: CanvasViewport) {
+        val mesh = editSource?.drawables?.firstOrNull { it.id.raw == t.id }?.mesh
+        if (meshDeleteSubTool == MeshDeleteSubTool.ERASER) {
+            meshDeleteHoveredVertex = null; meshDeleteHoveredEdge = null; meshDeleteHoveredEdgeRole = null
+            val r = (radius * viewport.scale).toFloat()
+            val pts = screen(t.geometry.points, t, viewport)
+            meshEraserVertices = pts.indices.filterTo(LinkedHashSet()) { (pts[it] - pos).getDistance() <= r }
+            val roles = mesh?.let { MeshMeshingOps.classifyEdges(it.indices, it.meshing) }.orEmpty()
+            meshEraserEdges = edgesWithin(pos, pos, t, viewport).filterTo(LinkedHashSet()) { e ->
+                val role = roles[e]
+                role == MeshEdgeRole.USER || role == MeshEdgeRole.SUPPORT || role == MeshEdgeRole.BOUNDARY
+            }
+            return
+        }
+        meshEraserVertices = emptySet(); meshEraserEdges = emptySet()
+        val spot = pointSpot(pos, t, viewport, hover = true)
+        when (spot) {
+            is PointSpot.Vertex -> {
+                meshDeleteHoveredVertex = spot.index
+                meshDeleteHoveredEdge = null
+                meshDeleteHoveredEdgeRole = null
+            }
+            is PointSpot.Edge -> {
+                meshDeleteHoveredVertex = null
+                meshDeleteHoveredEdge = spot.edge
+                meshDeleteHoveredEdgeRole = mesh?.let { MeshMeshingOps.classifyEdges(it.indices, it.meshing)[spot.edge] }
+            }
+            is PointSpot.Free -> {
+                meshDeleteHoveredVertex = null
+                meshDeleteHoveredEdge = null
+                meshDeleteHoveredEdgeRole = null
+            }
+        }
+    }
+
+    /** Auto-Reconnect: preserves Boundary + all User solid edges and retriangulates Automatic edges cleanly. */
+    fun reconnectMesh() {
+        topology("reconnect", picked = emptySet())
+    }
+
+    private fun pressMeshPoint(pos: Offset, t: CanvasTarget, viewport: CanvasViewport, shift: Boolean, alt: Boolean, ctrl: Boolean) {
         val spot = pointSpot(pos, t, viewport)
         val twin = if (pointMirror) pointSpot(mirrored(pos, t, viewport), t, viewport) else null
+        val mesh = editSource?.drawables?.firstOrNull { it.id.raw == t.id }?.mesh
+        // Validate stale chain vertex index against current mesh.
+        if (mesh != null && meshAddChainVertex != null && meshAddChainVertex!! !in 0 until mesh.vertexCount) {
+            meshAddChainVertex = null
+        }
         when {
+            // Alt+Click: quick Cubism-style delete without leaving Add/Connect tool.
             alt && spot is PointSpot.Vertex -> {
                 val removed = setOf(spot.index) + setOfNotNull((twin as? PointSpot.Vertex)?.index)
+                meshAddChainVertex = null
                 topology("delete", picked = removed)
             }
             alt && spot is PointSpot.Edge -> {
                 val edges = setOf(spot.edge) + setOfNotNull((twin as? PointSpot.Edge)?.edge)
-                topology("delete_edges", picked = emptySet(), edges = edges)
+                topology("release_edges", picked = emptySet(), edges = edges)
             }
             alt -> Unit
-            shift && spot is PointSpot.Vertex && vertices.size == 1 && spot.index !in vertices -> {
-                // Connecting walks on from the vertex just reached, so Shift-clicks draw a chain of edges.
-                topology("connect", picked = setOf(vertices.single(), spot.index), select = setOf(spot.index))
+            // Ctrl+Click on an existing edge: lock DASHED automatic edge straight into a SOLID User edge.
+            ctrl && spot is PointSpot.Edge -> {
+                topology("constrain_edge", picked = setOf(spot.edge.endpointLow, spot.edge.endpointHigh), select = emptySet())
             }
+            // Press on an existing vertex: start live edge-drag (or click to chain/anchor on release).
             spot is PointSpot.Vertex -> {
-                vertices = if (shift) vertices + spot.index else if (spot.index in vertices) vertices else setOf(spot.index)
-                selectedEdges = emptySet(); selectedFaces = emptySet()
-                if (shift) return
-                val source = editSource ?: return
-                // The select tool's grab: glued partners move with the point instead of tearing off.
-                beginTransformDrag(source, transformTargets(source), BoundingHandle.BODY,
-                    if (editsMeshes()) selectionFrame(viewport) else transformFrame(viewport), viewport)
-            }
-            else -> {
+                meshAddDragStartVertex = spot.index
+                meshAddDragCurrent = pos
+                meshAddPressPos = pos
+                meshAddPressShift = shift
+                meshAddPressCtrl = ctrl
+                meshAddDragMoved = false
                 targetAtPress = t; original = model; dragging = true
-                pointStroking = true
-                pointStroke = listOf(pos)
+                vertices = setOf(spot.index)
+                selectedEdges = emptySet(); selectedFaces = emptySet()
+            }
+            // Click on an existing edge or open canvas: either chain from meshAddChainVertex or place standalone vertex.
+            else -> {
+                val chainFrom = if (!ctrl && meshAddAutoChain) meshAddChainVertex else null
+                val restPt = when (spot) {
+                    is PointSpot.Edge -> spot.rest
+                    is PointSpot.Free -> spot.rest
+                    is PointSpot.Vertex -> return
+                }
+                if (chainFrom != null && !pointMirror) {
+                    val keepHub = shift
+                    val outcome = mesh?.let { runCatching {
+                        CanvasTopology.build(it, "insert_connected", setOf(chainFrom), listOf(restPt)) {
+                            editSource?.let { s -> CanvasTopology.shapes(s, DrawableId(t.id)) } ?: MeshShapes()
+                        }
+                    }.getOrNull() }
+                    val newV = outcome?.newElements?.filterIsInstance<MeshElement.Vertex>()?.firstOrNull()?.index
+                    topology("insert_connected", picked = setOf(chainFrom), anchors = listOf(restPt), select = newV?.let(::setOf))
+                    if (newV != null) meshAddChainVertex = if (keepHub) chainFrom else newV
+                } else {
+                    val twinAnchor = when (twin) {
+                        is PointSpot.Edge -> twin.rest
+                        is PointSpot.Free -> twin.rest
+                        else -> null
+                    }
+                    val anchors = listOfNotNull(restPt, twinAnchor)
+                    val outcome = mesh?.let { runCatching {
+                        CanvasTopology.build(it, "add_points", emptySet(), anchors) {
+                            editSource?.let { s -> CanvasTopology.shapes(s, DrawableId(t.id)) } ?: MeshShapes()
+                        }
+                    }.getOrNull() }
+                    val newV = outcome?.newElements?.filterIsInstance<MeshElement.Vertex>()?.firstOrNull()?.index
+                    topology("add_points", picked = emptySet(), anchors = anchors, select = newV?.let(::setOf))
+                    if (newV != null) meshAddChainVertex = newV
+                }
+            }
+        }
+    }
+
+    private fun releaseMeshAdd(viewport: CanvasViewport) {
+        val startV = meshAddDragStartVertex ?: return
+        val endPos = meshAddDragCurrent ?: meshAddPressPos
+        val movedDrag = meshAddDragMoved
+        val shift = meshAddPressShift
+        val ctrl = meshAddPressCtrl
+        val t = targetAtPress ?: target()
+        meshAddDragStartVertex = null
+        meshAddDragCurrent = null
+        meshAddPreviewBlocked = false
+        meshAddDragMoved = false
+        dragging = false
+        targetAtPress = null; original = null
+        if (t == null || t.kind != "mesh" || !editable) return
+
+        val mesh = editSource?.drawables?.firstOrNull { it.id.raw == t.id }?.mesh
+        if (!movedDrag) {
+            // Clicked vertex `startV` without dragging: chain-connect if auto-chain active, else set chain start.
+            val prev = meshAddChainVertex
+            if (!ctrl && meshAddAutoChain && prev != null && prev != startV) {
+                topology("constrain_edge", picked = setOf(prev, startV), select = setOf(if (shift) prev else startV))
+                meshAddChainVertex = if (shift) prev else startV
+            } else {
+                meshAddChainVertex = startV
+                vertices = setOf(startV)
+            }
+            return
+        }
+
+        // Dragged from vertex `startV` to `endPos`: establish a SOLID User edge!
+        val endSpot = pointSpot(endPos, t, viewport)
+        when (endSpot) {
+            is PointSpot.Vertex -> {
+                if (endSpot.index == startV) return
+                topology("constrain_edge", picked = setOf(startV, endSpot.index), select = setOf(if (shift) startV else endSpot.index))
+                meshAddChainVertex = if (shift) startV else endSpot.index
+            }
+            is PointSpot.Edge, is PointSpot.Free -> {
+                val restPt = if (endSpot is PointSpot.Edge) endSpot.rest else (endSpot as PointSpot.Free).rest
+                val outcome = mesh?.let { runCatching {
+                    CanvasTopology.build(it, "insert_connected", setOf(startV), listOf(restPt)) {
+                        editSource?.let { s -> CanvasTopology.shapes(s, DrawableId(t.id)) } ?: MeshShapes()
+                    }
+                }.getOrNull() }
+                val newV = outcome?.newElements?.filterIsInstance<MeshElement.Vertex>()?.firstOrNull()?.index
+                topology("insert_connected", picked = setOf(startV), anchors = listOf(restPt), select = newV?.let(::setOf))
+                if (newV != null) meshAddChainVertex = if (shift) startV else newV
+            }
+        }
+    }
+
+    private fun pressMeshDelete(pos: Offset, t: CanvasTarget, viewport: CanvasViewport) {
+        val mesh = editSource?.drawables?.firstOrNull { it.id.raw == t.id }?.mesh ?: return
+        if (meshDeleteSubTool == MeshDeleteSubTool.ERASER) {
+            targetAtPress = t; original = model; dragging = true; meshErasing = true
+            val r = (radius * viewport.scale).toFloat()
+            val pts = screen(t.geometry.points, t, viewport)
+            meshEraserVertices = pts.indices.filterTo(LinkedHashSet()) { (pts[it] - pos).getDistance() <= r }
+            val roles = MeshMeshingOps.classifyEdges(mesh.indices, mesh.meshing)
+            meshEraserEdges = edgesWithin(pos, pos, t, viewport).filterTo(LinkedHashSet()) { e ->
+                val role = roles[e]
+                role == MeshEdgeRole.USER || role == MeshEdgeRole.SUPPORT || role == MeshEdgeRole.BOUNDARY
+            }
+            return
+        }
+        val spot = pointSpot(pos, t, viewport)
+        meshDeletePressPos = pos
+        meshDeleteClickPending = true
+        meshDeletePressVertex = (spot as? PointSpot.Vertex)?.index
+        meshDeletePressEdge = (spot as? PointSpot.Edge)?.edge
+        targetAtPress = t; original = model; dragging = true
+    }
+
+    private fun releaseMeshDelete(viewport: CanvasViewport) {
+        val t = targetAtPress ?: target()
+        if (meshErasing) {
+            meshErasing = false; dragging = false
+            val verts = meshEraserVertices
+            val edges = meshEraserEdges
+            meshEraserVertices = emptySet(); meshEraserEdges = emptySet()
+            targetAtPress = null; original = null
+            if (t == null || !editable) return
+            if (verts.isNotEmpty()) topology("delete", picked = verts)
+            else if (edges.isNotEmpty()) topology("release_edges", picked = emptySet(), edges = edges)
+            return
+        }
+        if (meshDeleteClickPending) {
+            meshDeleteClickPending = false; dragging = false
+            val v = meshDeletePressVertex
+            val e = meshDeletePressEdge
+            val pressPos = meshDeletePressPos
+            val movedTooFar = (cursor?.let { (it - pressPos).getDistance() > 3f } ?: false)
+            meshDeletePressVertex = null; meshDeletePressEdge = null
+            targetAtPress = null; original = null
+            if (movedTooFar || t == null || t.kind != "mesh" || !editable) return
+            val twin = if (pointMirror) pointSpot(mirrored(pressPos, t, viewport), t, viewport) else null
+            when {
+                v != null -> {
+                    val removed = setOf(v) + setOfNotNull((twin as? PointSpot.Vertex)?.index)
+                    topology("delete", picked = removed)
+                }
+                e != null -> {
+                    val released = setOf(e) + setOfNotNull((twin as? PointSpot.Edge)?.edge)
+                    topology("release_edges", picked = emptySet(), edges = released)
+                }
             }
         }
     }
@@ -6864,7 +7276,7 @@ internal class CanvasEditor(
             knifeDraft = emptyList()
             vertices = CanvasTopology.selectedVertices(outcome)
             selectedEdges = emptySet(); selectedFaces = emptySet()
-            topologyFills = CanvasTopology.createdFaces(outcome).takeIf { it.isNotEmpty() }?.let { TopologyFill(t.id, it) }
+            topologyFills = null
         }
     }
 
@@ -8954,14 +9366,23 @@ internal class CanvasEditor(
             return true
         }
 
-        // 1c. Hand placement. A press on a vertex grabs it as the select tool does; anywhere else it starts a stroke
-        //     that lays new vertices on release. Shift connects, Alt deletes, both on the spot under the pointer.
+        // 1c. Pure Add Vertex & Connect Edge tool.
         if (pointing) {
             val t = target()
             if (hierarchyMode != EditHierarchyMode.EDIT || t == null || t.kind != "mesh") {
                 return pressFallbackObjectSelection(pos, viewport, shift, alt, ctrl)
             }
-            if (editable) pressMeshPoint(pos, t, viewport, shift, alt)
+            if (editable) pressMeshPoint(pos, t, viewport, shift, alt, ctrl)
+            return true
+        }
+
+        // 1c'. Dedicated Mesh Delete / Eraser tool.
+        if (tool == CanvasTool.MESH_DELETE) {
+            val t = target()
+            if (hierarchyMode != EditHierarchyMode.EDIT || t == null || t.kind != "mesh") {
+                return pressFallbackObjectSelection(pos, viewport, shift, alt, ctrl)
+            }
+            if (editable) pressMeshDelete(pos, t, viewport)
             return true
         }
 
@@ -9386,6 +9807,38 @@ internal class CanvasEditor(
             previous = pos
             return
         }
+        if (meshAddDragStartVertex != null) {
+            meshAddDragCurrent = pos
+            if ((pos - meshAddPressPos).getDistance() >= 4f) meshAddDragMoved = true
+            targetAtPress?.let { t -> hoverMeshAdd(pos, t, viewport) }
+            previous = pos
+            return
+        }
+        if (meshErasing) {
+            targetAtPress?.let { t ->
+                val r = (radius * viewport.scale).toFloat()
+                val pts = screen(t.geometry.points, t, viewport)
+                val hitVerts = pts.indices.filterTo(LinkedHashSet()) { idx ->
+                    val frac = CanvasGestureGeometry.project(pts[idx], previous, pos)
+                    (pts[idx] - (previous + (pos - previous) * frac)).getDistance() <= r
+                }
+                meshEraserVertices = meshEraserVertices + hitVerts
+                val mesh = editSource?.drawables?.firstOrNull { it.id.raw == t.id }?.mesh
+                val roles = mesh?.let { MeshMeshingOps.classifyEdges(it.indices, it.meshing) }.orEmpty()
+                val hitEdges = edgesWithin(previous, pos, t, viewport).filterTo(LinkedHashSet()) { e ->
+                    val role = roles[e]
+                    role == MeshEdgeRole.USER || role == MeshEdgeRole.SUPPORT || role == MeshEdgeRole.BOUNDARY
+                }
+                meshEraserEdges = meshEraserEdges + hitEdges
+            }
+            previous = pos
+            return
+        }
+        if (meshDeleteClickPending) {
+            cursor = pos
+            previous = pos
+            return
+        }
         if (pointStroking) {
             if ((pos - (pointStroke.lastOrNull() ?: pos)).getDistance() >= 2f) pointStroke = pointStroke + pos
             previous = pos
@@ -9727,6 +10180,14 @@ internal class CanvasEditor(
         if (tool == CanvasTool.ARTMESH_SPLIT && releaseArtMeshSplit()) {
             return
         }
+        if (meshAddDragStartVertex != null) {
+            viewport?.let { releaseMeshAdd(it) } ?: cancel()
+            return
+        }
+        if (meshErasing || meshDeleteClickPending) {
+            viewport?.let { releaseMeshDelete(it) } ?: cancel()
+            return
+        }
         if (pointStroking) {
             pointStroking = false
             dragging = false
@@ -10044,6 +10505,23 @@ internal class CanvasEditor(
         this.viewport = viewport
         dismissPickMenu()
 
+        // Always use the topmost candidate (never RigCanvasSupport.nextLayer) so double-click NEVER penetrates or cycles.
+        val topLayerId = layerCandidates(pos, viewport).firstOrNull()
+            ?.takeIf { target(model, it, null)?.kind == "mesh" }
+
+        // Deform brushes in Rig mode (Object or Element Focus): double-clicking another ArtMesh switches target in-place
+        // without exiting Element Focus or dropping the brush!
+        if (isRigMode && tool in DEFORM_BRUSH_TOOLS && topLayerId != null) {
+            val isDifferent = topLayerId != state.selectedLayerId || state.selectedDeformerId != null
+            if (isDifferent) {
+                deselectSkeleton()
+                selection = emptyMap(); selectedEdges = emptySet(); selectedFaces = emptySet()
+                objects = setOf(topLayerId)
+                selectLayer(topLayerId)
+                return true
+            }
+        }
+
         if (inElementFocus) {
             return exitElementFocus()
         }
@@ -10053,10 +10531,6 @@ internal class CanvasEditor(
         }
 
         if (tool in CREATION_TOOLS && tool != CanvasTool.GLUE) return false
-
-        // Always use the topmost candidate (never RigCanvasSupport.nextLayer) so double-click NEVER penetrates or cycles.
-        val topLayerId = layerCandidates(pos, viewport).firstOrNull()
-            ?.takeIf { target(model, it, null)?.kind == "mesh" }
 
         if (isRigMode && inObjectFocus) {
             val badgeId = deformerHitAt(pos, viewport)

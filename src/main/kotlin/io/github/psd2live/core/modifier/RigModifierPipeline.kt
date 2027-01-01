@@ -106,7 +106,10 @@ internal object RigModifierPipeline {
                 if (Thread.currentThread().isInterrupted) throw CancellationException("Modifier evaluation cancelled")
             }
         }
-        val rawPuppet = RigIrMapper.fromIr(result.rig)
+        val rawPuppet = io.github.psd2live.rig.edit.MeshMeshingOps.preserveOn(
+            RigIrMapper.fromIr(result.rig),
+            base.rig.puppet,
+        )
         val puppet = DepthSplit.alignFrontParents(rawPuppet, config.rigEdits)
         val alignedIr = if (puppet === rawPuppet) result.rig else result.rig.withPuppet(puppet)
         val skin = stack.instances.singleOrNull { it.enabled && it.type == SkeletonSkinModifier.TYPE }

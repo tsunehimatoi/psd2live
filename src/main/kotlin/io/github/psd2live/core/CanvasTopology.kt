@@ -51,16 +51,23 @@ internal object CanvasTopology {
     ): TopologyOpResult? = when (action) {
         "merge" -> MeshTopologyOps.mergeVertices(mesh, selected.sorted(), MergeTarget.AtCenter)
         "duplicate" -> MeshTopologyOps.duplicateElements(mesh, selected)
-        "connect" -> if (selected.size == 2) MeshBoundaryEdits.connect(mesh, selected.min(), selected.max()) else null
-        "delete" -> MeshRefinementOps.deleteWithFill(mesh, selected)
-            ?: selected.singleOrNull()?.let { MeshBoundaryEdits.deleteVertexFan(mesh, it) }
+        "connect" -> if (selected.size == 2) MeshBoundaryEdits.connect(mesh, selected.min(), selected.max(), shapes()) else null
+        "constrain_edge" -> if (selected.size == 2) MeshManualOps.constrainEdge(mesh, selected.min(), selected.max(), shapes()) else null
+        "insert_connected" -> {
+            val from = selected.singleOrNull()
+            val pt = anchors.filterIsInstance<MeshRefinementOps.KnifeAnchor.AtPoint>().firstOrNull()
+            if (from != null && pt != null) MeshManualOps.insertConnectedPoint(mesh, from, pt.x, pt.y, shapes()) else null
+        }
+        "delete" -> MeshBoundaryEdits.deleteVertices(mesh, selected)
         "subdivide", "split" -> MeshRefinementOps.subdivideEdges(mesh, edges.ifEmpty { subdivisionEdges(mesh, selected) })
         "knife" -> MeshRefinementOps.knifeCut(mesh, anchors)
         // Hand placement: free points only - an anchor on an existing vertex has nothing to add.
         "add_points" -> MeshManualOps.addPoints(mesh, anchors.filterIsInstance<MeshRefinementOps.KnifeAnchor.AtPoint>().map { it.x to it.y }, shapes())
         // Only the edges named: deleting every edge a vertex or face selection spans is never what was meant.
         "delete_edges" -> MeshManualOps.deleteEdges(mesh, edges, shapes())
+        "release_edges" -> MeshManualOps.releaseEdges(mesh, edges, shapes())
         "retriangulate" -> MeshManualOps.retriangulate(mesh, selected, shapes())
+        "reconnect" -> MeshManualOps.reconnect(mesh, shapes())
         else -> error("Unknown topology operation")
     }
 

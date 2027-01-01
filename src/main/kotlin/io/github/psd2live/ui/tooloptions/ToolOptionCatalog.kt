@@ -44,20 +44,20 @@ internal val BRUSH_ANGLE = SliderOption("brush.angle", "editor.angle", OptionUni
 
 internal val BRUSH_FALLOFF = ChoiceOption("brush.falloff", "editor.falloff", { BrushFalloff.entries }, { _, f -> tr(f.labelKey) },
     { it.brushFalloff }, { e, f -> e.brushFalloff = f }, inline = false,
-    description = { _, f -> tr("${f.labelKey}.desc") })
+    description = { _, f -> tr("${f.labelKey}.desc") }, advanced = true)
 
-internal val BRUSH_CONNECTED = ToggleOption("brush.connected", "editor.connectedOnly", { it.connectedOnly }, { e, on -> e.connectedOnly = on })
+internal val BRUSH_CONNECTED = ToggleOption("brush.connected", "editor.connectedOnly", { it.connectedOnly }, { e, on -> e.connectedOnly = on }, advanced = true)
 internal val GEOMETRY_EDIT_STAGE = ChoiceOption("deformation.stage", "editor.deformation.stage", { it.geometryEditStages() },
     { editor, stage -> editor.geometryEditStageLabel(stage) }, { it.geometryEditStage }, { editor, stage -> editor.changeGeometryEditStage(stage) },
-    inline = false, place = OptionPlace.BAR, description = { editor, stage -> editor.geometryEditStageDescription(stage) })
+    inline = false, place = OptionPlace.BAR, description = { editor, stage -> editor.geometryEditStageDescription(stage) }, advanced = true)
 internal val GEOMETRY_CORRECTION_MODE = ChoiceOption("deformation.correctionMode", "editor.deformation.correctionMode", { listOf("delta", "absolute") },
     { _, mode -> tr("editor.deformation.correctionMode.$mode") },
     { it.geometryCorrectionMode }, { e, mode -> e.geometryCorrectionMode = mode }, inline = false, place = OptionPlace.BAR,
-    description = { _, mode -> tr("editor.deformation.correctionMode.$mode.desc") })
+    description = { _, mode -> tr("editor.deformation.correctionMode.$mode.desc") }, advanced = true)
 internal val DEFORMATION_KEY_POLICY = ChoiceOption("deformation.keyPolicy", "editor.deformation.keyPolicy", { listOf(false, true) },
     { _, snap -> tr(if (snap) "editor.deformation.keyPolicy.nearest" else "editor.deformation.keyPolicy.current") },
     { it.snapDeformationToKeys }, { e, snap -> e.snapDeformationToKeys = snap }, inline = false, place = OptionPlace.BAR,
-    description = { _, snap -> tr(if (snap) "editor.deformation.keyPolicy.nearest.desc" else "editor.deformation.keyPolicy.current.desc") })
+    description = { _, snap -> tr(if (snap) "editor.deformation.keyPolicy.nearest.desc" else "editor.deformation.keyPolicy.current.desc") }, advanced = true)
 
 internal val TEMPORARY_WARP_DIVISIONS = ChoiceOption("tempWarp.divisions", "editor.tempWarp.divisions", { (1..4).toList() },
     { _, n -> "$n×$n" }, { it.temporaryWarpDivisions }, { e, n -> e.changeTemporaryWarpDivisions(n) }, place = OptionPlace.BAR)
@@ -116,14 +116,20 @@ internal val INFLATE_DIRECTION = ChoiceOption("brush.inflate", "editor.tool.infl
     { _, shrink -> tr(if (shrink) "editor.inflate.shrink" else "editor.inflate.grow") },
     { it.inflateInvert }, { e, shrink -> e.inflateInvert = shrink })
 
-/** Points and lines snap through one radius, so both faces of the point tool place a vertex by one rule. */
 internal val POINT_SNAP = SliderOption("point.snap", "editor.knifeSnapRadius", OptionUnit.PX, { 3f..30f },
-    { it.knifeSnapRadius }, { e, v -> e.knifeSnapRadius = v }, step = 1f, integer = true)
+    { it.knifeSnapRadius }, { e, v -> e.knifeSnapRadius = v }, step = 1f, integer = true, advanced = true)
 
 internal val POINT_SPACING = SliderOption("point.spacing", "editor.pointSpacing", OptionUnit.PX, { 4f..200f },
-    { it.pointSpacing }, { e, v -> e.pointSpacing = v }, logarithmic = true, role = OptionRole.SIZE)
+    { it.pointSpacing }, { e, v -> e.pointSpacing = v }, logarithmic = true, role = OptionRole.SIZE, advanced = true)
 
-internal val POINT_MIRROR = ToggleOption("point.mirror", "editor.pointMirror", { it.pointMirror }, { e, on -> e.pointMirror = on })
+internal val POINT_MIRROR = ToggleOption("point.mirror", "editor.pointMirror", { it.pointMirror }, { e, on -> e.pointMirror = on }, advanced = true)
+
+internal val MESH_ADD_AUTO_CHAIN = ToggleOption("meshAdd.autoChain", "editor.meshAdd.autoChain",
+    { it.meshAddAutoChain }, { e, on -> e.meshAddAutoChain = on })
+
+internal val MESH_DELETE_SUB = ChoiceOption("meshDelete.sub", "editor.tool.mesh_delete",
+    { io.github.psd2live.ui.MeshDeleteSubTool.entries }, { _, s -> tr(s.labelKey) },
+    { it.meshDeleteSubTool }, { e, s -> e.meshDeleteSubTool = s }, inline = true)
 
 // ─── ArtMesh Split ──────────────────────────────────────────────────────────
 
@@ -182,10 +188,10 @@ internal val WEIGHT_BLEND_MODE = ChoiceOption("weight.blendMode", "editor.weight
     { _, m -> tr("editor.weightBinding.blendMode.${m.name.lowercase()}") },
     { it.weightInfluenceBlendMode },
     { e, m -> e.weightInfluenceBlendMode = m },
-    inline = false, place = OptionPlace.BAR)
+    inline = false, place = OptionPlace.BAR, advanced = true)
 
 internal val WEIGHT_SYNC_CROSS_LAYER = ToggleOption("weight.crossLayerSync", "editor.weightBinding.crossLayerSync",
-    { it.weightSyncCrossLayer }, { e, on -> e.weightSyncCrossLayer = on }, place = OptionPlace.BAR)
+    { it.weightSyncCrossLayer }, { e, on -> e.weightSyncCrossLayer = on }, place = OptionPlace.BAR, advanced = true)
 
 // ─── Skeleton weights ───────────────────────────────────────────────────────
 
@@ -249,13 +255,13 @@ internal val PAINT_FILL = ChoiceOption("paint.fill", "editor.tool.paint_shape", 
 
 internal val PAINT_STABILIZER = SliderOption("paint.stabilizer", "editor.paint.stabilizer", OptionUnit.COUNT,
     { 0f..io.github.psd2live.core.PaintStabilizer.MAX_LEVEL.toFloat() }, { it.paintStabilizer.toFloat() },
-    { e, v -> e.paintStabilizer = v.toInt() }, step = 1f, integer = true)
+    { e, v -> e.paintStabilizer = v.toInt() }, step = 1f, integer = true, advanced = true)
 
 internal val PAINT_SYMMETRY = ChoiceOption("paint.symmetry", "editor.paint.symmetry", { io.github.psd2live.ui.PAINT_SYMMETRY_LABELS.map { it.first } },
     { _, m -> tr(io.github.psd2live.ui.PAINT_SYMMETRY_LABELS.first { it.first == m }.second) }, { it.paintSymmetry },
-    { e, m -> e.paintSymmetry = m }, inline = false)
+    { e, m -> e.paintSymmetry = m }, inline = false, advanced = true)
 
-internal val PAINT_LOCK_ALPHA = ToggleOption("paint.lockAlpha", "editor.paint.lockAlpha", { it.paintLockAlpha }, { e, on -> e.paintLockAlpha = on })
+internal val PAINT_LOCK_ALPHA = ToggleOption("paint.lockAlpha", "editor.paint.lockAlpha", { it.paintLockAlpha }, { e, on -> e.paintLockAlpha = on }, advanced = true)
 
 internal val PAINT_CONTIGUOUS = ToggleOption("paint.contiguous", "editor.paint.contiguous", { it.paintContiguous }, { e, on -> e.paintContiguous = on })
 
@@ -267,10 +273,10 @@ internal val PAINT_SELECT_OP = ChoiceOption("paint.selectOp", "editor.paintSelec
     { e, op -> e.paintSelectOp = op }, inline = false, place = OptionPlace.BAR)
 
 internal val PAINT_FEATHER = SliderOption("paint.feather", "editor.paintSelect.feather", OptionUnit.PX, { 1f..256f },
-    { it.paintFeather }, { e, v -> e.paintFeather = v }, logarithmic = true, place = OptionPlace.BAR)
+    { it.paintFeather }, { e, v -> e.paintFeather = v }, logarithmic = true, place = OptionPlace.BAR, advanced = true)
 
 internal val PAINT_SELECT_GROW = SliderOption("paint.selectGrow", "editor.paintSelect.grow", OptionUnit.PX, { 1f..256f },
-    { it.paintSelectGrow }, { e, v -> e.paintSelectGrow = v }, logarithmic = true, place = OptionPlace.BAR)
+    { it.paintSelectGrow }, { e, v -> e.paintSelectGrow = v }, logarithmic = true, place = OptionPlace.BAR, advanced = true)
 
 internal val PAINT_TRANSFORM_SMOOTH = ToggleOption("paint.transformSmooth", "editor.paintTransform.smooth",
     { it.paintTransformSmooth }, { e, on -> e.paintTransformSmooth = on }, place = OptionPlace.BAR)
@@ -367,6 +373,14 @@ internal fun topOptions(editor: CanvasEditor): List<ToolOption> = toolOptions(ed
 /** The options of [toolOptions] the options bar shows. */
 internal fun barOptions(editor: CanvasEditor): List<ToolOption> = toolOptions(editor).filter { it.place.bar }.trimSections()
 
+/** Primary high-frequency controls displayed directly inline on [ToolOptionsBar]. */
+internal fun barPrimaryOptions(editor: CanvasEditor): List<ToolOption> =
+    barOptions(editor).filter { !it.advanced }.trimSections()
+
+/** Low-frequency tuning controls folded into the `⚙` overflow menu of [ToolOptionsBar]. */
+internal fun barAdvancedOptions(editor: CanvasEditor): List<ToolOption> =
+    barOptions(editor).filter { it.advanced }
+
 /** The rows the context menu shows before it folds a group into a second level. */
 internal const val MENU_ROW_BUDGET = 10
 
@@ -447,6 +461,7 @@ internal fun CanvasEditor.pickVariant(n: Int): Boolean {
         tool == CanvasTool.GLUE -> pick(GlueSubTool.entries) { glueSubTool = it }
         tool == CanvasTool.SKELETON_EDIT -> pick(SkeletonEditSubTool.entries) { skeletonEditSubTool = it }
         tool == CanvasTool.SKELETON_POSE -> pick(SkeletonPoseSubTool.entries) { skeletonPoseSubTool = it }
+        tool == CanvasTool.MESH_DELETE -> pick(io.github.psd2live.ui.MeshDeleteSubTool.entries) { meshDeleteSubTool = it }
         tool == CanvasTool.MESH_POINT -> pick(io.github.psd2live.ui.MeshPointMode.entries) { selectMeshPointMode(it) }
         tool == CanvasTool.PAINT_SHAPE -> pick(io.github.psd2live.ui.PaintShape.entries) { selectPaintShape(it) }
         tool == CanvasTool.PAINT_SELECT -> pick(io.github.psd2live.ui.PaintSelectShape.entries) { paintSelectShape = it }
@@ -637,7 +652,6 @@ private fun MutableList<ToolOption>.addPointModes(editor: CanvasEditor) {
             if (editor.brushShape != BrushShape.CIRCLE) add(BRUSH_ANGLE)
             add(BRUSH_FALLOFF)
             add(BRUSH_CONNECTED)
-            if (!editing) add(NoteOption("brush.switchHint", { tr("editor.brush.switchTargetHint") }, place = OptionPlace.BAR))
         }
         CanvasTool.INFLATE -> {
             add(INFLATE_MODE)
@@ -660,7 +674,6 @@ private fun MutableList<ToolOption>.addPointModes(editor: CanvasEditor) {
                 add(BRUSH_FALLOFF)
                 add(BRUSH_CONNECTED)
                 add(INFLATE_DIRECTION)
-                if (!editing) add(NoteOption("brush.switchHint", { tr("editor.brush.switchTargetHint") }, place = OptionPlace.BAR))
             }
         }
         CanvasTool.SUBDIVIDE -> {
@@ -668,11 +681,23 @@ private fun MutableList<ToolOption>.addPointModes(editor: CanvasEditor) {
             add(ActionOption("subdivide.run", "editor.subdivide", { it.editable && it.vertices.isNotEmpty() }, { it.topology("subdivide") },
                 OptionIcon.SUBDIVIDE, primary = true))
         }
-        CanvasTool.MESH_POINT -> if (editor.meshPointMode == io.github.psd2live.ui.MeshPointMode.POINT) {
-            add(POINT_SPACING)
+        CanvasTool.MESH_POINT -> {
+            add(MESH_ADD_AUTO_CHAIN)
+            add(ActionOption("mesh.reconnect", "editor.reconnect", { it.editable }, { it.reconnectMesh() },
+                OptionIcon.TOPOLOGY))
             add(POINT_SNAP)
             add(POINT_MIRROR)
-        } else {
+        }
+        CanvasTool.MESH_DELETE -> {
+            add(MESH_DELETE_SUB)
+            if (editor.meshDeleteSubTool == io.github.psd2live.ui.MeshDeleteSubTool.ERASER) {
+                add(BRUSH_RADIUS)
+            }
+            add(ActionOption("mesh.reconnect", "editor.reconnect", { it.editable }, { it.reconnectMesh() },
+                OptionIcon.TOPOLOGY))
+            add(POINT_MIRROR)
+        }
+        CanvasTool.MESH_KNIFE -> {
             add(POINT_SNAP)
             add(ActionOption("knife.finish", "editor.finishCut", { it.editable && it.knifeDraft.size >= 2 }, { it.finishKnife() },
                 OptionIcon.CONFIRM, primary = true, place = OptionPlace.TOP))
@@ -688,8 +713,6 @@ private fun MutableList<ToolOption>.addPointModes(editor: CanvasEditor) {
                 add(SPLIT_LEFT_OVERLAP)
                 add(SPLIT_RIGHT_OVERLAP)
                 add(SPLIT_LINK_LR)
-            } else {
-                add(NoteOption("split.hint", { tr("editor.split.drawHint") }))
             }
             add(SPLIT_SHOW_COLORS)
             add(SPLIT_SHOW_MESH)
@@ -727,6 +750,8 @@ private fun MutableList<ToolOption>.addPointModes(editor: CanvasEditor) {
             { it.topology("delete_edges") }, OptionIcon.DELETE, danger = true, place = OptionPlace.MENU))
         // No selection re-triangulates the whole mesh, so this one is on whenever the mesh can be edited.
         add(ActionOption("topology.retriangulate", "editor.retriangulate", { it.editable }, { it.topology("retriangulate") },
+            OptionIcon.TOPOLOGY, place = OptionPlace.MENU))
+        add(ActionOption("topology.reconnect", "editor.reconnect", { it.editable }, { it.reconnectMesh() },
             OptionIcon.TOPOLOGY, place = OptionPlace.MENU))
         // The whole mesh, made again from the layer's pixels, beside the edits to its points.
         addLayerActions(editor, editor.targetLayerId(target), target?.id)
@@ -954,7 +979,6 @@ private fun MutableList<ToolOption>.addSkeleton(editor: CanvasEditor) {
                 if (editor.skeletonWeightBrushMode == SkeletonWeightBrushMode.REPLACE) add(SKELETON_WEIGHT_VALUE)
                 add(WEIGHT_SYNC_CROSS_LAYER)
             }
-            add(NoteOption("skeleton.hint", { tr(it.skeletonEditSubTool.hintKey) }, place = OptionPlace.BAR))
             add(ActionOption("skeleton.cancel", "skeleton.panel.cancel", { it.skeletonDraft != null }, { it.cancelSkeletonEdit() },
                 OptionIcon.CANCEL, place = OptionPlace.MENU))
             add(ActionOption("skeleton.done", "skeleton.panel.done", { it.skeletonDraft != null }, { it.finishSkeletonEdit() },
@@ -1015,7 +1039,6 @@ private fun MutableList<ToolOption>.addPaint(editor: CanvasEditor) {
             add(PAINT_LOCK_ALPHA)
         }
         CanvasTool.PAINT_TRANSFORM -> {
-            add(NoteOption("paint.transformHint", { e -> tr(if (e.paintTransform == null) "editor.paintTransform.start" else "editor.paintTransform.hint") }))
             add(PAINT_TRANSFORM_SMOOTH)
             add(ActionOption("paint.transformApply", "editor.paintTransform.apply", { it.paintTransform != null }, { it.applyPaintTransform() },
                 OptionIcon.CONFIRM, primary = true, place = OptionPlace.TOP))
@@ -1070,7 +1093,7 @@ private fun MutableList<ToolOption>.addPaint(editor: CanvasEditor) {
 /** The feature tool: what to drag, and putting the last feature handled - or every one - back to the art's fit. */
 private fun MutableList<ToolOption>.addFeature(editor: CanvasEditor) {
     val tool = editor.featureTool
-    add(NoteOption("feature.hint", { tool.hint() }, warning = { tool.handles.isEmpty() }, place = OptionPlace.BAR))
+    add(NoteOption("feature.hint", { if (tool.handles.isEmpty()) tool.hint() else null }, warning = { true }, place = OptionPlace.BAR))
     // The last feature's base values beside its handles: a drag on one is one history step.
     val area = tool.last?.substringBefore('.')
     val base = area?.let { a -> editor.state.recipe.base(a).takeIf { it.id.endsWith("/fitted") } }

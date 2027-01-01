@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -80,23 +81,35 @@ import kotlin.math.roundToInt
  */
 
 /**
+ * True while the user is actively dragging a canvas gesture (stroke, marquee, handle drag, pan).
+ * Floating chrome reads this to suppress hover expansion and pass pointer moves cleanly through.
+ */
+internal val LocalCanvasGestureActive = compositionLocalOf { false }
+
+/**
  * Marks a control floating over a canvas as the canvas's chrome: presses and wheel turns that land on it, its
  * padding and the gaps between its rows included, stop here instead of reaching the canvas under it. The
  * canvas skips consumed presses, so no control has to be fenced off by a hand-kept rectangle.
  */
 @OptIn(ExperimentalComposeUiApi::class)
-internal fun Modifier.canvasChrome(): Modifier = this
-	.onPointerEvent(PointerEventType.Press) { event -> event.changes.forEach { it.consume() } }
-	.onPointerEvent(PointerEventType.Scroll) { event -> event.changes.forEach { it.consume() } }
+@Composable
+internal fun Modifier.canvasChrome(): Modifier {
+	val gestureActive = LocalCanvasGestureActive.current
+	return if (gestureActive) this
+	else this
+		.onPointerEvent(PointerEventType.Press) { event -> event.changes.forEach { it.consume() } }
+		.onPointerEvent(PointerEventType.Scroll) { event -> event.changes.forEach { it.consume() } }
+}
 
 /** A frosted bar of controls floating over a canvas; it lifts while hovered, as the edit canvas's mode bar does. */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 internal fun FloatingBar(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
+	val gestureActive = LocalCanvasGestureActive.current
 	val interactionSource = remember { MutableInteractionSource() }
 	val hoveredBySource by interactionSource.collectIsHoveredAsState()
 	var hoveredByEvent by remember { mutableStateOf(false) }
-	val hovered = hoveredBySource || hoveredByEvent
+	val hovered = !gestureActive && (hoveredBySource || hoveredByEvent)
 	val elevation by animateDpAsState(if (hovered) 8.dp else 2.dp, tween(Motion.Expand))
 	Row(
 		modifier

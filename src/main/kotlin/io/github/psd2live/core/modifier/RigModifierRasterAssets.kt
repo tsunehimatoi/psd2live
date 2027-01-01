@@ -483,7 +483,7 @@ internal object RigModifierRasterAssets {
             val newUvs = projectUvs(assetUvs, placement)
             updatedPageByDrawable[ownId] = placement.page
             updatedUvsByMeshId[ownId] = newUvs
-            drawable.copy(texturePage = placement.page, mesh = io.github.psd2live.rig.model.DrawableMesh(mesh.positions, newUvs, mesh.indices))
+            drawable.copy(texturePage = placement.page, mesh = io.github.psd2live.rig.model.DrawableMesh(mesh.positions, newUvs, mesh.indices, mesh.meshing))
         }
 
         val updatedPuppetTiles = evaluated.puppet.atlas.tiles.map { tile ->

@@ -44,7 +44,7 @@ class CatalogContractsTest {
 		assertEquals(MeshPointMode.entries.size, MeshPointMode.entries.map { it.action }.toSet().size)
 		val keymap = Keymap.of(KeymapPreset.entries.first())
 		assertEquals("K", keymap.labelFor(MeshPointMode.LINE.action))
-		assertEquals("Alt+M", keymap.labelFor(MeshPointMode.POINT.action))
+		assertEquals("A", keymap.labelFor(MeshPointMode.POINT.action))
 	}
 
 	@Test fun everyKeymapPresetIsFreeOfCollisions() {

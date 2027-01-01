@@ -36,6 +36,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -87,6 +88,7 @@ import io.github.psd2live.ui.views.texture.FloatingMenuDivider
 import io.github.psd2live.ui.views.texture.FloatingMenuRadio
 import io.github.psd2live.ui.views.texture.FloatingMenuSection
 import io.github.psd2live.ui.views.texture.FloatingMenuSlider
+import io.github.psd2live.ui.views.texture.LocalCanvasGestureActive
 import io.github.psd2live.ui.views.texture.canvasChrome
 import kotlin.math.roundToInt
 import io.github.psd2live.ui.tutorial.TutorialTargetId
@@ -121,10 +123,11 @@ internal fun CanvasOptionsRail(
 	scrollable: Boolean = false,
 	content: @Composable CanvasRailScope.() -> Unit,
 ) {
+	val gestureActive = LocalCanvasGestureActive.current
 	val toolbarInteractionSource = remember { MutableInteractionSource() }
 	val isHoveredBySource by toolbarInteractionSource.collectIsHoveredAsState()
 	var isHoveredByEvent by remember { mutableStateOf(false) }
-	val isToolbarHovered = isHoveredBySource || isHoveredByEvent || pinned
+	val isToolbarHovered = (!gestureActive && (isHoveredBySource || isHoveredByEvent)) || pinned
 
 	val animatedWidth by animateDpAsState(
 		targetValue = if (isToolbarHovered) expandedWidth else 34.dp,
@@ -193,6 +196,7 @@ internal fun CanvasRailScope.RailToggle(label: String, isChecked: Boolean, icon:
  * One row of a [CanvasOptionsRail]: a tool or a display toggle. [keyLabel] is the chord that reaches it, boxed as a
  * key cap when [keyCap] (a tool) or plain. [tooltip] says why a row is disabled.
  */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 internal fun CanvasRailScope.RailItem(
 	label: String,
@@ -201,6 +205,8 @@ internal fun CanvasRailScope.RailItem(
 	keyLabel: String = "",
 	keyCap: Boolean = false,
 	tooltip: String? = null,
+	hasSubmenu: Boolean = false,
+	onSecondaryClick: (() -> Unit)? = null,
 	icon: @Composable (Color) -> Unit,
 	onClick: () -> Unit,
 ) {
@@ -229,6 +235,16 @@ internal fun CanvasRailScope.RailItem(
 				.semantics { contentDescription = if (keyLabel.isEmpty()) label else "$label  $keyLabel" }
 				.hoverable(itemInteractionSource)
 				.handCursor(enabled)
+				.let { mod ->
+					if (onSecondaryClick != null && enabled) {
+						mod.onPointerEvent(PointerEventType.Press) { event ->
+							if (event.buttons.isSecondaryPressed) {
+								event.changes.forEach { it.consume() }
+								onSecondaryClick()
+							}
+						}
+					} else mod
+				}
 				.clickable(
 					interactionSource = itemInteractionSource,
 					indication = null,
@@ -238,7 +254,19 @@ internal fun CanvasRailScope.RailItem(
 			verticalAlignment = Alignment.CenterVertically,
 			horizontalArrangement = if (leading) Arrangement.Start else Arrangement.End,
 		) {
-			if (leading) RailIcon(tint, icon)
+			if (leading) {
+				Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) {
+					icon(tint)
+					if (hasSubmenu) {
+						GridIcon(
+							Modifier.align(Alignment.BottomEnd).padding(2.dp).size(5.dp),
+							tint.copy(alpha = 0.75f),
+						) {
+							shape(path { m(16f, 4f); l(16f, 16f); l(4f, 16f); z() })
+						}
+					}
+				}
+			}
 			if (expanded) {
 				Row(
 					modifier = Modifier

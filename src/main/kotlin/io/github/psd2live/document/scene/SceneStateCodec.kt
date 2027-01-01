@@ -134,6 +134,11 @@ object SceneStateCodec {
 				if (!mesh.visible) put("visible", false)
 				if (mesh.locked) put("locked", true)
 				if (mesh.userData.isNotEmpty()) put("userData", mesh.userData)
+				if (mesh.meshingExplicit) {
+					put("meshingExplicit", true)
+					if (mesh.meshingUserEdges.isNotEmpty()) putJsonArray("meshingUserEdges") { mesh.meshingUserEdges.forEach { add(JsonPrimitive(it)) } }
+					if (mesh.meshingSupportEdges.isNotEmpty()) putJsonArray("meshingSupportEdges") { mesh.meshingSupportEdges.forEach { add(JsonPrimitive(it)) } }
+				}
 			}
 		}
 		if (scene.rootChildren.isNotEmpty()) putJsonArray("rootChildren") {
@@ -378,6 +383,9 @@ object SceneStateCodec {
 				visible = obj["visible"]?.jsonPrimitive?.boolean ?: true,
 				locked = obj["locked"]?.jsonPrimitive?.boolean ?: false,
 				userData = obj["userData"]?.jsonPrimitive?.content.orEmpty(),
+				meshingExplicit = obj["meshingExplicit"]?.jsonPrimitive?.boolean ?: false,
+				meshingUserEdges = obj["meshingUserEdges"]?.jsonArray?.let(::intArray) ?: IntArray(0),
+				meshingSupportEdges = obj["meshingSupportEdges"]?.jsonArray?.let(::intArray) ?: IntArray(0),
 			)
 		}
 		val rootChildren = value["rootChildren"]?.jsonArray.orEmpty().map { decodeChildRef(it.jsonObject) }

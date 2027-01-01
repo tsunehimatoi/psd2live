@@ -69,7 +69,9 @@ import io.github.psd2live.ui.tooloptions.SectionOption
 import io.github.psd2live.ui.tooloptions.SliderOption
 import io.github.psd2live.ui.tooloptions.ToggleOption
 import io.github.psd2live.ui.tooloptions.ToolOption
+import io.github.psd2live.ui.tooloptions.barAdvancedOptions
 import io.github.psd2live.ui.tooloptions.barOptions
+import io.github.psd2live.ui.tooloptions.barPrimaryOptions
 import io.github.psd2live.ui.tooloptions.topOptions
 import io.github.psd2live.ui.tooloptions.foldedGroups
 import io.github.psd2live.ui.tooloptions.menuOptions
@@ -109,10 +111,12 @@ import io.github.psd2live.rig.model.VertexGroupKind
  */
 @Composable
 internal fun BoxScope.ToolOptionsBar(editor: CanvasEditor, focus: () -> Unit) {
-    val options = barOptions(editor)
+    val primaryOptions = barPrimaryOptions(editor)
+    val advancedOptions = barAdvancedOptions(editor)
     val painting = editor.hierarchyMode == EditHierarchyMode.PAINT
-    if (!painting && options.isEmpty()) return
+    if (!painting && primaryOptions.isEmpty() && advancedOptions.isEmpty()) return
     val colors = LocalToolColors.current
+    var advancedOpen by remember { mutableStateOf(false) }
     FloatingBar(
         Modifier
             .align(Alignment.BottomStart)
@@ -137,9 +141,45 @@ internal fun BoxScope.ToolOptionsBar(editor: CanvasEditor, focus: () -> Unit) {
                 )
                 Text(editor.paintColor.toHex(), fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = colors.textMuted,
                     modifier = Modifier.padding(end = 2.dp))
-                if (options.isNotEmpty()) BarDivider()
+                if (primaryOptions.isNotEmpty() || advancedOptions.isNotEmpty()) BarDivider()
             }
-            options.forEach { option -> BarOption(editor, option, focus) }
+            primaryOptions.forEach { option -> BarOption(editor, option, focus) }
+        }
+        if (advancedOptions.isNotEmpty()) {
+            if (primaryOptions.isNotEmpty()) BarDivider()
+            Box {
+                BarChip(
+                    label = null,
+                    selected = advancedOpen,
+                    open = advancedOpen,
+                    tooltip = tr("editor.toolOptions.more"),
+                    icon = { tint ->
+                        GridIcon(Modifier.size(13.dp), tint) {
+                            ring(9f, 9f, 3.2f)
+                            line(9f, 2.5f, 9f, 4.6f)
+                            line(9f, 13.4f, 9f, 15.5f)
+                            line(2.5f, 9f, 4.6f, 9f)
+                            line(13.4f, 9f, 15.5f, 9f)
+                            line(4.4f, 4.4f, 5.9f, 5.9f)
+                            line(12.1f, 12.1f, 13.6f, 13.6f)
+                            line(13.6f, 4.4f, 12.1f, 5.9f)
+                            line(5.9f, 12.1f, 4.4f, 13.6f)
+                        }
+                    },
+                    onClick = { advancedOpen = !advancedOpen },
+                )
+                FloatingMenu(
+                    expanded = advancedOpen,
+                    onDismiss = { advancedOpen = false; focus() },
+                    width = 236.dp,
+                    alignment = Alignment.BottomStart,
+                    rise = true,
+                ) {
+                    advancedOptions.forEach { option ->
+                        MenuOption(editor, option, onDismiss = { advancedOpen = false }, onAction = focus)
+                    }
+                }
+            }
         }
     }
 }
@@ -473,6 +513,7 @@ private fun <T> MenuChoiceRadios(editor: CanvasEditor, option: ChoiceOption<T>) 
 
 /** Whether [choice] has a drawing of its own: the variants of the tools, and the falloff curves. */
 private fun choiceHasIcon(choice: Any?): Boolean = choice is BrushShape || choice is PaintShape || choice is GlueSubTool ||
+    choice is io.github.psd2live.ui.MeshDeleteSubTool ||
     choice is io.github.psd2live.ui.PaintSelectShape ||
     choice is SkeletonEditSubTool || choice is SkeletonPoseSubTool || choice is VertexGroupKind || choice is BrushFalloff
 
@@ -481,6 +522,7 @@ private fun ChoiceIcon(choice: Any?, tint: Color) {
     when (choice) {
         is BrushShape -> BrushShapeIcon(choice, tint)
         is PaintShape -> PaintShapeIcon(choice, tint)
+        is io.github.psd2live.ui.MeshDeleteSubTool -> io.github.psd2live.ui.views.MeshDeleteSubToolIcon(choice, tint)
         is io.github.psd2live.ui.PaintSelectShape -> PaintSelectShapeIcon(choice, tint)
         is GlueSubTool -> GlueSubToolIcon(choice, tint)
         is SkeletonEditSubTool -> SkeletonEditSubToolIcon(choice, tint)

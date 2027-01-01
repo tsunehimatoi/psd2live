@@ -110,7 +110,7 @@ internal fun RigPreviewModel.toDirectSourceRenderBinding(): DirectSourceRenderBi
             directPageByDrawableId[drawable.id.raw] = directPage
             directDrawables += drawable.copy(
                 texturePage = directPage,
-                mesh = DrawableMesh(mesh.positions, directUvs, mesh.indices),
+                mesh = DrawableMesh(mesh.positions, directUvs, mesh.indices, mesh.meshing),
             )
         } else {
             directPageByDrawableId[drawable.id.raw] = atlasPageIdx

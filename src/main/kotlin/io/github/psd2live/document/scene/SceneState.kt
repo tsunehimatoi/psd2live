@@ -50,6 +50,9 @@ data class ArtMeshNode(
 	val visible: Boolean = true,
 	val locked: Boolean = false,
 	val userData: String = "",
+	val meshingExplicit: Boolean = false,
+	val meshingUserEdges: IntArray = IntArray(0),
+	val meshingSupportEdges: IntArray = IntArray(0),
 ) {
 	val vertexCount: Int get() = restPositions.size / 2
 	val triangleCount: Int get() = indices.size / 3
@@ -96,7 +99,10 @@ data class ArtMeshNode(
 			blendMode == other.blendMode &&
 			visible == other.visible &&
 			locked == other.locked &&
-			userData == other.userData
+			userData == other.userData &&
+			meshingExplicit == other.meshingExplicit &&
+			meshingUserEdges.contentEquals(other.meshingUserEdges) &&
+			meshingSupportEdges.contentEquals(other.meshingSupportEdges)
 	}
 
 	override fun hashCode(): Int {
@@ -117,6 +123,9 @@ data class ArtMeshNode(
 		result = 31 * result + visible.hashCode()
 		result = 31 * result + locked.hashCode()
 		result = 31 * result + userData.hashCode()
+		result = 31 * result + meshingExplicit.hashCode()
+		result = 31 * result + meshingUserEdges.contentHashCode()
+		result = 31 * result + meshingSupportEdges.contentHashCode()
 		return result
 	}
 }

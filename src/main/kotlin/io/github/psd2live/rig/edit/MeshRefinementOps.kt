@@ -66,7 +66,11 @@ private class MeshAppender(private val old: DrawableMesh) {
 			allSources += VertexSource.FromOld(index)
 		}
 		allSources += sources
-		return MeshTopologyEdit(DrawableMesh(positions, uvs, indices), allSources)
+		val nextMeshing = old.meshing?.let {
+			val (origUser, origSupport) = MeshMeshingOps.initialSets(old)
+			MeshMeshingOps.remap(origUser, origSupport, allSources, indices)
+		}
+		return MeshTopologyEdit(DrawableMesh(positions, uvs, indices, nextMeshing), allSources)
 	}
 }
 
@@ -383,8 +387,10 @@ object MeshRefinementOps {
 	fun knifeCut(mesh: DrawableMesh, anchors: List<KnifeAnchor>): TopologyOpResult? {
 		if (anchors.size < 2) return null
 		val originalCount = mesh.vertexCount
+		val (origUser, origSupport) = MeshMeshingOps.initialSets(mesh)
 		val steps = ComposedSteps(mesh)
 		val resolved = ArrayList<Int>(anchors.size)
+		val cutEdges = LinkedHashSet<MeshElement.Edge>()
 		for (anchor in anchors) {
 			val current = when (anchor) {
 				is KnifeAnchor.AtVertex -> anchor.index.takeIf { it in 0 until originalCount } ?: return null
@@ -406,13 +412,38 @@ object MeshRefinementOps {
 				if (previous == current) return null
 				val edge = MeshElement.Edge.of(previous, current)
 				if (edge !in MeshTopology.uniqueEdges(steps.working.indices)) {
-					val joined = MeshTopologyOps.connectVertices(steps.working, previous, current) ?: return null
+					val joined = MeshManualOps.connectByFlip(steps.working, previous, current)
+						?: MeshTopologyOps.connectVertices(steps.working, previous, current)
+						?: return null
 					if (!steps.fold(joined)) return null
+					val pos = steps.working.positions
+					val ax = pos[previous * 2]; val ay = pos[previous * 2 + 1]
+					val dx = pos[current * 2] - ax; val dy = pos[current * 2 + 1] - ay
+					val chain = joined.newElements.filterIsInstance<MeshElement.Vertex>().map { it.index }.distinct()
+						.sortedBy { v -> (pos[v * 2] - ax) * dx + (pos[v * 2 + 1] - ay) * dy }
+					for (i in 0 until chain.size - 1) {
+						cutEdges += MeshElement.Edge.of(chain[i], chain[i + 1])
+					}
+				} else {
+					cutEdges += edge
 				}
 			}
 			resolved += current
 		}
-		return TopologyOpResult(steps.edit(), resolved.mapTo(LinkedHashSet()) { MeshElement.Vertex(it) })
+		val rawEdit = steps.edit()
+		val nextMeshing = MeshMeshingOps.remap(
+			origUser,
+			origSupport,
+			rawEdit.vertexSources,
+			rawEdit.newMesh.indices,
+			extraUserEdges = cutEdges,
+		)
+		val rm = rawEdit.newMesh
+		val finalMesh = DrawableMesh(rm.positions, rm.uvs, rm.indices, nextMeshing)
+		return TopologyOpResult(
+			MeshTopologyEdit(finalMesh, rawEdit.vertexSources),
+			resolved.mapTo(LinkedHashSet()) { MeshElement.Vertex(it) },
+		)
 	}
 
 	private fun extendOutside(mesh: DrawableMesh, frame: FloatArray, x: Float, y: Float, preferred: Int?): TopologyOpResult? {
@@ -551,6 +582,7 @@ object MeshRefinementOps {
 		if (removed.isEmpty()) return null
 		val keep = (0 until mesh.vertexCount).filter { it !in removed }
 		if (keep.size < 3) return null
+		val (origUser, origSupport) = MeshMeshingOps.initialSets(mesh)
 		val remap = keep.withIndex().associate { it.value to it.index }
 
 		val positions = FloatArray(keep.size * 2)
@@ -575,9 +607,11 @@ object MeshRefinementOps {
 		if (rebuild.isEmpty()) return null
 
 		val filled = LinkedHashSet<Int>()
+		val cavityVertices = LinkedHashSet<Int>()
 		for (loop in MeshTopology.rimLoops(mesh.indices) { survives(it) }) {
 			if (loop.size < 3) return null
 			val remapped = IntArray(loop.size) { remap[loop[it]] ?: return null }
+			remapped.forEach { cavityVertices += it }
 			val clipped = earClipLoop(remapped, positions) ?: return null
 			for (corner in clipped.indices step 3) {
 				filled.add(rebuild.size / 3)
@@ -585,8 +619,26 @@ object MeshRefinementOps {
 			}
 		}
 
+		val sources = keep.map { VertexSource.FromOld(it) }
+		val rawIndices = rebuild.toIntArray()
+		val remappedMeshing = MeshMeshingOps.remap(
+			origUser,
+			origSupport,
+			sources,
+			rawIndices,
+			dropSupportOldVertices = removed,
+		)
+		val draftMesh = DrawableMesh(positions, uvs, rawIndices, remappedMeshing)
+		// Locally Delaunay-legalize the newly filled cavity diagonals while protecting untouched
+		// solid edges (`User` + surviving `Support`), so cavity fill is immediately clean & DASHED.
+		val locked = MeshMeshingOps.unpack(remappedMeshing.userEdges) + MeshMeshingOps.unpack(remappedMeshing.supportEdges)
+		val finalMesh = if (cavityVertices.isNotEmpty()) {
+			MeshManualOps.retriangulate(draftMesh, cavityVertices, protectedEdges = locked)?.edit?.newMesh ?: draftMesh
+		} else draftMesh
+		if (!MeshManualOps.isLegal(finalMesh) && MeshManualOps.isLegal(mesh)) return null
+
 		return TopologyOpResult(
-			MeshTopologyEdit(DrawableMesh(positions, uvs, rebuild.toIntArray()), keep.map { VertexSource.FromOld(it) }),
+			MeshTopologyEdit(finalMesh, sources),
 			filled.mapTo(LinkedHashSet()) { MeshElement.Face(it) },
 		)
 	}

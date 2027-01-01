@@ -152,4 +152,97 @@ class MeshManualOpsTest {
 		val tripled = grid().let { DrawableMesh(it.positions, it.uvs, it.indices + intArrayOf(0, 4, 2)) }
 		assertFalse(MeshManualOps.isLegal(tripled))
 	}
+
+	@Test fun untouchedMeshRendersAllEdgesSolidAndDeletingVertexInstantlyCreatesDashedAutomaticCavityEdges() {
+		// 1) 5x5 grid: deleting strict-interior vertex 12 exercises MeshRefinementOps.deleteWithFill directly.
+		val pos5 = FloatArray(50) { if (it % 2 == 0) (it / 2 % 5) * 10f else (it / 2 / 5) * 10f }
+		val idx5 = ArrayList<Int>()
+		for (r in 0..3) for (c in 0..3) {
+			val a = r * 5 + c
+			idx5 += listOf(a, a + 1, a + 6, a, a + 6, a + 5)
+		}
+		val grid5 = DrawableMesh(pos5, FloatArray(50) { pos5[it] / 40f }, idx5.toIntArray())
+		val initialRoles = MeshMeshingOps.classifyEdges(grid5)
+		assertTrue(initialRoles.values.none { it == MeshEdgeRole.AUTOMATIC }, "Untouched mesh must never open as dashed")
+		assertTrue(initialRoles.values.any { it == MeshEdgeRole.BOUNDARY })
+		assertTrue(initialRoles.values.any { it == MeshEdgeRole.SUPPORT })
+
+		val deleted5 = assertNotNull(MeshRefinementOps.deleteWithFill(grid5, setOf(12))).edit.newMesh
+		assertTrue(MeshManualOps.isLegal(deleted5))
+		assertEquals(24, deleted5.vertexCount)
+		assertNotNull(deleted5.meshing)
+		val rolesAfterDelete5 = MeshMeshingOps.classifyEdges(deleted5)
+		assertTrue(
+			rolesAfterDelete5.values.any { it == MeshEdgeRole.AUTOMATIC },
+			"Deleting an interior vertex must immediately expose DASHED AUTOMATIC edges across the cavity",
+		)
+		assertTrue(
+			rolesAfterDelete5.values.any { it == MeshEdgeRole.SUPPORT },
+			"Untouched regions outside the cavity must remain SOLID SUPPORT",
+		)
+		assertTrue(
+			rolesAfterDelete5.values.any { it == MeshEdgeRole.BOUNDARY },
+			"Outer contour edges must stay SOLID BOUNDARY",
+		)
+
+		// 2) 3x3 grid: deleting centre vertex 4 (whose fan touches the boundary) via deleteVertices falls back to
+		//    deleteVertexFan cleanly, never orphans corners, and immediately exposes DASHED AUTOMATIC fill edges!
+		val deleted3 = assertNotNull(io.github.psd2live.core.MeshBoundaryEdits.deleteVertices(grid(), setOf(4))).edit.newMesh
+		assertTrue(MeshManualOps.isLegal(deleted3))
+		assertEquals(8, deleted3.vertexCount)
+		assertTrue(
+			MeshMeshingOps.classifyEdges(deleted3).values.any { it == MeshEdgeRole.AUTOMATIC },
+			"Deleting a vertex via deleteVertexFan must also immediately expose DASHED AUTOMATIC fill edges",
+		)
+	}
+
+	@Test fun releaseSolidEdgeTurnsItDashedAndConstrainEdgeLocksDashedBackToSolid() {
+		// Even on a concave dart where flipping is geometrically impossible, releasing a solid edge turns it DASHED!
+		val positions = floatArrayOf(0f, 0f, 5f, 8f, 10f, 0f, 5f, 3f)
+		val dart = DrawableMesh(positions, positions.copyOf(), intArrayOf(0, 3, 1, 3, 2, 1))
+		val edge = MeshElement.Edge.of(1, 3)
+		assertEquals(MeshEdgeRole.SUPPORT, MeshMeshingOps.classifyEdges(dart)[edge])
+
+		val released = assertNotNull(MeshManualOps.releaseEdges(dart, setOf(edge))).edit.newMesh
+		assertEquals(MeshEdgeRole.AUTOMATIC, MeshMeshingOps.classifyEdges(released)[edge])
+
+		// Locking that dashed edge turns it immediately into a SOLID USER edge!
+		val locked = assertNotNull(MeshManualOps.constrainEdge(released, 1, 3)).edit.newMesh
+		assertEquals(MeshEdgeRole.USER, MeshMeshingOps.classifyEdges(locked)[edge])
+
+		// Deleting a USER edge via deleteEdges releases it cleanly back to DASHED AUTOMATIC!
+		val releasedAgain = assertNotNull(MeshManualOps.deleteEdges(locked, setOf(edge))).edit.newMesh
+		assertEquals(MeshEdgeRole.AUTOMATIC, MeshMeshingOps.classifyEdges(releasedAgain)[edge])
+	}
+
+	@Test fun insertConnectedPointCreatesSolidUserEdgeWithDashedFillAndRefusesCrossingUserEdge() {
+		val base = grid()
+		// Insert a point at (5, 5) connected from vertex 0 -> edge (0, 9) must be SOLID USER, other spokes DASHED!
+		val inserted = assertNotNull(MeshManualOps.insertConnectedPoint(base, 0, 5f, 5f)).edit.newMesh
+		assertTrue(MeshManualOps.isLegal(inserted))
+		val roles = MeshMeshingOps.classifyEdges(inserted)
+		assertEquals(MeshEdgeRole.USER, roles[MeshElement.Edge.of(0, 9)])
+		val otherSpokes = roles.entries.filter { (e, _) -> (e.endpointLow == 9 || e.endpointHigh == 9) && e != MeshElement.Edge.of(0, 9) }
+		assertTrue(otherSpokes.isNotEmpty() && otherSpokes.all { it.value == MeshEdgeRole.AUTOMATIC })
+
+		// Build a clean quad with a locked USER diagonal (0, 2); trying to constrain crossing diagonal (1, 3) must fail!
+		val quadPos = floatArrayOf(0f, 0f, 10f, 0f, 10f, 10f, 0f, 10f)
+		val quad = DrawableMesh(quadPos, quadPos.copyOf(), intArrayOf(0, 1, 2, 0, 2, 3))
+		val lockedDiag = assertNotNull(MeshManualOps.constrainEdge(quad, 0, 2)).edit.newMesh
+		assertEquals(MeshEdgeRole.USER, MeshMeshingOps.classifyEdges(lockedDiag)[MeshElement.Edge.of(0, 2)])
+		assertNull(MeshManualOps.constrainEdge(lockedDiag, 1, 3), "Must refuse crossing an existing USER solid edge")
+	}
+
+	@Test fun reconnectTidiesAutomaticEdgesWhilePreservingUserSolidEdges() {
+		val positions = floatArrayOf(0f, 0f, 10f, -2f, 20f, 0f, 10f, 2f)
+		val rhombus = DrawableMesh(positions, FloatArray(8) { positions[it] / 20f }, intArrayOf(0, 1, 2, 0, 2, 3))
+		// Lock long diagonal (0, 2) as a USER edge -> reconnect must preserve it!
+		val userLocked = assertNotNull(MeshManualOps.constrainEdge(rhombus, 0, 2)).edit.newMesh
+		val reconnectedLocked = MeshManualOps.reconnect(userLocked)?.edit?.newMesh ?: userLocked
+		assertEquals(MeshEdgeRole.USER, MeshMeshingOps.classifyEdges(reconnectedLocked)[MeshElement.Edge.of(0, 2)])
+
+		// Without user lock -> reconnect flips (0, 2) to optimal (1, 3) as DASHED AUTOMATIC!
+		val reconnectedFree = assertNotNull(MeshManualOps.reconnect(rhombus)).edit.newMesh
+		assertEquals(MeshEdgeRole.AUTOMATIC, MeshMeshingOps.classifyEdges(reconnectedFree)[MeshElement.Edge.of(1, 3)])
+	}
 }

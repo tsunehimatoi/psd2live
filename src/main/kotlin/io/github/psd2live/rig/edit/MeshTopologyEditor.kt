@@ -497,7 +497,11 @@ object MeshTopologyOps {
 			sources.add(VertexSource.FromOld(oldIndex))
 		}
 		val newElements = copyIndexByOld.values.map { copyIndex -> MeshElement.Vertex(copyIndex) }.toSet<MeshElement>()
-		return TopologyOpResult(MeshTopologyEdit(DrawableMesh(newPositions, newUvs, newIndices), sources), newElements)
+		val nextMeshing = mesh.meshing?.let {
+			val (origUser, origSupport) = MeshMeshingOps.initialSets(mesh)
+			MeshMeshingOps.remap(origUser, origSupport, sources, newIndices)
+		}
+		return TopologyOpResult(MeshTopologyEdit(DrawableMesh(newPositions, newUvs, newIndices, nextMeshing), sources), newElements)
 	}
 
 	fun mergeVertices(mesh: DrawableMesh, orderedVertices: List<Int>, target: MergeTarget): TopologyOpResult? {
@@ -577,8 +581,13 @@ object MeshTopologyOps {
 			sources.add(VertexSource.FromOld(oldIndex))
 		}
 		sources.add(survivorSource)
+		val finalIndices = newIndices.toIntArray()
+		val nextMeshing = mesh.meshing?.let {
+			val (origUser, origSupport) = MeshMeshingOps.initialSets(mesh)
+			MeshMeshingOps.remap(origUser, origSupport, sources, finalIndices, dropSupportOldVertices = mergedSet)
+		}
 		return TopologyOpResult(
-			MeshTopologyEdit(DrawableMesh(newPositions, newUvs, newIndices.toIntArray()), sources),
+			MeshTopologyEdit(DrawableMesh(newPositions, newUvs, finalIndices, nextMeshing), sources),
 			setOf(MeshElement.Vertex(survivorIndex)),
 		)
 	}

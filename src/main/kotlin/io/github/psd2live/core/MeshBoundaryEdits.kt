@@ -31,10 +31,25 @@ internal object MeshBoundaryEdits {
     }
 
     /** An edge across empty space needs faces. Stitch one exposed edge from each island with two triangles. */
-    fun connect(mesh: DrawableMesh, a: Int, b: Int): TopologyOpResult? {
+    fun connect(mesh: DrawableMesh, a: Int, b: Int, shapes: MeshShapes = MeshShapes()): TopologyOpResult? {
         if (a !in 0 until mesh.vertexCount || b !in 0 until mesh.vertexCount || a == b) return null
         val adjacent = MeshTopology.buildVertexAdjacency(mesh.vertexCount, mesh.indices)
-        if (b in MeshTopology.connectedVertices(adjacent, a)) return MeshTopologyOps.connectVertices(mesh, a, b)
+        if (b in MeshTopology.connectedVertices(adjacent, a)) {
+            return MeshManualOps.constrainEdge(mesh, a, b, shapes, allowPromoteSupport = false)
+                ?: MeshTopologyOps.connectVertices(mesh, a, b)?.let { joined ->
+                    val (origUser, origSupport) = MeshMeshingOps.initialSets(mesh)
+                    val pos = joined.edit.newMesh.positions
+                    val ax = pos[a * 2]; val ay = pos[a * 2 + 1]
+                    val dx = pos[b * 2] - ax; val dy = pos[b * 2 + 1] - ay
+                    val chain = joined.newElements.filterIsInstance<MeshElement.Vertex>().map { it.index }.distinct()
+                        .sortedBy { v -> (pos[v * 2] - ax) * dx + (pos[v * 2 + 1] - ay) * dy }
+                    val cutEdges = LinkedHashSet<MeshElement.Edge>()
+                    for (i in 0 until chain.size - 1) cutEdges += MeshElement.Edge.of(chain[i], chain[i + 1])
+                    val nextMeshing = MeshMeshingOps.remap(origUser, origSupport, joined.edit.vertexSources, joined.edit.newMesh.indices, extraUserEdges = cutEdges)
+                    val jm = joined.edit.newMesh
+                    TopologyOpResult(MeshTopologyEdit(DrawableMesh(jm.positions, jm.uvs, jm.indices, nextMeshing), joined.edit.vertexSources), joined.newElements)
+                }
+        }
         val uses = MeshTopology.edgeUses(mesh.indices)
         val faces = mesh.indices.toList().chunked(3)
         val p = points(mesh)
@@ -77,16 +92,62 @@ internal object MeshBoundaryEdits {
             }
         }
         val bridge = best ?: return null
-        val result = DrawableMesh(mesh.positions, mesh.uvs, mesh.indices + bridge.flatten().toIntArray())
+        val (origUser, origSupport) = MeshMeshingOps.initialSets(mesh)
+        val newIndices = mesh.indices + bridge.flatten().toIntArray()
+        val sources = List(mesh.vertexCount) { VertexSource.FromOld(it) }
+        val nextMeshing = MeshMeshingOps.remap(origUser, origSupport, sources, newIndices, extraUserEdges = setOf(MeshElement.Edge.of(a, b)))
+        val result = DrawableMesh(mesh.positions, mesh.uvs, newIndices, nextMeshing)
         if (!MeshManualOps.isLegal(result) && MeshManualOps.isLegal(mesh)) return null
-        return TopologyOpResult(MeshTopologyEdit(result, List(mesh.vertexCount) { VertexSource.FromOld(it) }),
+        return TopologyOpResult(MeshTopologyEdit(result, sources),
             setOf(MeshElement.Vertex(a), MeshElement.Vertex(b), MeshElement.Face(mesh.triangleCount), MeshElement.Face(mesh.triangleCount + 1)))
+    }
+
+    /** Deletes one or more vertices (interior, boundary, or mixed) while keeping the mesh closed and solid/dashed state coherent. */
+    fun deleteVertices(mesh: DrawableMesh, removed: Set<Int>): TopologyOpResult? {
+        val valid = removed.filter { it in 0 until mesh.vertexCount }.toSet()
+        if (valid.isEmpty() || mesh.vertexCount - valid.size < 3) return null
+        MeshRefinementOps.deleteWithFill(mesh, valid)?.let { return it }
+        if (valid.size == 1) return deleteVertexFan(mesh, valid.single())
+        var cur = mesh
+        val curToOrig = IntArray(mesh.vertexCount) { it }
+        val pending = valid.toMutableSet()
+        var deletedAny = false
+        while (pending.isNotEmpty()) {
+            var progressed = false
+            val snapshot = pending.sortedDescending()
+            for (origV in snapshot) {
+                val curIdx = curToOrig.indexOfFirst { it == origV }
+                if (curIdx < 0) {
+                    pending -= origV
+                    continue
+                }
+                val step = MeshRefinementOps.deleteWithFill(cur, setOf(curIdx))
+                    ?: deleteVertexFan(cur, curIdx)
+                    ?: continue
+                val nextMap = IntArray(step.edit.newMesh.vertexCount) { idx ->
+                    val src = step.edit.vertexSources[idx] as? VertexSource.FromOld ?: return null
+                    curToOrig[src.oldIndex]
+                }
+                cur = step.edit.newMesh
+                for (i in nextMap.indices) curToOrig[i] = nextMap[i]
+                for (i in nextMap.size until curToOrig.size) curToOrig[i] = -1
+                pending -= origV
+                deletedAny = true
+                progressed = true
+                break
+            }
+            if (!progressed) break
+        }
+        if (!deletedAny) return null
+        val sources = List(cur.vertexCount) { idx -> VertexSource.FromOld(curToOrig[idx]) }
+        return TopologyOpResult(MeshTopologyEdit(cur, sources), emptySet())
     }
 
     /** A boundary vertex has an open fan. Its opposite edges give the complete rim in order, including
      * the two vertices of an ear whose deletion needs no fill at all. */
     fun deleteVertexFan(mesh: DrawableMesh, vertex: Int): TopologyOpResult? {
         if (mesh.vertexCount <= 3 || vertex !in 0 until mesh.vertexCount) return null
+        val (origUser, origSupport) = MeshMeshingOps.initialSets(mesh)
         val faces = mesh.indices.toList().chunked(3)
         val (fan, kept) = faces.partition { vertex in it }
         if (fan.isEmpty()) return null
@@ -119,9 +180,11 @@ internal object MeshBoundaryEdits {
         val vertices = (0 until mesh.vertexCount).filter { it != vertex }
         fun removePair(values: FloatArray) = FloatArray(vertices.size * 2) { i -> values.getOrElse(vertices[i / 2] * 2 + i % 2) { 0f } }
         val indices = (kept + fill).flatten().map { if (it > vertex) it - 1 else it }.toIntArray()
-        val result = DrawableMesh(removePair(mesh.positions), if (mesh.uvs.isEmpty()) mesh.uvs else removePair(mesh.uvs), indices)
+        val sources = vertices.map { VertexSource.FromOld(it) }
+        val nextMeshing = MeshMeshingOps.remap(origUser, origSupport, sources, indices, dropSupportOldVertices = setOf(vertex))
+        val result = DrawableMesh(removePair(mesh.positions), if (mesh.uvs.isEmpty()) mesh.uvs else removePair(mesh.uvs), indices, nextMeshing)
         if (!MeshManualOps.isLegal(result) && MeshManualOps.isLegal(mesh)) return null
-        return TopologyOpResult(MeshTopologyEdit(result, vertices.map { VertexSource.FromOld(it) }),
+        return TopologyOpResult(MeshTopologyEdit(result, sources),
             fill.indices.mapTo(linkedSetOf()) { MeshElement.Face(kept.size + it) })
     }
 }

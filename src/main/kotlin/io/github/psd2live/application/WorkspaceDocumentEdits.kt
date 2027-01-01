@@ -512,7 +512,7 @@ internal object WorkspaceDocumentEdits {
                             } else uvsByDrawable[d.id.raw]
                         } else null
                         val fixedMesh = if (projectedUvs != null && d.mesh != null && d.mesh.uvs.size == projectedUvs.size) {
-                            io.github.psd2live.rig.model.DrawableMesh(d.mesh.positions, projectedUvs.copyOf(), d.mesh.indices)
+                            io.github.psd2live.rig.model.DrawableMesh(d.mesh.positions, projectedUvs.copyOf(), d.mesh.indices, d.mesh.meshing)
                         } else d.mesh
                         d.copy(
                             atlasTileId = tid ?: d.atlasTileId,
