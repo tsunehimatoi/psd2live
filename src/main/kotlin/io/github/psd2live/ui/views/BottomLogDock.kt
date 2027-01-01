@@ -249,7 +249,6 @@ fun BottomLogDock(
 		}
 
 		PanelToolbar(
-			iconCount = 3,
 			search = if (expanded) PanelSearch(searchQuery, { searchQuery = it }, tr("log.dock.search"), fitContent = true) else null,
 		) {
 			if (!fillDock) {

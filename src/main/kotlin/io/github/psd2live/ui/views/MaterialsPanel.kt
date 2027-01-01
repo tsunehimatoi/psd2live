@@ -462,7 +462,7 @@ internal fun MaterialsPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
 	) {
 		Column(Modifier.fillMaxSize()) {
 			val labels = listOf(tr("materials.import"), tr("materials.importFolder"), tr("materials.folder.new"))
-			PanelToolbar(labels = labels, iconCount = 4, search = PanelSearch(query, { query = it }, tr("materials.search")), reservedWidth = 60.dp) { labelsShown ->
+			PanelToolbar(labels = labels, search = PanelSearch(query, { query = it }, tr("materials.search"))) { labelsShown ->
 				PanelToolButton(labels[0], showLabel = labelsShown > 0, enabled = loaded, tooltip = tr("materials.import.tip"), onClick = {
 					val files = NativeFilePicker.chooseMaterialFiles(window)
 					if (files.isNotEmpty()) vm.importMaterials(files.map { it.toPath() }, folderId)

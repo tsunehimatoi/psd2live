@@ -479,7 +479,6 @@ private fun HistoryToolbar(
 	val labels = listOf(tr("history.latest"), tr("history.operations"), tr("history.compact"), tr("project.historyShow"))
 	PanelToolbar(
 		labels = labels,
-		iconCount = 6,
 		search = PanelSearch(searchQuery, onSearchChange, tr("history.search")),
 	) { labelsShown ->
 		PanelToolButton(

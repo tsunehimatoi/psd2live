@@ -662,7 +662,6 @@ internal fun ParametersListView(
 		val labels = listOf(tr("parameters.newParameterShort"), tr("parameters.newFolderShort"), tr("parameters.relatedOnly"))
 		PanelToolbar(
 			labels = labels,
-			iconCount = if (state.previewLive) 9 else 8,
 			search = PanelSearch(state.parameterSearchQuery, viewModel::setParameterSearchQuery, tr("parameters.search")),
 			secondary = { ParameterSnapshotBar(state, viewModel, renamingSnapshotId) { renamingSnapshotId = it } },
 		) { labelsShown ->

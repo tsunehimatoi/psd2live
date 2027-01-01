@@ -148,7 +148,6 @@ private fun PhysicsToolbar(
 	val labels = listOf(tr("physics.new"))
 	PanelToolbar(
 		labels = labels,
-		iconCount = if (state.previewLive) 4 else 5,
 		search = PanelSearch(query, onQuery, tr("physics.search")),
 		secondary = {
 			Row(

@@ -212,7 +212,6 @@ private fun SimulationToolbar(
 	val labels = listOf(tr("sim.new"), tr("sim.bakeAll"), tr("sim.autoBake"), tr(if (live) "sim.previewReference" else "sim.previewExport"))
 	PanelToolbar(
 		labels = labels,
-		iconCount = if (live) 8 else 7,
 		secondary = {
 			Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
 				BakeAllStatus(viewModel, sims, states, Modifier.weight(1f))
