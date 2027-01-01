@@ -12,7 +12,10 @@ import io.github.psd2live.algorithms.swing.SwingMotion
 import io.github.psd2live.application.HeadlessPresentation
 import io.github.psd2live.application.WorkspaceFailure
 import io.github.psd2live.application.WorkspaceHost
+import io.github.psd2live.application.WorkspaceInitialModifiers
 import io.github.psd2live.application.WorkspacePreviewBuilder
+import io.github.psd2live.application.WorkspaceRuntime
+import io.github.psd2live.application.WorkspaceSourceImporter
 import io.github.psd2live.codec.image.PngCodec
 import io.github.psd2live.codec.psd.PsdWriter
 import io.github.psd2live.core.AuthoredRig
@@ -49,6 +52,7 @@ import io.github.psd2live.document.atlas.AtlasMode
 import io.github.psd2live.document.interior.InteriorMotionSettings
 import io.github.psd2live.document.interior.InteriorSurfaceSettings
 import io.github.psd2live.document.interior.NativeInteriorEffect
+import io.github.psd2live.document.settings.WorkspaceSettingsCodec
 import io.github.psd2live.format.model.Parameter as IrParameter
 import io.github.psd2live.format.compile.ExportOptions
 import io.github.psd2live.format.compile.FrameSpec
@@ -748,6 +752,24 @@ class ExplicitLegacyConversionTest {
 		assertTrue(document.assets.assets.all { it.width <= 80 && it.height <= 80 }, document.assets.assets.map { "${it.width}x${it.height}" }.toString())
 	}
 
+	/** The modifiers measure the art the rig was generated from, so a picture that changed later moves nothing. */
+	@Test
+	fun modifiersMeasureTheArtTheRigWasGeneratedFrom() = runBlocking<Unit> {
+		val builder = WorkspacePreviewBuilder()
+		val runtime = WorkspaceRuntime<RigPreviewModel>({ builder.build(it) })
+		val imported = WorkspaceSourceImporter(runtime, readPsd = { Characters.figure().source }).importPsd(Files.createTempFile(temp, "source", ".psd"), null,
+			runtime.state.value.state, initialConfig = PipelineConfig(atlasSize = 512, generatePhysics = false), modifiers = WorkspaceInitialModifiers.RECOMMENDED).capture
+		val figure = imported.document
+		val stack = RigModifierStack.fromJson(figure.rigEdits.modifierStack!!)
+		val edits = journal("""{"op":"structure","edits":[{"action":"rename","kind":"mesh","id":"${imported.model.rig.meshOf("top")}","name":"Mine"}]}""")
+		val today = repainted(figure.source, "face", LayerBounds(200, 60, 12, 12), 0x20C040FF)
+		val before = opened(oldProject("measured", figure, edits, stack)).scene
+		val after = opened(oldProject("measured-painted", figure, edits, stack, today)).scene
+		assertTrue(before.deformers.isNotEmpty())
+		assertEquals(before.keyforms, after.keyforms)
+		assertEquals(before.meshes.associate { it.id to it.restPositions.toList() }, after.meshes.associate { it.id to it.restPositions.toList() })
+	}
+
 	/** An order set on a layer goes over the recorded ones and follows the layer's own mesh, not its copies. */
 	@Test
 	fun theDrawOrderOfALayerGoesOverTheEdits() = runBlocking<Unit> {
@@ -776,6 +798,24 @@ class ExplicitLegacyConversionTest {
 		assertEquals(mapOf("hair" to false), document.layerVisibility)
 	}
 
+	/** A record of earlier mesh settings belongs to the meshes that the later records build on. */
+	@Test
+	fun theRigIsGeneratedWithTheMeshSettingsItsEditsWereMadeWith() = runBlocking<Unit> {
+		val head = Characters.head(physics = false)
+		val earlier = head.config().copy(meshOuterMargin = 6f, meshInteriorDensity = 9f)
+		val expected = PSD2LivePipeline().buildPreview(head.source, earlier.copy(rigEdits = earlier.rigEdits.copy(modifierStack = RigModifierStack().toJson()))).rig.puppet
+		assertTrue(expected.drawables.map { it.mesh!!.vertexCount } != generatedHead().rig.puppet.drawables.map { it.mesh!!.vertexCount })
+		val fields = setOf("meshSpacing", "meshOuterMargin", "meshEdgeMode", "meshEdgeWidth", "meshMaxEdgeDistance", "meshInteriorDensity", "meshFillAlgorithm",
+			"meshSuppressBoundaryDiagonals", "meshFillParameters", "meshOverrides", "alphaThreshold", "meshUnits", "meshTrace")
+		val record = buildJsonObject {
+			put("op", "mesh_generation_baseline")
+			put("settings", JsonObject(WorkspaceSettingsCodec.encode(earlier).filterKeys { it in fields }))
+		}
+		val mesh = expected.drawables.first().id.raw
+		val converted = converted(oldProject("settings", head, JsonArray(listOf(record) + journal(warpOver("Mine", mesh)))))
+		assertEquals(expected.drawables.map { it.mesh!!.indices.toList() }, converted.drawables.map { it.mesh!!.indices.toList() })
+	}
+
 	/** Without a stack the release made the copies over the bangs itself, on top of the stored rig and its edits. */
 	@Test
 	fun theCopiesOverTheBangsAreMadeOfAStoredRig() = runBlocking<Unit> {
@@ -789,6 +829,20 @@ class ExplicitLegacyConversionTest {
 		val copy = copies("browed", true).single { it.id.raw == "MyBrow" + SeeThroughLayers.SUFFIX }
 		assertEquals(listOf("MyBangs"), copy.maskedBy.map { it.raw })
 		assertTrue(copies("browed-off", false).isEmpty())
+	}
+
+	/** Layers deleted after the first edits still took part in the rig those edits were made on. */
+	@Test
+	fun editsMadeBeforeALayerWasDeletedStillApply() = runBlocking<Unit> {
+		val head = Characters.head(physics = false)
+		val (hair, face) = generatedHead().rig.let { it.meshOf("hair") to it.meshOf("face") }
+		val layers = buildJsonObject { putJsonArray("deletedLayerIds") { add(JsonPrimitive("face")) } }
+		val edits = journal(warpOver("OnFace", face), warpOver("OnHair", hair), """{"op":"layer_membership"}""")
+		for ((name, stack) in listOf("deleted" to RigModifierStack(), "deleted-stackless" to null)) {
+			val puppet = shown(opened(oldProject(name, head, edits, stack, layers = layers))).puppet
+			assertEquals(listOf(hair), puppet.drawables.map { it.id.raw }, name)
+			assertEquals("OnHair", puppet.drawables.single().parentDeformerId?.raw)
+		}
 	}
 
 	/** A swing's parameter that its author moved into a folder of their own stays there. */

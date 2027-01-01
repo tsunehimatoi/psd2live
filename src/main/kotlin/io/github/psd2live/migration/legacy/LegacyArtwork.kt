@@ -4,6 +4,9 @@ import io.github.psd2live.core.BuiltRig
 import io.github.psd2live.core.LayerSpace
 import io.github.psd2live.core.LayerTexture
 import io.github.psd2live.core.paint.AssetPaintEngine
+import io.github.psd2live.document.WorkspaceSourceArt
+import io.github.psd2live.document.WorkspaceSourceLayer
+import io.github.psd2live.document.art.LayerBounds
 import io.github.psd2live.document.art.LayerRaster
 import io.github.psd2live.document.art.SourceArt
 import io.github.psd2live.document.asset.AssetBackedSourceArt
@@ -11,8 +14,31 @@ import io.github.psd2live.document.asset.AssetPool
 import io.github.psd2live.document.scene.SceneState
 import kotlin.math.ceil
 
-/** Puts the meshes of an old project, made from the pictures it had once, on those it shows today. */
+/** The two sets of pictures of an old project: those its rig was generated from, and those it shows today. */
 internal object LegacyArtwork {
+	/**
+	 * What the rig is generated from: the layers of [today], with the pictures the project froze when a layer was first
+	 * painted or replaced. A layer whose mesh a record of the journal makes keeps its place in the drawing order, and is
+	 * otherwise empty: [added] has the canvas its mesh covers, by layer.
+	 */
+	fun generationSource(today: SourceArt, frozen: SourceArt?, added: Map<String, LayerBounds>): SourceArt {
+		val earlier = frozen?.layers.orEmpty().associateBy { it.id.raw }
+		if (earlier.isEmpty() && added.isEmpty()) return today
+		return WorkspaceSourceArt(today.widthPx, today.heightPx, today.layers.map { layer ->
+			val before = earlier[layer.id.raw]
+			val covered = added[layer.id.raw]?.let { union(it, before?.bounds ?: layer.bounds) }
+			val bounds = covered ?: before?.bounds ?: return@map layer
+			val raster = if (covered == null) before!!.raster else LayerRaster(bounds.width, bounds.height, ByteArray(bounds.width * bounds.height * 4))
+			WorkspaceSourceLayer.of(layer).copy(bounds = bounds, raster = raster, rect = null, layerTransform = null)
+		}, today.groups)
+	}
+
+	private fun union(a: LayerBounds, b: LayerBounds): LayerBounds {
+		val left = minOf(a.left, b.left)
+		val top = minOf(a.top, b.top)
+		return LayerBounds(left, top, maxOf(a.left + a.width, b.left + b.width) - left, maxOf(a.top + a.height, b.top + b.height) - top)
+	}
+
 	/**
 	 * [scene], made from [rig], with its meshes on the pictures of [source]. A mesh shows the same place of the canvas as
 	 * in [rig], also where the layer's picture has grown, shrunk or ends short of the mesh.

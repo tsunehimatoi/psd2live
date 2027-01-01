@@ -68,6 +68,9 @@ internal object LegacyJournalReplay {
 	/** Whether [entry] changes the rig. Checkpoints, mesh seeds and generator settings are records about it. */
 	fun changesRig(entry: JsonObject): Boolean = op(entry).let { it in rewritten || it in unconverted || SceneCommandApplier.isSupportedOp(it) }
 
+	/** Whether [entry] made old releases generate the rig with its deleted layers too, and take their meshes out after the edits. */
+	fun keepsDeletedLayers(entry: JsonObject): Boolean = op(entry) in setOf("layer_membership", LegacyCreatedObjects.MESH)
+
 	/** [authored] after the entries of [journal] from [startIndex] on, with what it knows of each mesh kept with that mesh. */
 	fun replay(
 		authored: AuthoredRig,

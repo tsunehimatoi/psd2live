@@ -6,6 +6,7 @@ import io.github.psd2live.core.scene.SceneCommandApplier
 import io.github.psd2live.core.scene.TextureCoordinates
 import io.github.psd2live.document.Bounds
 import io.github.psd2live.document.ParameterKind
+import io.github.psd2live.document.art.LayerBounds
 import io.github.psd2live.rig.model.AlphaBlendMode
 import io.github.psd2live.rig.model.ArtSource
 import io.github.psd2live.rig.model.ArtSourceId
@@ -50,6 +51,8 @@ import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlin.math.ceil
+import kotlin.math.floor
 
 /**
  * Objects an old journal holds whole: the mesh of artwork added after the import (`canvas_mesh_create`) and the
@@ -67,6 +70,13 @@ internal object LegacyCreatedObjects {
 		for (field in listOf("id", "layer_id", "source_id", "source", "name", "source_bounds")) require(field in entry) { "The record has no $field" }
 		require(entry.floats("source_bounds").size == 4) { "The record has no artwork bounds" }
 	}
+
+	/** The layers whose meshes records of [journal] make, with the canvas those meshes cover. */
+	fun addedLayers(journal: List<JsonObject>): Map<String, LayerBounds> = journal.filter { it["op"]?.jsonPrimitive?.contentOrNull == MESH && !replaces(it) }
+		.associate { entry ->
+			val (left, top, right, bottom) = entry.floats("source_bounds").toList()
+			entry.text("layer_id") to LayerBounds(floor(left).toInt(), floor(top).toInt(), (ceil(right) - floor(left)).toInt(), (ceil(bottom) - floor(top)).toInt())
+		}
 
 	/**
 	 * [rig] as it is before [created], the mesh records to replay on it. The generator reads the added artwork too and
