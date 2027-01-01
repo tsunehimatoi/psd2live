@@ -81,6 +81,10 @@ impl Affine {
             (xy[0], xy[1]) = self.apply(xy[0], xy[1]);
         }
     }
+
+    pub(crate) fn is_finite(&self) -> bool {
+        [self.a, self.b, self.c, self.d, self.tx, self.ty].iter().all(|v| v.is_finite())
+    }
 }
 
 /// A premultiplied float image, four channels a pixel, tracking the dirty bounding rectangle touched by draws.

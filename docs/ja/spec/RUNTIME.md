@@ -53,9 +53,9 @@
 - **モーションクリップ**：線形、制限付きベジェ、ステップ、逆ステップカーブに対応します。単層再生ではコサインイージングのクロスフェード、多層再生では最大 `P2L_MAX_LAYERS`（16）層と優先度管理に対応します。
 - **プロシージャル動作とロジックグラフ**：瞬き（`EyeBlink`、`p2l_blink_settings`。表情閉眼時は自動抑制）、呼吸（`Breath`）、視線追従（`look_at`。大角度回転時は自動減衰）、リップシンク（`lip_sync` / `p2l_lip_sync_samples`）に加え、任意のロジックグラフ VM（`GRPH`）がゼロヒープ確保で AOT バイトコードと状態遷移を実行します。更新順はモーションクリップ → 表情 → ロジックグラフ → プロシージャル動作 → 物理 → 変形・リアルタイムシミュレーションです。
 
-## C ABI（現行バージョン 1.8）
+## C ABI（現行バージョン 1.9）
 
-ヘッダで `P2L_ABI_VERSION_MAJOR = 1`、`P2L_ABI_VERSION_MINOR = 8` を定義し、ホストは `P2L_ABI_COMPATIBLE(p2l_abi_version())` で互換性を確認します（計 200 個の純粋な C 関数をエクスポートし、Skiko や編集オーバーレイ等のデスクトップ専用フックは一切含みません）。
+ヘッダで `P2L_ABI_VERSION_MAJOR = 1`、`P2L_ABI_VERSION_MINOR = 9` を定義し、ホストは `P2L_ABI_COMPATIBLE(p2l_abi_version())` で互換性を確認します（計 201 個の純粋な C 関数をエクスポートし、Skiko や編集オーバーレイ等のデスクトップ専用フックは一切含みません）。
 
 - **基本フロー（1.0）**：`p2l_rig_load` / `p2l_rig_load_ex` → ポーズ設定（`p2l_parameter_values` / `p2l_set_parameter`）→ `p2l_update(dt)` または `p2l_evaluate` → 頂点・色・不透明度・描画順・テクスチャ（`p2l_texture_png` / `p2l_texture_info`）の取得。表情（`p2l_expression`）、ヒット判定（`p2l_hit_test`）、ユーザーデータ（`p2l_mesh_user_data`）、パーツ排他ポーズ（`p2l_pose_show`）に対応。
 - **ABI 1.1**：モデルとインスタンスの分離（スレッド間読み取り共有の `p2l_model_load` ＋ 独立ハンドルの `p2l_rig_create`、単一ハンドルは非スレッドセーフ）、段階更新（`p2l_update_stages`）、ホストパラメータ上書き層（`p2l_set_parameter_override`）、パーツ・隔離グループコマンド列（`p2l_render_commands` / `p2l_part_*`）、および `PGUI` / `META` 照会。
@@ -68,9 +68,10 @@
   - **対話型クロス物理とコリジョン**：瞬間外力慣性（`p2l_inject_external_force`）、ソフト掴み（`p2l_sim_grab_begin` / `move` / `end` / `tension`）、ArtMesh CCD 登録（`p2l_sim_add_mesh_collider` / `clear`）。
   - **埋め込み動的サーフェスとシェーダ**：ゼロコピー外部テクスチャ結合（`p2l_surface_bind_texture`）、3×3 平面ホモグラフィ（`p2l_surface_homography`）、遮蔽対応スクリーン/UV 双方向投影（`p2l_surface_screen_to_uv` / `uv_to_screen`）、OpenGL 3.3 Core / ES 3.0 組み込みシェーダ（`p2l_gl_shader_source`）。
   - **常駐省電力テレメトリ**：`p2l_frame_telemetry` で収束状態、次回内部イベントまでの起床ミリ秒、ダーティ矩形を取得。
-- **ABI 1.7–1.8（ネイティブマルチプラットフォーム GPU 描画とモバイル Host）**：
+- **ABI 1.7–1.9（ネイティブマルチプラットフォーム GPU 描画とモバイル Host）**：
   - **ABI 1.7**：同一デバイス／同一キューで動作するネイティブ **Metal** および **Direct3D 12** GPU 描画バックエンド（ならびにヘッドレス／ドライバレス環境向けのリファレンスソフトウェア GPU バックエンド）を追加し、ゼロコピーモデルプレビューとバイナリキャンバス／アトラスシーンストリームに対応（事前コンパイル済み DXBC および `.metallib` シェーダ）。
   - **ABI 1.8**：ネイティブ **OpenGL 3.3 Core / OpenGL ES 3.0**（標準 `p2l_gpu_target_gl_framebuffer` を含む）、**Direct3D 11**、**Vulkan 1.1+** GPU 描画バックエンドを追加し、純粋な 2D レイヤーメッシュシーンへ特化するとともに **iOS Metal** および Android / iOS / HarmonyOS NEXT 向けの任意 Cubism Host サポートを補完。
+  - **ABI 1.9**：`p2l_gpu_draw_rig_transform` を追加。`p2l_render` と同じ完全な行列（`[a, b, c, d, tx, ty]`）でモデルを GPU 描画し、任意の位置・大きさ・角度と反転に対応します。行列に NaN または無限大が含まれる場合は `false` を返します。拡大率とオフセットを受け取る `p2l_gpu_draw_rig` は従来どおりです。
 - **安全境界**：全関数が null ハンドルを安全に受け付けます。内部 panic は FFI 境界を越えず、ハンドルを失効状態にして `p2l_rig_failure` で理由を返します（WASM ターゲット除く）。
 
 ## 描画設計・ソフトウェアレンダリング・各プラットフォーム統合
@@ -82,7 +83,7 @@
   - **PSD2Live 同梱およびソースキャッシュ**：PSD2Live のデスクトップ版はネイティブ `p2l_runtime`（`cubism-host` 込み）と独立した `psd2live_desktop_host` を同梱し、6 プラットフォーム向けヘッドレスポータブル版は `p2l_runtime` のみを同梱します（`psd2live_desktop_host` は含みません）。メインリポジトリのローリングプレリリース `runtime-prebuilt` では、`cargo` 未導入のソースビルド向けに Windows / Linux / macOS（`x86_64`・`aarch64`）全 6 ターゲットの `p2l_runtime` と `psd2live_desktop_host` 共有ライブラリを自動取得用に公開しています。
 - **言語・プラットフォームバインディング**（詳細は [`runtime/bindings/README.md`](../../../runtime/bindings/README.md) 参照）：
   - **C/C++**：ヘッダと `runtime/examples/c/render_example.c`。
-  - **.NET / Unity**：`bindings/csharp/P2lNative.cs`（全 200 個の P/Invoke 宣言を自動生成）、`P2l.cs`、ソフトウェア描画コンポーネント `bindings/unity/P2LCharacter.cs`。
+  - **.NET / Unity**：`bindings/csharp/P2lNative.cs`（全 201 個の P/Invoke 宣言を自動生成）、`P2l.cs`、ソフトウェア描画コンポーネント `bindings/unity/P2LCharacter.cs`。
   - **Android / iOS**：`runtime/build_android.sh` が NDK で `arm64-v8a` / `armeabi-v7a` / `x86_64` 向け `libp2l_runtime.so` をビルドし、CI で iOS XCFramework も同期ビルドします。
   - **Web**：書き出し先 `web` が `index.html`、`p2l.js`（ES モジュール `P2LPlayer`）、`p2l_runtime.wasm` を出力（ランタイム変更後は `./gradlew :targets:web:updateWasm` で更新）。WebGL が全ブレンドモード、マスク、隔離グループ、高度モード切替を完全実装。
   - **Godot 4**：`runtime/godot/` が `P2LCharacter` ノードを提供し、ヘッダ規則に沿ってシェーダとオフスクリーンビューポートで全ブレンドモード、通常/反転マスク、入れ子隔離グループを実装。

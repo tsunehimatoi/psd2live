@@ -73,9 +73,10 @@ extern "C" {
  * and occluder touch policies, mesh bounds, and zero-readback occupied rectangle clustering. 1.7 adds native
  * same-device/same-queue Metal and Direct3D 12 GPU rendering (plus a reference software GPU backend) for zero-copy
  * rig previews and binary canvas/atlas scene streams. 1.8 adds native OpenGL 3.3 Core / OpenGL ES 3.0,
- * Direct3D 11, and Vulkan 1.1+ GPU backends alongside iOS Metal and Android/iOS/HarmonyOS NEXT Cubism host support. */
+ * Direct3D 11, and Vulkan 1.1+ GPU backends alongside iOS Metal and Android/iOS/HarmonyOS NEXT Cubism host support.
+ * 1.9 adds GPU rig drawing through a full matrix, p2l_gpu_draw_rig_transform. */
 #define P2L_ABI_VERSION_MAJOR 1
-#define P2L_ABI_VERSION_MINOR 8
+#define P2L_ABI_VERSION_MINOR 9
 #define P2L_ABI_VERSION ((P2L_ABI_VERSION_MAJOR << 16) | P2L_ABI_VERSION_MINOR)
 #define P2L_ABI_COMPATIBLE(v) (((v) >> 16) == P2L_ABI_VERSION_MAJOR && ((v) & 0xffffu) >= P2L_ABI_VERSION_MINOR)
 /* The ABI the library implements, major << 16 | minor. */
@@ -514,7 +515,7 @@ const char *p2l_texture_info(const P2lRig *rig, uint32_t index, int32_t *kind, u
  * - void     p2l_wasm_free_instance(uint32_t instance_id);
  * - void     p2l_wasm_free_template(uint32_t template_id); */
 
-/* Native GPU renderer (ABI 1.7 / 1.8): shares the host window's Metal (macOS/iOS id<MTLDevice> + id<MTLCommandQueue>),
+/* Native GPU renderer (ABI 1.7 to 1.9): shares the host window's Metal (macOS/iOS id<MTLDevice> + id<MTLCommandQueue>),
  * Direct3D 12 (ID3D12Device* + ID3D12CommandQueue*), Direct3D 11 (ID3D11Device* + ID3D11DeviceContext*), OpenGL 3.3
  * Core / OpenGL ES 3.0, or Vulkan 1.1+ context on the render thread without readback, or runs on the cross-platform
  * reference software backend (P2L_GPU_BACKEND_SOFTWARE) for headless tests and driverless environments. */
@@ -598,6 +599,11 @@ void p2l_gpu_target_destroy(P2lGpu *gpu, P2lGpuTarget *target);
 bool p2l_gpu_draw_rig(P2lGpu *gpu, P2lGpuTarget *target, const P2lRig *rig, const uint32_t *page_textures,
                       uint32_t page_count, uint32_t width, uint32_t height, float scale, float offset_x,
                       float offset_y);
+/* p2l_gpu_draw_rig at any angle and size, mirrored too: [transform] maps canvas pixels to image pixels as
+ * [a, b, c, d, tx, ty] (x' = a x + b y + tx, y' = c x + d y + ty), the matrix p2l_render takes; NULL fits the canvas
+ * into the image from its top left corner. False, drawing nothing, for a matrix with a NaN or an infinity in it. */
+bool p2l_gpu_draw_rig_transform(P2lGpu *gpu, P2lGpuTarget *target, const P2lRig *rig, const uint32_t *page_textures,
+                                uint32_t page_count, uint32_t width, uint32_t height, const float *transform);
 
 /* Pure 2D layered mesh scene rendering (ABI 1.8): reuses the core mesh, mask, and 18x5 composite pipelines. */
 #define P2L_GPU_CMD_DRAW_LEAF 1u

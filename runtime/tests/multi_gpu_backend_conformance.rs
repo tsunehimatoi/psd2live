@@ -31,14 +31,15 @@ use std::ffi::CStr;
 ))]
 use std::ffi::{c_char, c_void};
 use std::ptr;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use p2l_runtime::ffi::{
     p2l_evaluate, p2l_gpu_adapter_name, p2l_gpu_backend, p2l_gpu_create_software, p2l_gpu_destroy,
-    p2l_gpu_draw_rig, p2l_gpu_free_texture, p2l_gpu_target_create, p2l_gpu_target_destroy,
-    p2l_gpu_target_ensure, p2l_gpu_target_notify_state, p2l_gpu_target_read_pixels,
-    p2l_gpu_update_texture, p2l_gpu_upload_texture, p2l_physics_reset, p2l_render,
-    p2l_render_texture, p2l_set_parameter, p2l_update, Handle, Model,
+    p2l_gpu_draw_rig, p2l_gpu_draw_rig_transform, p2l_gpu_free_texture, p2l_gpu_target_create,
+    p2l_gpu_target_destroy, p2l_gpu_target_ensure, p2l_gpu_target_notify_state,
+    p2l_gpu_target_read_pixels, p2l_gpu_update_texture, p2l_gpu_upload_texture, p2l_physics_reset,
+    p2l_render, p2l_render_texture, p2l_set_parameter, p2l_surface_bind_texture,
+    p2l_surface_uv_to_screen, p2l_update, Handle, Model,
 };
 use p2l_runtime::ffi::{p2l_gpu_draw_canvas_scene, p2l_gpu_free_mesh, p2l_gpu_sync_mesh};
 #[cfg(all(not(target_arch = "wasm32"), feature = "gpu-opengl"))]
@@ -63,7 +64,8 @@ use p2l_runtime::gpu::BACKEND_OPENGL;
 #[cfg(all(not(target_arch = "wasm32"), feature = "gpu-vulkan"))]
 use p2l_runtime::gpu::BACKEND_VULKAN;
 use p2l_runtime::gpu::{
-    GpuDevice, BACKEND_SOFTWARE, FILTER_BILINEAR, FILTER_TRILINEAR, PIXEL_RGBA8_STRAIGHT,
+    GpuDevice, GpuRenderTarget, BACKEND_SOFTWARE, FILTER_BILINEAR, FILTER_TRILINEAR,
+    PIXEL_RGBA8_STRAIGHT,
 };
 use p2l_runtime::gpu::{
     CMD_BEGIN_GROUP, CMD_DRAW_LEAF, CMD_END_GROUP, CMD_TEXTURE_QUAD, FILTER_NEAREST,
@@ -71,6 +73,7 @@ use p2l_runtime::gpu::{
     QUAD_FLAG_NEAREST_MAG,
 };
 use p2l_runtime::rig::*;
+use p2l_runtime::surface::DynamicSurface;
 
 const CANVAS_W: u32 = 240;
 const CANVAS_H: u32 = 160;
@@ -573,7 +576,7 @@ fn build_showcase_fixture() -> ShowcaseFixture {
 
 /// Runs the full rig conformance suite (all 90 blend modes, masks, nested isolated groups,
 /// additive glow over alpha=0, drawOrder flip, bone skinning, 1x / 4x MSAA / 2x SSAA, multiple
-/// poses & viewports) plus canvas-scene stress tests on `gpu`
+/// poses & viewports) plus turned views, a bound surface texture and canvas-scene stress tests on `gpu`
 /// and compares pixel-by-pixel against CPU `p2l_render` and `SoftwareBackend`.
 ///
 /// Returns the maximum observed channel error across all non-edge pixels.
@@ -721,6 +724,12 @@ unsafe fn verify_gpu_device_conformance(
                 assert!(
                     p2l_gpu_target_read_pixels(gpu, gpu_target, w, h, got.as_mut_ptr()),
                     "{label}: read_pixels failed pose={pose_name} vp={vp_name} s={samples} sc={aa_scale}"
+                );
+                let config = (samples, aa_scale);
+                let same = draw_through(gpu, gpu_target, &handle, &gpu_pages, [w, h], xf, config, notify_state_after_frame);
+                assert!(
+                    same == got,
+                    "{label}: scale and offset as a matrix changed the frame, pose={pose_name} vp={vp_name} s={samples} sc={aa_scale}"
                 );
 
                 // Compare against Software GPU reference at matching aa_scale.
@@ -907,6 +916,9 @@ unsafe fn verify_gpu_device_conformance(
         p2l_gpu_free_texture(gpu, tid);
     }
 
+    verify_turned_views(gpu, gpu_target, label, &adapter_name, notify_state_after_frame);
+    verify_bound_surface(gpu, gpu_target, label, &adapter_name, notify_state_after_frame);
+
     // Exercise layered 2D mesh canvas scene pipeline (masks, nested layers, clipped texture quad,
     // dynamic mesh updates across 16 frames).
     verify_canvas_scene_conformance(gpu, sw, gpu_target, sw_target, label, &adapter_name);
@@ -923,6 +935,325 @@ unsafe fn verify_gpu_device_conformance(
 
     eprintln!("[PASS] {label} | adapter=\"{adapter_name}\" | max_interior_diff={worst_diff_all}");
     worst_diff_all
+}
+
+/// Target settings every view is drawn with, as (samples, scale): plain, 4x MSAA, 2x SSAA.
+const AA_CONFIGS: [(u32, u32); 3] = [(0, 1), (4, 1), (0, 2)];
+
+/// The frame `p2l_gpu_draw_rig_transform` draws.
+#[allow(clippy::too_many_arguments)]
+unsafe fn draw_through(
+    gpu: *mut GpuDevice,
+    target: *mut GpuRenderTarget,
+    handle: &Handle,
+    pages: &[u32],
+    [w, h]: [u32; 2],
+    transform: [f32; 6],
+    (samples, scale): (u32, u32),
+    notify_state_after_frame: Option<u32>,
+) -> Vec<u8> {
+    let (mut nt, mut cw, mut ch, mut fmt) = (0u64, 0u32, 0u32, 0i32);
+    assert!(p2l_gpu_target_ensure(gpu, target, w, h, samples, scale, &mut nt, &mut cw, &mut ch, &mut fmt));
+    let count = pages.len() as u32;
+    assert!(p2l_gpu_draw_rig_transform(gpu, target, handle, pages.as_ptr(), count, w, h, transform.as_ptr()));
+    if let Some(state) = notify_state_after_frame {
+        p2l_gpu_target_notify_state(gpu, target, state);
+    }
+    let mut pixels = vec![0u8; (w * h * 4) as usize];
+    assert!(p2l_gpu_target_read_pixels(gpu, target, w, h, pixels.as_mut_ptr()));
+    pixels
+}
+
+/// A matrix [a, b, c, d] with the offset that puts `pivot` of the canvas at `at` in the image.
+fn placed([a, b, c, d]: [f32; 4], [x, y]: [f32; 2], at: [f32; 2]) -> [f32; 6] {
+    [a, b, c, d, at[0] - a * x - b * y, at[1] - c * x - d * y]
+}
+
+/// Scales by `sx` and `sy`, then turns.
+fn turned(degrees: f32, sx: f32, sy: f32) -> [f32; 4] {
+    let (sin, cos) = degrees.to_radians().sin_cos();
+    [cos * sx, -sin * sy, sin * sx, cos * sy]
+}
+
+/// The showcase's canvas and pages around other meshes, which nothing deforms.
+fn still_rig(meshes: Vec<Mesh>, parts: Vec<Part>, children: Vec<RenderNode>) -> Rig {
+    let showcase = build_showcase_fixture().rig;
+    Rig {
+        deformers: vec![],
+        bones: vec![],
+        physics: vec![],
+        transform_order: Rig::compute_transform_order(&[], &[]).unwrap(),
+        meshes,
+        parts,
+        render: RenderGroup { children, ..showcase.render },
+        ..showcase
+    }
+}
+
+/// Parts far from the middle of the canvas that share one mask, a group around two of them, and faces culled both
+/// ways: a wrong scissor cuts them, a mask reused outside its area clears them, and a wrong facing swaps them.
+fn corner_rig() -> Rig {
+    let solid = |id: &str, page: i32, [x, y, w, h]: [f32; 4]| {
+        base_mesh(id, quad_geom(x, y, w, h, 0.0, 0.0, 1.0, 1.0, false), page, 400.0)
+    };
+    let mut mask = base_mesh("mask", quad_geom(0.0, 0.0, 240.0, 160.0, 0.1, 0.1, 0.9, 0.9, false), 0, 400.0);
+    mask.visible = false;
+    mask.culling = true;
+    let mut front = solid("front", 1, [8.0, 8.0, 60.0, 40.0]);
+    front.culling = true;
+    let mut back = base_mesh("back", quad_geom(170.0, 8.0, 60.0, 40.0, 0.0, 0.0, 1.0, 1.0, true), 2, 400.0);
+    back.culling = true;
+    let mut corner = solid("corner", 3, [-6.0, 110.0, 40.0, 56.0]);
+    corner.masked_by = vec![0];
+    let mut side = solid("side", 4, [150.0, 60.0, 80.0, 50.0]);
+    side.masked_by = vec![0];
+    side.culling = true;
+    let mut over = solid("over", 1, [170.0, 70.0, 30.0, 25.0]);
+    over.masked_by = vec![0];
+    over.invert_mask = true;
+    over.blend = 12; // Overlay
+    let meshes = vec![
+        mask, front, back, corner, side, over,
+        solid("grouped_top", 2, [90.0, 10.0, 50.0, 30.0]),
+        solid("grouped_bottom", 3, [100.0, 120.0, 60.0, 34.0]),
+    ];
+    let composite = Composite {
+        blend: 0,
+        alpha_blend: 0,
+        masked_by: vec![0],
+        masked_by_parts: vec![],
+        invert_mask: false,
+        opacity: 0.8,
+        multiply: [1.0; 3],
+        screen: [0.0; 3],
+    };
+    let parts = vec![Part {
+        id: "Group".into(),
+        name: "Group".into(),
+        visible: true,
+        sketch: false,
+        group_mode: 2,
+        draw_order: 400,
+        children: vec![Child::Mesh(6), Child::Mesh(7)],
+        channels: vec![],
+        composite: composite.clone(),
+        shapes: vec![],
+    }];
+    let mut children: Vec<RenderNode> = (1..6).map(RenderNode::Mesh).collect();
+    children.push(RenderNode::Group(RenderGroup {
+        part: Some(0),
+        draw_order: 400,
+        channels: vec![],
+        composite: Some(composite),
+        children: vec![RenderNode::Mesh(6), RenderNode::Mesh(7)],
+    }));
+    still_rig(meshes, parts, children)
+}
+
+/// Name, image size and matrix of views that one scale and an offset cannot give, turned or not.
+fn turned_views() -> [(&'static str, [u32; 2], [f32; 6]); 10] {
+    let middle = [CANVAS_W as f32 / 2.0, CANVAS_H as f32 / 2.0];
+    [
+        ("30 degrees", [288, 260], placed(turned(30.0, 1.0, 1.0), middle, [144.0, 130.0])),
+        ("90 degrees", [160, 240], placed(turned(90.0, 1.0, 1.0), middle, [80.0, 120.0])),
+        ("-135 degrees at 0.8", [230, 230], placed(turned(-135.0, 0.8, 0.8), middle, [115.0, 115.0])),
+        ("20 degrees, cut by the frame", [120, 100], placed(turned(20.0, 1.0, 1.0), middle, [30.0, 80.0])),
+        ("30 degrees, mirrored", [288, 260], placed(turned(30.0, -1.0, 1.0), middle, [144.0, 130.0])),
+        // Not mirrored, though the two scales on its diagonal have opposite signs.
+        ("skewed", [300, 216], placed([0.7, -0.8, 0.8, -0.1], middle, [150.0, 108.0])),
+        ("sheared along x", [320, 160], placed([1.0, 0.5, 0.0, 1.0], middle, [160.0, 80.0])),
+        ("sheared along y", [240, 280], placed([1.0, 0.0, 0.5, 1.0], middle, [120.0, 140.0])),
+        // These two are not turned at all.
+        ("mirrored", [240, 160], placed([-1.0, 0.0, 0.0, 1.0], middle, middle)),
+        ("stretched", [300, 120], placed([1.2, 0.0, 0.0, 0.7], middle, [150.0, 60.0])),
+    ]
+}
+
+/// The rigs turned views draw, each posed and holding its pages.
+unsafe fn turned_rigs() -> [(&'static str, Handle); 2] {
+    let pages = build_showcase_fixture().pages;
+    [("showcase", build_showcase_fixture().rig), ("corners", corner_rig())].map(|(name, rig)| {
+        let mut handle = Handle::new(Arc::new(Model::new(rig)));
+        for (p, (w, h, rgba)) in pages.iter().enumerate() {
+            assert!(p2l_render_texture(&mut handle, p as u32, rgba.as_ptr(), *w, *h));
+        }
+        for (parameter, value) in [(0, 0.5), (1, 0.5), (2, 1.0)] {
+            p2l_set_parameter(&mut handle, parameter, value);
+        }
+        p2l_evaluate(&mut handle);
+        (name, handle)
+    })
+}
+
+/// What `p2l_render` draws of every rig and view, once at the image's size and once averaged down from twice that.
+fn turned_references() -> &'static Vec<Vec<[Vec<u8>; 2]>> {
+    static REFERENCES: OnceLock<Vec<Vec<[Vec<u8>; 2]>>> = OnceLock::new();
+    REFERENCES.get_or_init(|| unsafe {
+        let draw = |handle: &mut Handle, [w, h]: [u32; 2], transform: [f32; 6]| {
+            let mut pixels = vec![0u8; (w * h * 4) as usize];
+            assert!(p2l_render(handle, pixels.as_mut_ptr(), w, h, transform.as_ptr(), 0));
+            pixels
+        };
+        let of_rig = |(_, mut handle): (&str, Handle)| {
+            turned_views()
+                .iter()
+                .map(|&(_, [w, h], transform)| {
+                    let double = draw(&mut handle, [w * 2, h * 2], transform.map(|v| v * 2.0));
+                    let row = (w * 8) as usize;
+                    let averaged = (0..(w * h * 4) as usize)
+                        .map(|i| {
+                            let (x, y, channel) = (i / 4 % w as usize, i / 4 / w as usize, i % 4);
+                            let at = y * 2 * row + x * 8 + channel;
+                            let sum: u32 = [at, at + 4, at + row, at + row + 4].iter().map(|&o| double[o] as u32).sum();
+                            ((sum + 2) / 4) as u8
+                        })
+                        .collect();
+                    [draw(&mut handle, [w, h], transform), averaged]
+                })
+                .collect()
+        };
+        turned_rigs().into_iter().map(of_rig).collect()
+    })
+}
+
+/// How many pixels `want` paints, and how many of the frame are more than 16 of 255 away from it. MSAA mixes the colors
+/// that meet in a pixel, so with `mixed` a pixel may have any color between those around it in `want`.
+fn count_strays(got: &[u8], want: &[u8], [w, h]: [u32; 2], mixed: bool) -> (usize, usize) {
+    let (w, h) = (w as usize, h as usize);
+    let reach = usize::from(mixed);
+    let (mut painted, mut strays) = (0, 0);
+    for y in 0..h {
+        for x in 0..w {
+            let at = (y * w + x) * 4;
+            painted += usize::from(want[at..at + 4] != [0; 4]);
+            strays += usize::from((0..4).any(|channel| {
+                let (mut low, mut high) = (255u8, 0u8);
+                for ny in y.saturating_sub(reach)..=(y + reach).min(h - 1) {
+                    for nx in x.saturating_sub(reach)..=(x + reach).min(w - 1) {
+                        let near = want[(ny * w + nx) * 4 + channel];
+                        (low, high) = (low.min(near), high.max(near));
+                    }
+                }
+                let value = got[at + channel];
+                value < low.saturating_sub(16) || value > high.saturating_add(16)
+            }));
+        }
+    }
+    (painted, strays)
+}
+
+/// Compares turned, mirrored and skewed views with `p2l_render`. `SoftwareBackend` cannot be the reference here: it gets
+/// its scissors and cull modes from the code all backends share, and with them that code's mistakes.
+unsafe fn verify_turned_views(
+    gpu: *mut GpuDevice,
+    target: *mut GpuRenderTarget,
+    label: &str,
+    adapter_name: &str,
+    notify_state_after_frame: Option<u32>,
+) {
+    let pages: Vec<u32> = build_showcase_fixture()
+        .pages
+        .iter()
+        .map(|(w, h, rgba)| {
+            p2l_gpu_upload_texture(gpu, rgba.as_ptr(), *w, *h, PIXEL_RGBA8_STRAIGHT, false, FILTER_BILINEAR)
+        })
+        .collect();
+    for ((rig, handle), references) in turned_rigs().iter().zip(turned_references()) {
+        for ((view, size, transform), [plain, averaged]) in turned_views().into_iter().zip(references) {
+            for config @ (samples, scale) in AA_CONFIGS {
+                let got = draw_through(gpu, target, handle, &pages, size, transform, config, notify_state_after_frame);
+                let want = if scale == 2 { averaged } else { plain };
+                let (painted, strays) = count_strays(&got, want, size, samples > 0);
+                assert!(painted > 2000, "{rig}, {view}: p2l_render paints only {painted} pixels");
+                assert!(
+                    strays * 100 < painted,
+                    "{label} [{adapter_name}] {rig}, {view}, s={samples} sc={scale}: {strays} of {painted} pixels differ from p2l_render"
+                );
+            }
+        }
+    }
+    for id in pages {
+        p2l_gpu_free_texture(gpu, id);
+    }
+}
+
+/// Draws a mesh in perspective that shows a bound texture, a color in each quarter of it. Each color has to be where
+/// `p2l_surface_uv_to_screen` and the matrix put it, and a quarter turn has to turn the upright picture exactly.
+unsafe fn verify_bound_surface(
+    gpu: *mut GpuDevice,
+    target: *mut GpuRenderTarget,
+    label: &str,
+    adapter_name: &str,
+    notify_state_after_frame: Option<u32>,
+) {
+    const SIDE: u32 = 96;
+    const QUARTERS: [[u8; 4]; 4] = [[230, 40, 30, 255], [40, 210, 60, 255], [50, 70, 240, 255], [240, 220, 40, 255]];
+    let mut screen = base_mesh("screen", quad_geom(0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 1.0, false), 3, 400.0);
+    // Off whole pixels by 1/32, no edge runs through a sample of any target setting. There a turn could reverse what the
+    // fill rule decides.
+    screen.geometry.as_mut().unwrap().positions =
+        [20.0, 14.0, 80.0, 22.0, 14.0, 70.0, 70.0, 84.0].map(|v| v + 1.0 / 32.0).to_vec();
+    let mut rig = still_rig(vec![screen], vec![], vec![RenderNode::Mesh(0)]);
+    rig.extensions.surfaces = vec![DynamicSurface {
+        id: "Screen".into(),
+        mesh: 0,
+        corners_uv: [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
+    }];
+    let mut handle = Handle::new(Arc::new(Model::new(rig)));
+    p2l_evaluate(&mut handle);
+
+    let art = make_solid_page(255, 255, 255, 255);
+    let art = p2l_gpu_upload_texture(gpu, art.as_ptr(), 16, 16, PIXEL_RGBA8_STRAIGHT, false, FILTER_BILINEAR);
+    let shown: Vec<u8> = (0..64).flat_map(|i| QUARTERS[i / 32 * 2 + i % 8 / 4]).collect();
+    let shown = p2l_gpu_upload_texture(gpu, shown.as_ptr(), 8, 8, PIXEL_RGBA8_STRAIGHT, false, FILTER_BILINEAR);
+    assert!(art != 0 && shown != 0);
+
+    let middle = [SIDE as f32 / 2.0; 2];
+    let quarter_turn = [0.0, -1.0, 1.0, 0.0, SIDE as f32, 0.0];
+    let views = [
+        ("upright", [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]),
+        ("90 degrees", quarter_turn),
+        ("30 degrees", placed(turned(30.0, 1.0, 1.0), middle, middle)),
+        ("-135 degrees at 0.8", placed(turned(-135.0, 0.8, 0.8), middle, middle)),
+        ("30 degrees, mirrored", placed(turned(30.0, -1.0, 1.0), middle, middle)),
+    ];
+    for flip_y in [false, true] {
+        assert!(p2l_surface_bind_texture(&mut handle, 0, shown as u64, 8, 8, flip_y));
+        for config @ (samples, scale) in AA_CONFIGS {
+            let at = |x: usize, y: usize| (y * SIDE as usize + x) * 4;
+            let mut upright = vec![];
+            for (view, transform) in views {
+                let what = format!("{label} [{adapter_name}] surface, {view}, flip_y={flip_y} s={samples} sc={scale}");
+                let got = draw_through(
+                    gpu, target, &handle, &[0, 0, 0, art], [SIDE; 2], transform, config, notify_state_after_frame,
+                );
+                for (quarter, color) in QUARTERS.iter().enumerate() {
+                    let u = 0.25 + 0.5 * (quarter % 2) as f32;
+                    let v = if (quarter >= 2) != flip_y { 0.75 } else { 0.25 };
+                    let (mut x, mut y) = (0.0, 0.0);
+                    assert!(p2l_surface_uv_to_screen(&handle, 0, u, v, &mut x, &mut y));
+                    let [a, b, c, d, tx, ty] = transform;
+                    let (x, y) = (a * x + b * y + tx, c * x + d * y + ty);
+                    let o = at(x as usize, y as usize);
+                    let pixel = &got[o..o + 4];
+                    assert!(pixel.iter().zip(color).all(|(p, c)| p.abs_diff(*c) <= 2), "{what}: {pixel:?}, not {color:?}");
+                }
+                if view == "upright" {
+                    upright = got;
+                } else if transform == quarter_turn {
+                    let last = SIDE as usize - 1;
+                    let worst = (0..SIDE as usize * SIDE as usize)
+                        .map(|i| (i % SIDE as usize, i / SIDE as usize))
+                        .flat_map(|(x, y)| (0..4).map(move |channel| (at(x, y) + channel, at(last - y, x) + channel)))
+                        .map(|(before, after)| upright[before].abs_diff(got[after]))
+                        .max();
+                    assert!(worst <= Some(2), "{what}: {worst:?} away from the turned upright picture");
+                }
+            }
+        }
+    }
+    p2l_gpu_free_texture(gpu, shown);
+    p2l_gpu_free_texture(gpu, art);
 }
 
 unsafe fn verify_canvas_scene_conformance(
@@ -1064,6 +1395,24 @@ unsafe fn verify_canvas_scene_conformance(
 // =============================================================================
 // 1. CPU + Software GPU Baseline Test
 // =============================================================================
+
+/// The turned views are only as good as `p2l_render`. Should it cull the wrong faces, and the GPU the same ones, their
+/// comparison would not tell. But a matrix scales every area by its determinant, so missing or extra faces show.
+#[test]
+fn the_area_p2l_render_paints_follows_the_determinant_of_the_matrix() {
+    for (rig, references) in turned_references().iter().enumerate() {
+        let mut unscaled = None;
+        for ((view, _, [a, b, c, d, ..]), [plain, _]) in turned_views().into_iter().zip(references) {
+            if view.contains("cut by the frame") {
+                continue;
+            }
+            let painted = plain.chunks_exact(4).filter(|p| *p != [0; 4]).count();
+            let area = painted as f32 / (a * d - b * c).abs();
+            let expected = *unscaled.get_or_insert(area);
+            assert!((area / expected - 1.0).abs() < 0.03, "rig {rig}, {view}: {area} canvas pixels instead of {expected}");
+        }
+    }
+}
 
 #[cfg(feature = "gpu-software")]
 #[test]

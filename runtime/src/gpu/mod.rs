@@ -1,4 +1,4 @@
-//! Unified multi-platform 2D GPU rendering subsystem (`p2l_gpu_*`, ABI 1.8).
+//! Unified multi-platform 2D GPU rendering subsystem (`p2l_gpu_*`, ABI 1.9).
 //!
 //! Shares the host's native device/context across Metal, Direct3D 12, Direct3D 11, OpenGL / GLES,
 //! and Vulkan, alongside a reference `SoftwareBackend` for headless conformance testing.

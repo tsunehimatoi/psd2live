@@ -1,6 +1,7 @@
 //! C ABI bindings for the native multi-platform GPU device, textures, meshes, render targets,
-//! rig rendering, and canvas scene drawing (ABI 1.7 / 1.8).
+//! rig rendering, and canvas scene drawing (ABI 1.7 to 1.9).
 
+use super::render_api::canvas_to_image;
 use super::{panic_message, put, write_error, GlGetProcAddress, Handle, VulkanInit};
 use std::ffi::{c_char, c_void};
 use std::panic::{self, AssertUnwindSafe};
@@ -351,8 +352,9 @@ pub unsafe extern "C" fn p2l_gpu_target_destroy(
     }
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn p2l_gpu_draw_rig(
+/// Draws [rig] with [map] taking canvas pixels to image pixels.
+#[allow(clippy::too_many_arguments)]
+unsafe fn gpu_draw_rig(
     gpu: *mut crate::gpu::GpuDevice,
     target: *mut crate::gpu::GpuRenderTarget,
     rig: *const Handle,
@@ -360,9 +362,7 @@ pub unsafe extern "C" fn p2l_gpu_draw_rig(
     page_count: u32,
     width: u32,
     height: u32,
-    scale: f32,
-    offset_x: f32,
-    offset_y: f32,
+    map: crate::render::Affine,
 ) -> bool {
     if gpu.is_null() || target.is_null() || rig.is_null() || width == 0 || height == 0 {
         return false;
@@ -376,9 +376,48 @@ pub unsafe extern "C" fn p2l_gpu_draw_rig(
         } else {
             std::slice::from_raw_parts(page_textures, page_count as usize)
         };
-        let map = crate::render::Affine::scale_and_offset(scale, offset_x, offset_y);
         (*gpu).draw_rig(&mut *target, &*rig, pages, width, height, map)
     })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn p2l_gpu_draw_rig(
+    gpu: *mut crate::gpu::GpuDevice,
+    target: *mut crate::gpu::GpuRenderTarget,
+    rig: *const Handle,
+    page_textures: *const u32,
+    page_count: u32,
+    width: u32,
+    height: u32,
+    scale: f32,
+    offset_x: f32,
+    offset_y: f32,
+) -> bool {
+    let map = crate::render::Affine::scale_and_offset(scale, offset_x, offset_y);
+    gpu_draw_rig(gpu, target, rig, page_textures, page_count, width, height, map)
+}
+
+/// p2l_gpu_draw_rig with the matrix p2l_render takes, so at any angle and size and mirrored too: [transform] maps
+/// canvas pixels to image pixels as [a, b, c, d, tx, ty]; null fits the canvas into the image from its top left
+/// corner. False, drawing nothing, for a matrix with a NaN or an infinity in it.
+#[no_mangle]
+pub unsafe extern "C" fn p2l_gpu_draw_rig_transform(
+    gpu: *mut crate::gpu::GpuDevice,
+    target: *mut crate::gpu::GpuRenderTarget,
+    rig: *const Handle,
+    page_textures: *const u32,
+    page_count: u32,
+    width: u32,
+    height: u32,
+    transform: *const f32,
+) -> bool {
+    let Some(handle) = rig.as_ref() else { return false };
+    let map = canvas_to_image(&handle.model.rig, width, height, transform);
+    // Only a matrix of the host's is refused. A rig without a canvas to fit draws nothing, as in p2l_render.
+    if !transform.is_null() && !map.is_finite() {
+        return false;
+    }
+    gpu_draw_rig(gpu, target, rig, page_textures, page_count, width, height, map)
 }
 
 #[no_mangle]

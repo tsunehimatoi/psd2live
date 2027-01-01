@@ -892,6 +892,149 @@ fn p2l_gpu_draw_rig_matches_p2l_render_across_isolated_groups_masks_and_extended
     }
 }
 
+/// An opaque quad from 10 to 90 on both axes of a square canvas, and a software GPU target to draw it on.
+#[cfg(feature = "gpu-software")]
+struct QuadOnGpu {
+    rig: *mut Handle,
+    gpu: *mut crate::gpu::GpuDevice,
+    target: *mut crate::gpu::GpuRenderTarget,
+}
+
+#[cfg(feature = "gpu-software")]
+impl QuadOnGpu {
+    const WIDTH: u32 = 40;
+    const HEIGHT: u32 = 24;
+
+    fn new(canvas: f32) -> Self {
+        let mut m = mesh("M", None, vec![]);
+        m.page = 0;
+        m.geometry = Some(Geometry {
+            uvs: vec![0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            indices: vec![0, 2, 1, 1, 2, 3],
+            positions: vec![10.0, 10.0, 90.0, 10.0, 10.0, 90.0, 90.0, 90.0],
+        });
+        let mut r = rig(vec![], vec![], vec![m]);
+        (r.canvas.width, r.canvas.height) = (canvas, canvas);
+        r.textures = vec![Texture { kind: TextureKind::External, width: 4, height: 4, uri: "page.png".into(), data: vec![] }];
+        r.render.children = vec![RenderNode::Mesh(0)];
+        let rig = rig_on(r);
+        let page = [220u8, 80, 50, 255].repeat(16);
+        unsafe {
+            assert!(p2l_render_texture(rig, 0, page.as_ptr(), 4, 4));
+            let gpu = p2l_gpu_create_software();
+            let target = p2l_gpu_target_create(gpu);
+            let (w, h) = (Self::WIDTH, Self::HEIGHT);
+            let none = ptr::null_mut();
+            assert!(p2l_gpu_target_ensure(gpu, target, w, h, 0, 1, ptr::null_mut(), none, none, ptr::null_mut()));
+            Self { rig, gpu, target }
+        }
+    }
+
+    /// Draws through `transform`, or through null for `None`.
+    fn draw(&self, transform: Option<[f32; 6]>) -> bool {
+        let transform = transform.as_ref().map_or(ptr::null(), |t| t.as_ptr());
+        unsafe { p2l_gpu_draw_rig_transform(self.gpu, self.target, self.rig, ptr::null(), 0, Self::WIDTH, Self::HEIGHT, transform) }
+    }
+
+    fn draw_scaled(&self, scale: f32, x: f32, y: f32) -> bool {
+        unsafe { p2l_gpu_draw_rig(self.gpu, self.target, self.rig, ptr::null(), 0, Self::WIDTH, Self::HEIGHT, scale, x, y) }
+    }
+
+    fn pixels(&self) -> Vec<u8> {
+        let mut pixels = vec![0u8; (Self::WIDTH * Self::HEIGHT * 4) as usize];
+        assert!(unsafe { p2l_gpu_target_read_pixels(self.gpu, self.target, Self::WIDTH, Self::HEIGHT, pixels.as_mut_ptr()) });
+        pixels
+    }
+
+    /// What `p2l_render` draws through the same matrix.
+    fn rendered(&self, transform: Option<[f32; 6]>) -> Vec<u8> {
+        let transform = transform.as_ref().map_or(ptr::null(), |t| t.as_ptr());
+        let mut pixels = vec![9u8; (Self::WIDTH * Self::HEIGHT * 4) as usize];
+        assert!(unsafe { p2l_render(self.rig, pixels.as_mut_ptr(), Self::WIDTH, Self::HEIGHT, transform, 0) });
+        pixels
+    }
+
+    /// The columns and rows of the painted pixels, when they fill that rectangle.
+    fn painted(pixels: &[u8]) -> Option<(std::ops::Range<u32>, std::ops::Range<u32>)> {
+        let at = |(i, p): (usize, &[u8])| (p[3] != 0).then_some((i as u32 % Self::WIDTH, i as u32 / Self::WIDTH));
+        let points: Vec<(u32, u32)> = pixels.chunks_exact(4).enumerate().filter_map(at).collect();
+        let span = |of: fn(&(u32, u32)) -> u32| Some(points.iter().map(of).min()?..points.iter().map(of).max()? + 1);
+        let (x, y) = (span(|p| p.0)?, span(|p| p.1)?);
+        assert_eq!(points.len(), x.len() * y.len(), "the painted pixels are no rectangle");
+        Some((x, y))
+    }
+}
+
+#[cfg(feature = "gpu-software")]
+impl Drop for QuadOnGpu {
+    fn drop(&mut self) {
+        unsafe {
+            p2l_gpu_target_destroy(self.gpu, self.target);
+            p2l_gpu_destroy(self.gpu);
+            p2l_rig_free(self.rig);
+        }
+    }
+}
+
+#[test]
+#[cfg(feature = "gpu-software")]
+fn a_null_matrix_fits_the_canvas_as_in_p2l_render() {
+    // 100 canvas pixels into 24 image pixels: the quad goes from 2.4 to 21.6 and covers the centers of 2 to 21.
+    let quad = QuadOnGpu::new(100.0);
+    assert!(quad.draw(None));
+    assert_eq!(QuadOnGpu::painted(&quad.pixels()), Some((2..22, 2..22)));
+    assert_eq!(QuadOnGpu::painted(&quad.rendered(None)), Some((2..22, 2..22)));
+
+    // Nothing fits a rig without a canvas: both draw an empty picture over what was there.
+    let quad = QuadOnGpu::new(0.0);
+    assert!(quad.draw(Some([1.0, 0.0, 0.0, 1.0, 0.0, 0.0])));
+    assert!(QuadOnGpu::painted(&quad.pixels()).is_some());
+    assert!(quad.draw(None));
+    assert_eq!(QuadOnGpu::painted(&quad.pixels()), None);
+    assert_eq!(QuadOnGpu::painted(&quad.rendered(None)), None);
+}
+
+#[test]
+#[cfg(feature = "gpu-software")]
+fn a_matrix_that_is_not_finite_is_refused_and_leaves_the_target_alone() {
+    let quad = QuadOnGpu::new(100.0);
+    assert!(quad.draw(None));
+    let before = quad.pixels();
+    for at in 0..6 {
+        for value in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let mut transform = [1.0f32, 0.0, 0.0, 1.0, 0.0, 0.0];
+            transform[at] = value;
+            assert!(!quad.draw(Some(transform)), "{transform:?}");
+        }
+    }
+    let (w, h) = (QuadOnGpu::WIDTH, QuadOnGpu::HEIGHT);
+    let draw = |gpu, target, rig| unsafe { p2l_gpu_draw_rig_transform(gpu, target, rig, ptr::null(), 0, w, h, ptr::null()) };
+    assert!(!draw(ptr::null_mut(), quad.target, quad.rig));
+    assert!(!draw(quad.gpu, ptr::null_mut(), quad.rig));
+    assert!(!draw(quad.gpu, quad.target, ptr::null()));
+    assert!(quad.pixels() == before, "a refused draw changed the target");
+
+    // p2l_gpu_draw_rig has always taken such numbers and drawn nothing.
+    for (scale, x) in [(f32::NAN, 0.0), (f32::INFINITY, 0.0), (1.0, f32::NAN), (1.0, f32::NEG_INFINITY)] {
+        assert!(quad.draw(None));
+        assert!(quad.draw_scaled(scale, x, 0.0), "scale {scale}, offset {x}");
+        assert_eq!(QuadOnGpu::painted(&quad.pixels()), None, "scale {scale}, offset {x}");
+    }
+}
+
+#[test]
+#[cfg(feature = "gpu-software")]
+fn a_rig_far_larger_than_the_image_still_covers_it() {
+    let quad = QuadOnGpu::new(100.0);
+    // Past the range of i64 on both sides of the image, where the scissor is worked out in whole pixels.
+    for transform in [[1e18, 0.0, 0.0, 1.0, -5e19, 0.0], [1e18, -1e18, 0.0, 1.0, 0.0, 0.0], [-1e18, 0.0, 0.0, 1.0, 5e19, 0.0]] {
+        assert!(quad.draw(Some(transform)), "{transform:?}");
+        let rendered = QuadOnGpu::painted(&quad.rendered(Some(transform)));
+        assert_eq!(rendered, Some((0..40, 10..24)), "p2l_render, {transform:?}");
+        assert_eq!(QuadOnGpu::painted(&quad.pixels()), rendered, "{transform:?}");
+    }
+}
+
 #[test]
 fn dynamic_mesh_changes_and_shared_eval_plan_with_bones_and_overrides() {
     // Two independent meshes: Mesh 0 is skinned by Bone 0 (parameter 0); Mesh 1 is static (under Part 0).
