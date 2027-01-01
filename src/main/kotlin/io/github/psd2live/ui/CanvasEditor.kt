@@ -2870,12 +2870,22 @@ internal class CanvasEditor(
      * drag threshold (becoming a pure vertex marquee); executed on release if it was a genuine click.
      */
     private data class PendingEditObjectPick(
-        val layerId: String,
+        /** Target ArtMesh layer to switch/add/remove, or null when this pending click is an empty-canvas click. */
+        val layerId: String?,
         val shift: Boolean,
         val alt: Boolean,
         val startPos: Offset,
+        val pressedAtMs: Long = 0L,
     )
     private var pendingEditObjectPick: PendingEditObjectPick? = null
+    /**
+     * Deferred ArtMesh pick for brush tools (deform / weight brushes): a quick short-click on another
+     * ArtMesh switches target in-place (matching Select), while holding longer than [BRUSH_CLICK_MAX_MS]
+     * or dragging past [EDIT_OBJECT_PICK_DRAG_THRESHOLD_PX] stays on the current target(s) and sculpts.
+     */
+    private var pendingBrushObjectPick: PendingEditObjectPick? = null
+    private var pendingBrushUsesEditMeshes = false
+    internal var gestureClockMs: () -> Long = { System.nanoTime() / 1_000_000L }
     private var initialScreenPoints = emptyList<List<Offset>>()
 
     /** Per target of a box drag, how far each point follows the picked ones under soft selection; null without it. */
@@ -3032,9 +3042,13 @@ internal class CanvasEditor(
     val model get() = preview ?: requireNotNull(editSource)
     val pose get() = viewModel.canvasPose(state).mapKeys { it.key.raw }
 
-    /** Unified Arrow tool (and legacy TRANSFORM alias) owns the TransformBox whenever objects or >=2 vertices are selected. */
+    /** Whether the Select tool renders and hit-tests the interactive TransformBox (Photoshop "Show Transform Controls"). */
+    var showTransformControls by mutableStateOf(true)
+
+    /** Unified Arrow tool (and legacy TRANSFORM alias) owns the TransformBox whenever enabled and objects or >=2 vertices are selected. */
     val drawsTransformBox get() =
-        (tool == CanvasTool.SELECT || tool == CanvasTool.TRANSFORM) &&
+        showTransformControls &&
+            (tool == CanvasTool.SELECT || tool == CanvasTool.TRANSFORM) &&
             (hierarchyMode == EditHierarchyMode.DEFORM || hierarchyMode == EditHierarchyMode.SELECT || hierarchyMode == EditHierarchyMode.EDIT) &&
             selectionHasExtent
 
@@ -4156,7 +4170,7 @@ internal class CanvasEditor(
         activeBezierAnchor = null; activeBezierHandle = null; activeBezierHandleStart = null
         selectedBezierAnchor = null; stickyBezierHoverAnchor = null
         activeBrushWeights = null; activeBrushCenter = null; endMeshStroke()
-        marquee = emptyList(); pendingEditObjectPick = null; draft = emptyList(); draftPathId = null; drawingPath = false
+        marquee = emptyList(); pendingEditObjectPick = null; pendingBrushObjectPick = null; pendingBrushUsesEditMeshes = false; draft = emptyList(); draftPathId = null; drawingPath = false
         pathDragging = false
         axis = null; gestureState = null; objectTargets = emptyList(); pendingObjects = emptyList()
         activeHandle = BoundingHandle.NONE
@@ -5842,7 +5856,7 @@ internal class CanvasEditor(
                         }
                     }
                     updatePointHover(pos, viewport, t)
-                    if (hoveredVertex != null || hoveredMeshVertex != null) return
+                    if (tool !in DEFORM_BRUSH_TOOLS && (hoveredVertex != null || hoveredMeshVertex != null)) return
                     if (drawsTransformBox) {
                         val frame = transformFrame(viewport)
                         val handle = frame?.let { transformHandleAt(pos, it) } ?: BoundingHandle.NONE
@@ -5860,6 +5874,12 @@ internal class CanvasEditor(
                     }
                 } else if (t != null && t.kind == "rotation") {
                     updatePointHover(pos, viewport, t)
+                }
+                if (tool in DEFORM_BRUSH_TOOLS && hoveredPick == null && hoveredHandle == BoundingHandle.NONE) {
+                    hoveredOtherArtMeshLayer(pos, viewport)?.let { other ->
+                        hoveredPick = HierarchyPick(layerId = other)
+                        isHoveringObject = true
+                    }
                 }
                 return
             }
@@ -5925,13 +5945,15 @@ internal class CanvasEditor(
                 }
             }
             updatePointHover(pos, viewport, t)
-            if (t.kind == "mesh" && (tool == CanvasTool.SELECT || tool == CanvasTool.TRANSFORM) &&
-                hoveredVertex == null && hoveredMeshVertex == null && hoveredHandle == BoundingHandle.NONE
-            ) {
+            if (t.kind == "mesh" && (
+                ((tool == CanvasTool.SELECT || tool == CanvasTool.TRANSFORM) &&
+                    hoveredVertex == null && hoveredMeshVertex == null && hoveredHandle == BoundingHandle.NONE) ||
+                tool in DEFORM_BRUSH_TOOLS
+            )) {
                 hoveredOtherArtMeshLayer(pos, viewport)?.let { other ->
                     hoveredPick = HierarchyPick(layerId = other)
                     isHoveringObject = true
-                    setHoveredItem(other, null)
+                    if (tool !in DEFORM_BRUSH_TOOLS) setHoveredItem(other, null)
                 }
             }
         }
@@ -7648,13 +7670,235 @@ internal class CanvasEditor(
         return LinkedHashSet(objects).apply { state.selectedLayerId?.let(::add) }
     }
 
-    /** Topmost non-edited ArtMesh under [pos] while in Element Focus or EDIT mode, or null. */
+    /** Topmost non-edited ArtMesh under [pos], or null. */
     private fun hoveredOtherArtMeshLayer(pos: Offset, viewport: CanvasViewport): String? {
         val editedLayers = activeEditMeshLayerIds()
-        if (editedLayers.isEmpty()) return null
         val topLayer = layerCandidates(pos, viewport).firstOrNull() ?: return null
-        if (topLayer in editedLayers) return null
+        if (topLayer in editedLayers && state.selectedDeformerId == null) return null
         return topLayer.takeIf { target(model, it, null)?.kind == "mesh" }
+    }
+
+    /**
+     * True when [pos] is genuinely over empty canvas — hitting no ArtMesh, no deformer badge/outline,
+     * and (when a Warp Deformer is focused) outside that warp's screen-space bounds.
+     */
+    private fun isEmptyCanvasAt(pos: Offset, viewport: CanvasViewport): Boolean {
+        if (layerCandidates(pos, viewport).isNotEmpty()) return false
+        if (deformerHitAt(pos, viewport) != null) return false
+        val current = target()
+        if (current != null && current.kind == "warp") {
+            val pts = screen(current.geometry.points, current, viewport)
+            if (pts.isNotEmpty()) {
+                var minX = Float.POSITIVE_INFINITY; var maxX = Float.NEGATIVE_INFINITY
+                var minY = Float.POSITIVE_INFINITY; var maxY = Float.NEGATIVE_INFINITY
+                for (p in pts) {
+                    if (p.x < minX) minX = p.x; if (p.x > maxX) maxX = p.x
+                    if (p.y < minY) minY = p.y; if (p.y > maxY) maxY = p.y
+                }
+                if (pos.x in (minX - 8f)..(maxX + 8f) && pos.y in (minY - 8f)..(maxY + 8f)) return false
+            }
+        }
+        return true
+    }
+
+    /**
+     * Unified single-click empty-canvas escalation shared by Select and Deform Brush tools:
+     * - Level 2 (Element Focus in DEFORM, or EDIT mesh mode) -> exit back to Level 1 (DEFORM Object Focus).
+     * - Level 1 (Object Focus) -> clear active object/deformer selection.
+     */
+    private fun applyEmptyCanvasClick() {
+        when {
+            inElementFocus -> exitElementFocus()
+            hierarchyMode == EditHierarchyMode.EDIT -> setHierarchyMode(EditHierarchyMode.DEFORM)
+            inObjectFocus -> {
+                deselectSkeleton()
+                selection = emptyMap()
+                selectedEdges = emptySet()
+                selectedFaces = emptySet()
+                activePath = null
+                pathPoint = -1
+                pathDragging = false
+                frameAngle = 0f
+                transformAnchor = null
+                objects = emptySet()
+                selectLayer(null)
+                selectDeformer(null)
+                hoveredPick = null
+                notifyOverlayDraw()
+            }
+        }
+    }
+
+    /**
+     * Resolves whether a press with a deform/weight brush landed on empty canvas (to exit edit mode or
+     * clear Level-1 selection on short click) or on another ArtMesh (or an already-selected ArtMesh under
+     * Alt when >1 mesh is active). Deferred until pointer release: a quick short-click executes the pick,
+     * while holding longer than [BRUSH_CLICK_MAX_MS] or dragging past [EDIT_OBJECT_PICK_DRAG_THRESHOLD_PX]
+     * keeps sculpting the current target(s) without switching or exiting.
+     */
+    private fun resolvePendingBrushArtMeshPick(
+        pos: Offset,
+        viewport: CanvasViewport,
+        shift: Boolean,
+        alt: Boolean,
+        ctrl: Boolean,
+    ): PendingEditObjectPick? {
+        if (ctrl) return null
+        val isDeformBrush = tool in DEFORM_BRUSH_TOOLS && !(tool == CanvasTool.INFLATE && inflateMode == InflateMode.PIN)
+        val isWeightBrush = hierarchyMode == EditHierarchyMode.SIMULATE && tool in WEIGHT_TOOLS
+        if (!isDeformBrush && !isWeightBrush) return null
+        val now = gestureClockMs()
+        val candidates = layerCandidates(pos, viewport)
+        if (candidates.isEmpty()) {
+            return if (isDeformBrush && !shift && !alt && isEmptyCanvasAt(pos, viewport)) {
+                PendingEditObjectPick(layerId = null, shift = false, alt = false, startPos = pos, pressedAtMs = now)
+            } else null
+        }
+        val editedLayers = activeEditMeshLayerIds()
+        val topLayer = candidates.first()
+        val topIsMesh = target(model, topLayer, null)?.kind == "mesh"
+
+        // Shift + Click: add another ArtMesh to the active brush edit set in-place.
+        if (shift && !alt) {
+            return if (topIsMesh && (topLayer !in editedLayers || state.selectedDeformerId != null)) {
+                PendingEditObjectPick(topLayer, shift = true, alt = false, startPos = pos, pressedAtMs = now)
+            } else null
+        }
+
+        // Alt + Click: remove an already-edited ArtMesh when >1 mesh is in the active set.
+        if (alt && !shift) {
+            if (editedLayers.size > 1) {
+                val toRemove = candidates.firstOrNull { it in editedLayers }
+                if (toRemove != null) {
+                    return PendingEditObjectPick(toRemove, shift = false, alt = true, startPos = pos, pressedAtMs = now)
+                }
+            }
+            return null
+        }
+
+        // Plain Click: switch to a different ArtMesh in-place without leaving brush mode.
+        if (!shift && !alt && topIsMesh && (topLayer !in editedLayers || state.selectedDeformerId != null)) {
+            return PendingEditObjectPick(topLayer, shift = false, alt = false, startPos = pos, pressedAtMs = now)
+        }
+        return null
+    }
+
+    /** Executes a deferred short-click ArtMesh or empty-canvas pick for brush tools. */
+    private fun applyPendingBrushArtMeshPick(pending: PendingEditObjectPick) {
+        val layerId = pending.layerId
+        if (layerId == null) {
+            applyEmptyCanvasClick()
+            return
+        }
+        val editedLayers = activeEditMeshLayerIds()
+        when {
+            pending.shift && !pending.alt -> {
+                if (layerId !in editedLayers || state.selectedDeformerId != null) {
+                    deselectSkeleton()
+                    objects = if (editedLayers.isEmpty()) setOf(layerId) else editedLayers + layerId
+                    hoveredPick = null
+                    notifyOverlayDraw()
+                }
+            }
+            pending.alt && !pending.shift -> {
+                if (editedLayers.size > 1 && layerId in editedLayers) {
+                    val removedDrawableId = target(model, layerId, null)?.id
+                    if (removedDrawableId != null && removedDrawableId in selection) {
+                        selection = selection - removedDrawableId
+                    }
+                    if (state.selectedLayerId == layerId) {
+                        selectedEdges = emptySet()
+                        selectedFaces = emptySet()
+                        activePath = null
+                        pathPoint = -1
+                        pathDragging = false
+                    }
+                    objects = editedLayers - layerId
+                    hoveredPick = null
+                    notifyOverlayDraw()
+                }
+            }
+            !pending.shift && !pending.alt -> {
+                if (layerId !in editedLayers || state.selectedDeformerId != null) {
+                    deselectSkeleton()
+                    selection = emptyMap()
+                    selectedEdges = emptySet()
+                    selectedFaces = emptySet()
+                    activePath = null
+                    pathPoint = -1
+                    pathDragging = false
+                    frameAngle = 0f
+                    transformAnchor = null
+                    objects = setOf(layerId)
+                    hoveredPick = null
+                    notifyOverlayDraw()
+                }
+            }
+        }
+    }
+
+    /** Starts a deform brush stroke that was deferred while testing for a short-click ArtMesh switch. */
+    private fun startDeferredDeformStroke(
+        startPos: Offset,
+        viewport: CanvasViewport,
+        shift: Boolean,
+        alt: Boolean,
+        ctrl: Boolean,
+    ): Boolean {
+        val source = editSource ?: return false
+        if (pendingBrushUsesEditMeshes) {
+            val targets = editMeshTargets(source)
+            if (targets.isEmpty()) return false
+            if (isRigMode && snapDeformationToKeys &&
+                snapEditTargetsToNearestKeys(targets.map { it.kind to it.id }) {
+                    if (dragging && tool in DEFORM_BRUSH_TOOLS && meshStroke == null) {
+                        val latest = editSource ?: return@snapEditTargetsToNearestKeys
+                        try { beginMeshStroke(startPos, viewport, latest) } catch (failure: Exception) {
+                            endMeshStroke(); dragging = false; preview = null; gestureState = null
+                            targetAtPress = null; original = null; error = failure.message
+                        }
+                    }
+                }
+            ) return false
+            return try {
+                beginMeshStroke(startPos, viewport, source)
+                true
+            } catch (failure: Exception) {
+                endMeshStroke(); dragging = false; preview = null; gestureState = null
+                targetAtPress = null; original = null; error = failure.message
+                false
+            }
+        }
+        val editTarget = target(source) ?: return false
+        val brushTargets = deformBrushTargets(source).ifEmpty { listOf(editTarget) }
+        if (brushTargets.size == 1 && brushTargets[0].kind == "rotation") {
+            dragging = false; activeBrushCenter = null; targetAtPress = null; original = null; gestureState = null
+            error = io.github.psd2live.i18n.tr("editor.rotationBrush")
+            return false
+        }
+        if (isRigMode && snapDeformationToKeys &&
+            snapEditTargetsToNearestKeys(brushTargets.map { it.kind to it.id }) {
+                if (dragging && tool in DEFORM_BRUSH_TOOLS && meshStroke == null) {
+                    val latest = editSource ?: return@snapEditTargetsToNearestKeys
+                    val latestTargets = deformBrushTargets(latest).ifEmpty { listOfNotNull(target(latest)) }
+                    if (latestTargets.isEmpty()) return@snapEditTargetsToNearestKeys
+                    targetAtPress = latestTargets.first()
+                    try { beginDeformStroke(startPos, viewport, latest, latestTargets, latestTargets.size > 1) } catch (failure: Exception) {
+                        endMeshStroke(); dragging = false; preview = null; gestureState = null
+                        targetAtPress = null; original = null; error = failure.message
+                    }
+                }
+            }
+        ) return false
+        targetAtPress = brushTargets.first()
+        return try {
+            beginDeformStroke(startPos, viewport, source, brushTargets, brushTargets.size > 1)
+            true
+        } catch (failure: Exception) {
+            endMeshStroke(); dragging = false; preview = null; gestureState = null
+            targetAtPress = null; original = null; error = failure.message
+            false
+        }
     }
 
     /**
@@ -7675,10 +7919,14 @@ internal class CanvasEditor(
     ): PendingEditObjectPick? {
         if (ctrl || (!inElementFocus && hierarchyMode != EditHierarchyMode.EDIT)) return null
         if (tool != CanvasTool.SELECT && tool != CanvasTool.TRANSFORM) return null
+        val candidates = layerCandidates(pos, viewport)
+        if (candidates.isEmpty()) {
+            return if (!shift && !alt && isEmptyCanvasAt(pos, viewport)) {
+                PendingEditObjectPick(layerId = null, shift = false, alt = false, startPos = pos)
+            } else null
+        }
         val editedLayers = activeEditMeshLayerIds()
         if (editedLayers.isEmpty() || target()?.kind != "mesh") return null
-        val candidates = layerCandidates(pos, viewport)
-        if (candidates.isEmpty()) return null
         val topLayer = candidates.first()
         val topIsMesh = target(model, topLayer, null)?.kind == "mesh"
 
@@ -7707,38 +7955,43 @@ internal class CanvasEditor(
         return null
     }
 
-    /** Executes a deferred in-edit ArtMesh click action on pointer release when no drag occurred. */
+    /** Executes a deferred in-edit ArtMesh or empty-canvas click action on pointer release when no drag occurred. */
     private fun applyPendingInEditArtMeshPick(pending: PendingEditObjectPick) {
+        val layerId = pending.layerId
+        if (layerId == null) {
+            applyEmptyCanvasClick()
+            return
+        }
         val editedLayers = activeEditMeshLayerIds()
         if (editedLayers.isEmpty() || target()?.kind != "mesh") return
         when {
             pending.shift && !pending.alt -> {
-                if (pending.layerId !in editedLayers) {
-                    objects = editedLayers + pending.layerId
+                if (layerId !in editedLayers) {
+                    objects = editedLayers + layerId
                     hoveredPick = null
                     notifyOverlayDraw()
                 }
             }
             pending.alt && !pending.shift -> {
-                if (editedLayers.size > 1 && pending.layerId in editedLayers) {
-                    val removedDrawableId = target(model, pending.layerId, null)?.id
+                if (editedLayers.size > 1 && layerId in editedLayers) {
+                    val removedDrawableId = target(model, layerId, null)?.id
                     if (removedDrawableId != null && removedDrawableId in selection) {
                         selection = selection - removedDrawableId
                     }
-                    if (state.selectedLayerId == pending.layerId) {
+                    if (state.selectedLayerId == layerId) {
                         selectedEdges = emptySet()
                         selectedFaces = emptySet()
                         activePath = null
                         pathPoint = -1
                         pathDragging = false
                     }
-                    objects = editedLayers - pending.layerId
+                    objects = editedLayers - layerId
                     hoveredPick = null
                     notifyOverlayDraw()
                 }
             }
             !pending.shift && !pending.alt -> {
-                if (pending.layerId !in editedLayers) {
+                if (layerId !in editedLayers) {
                     selection = emptyMap()
                     selectedEdges = emptySet()
                     selectedFaces = emptySet()
@@ -7747,7 +8000,7 @@ internal class CanvasEditor(
                     pathDragging = false
                     frameAngle = 0f
                     transformAnchor = null
-                    objects = setOf(pending.layerId)
+                    objects = setOf(layerId)
                     hoveredPick = null
                     notifyOverlayDraw()
                 }
@@ -8544,7 +8797,7 @@ internal class CanvasEditor(
         return best
     }
 
-    private fun beginWeightTool(pos: Offset, viewport: CanvasViewport, alt: Boolean): Boolean {
+    private fun beginWeightTool(pos: Offset, viewport: CanvasViewport, shift: Boolean, alt: Boolean, ctrl: Boolean): Boolean {
         if (editMeshTargets().isEmpty()) {
             error = tr("editor.weightNeedMesh")
             return true
@@ -8558,8 +8811,12 @@ internal class CanvasEditor(
         dragging = true
         if (tool == CanvasTool.WEIGHT_GRADIENT) {
             weightGradient = pos to pos
+            pendingBrushObjectPick = resolvePendingBrushArtMeshPick(pos, viewport, shift, alt, ctrl)
         } else {
             accumulateWeightStroke(pos, pos, viewport)
+            pendingBrushObjectPick = if (weightStroke.isEmpty()) {
+                resolvePendingBrushArtMeshPick(pos, viewport, shift, alt, ctrl)
+            } else null
         }
         return true
     }
@@ -9304,7 +9561,7 @@ internal class CanvasEditor(
             if (hierarchyMode != EditHierarchyMode.SIMULATE || editMeshTargets().isEmpty()) {
                 return pressFallbackObjectSelection(pos, viewport, shift, alt, ctrl)
             }
-            return beginWeightTool(pos, viewport, alt)
+            return beginWeightTool(pos, viewport, shift, alt, ctrl)
         }
         if (tool == CanvasTool.GLUE) {
             if (glueMeshPair() == null) {
@@ -9573,13 +9830,33 @@ internal class CanvasEditor(
         }
 
         // Object Focus object pick & marquee: clicks outside TransformBox (or Shift on body) pick the topmost
-        // object/deformer in 1 click, or deselect/marquee on empty space.
-        // In Element Focus this block is skipped completely so empty-canvas clicks ONLY clear vertex selection.
+        // object/deformer in 1 click, or deselect/marquee on empty space. When TransformBox is hidden (Photoshop
+        // "Show Transform Controls" off), dragging directly on the already-selected object's body still moves it.
         if (inObjectFocus && selects) {
             val activeTarget = target()
             val hitsDirectPoint = activeTarget?.kind == "rotation" &&
                 screen(activeTarget.geometry.points, activeTarget, viewport).any { (it - pos).getDistance() < 10f }
             if (!hitsDirectPoint) {
+                if (!showTransformControls && !shift && !alt && !ctrl && selectionHasExtent) {
+                    val pick = objectPick(pos, viewport, ctrl = false)
+                    val hitSelected = pick != null && (
+                        (pick.layerId != null && pick.layerId in objects && state.selectedDeformerId == null) ||
+                            (pick.deformerId != null && pick.deformerId == state.selectedDeformerId)
+                        )
+                    if (hitSelected) {
+                        val source = editSource ?: return true
+                        val targets = transformTargets(source)
+                        val frame = transformFrame(viewport)
+                        if (targets.isNotEmpty() && frame != null) {
+                            if (isRigMode && snapDeformationToKeys &&
+                                snapEditTargetsToNearestKeys(targets.map { it.kind to it.id }) {
+                                    press(pos, viewport, shift, alt, ctrl)
+                                }) return true
+                            beginTransformDrag(source, targets, BoundingHandle.BODY, frame, viewport)
+                            return true
+                        }
+                    }
+                }
                 return pressFallbackObjectSelection(pos, viewport, shift, alt, ctrl)
             }
         }
@@ -9599,6 +9876,17 @@ internal class CanvasEditor(
         clearPathPointSelection()
         val brush = tool in DEFORM_BRUSH_TOOLS
         if (brush) {
+            val brushPick = resolvePendingBrushArtMeshPick(pos, viewport, shift, alt, ctrl)
+            if (brushPick != null) {
+                pendingBrushObjectPick = brushPick
+                pendingBrushUsesEditMeshes = false
+                targetAtPress = editTarget
+                original = model
+                dragging = true
+                shrinkAtPress = inflateInvert xor alt
+                activeBrushCenter = pos
+                return true
+            }
             val brushTargets = deformBrushTargets(model).ifEmpty { listOf(editTarget) }
             if (isRigMode && snapDeformationToKeys) {
                 if (snapEditTargetsToNearestKeys(brushTargets.map { it.kind to it.id }) {
@@ -9689,6 +9977,16 @@ internal class CanvasEditor(
     private fun pressEditMeshes(pos: Offset, viewport: CanvasViewport, shift: Boolean, alt: Boolean, ctrl: Boolean = false): Boolean {
         val source = editSource ?: return true
         if (tool in DEFORM_BRUSH_TOOLS) {
+            val brushPick = resolvePendingBrushArtMeshPick(pos, viewport, shift, alt, ctrl)
+            if (brushPick != null) {
+                pendingBrushObjectPick = brushPick
+                pendingBrushUsesEditMeshes = true
+                original = source
+                dragging = true
+                shrinkAtPress = inflateInvert xor alt
+                activeBrushCenter = pos
+                return true
+            }
             val targets = editMeshTargets(source)
             if (isRigMode && snapDeformationToKeys &&
                 snapEditTargetsToNearestKeys(targets.map { it.kind to it.id }) {
@@ -9761,6 +10059,23 @@ internal class CanvasEditor(
             if (!additive && !subtractive) {
                 selection = emptyMap(); selectedEdges = emptySet(); selectedFaces = emptySet()
             }
+        }
+        val pendingBrush = pendingBrushObjectPick
+        if (pendingBrush != null) {
+            val dist = (pos - pendingBrush.startPos).getDistance()
+            val timedOut = gestureClockMs() - pendingBrush.pressedAtMs > BRUSH_CLICK_MAX_MS
+            if (dist <= EDIT_OBJECT_PICK_DRAG_THRESHOLD_PX && !timedOut) {
+                return
+            }
+            // Past click threshold or hold duration: stay on current target(s) and sculpt normally.
+            pendingBrushObjectPick = null
+            if (tool in DEFORM_BRUSH_TOOLS && meshStroke == null) {
+                if (!startDeferredDeformStroke(pendingBrush.startPos, viewport, shift, alt, effectiveCtrl)) {
+                    pendingBrushUsesEditMeshes = false
+                    return
+                }
+            }
+            pendingBrushUsesEditMeshes = false
         }
         moved = moved || (pos - start).getDistance() > 2f
         if (!moved) return
@@ -10209,8 +10524,20 @@ internal class CanvasEditor(
         }
 
         if (weightStroking) {
+            val pendingBrush = pendingBrushObjectPick
+            pendingBrushObjectPick = null
+            pendingBrushUsesEditMeshes = false
             weightStroking = false
             dragging = false
+            if (pendingBrush != null && !moved && weightStroke.isEmpty()) {
+                val isShortClick = gestureClockMs() - pendingBrush.pressedAtMs <= BRUSH_CLICK_MAX_MS
+                weightStroke = emptyMap()
+                weightGradient = null
+                weightStrokePose = null
+                weightStrokePoints.clear()
+                if (isShortClick) applyPendingBrushArtMeshPick(pendingBrush)
+                return
+            }
             commitWeightStroke()
             return
         }
@@ -10294,6 +10621,20 @@ internal class CanvasEditor(
                 targetAtPress = null
                 original = null
             }
+            return
+        }
+
+        val pendingBrush = pendingBrushObjectPick
+        if (pendingBrush != null) {
+            pendingBrushObjectPick = null
+            pendingBrushUsesEditMeshes = false
+            val isShortClick = !moved && gestureClockMs() - pendingBrush.pressedAtMs <= BRUSH_CLICK_MAX_MS
+            dragging = false; ctrlAtPress = false
+            activeBrushWeights = null; activeBrushCenter = null; endMeshStroke()
+            pending = null; pendingObjects = emptyList(); objectTargets = emptyList()
+            targetAtPress = null; original = null; preview = null; gestureState = null
+            endTransformBox()
+            if (isShortClick) applyPendingBrushArtMeshPick(pendingBrush)
             return
         }
 
@@ -10775,3 +11116,6 @@ internal fun meshIntersectsMarquee(points: List<Offset>, polygon: List<Offset>, 
 
 /** Drag distance in pixels beyond which a press over another ArtMesh in edit mode becomes a vertex marquee. */
 internal const val EDIT_OBJECT_PICK_DRAG_THRESHOLD_PX = 5f
+
+/** Maximum press-to-release duration (ms) for a brush tap to switch ArtMesh targets; holding longer stays on the current target. */
+internal const val BRUSH_CLICK_MAX_MS = 260L

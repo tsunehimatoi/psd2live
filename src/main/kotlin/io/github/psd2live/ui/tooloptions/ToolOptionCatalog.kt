@@ -62,6 +62,9 @@ internal val DEFORMATION_KEY_POLICY = ChoiceOption("deformation.keyPolicy", "edi
 internal val TEMPORARY_WARP_DIVISIONS = ChoiceOption("tempWarp.divisions", "editor.tempWarp.divisions", { (1..4).toList() },
     { _, n -> "$n×$n" }, { it.temporaryWarpDivisions }, { e, n -> e.changeTemporaryWarpDivisions(n) }, place = OptionPlace.BAR)
 
+internal val SHOW_TRANSFORM_BOX = ToggleOption("select.showTransformBox", "editor.showTransformBox",
+    { it.showTransformControls }, { e, on -> e.showTransformControls = on }, place = OptionPlace.TOP)
+
 internal val SOFT_SELECTION = ToggleOption("soft.selection", "editor.softSelection", { it.softSelection }, { e, on -> e.softSelection = on },
     place = OptionPlace.TOP)
 
@@ -324,6 +327,7 @@ internal fun toolOptions(editor: CanvasEditor): List<ToolOption> = buildList {
     }
     when (editor.hierarchyMode) {
         EditHierarchyMode.SELECT -> {
+            if (editor.tool == CanvasTool.SELECT || editor.tool == CanvasTool.TRANSFORM) add(SHOW_TRANSFORM_BOX)
             addRigMenuActions(editor)
             val target = editor.selectionTarget()
             if (target != null) {
@@ -642,6 +646,7 @@ private fun MutableList<ToolOption>.addPointModes(editor: CanvasEditor) {
     if (!editing && target != null) { add(GEOMETRY_EDIT_STAGE); add(DEFORMATION_KEY_POLICY); add(GEOMETRY_CORRECTION_MODE) }
     val mesh = target?.kind == "mesh"
     if (mesh && (editor.tool in SELECTION_TOOLS || editor.tool == CanvasTool.TRANSFORM)) add(ELEMENT_MODE)
+    if (editor.tool == CanvasTool.SELECT || editor.tool == CanvasTool.TRANSFORM) add(SHOW_TRANSFORM_BOX)
     when (editor.tool) {
         CanvasTool.BRUSH_SELECT -> add(BRUSH_RADIUS)
         CanvasTool.BRUSH, CanvasTool.SMOOTH -> {

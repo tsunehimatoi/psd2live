@@ -866,8 +866,8 @@ internal fun BoxScope.CanvasEditorOverlay(
         }
 
         // 3a''. In-edit & brush ArtMesh hover preview: smooth solid contour of another ArtMesh, plus a compact
-        //       name pill cleanly outside the brush ring when using Deform / Weight / Paint brushes so double-click
-        //       in-place target switching is unmistakable.
+        //       name pill cleanly outside the brush ring when using Deform / Weight / Paint brushes so in-place
+        //       target switching is unmistakable.
         val brushHoverActive = !editor.inGesture && (
             editor.tool in DEFORM_BRUSH_TOOLS ||
                 (editor.hierarchyMode == EditHierarchyMode.SIMULATE && editor.tool in WEIGHT_TOOLS) ||

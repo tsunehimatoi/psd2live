@@ -186,25 +186,49 @@ class CanvasUxInteractionTest {
     }
 
     @Test
-    fun elementFocusEmptyClickOnlyClearsVerticesAndNeverJumpsObject() = runBlocking {
+    fun elementFocusEmptyClickExitsEditModeWhileActiveMeshClickClearsVertices() = runBlocking {
         withHeadEditor { _, editor, viewport ->
-            val (hitPos, layers) = findOverlappingScreenPoint(editor, viewport, minCount = 1)
+            val zoomedViewport = viewport.copy(scale = 2.5)
+            editor.viewport = zoomedViewport
+            val (hitPos, layers) = findOverlappingScreenPoint(editor, zoomedViewport, minCount = 1)
             assertTrue(layers.isNotEmpty())
             val topLayer = layers.first()
+            val interiorProbe = findNonVertexProbeOnLayer(editor, zoomedViewport, topLayer, setOf(topLayer))
+            assertNotNull(interiorProbe, "Expected non-vertex interior point on $topLayer")
 
-            assertTrue(editor.doubleClick(hitPos, viewport))
+            assertTrue(editor.doubleClick(hitPos, zoomedViewport))
             assertTrue(editor.inElementFocus)
-            editor.vertices = setOf(0, 1)
-            assertEquals(setOf(0, 1), editor.vertices)
+            editor.vertices = setOf(0)
+            assertEquals(setOf(0), editor.vertices)
 
-            // Click empty canvas in Element Focus -> clears vertex selection ONLY; stays in Element Focus on same object.
-            val emptyPos = Offset(-2000f, -2000f)
-            editor.press(emptyPos, viewport, shift = false, alt = false, ctrl = false)
+            // Click inside the active ArtMesh (off vertices) -> clears vertex selection and stays in Element Focus.
+            editor.press(interiorProbe, zoomedViewport, shift = false, alt = false, ctrl = false)
             editor.release()
+            assertTrue(editor.vertices.isEmpty(), "Clicking active ArtMesh interior should clear vertex selection")
+            assertTrue(editor.inElementFocus, "Clicking active ArtMesh interior must stay in Element Focus")
+            assertEquals(topLayer, editor.state.selectedLayerId)
 
-            assertTrue(editor.vertices.isEmpty(), "Empty-canvas click in Element Focus should clear vertex selection")
-            assertTrue(editor.inElementFocus, "Empty-canvas click must stay in Element Focus")
-            assertEquals(topLayer, editor.state.selectedLayerId, "Empty-canvas click in Element Focus must keep focused object")
+            // With TransformBox turned OFF, even >=2 selected vertices no longer let a hidden TransformBox body swallow interior clicks.
+            editor.showTransformControls = false
+            editor.vertices = setOf(0, 1)
+            editor.press(interiorProbe, zoomedViewport, shift = false, alt = false, ctrl = false)
+            editor.release()
+            assertTrue(editor.vertices.isEmpty(), "With TransformBox off, clicking active ArtMesh interior clears multi-vertex selection")
+            assertTrue(editor.inElementFocus)
+            editor.showTransformControls = true
+
+            // Single click on truly empty canvas in Element Focus -> exits Element Focus back to Level-1 Object Focus.
+            val emptyPos = Offset(-2000f, -2000f)
+            editor.press(emptyPos, zoomedViewport, shift = false, alt = false, ctrl = false)
+            editor.release()
+            assertTrue(editor.inObjectFocus, "Single empty-canvas click in Element Focus must exit to Object Focus")
+            assertEquals(topLayer, editor.state.selectedLayerId, "Exiting Element Focus keeps the Level-1 selected object")
+
+            // Single click on empty canvas again in Object Focus -> cancels Level-1 selection.
+            editor.press(emptyPos, zoomedViewport, shift = false, alt = false, ctrl = false)
+            editor.release()
+            assertTrue(editor.objects.isEmpty(), "Empty-canvas click in Object Focus clears Level-1 selection")
+            assertNull(editor.state.selectedLayerId)
         }
     }
 
@@ -515,11 +539,11 @@ class CanvasUxInteractionTest {
             assertEquals(layerB, editor.state.selectedLayerId)
             assertTrue(editor.vertices.isEmpty(), "Switching target clears previous vertex selection")
 
-            // Empty canvas click still clears vertices only and stays in Element Focus on B.
+            // Single empty-canvas click exits Element Focus back to Object Focus on B (1-click exit).
             editor.vertices = setOf(0)
             editor.press(Offset(-2000f, -2000f), zoomedViewport, shift = false, alt = false, ctrl = false)
             editor.release()
-            assertTrue(editor.inElementFocus)
+            assertTrue(editor.inObjectFocus, "Single empty-canvas click in Element Focus must exit to Object Focus")
             assertEquals(layerB, editor.state.selectedLayerId)
             assertTrue(editor.vertices.isEmpty())
 
@@ -550,6 +574,12 @@ class CanvasUxInteractionTest {
             assertEquals(EditHierarchyMode.EDIT, editor.hierarchyMode)
             assertEquals(setOf(layerA), editor.objects)
             assertEquals(layerA, editor.state.selectedLayerId)
+
+            // Single empty-canvas click in EDIT mode exits to DEFORM Object Focus!
+            editor.press(Offset(-2000f, -2000f), zoomedViewport, shift = false, alt = false, ctrl = false)
+            editor.release()
+            assertEquals(EditHierarchyMode.DEFORM, editor.hierarchyMode, "Single empty-canvas click in EDIT mode exits to DEFORM")
+            assertTrue(editor.inObjectFocus)
         }
     }
 
@@ -732,6 +762,191 @@ class CanvasUxInteractionTest {
                 io.github.psd2live.rig.edit.MeshMeshingOps.classifyEdges(afterLockMesh)[dashedEdge],
                 "Constraining a dashed edge must persistently lock it as SOLID USER in previewModel",
             )
+        }
+    }
+
+    @Test
+    fun deformBrushShortClickSwitchesArtMeshWhileLongPressAndDragStayOnCurrentTarget() = runBlocking {
+        withHeadEditor { vm, editor, viewport ->
+            val preview = requireNotNull(vm.state.value.previewModel)
+            vm.setCanvasViewOptions(
+                vm.state.value.activeCanvas.id,
+                editor.state.activeTabView.copy(showWarp = false, showRotation = false),
+                io.github.psd2live.ui.state.CanvasMode.EDIT,
+            )
+            val zoomedViewport = viewport.copy(scale = 2.5)
+            editor.viewport = zoomedViewport
+            val meshLayers = editor.state.effectiveVisibleLayerIds.filter { id ->
+                editor.target(preview.rig.puppet, id, null)?.kind == "mesh"
+            }
+            var pair: Pair<Pair<String, Offset>, Pair<String, Offset>>? = null
+            outer@ for (a in meshLayers) {
+                for (b in meshLayers) {
+                    if (a == b) continue
+                    val probeA = findNonVertexProbeOnLayer(editor, zoomedViewport, a, setOf(a, b)) ?: continue
+                    val probeB = findNonVertexProbeOnLayer(editor, zoomedViewport, b, setOf(a, b)) ?: continue
+                    pair = (a to probeA) to (b to probeB)
+                    break@outer
+                }
+            }
+            assertNotNull(pair, "Expected two distinct ArtMeshes with interior probes")
+            val (layerA, posA) = pair.first
+            val (layerB, posB) = pair.second
+
+            var fakeNowMs = 1_000L
+            editor.gestureClockMs = { fakeNowMs }
+
+            editor.objects = setOf(layerA)
+            editor.setHierarchyMode(EditHierarchyMode.DEFORM)
+            editor.activateTool(CanvasTool.BRUSH)
+            assertEquals(CanvasTool.BRUSH, editor.tool)
+            assertEquals(setOf(layerA), editor.objects)
+
+            // 1. Long press (> BRUSH_CLICK_MAX_MS, no drag) over layerB -> must NOT switch away from layerA.
+            editor.press(posB, zoomedViewport, shift = false, alt = false, ctrl = false)
+            fakeNowMs += BRUSH_CLICK_MAX_MS + 100L
+            editor.release()
+            editor.finishSelection(zoomedViewport)
+            assertEquals(setOf(layerA), editor.objects, "Long press in brush mode must NOT switch ArtMesh")
+            assertEquals(layerA, editor.state.selectedLayerId)
+
+            // 2. Press + Drag (> EDIT_OBJECT_PICK_DRAG_THRESHOLD_PX) starting over layerB -> must NOT switch away from layerA.
+            editor.press(posB, zoomedViewport, shift = false, alt = false, ctrl = false)
+            fakeNowMs += 40L
+            editor.move(posB + Offset(32f, 0f), zoomedViewport, shift = false, alt = false, ctrl = false)
+            editor.release()
+            editor.finishSelection(zoomedViewport)
+            awaitState(
+                description = "brush drag settle",
+                timeoutMs = 15_000L,
+                failureMessage = { editor.error ?: vm.state.value.errorMessage },
+            ) { !editor.busy && !vm.state.value.isBusy && !vm.state.value.workspaceEditBusy }
+            assertEquals(setOf(layerA), editor.objects, "Press + drag in brush mode must NOT switch ArtMesh")
+            assertEquals(layerA, editor.state.selectedLayerId)
+
+            // 3. Short click (<= BRUSH_CLICK_MAX_MS, <= 5px jitter) over layerB -> switches cleanly to layerB in-place!
+            editor.press(posB, zoomedViewport, shift = false, alt = false, ctrl = false)
+            fakeNowMs += 60L
+            editor.move(posB + Offset(2f, 1f), zoomedViewport, shift = false, alt = false, ctrl = false)
+            editor.release()
+            editor.finishSelection(zoomedViewport)
+            assertEquals(CanvasTool.BRUSH, editor.tool, "Short-click switch must keep BRUSH active")
+            assertEquals(setOf(layerB), editor.objects, "Short click over another ArtMesh must switch target")
+            assertEquals(layerB, editor.state.selectedLayerId)
+
+            // 4. Shift + short click over layerA -> adds layerA to multi-mesh brush edit set; Alt + short click removes it.
+            editor.press(posA, zoomedViewport, shift = true, alt = false, ctrl = false)
+            fakeNowMs += 50L
+            editor.release()
+            editor.finishSelection(zoomedViewport)
+            assertEquals(setOf(layerB, layerA), editor.objects, "Shift + short click in brush mode must add ArtMesh")
+
+            editor.press(posA, zoomedViewport, shift = false, alt = true, ctrl = false)
+            fakeNowMs += 50L
+            editor.release()
+            editor.finishSelection(zoomedViewport)
+            assertEquals(setOf(layerB), editor.objects, "Alt + short click in brush mode must remove ArtMesh")
+
+            // 5. Same short-click switching works inside Element Focus and EDIT mode without dropping focus/mode!
+            assertTrue(editor.enterElementFocus())
+            editor.activateTool(CanvasTool.BRUSH)
+            editor.press(posA, zoomedViewport, shift = false, alt = false, ctrl = false)
+            fakeNowMs += 50L
+            editor.release()
+            editor.finishSelection(zoomedViewport)
+            assertTrue(editor.inElementFocus, "Short-click switch in brush mode must stay in Element Focus")
+            assertEquals(setOf(layerA), editor.objects)
+
+            editor.setHierarchyMode(EditHierarchyMode.EDIT)
+            editor.activateTool(CanvasTool.BRUSH)
+            editor.press(posB, zoomedViewport, shift = false, alt = false, ctrl = false)
+            fakeNowMs += 50L
+            editor.release()
+            editor.finishSelection(zoomedViewport)
+            assertEquals(EditHierarchyMode.EDIT, editor.hierarchyMode, "Short-click switch in brush mode must stay in EDIT mode")
+            assertEquals(setOf(layerB), editor.objects)
+
+            // 6. Empty canvas clicks in brush mode match Select:
+            //    - Long press or drag on empty canvas must NOT exit EDIT / Element Focus or clear Level-1 selection.
+            val emptyPos = Offset(-2000f, -2000f)
+            editor.press(emptyPos, zoomedViewport, shift = false, alt = false, ctrl = false)
+            fakeNowMs += BRUSH_CLICK_MAX_MS + 100L
+            editor.release()
+            editor.finishSelection(zoomedViewport)
+            assertEquals(EditHierarchyMode.EDIT, editor.hierarchyMode, "Long press on empty canvas must NOT exit EDIT mode")
+            assertEquals(setOf(layerB), editor.objects)
+
+            //    - Short click on empty canvas in EDIT mode -> exits EDIT to DEFORM Object Focus.
+            editor.press(emptyPos, zoomedViewport, shift = false, alt = false, ctrl = false)
+            fakeNowMs += 50L
+            editor.release()
+            editor.finishSelection(zoomedViewport)
+            assertEquals(EditHierarchyMode.DEFORM, editor.hierarchyMode, "Short click on empty canvas in EDIT exits to DEFORM")
+            assertTrue(editor.inObjectFocus)
+            assertEquals(setOf(layerB), editor.objects)
+
+            //    - In Element Focus: short click on empty canvas -> exits Element Focus to Object Focus.
+            assertTrue(editor.enterElementFocus())
+            editor.activateTool(CanvasTool.BRUSH)
+            editor.press(emptyPos, zoomedViewport, shift = false, alt = false, ctrl = false)
+            fakeNowMs += 50L
+            editor.release()
+            editor.finishSelection(zoomedViewport)
+            assertTrue(editor.inObjectFocus, "Short click on empty canvas in Element Focus exits to Object Focus")
+            assertEquals(setOf(layerB), editor.objects)
+
+            //    - In Object Focus: long press on empty canvas keeps selection; short click cancels Level-1 selection!
+            editor.press(emptyPos, zoomedViewport, shift = false, alt = false, ctrl = false)
+            fakeNowMs += BRUSH_CLICK_MAX_MS + 100L
+            editor.release()
+            editor.finishSelection(zoomedViewport)
+            assertEquals(setOf(layerB), editor.objects, "Long press on empty canvas in Object Focus must NOT deselect")
+
+            editor.press(emptyPos, zoomedViewport, shift = false, alt = false, ctrl = false)
+            fakeNowMs += 50L
+            editor.release()
+            editor.finishSelection(zoomedViewport)
+            assertTrue(editor.objects.isEmpty(), "Short click on empty canvas in Object Focus cancels Level-1 selection")
+            assertNull(editor.state.selectedLayerId)
+            assertNull(editor.state.selectedDeformerId)
+        }
+    }
+
+    @Test
+    fun transformBoxToggleMatchesPhotoshopShowTransformControls() = runBlocking {
+        withHeadEditor { _, editor, viewport ->
+            val (_, layers) = findOverlappingScreenPoint(editor, viewport, minCount = 1)
+            assertTrue(layers.isNotEmpty())
+            val layerA = layers.first()
+
+            editor.objects = setOf(layerA)
+            editor.setHierarchyMode(EditHierarchyMode.DEFORM)
+            editor.activateTool(CanvasTool.SELECT)
+
+            // Default ON: TransformBox is active and exposed in top options for SELECT.
+            assertTrue(editor.showTransformControls)
+            assertTrue(editor.drawsTransformBox)
+            assertTrue(
+                io.github.psd2live.ui.tooloptions.topOptions(editor).any { it.id == "select.showTransformBox" },
+                "SELECT mode bar must expose Transform Box toggle",
+            )
+
+            // Turning OFF hides TransformBox immediately.
+            editor.showTransformControls = false
+            assertFalse(editor.drawsTransformBox, "Disabling showTransformControls must suppress drawsTransformBox")
+
+            // Switching to BRUSH hides the TransformBox toggle from top options.
+            editor.activateTool(CanvasTool.BRUSH)
+            assertFalse(
+                io.github.psd2live.ui.tooloptions.topOptions(editor).any { it.id == "select.showTransformBox" },
+                "BRUSH mode bar must not show Select's Transform Box toggle",
+            )
+
+            // Switching back to SELECT restores toggle state cleanly.
+            editor.activateTool(CanvasTool.SELECT)
+            assertFalse(editor.drawsTransformBox)
+            editor.showTransformControls = true
+            assertTrue(editor.drawsTransformBox)
         }
     }
 }
