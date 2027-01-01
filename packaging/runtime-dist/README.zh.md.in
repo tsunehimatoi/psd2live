@@ -3,17 +3,17 @@
 
 # <img src="assets/psd2live.svg" alt="" width="34" align="absmiddle">&nbsp; p2l-runtime
 
-**独立 MIT 许可的纯 Rust `.p2lrt` 嵌入运行时** —— 驱动 [PSD2Live](https://github.com/@MAIN_REPO@) 编译输出的 2D 绑定模型，完整涵盖网格与变形器求值、摆锤物理、XPBD 布料/头发实时模拟、程序化行为、逻辑图虚拟机、遮挡深度像素级点击测试、动态外部纹理表面，以及多后端原生 GPU / 软件光栅渲染，通过单一向后兼容的 **C ABI 1.8** 对外暴露。
+**独立 MIT 许可的纯 Rust `.p2lrt` 嵌入运行时** —— 驱动 [PSD2Live](https://github.com/@MAIN_REPO@) 编译输出的 2D 绑定模型，完整涵盖网格与变形器求值、摆锤物理、XPBD 布料/头发实时模拟、程序化行为、逻辑图虚拟机、遮挡深度像素级点击测试、动态外部纹理表面，以及多后端原生 GPU / 软件光栅渲染，通过单一向后兼容的 **C ABI 1.9** 对外暴露。
 
 [![Release](https://img.shields.io/github/v/release/@DIST_REPO@?style=flat-square&label=%E7%89%88%E6%9C%AC&labelColor=1f2937&color=2563eb)](https://github.com/@DIST_REPO@/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/@DIST_REPO@/total?style=flat-square&label=%E4%B8%8B%E8%BD%BD&labelColor=1f2937&color=059669)](https://github.com/@DIST_REPO@/releases)
 [![Stars](https://img.shields.io/github/stars/@DIST_REPO@?style=flat-square&label=Stars&labelColor=1f2937&color=d97706)](https://github.com/@DIST_REPO@/stargazers)
-[![C ABI](https://img.shields.io/badge/C%20ABI-1.8-0891b2?style=flat-square&labelColor=1f2937)](include/p2l_runtime.h)
+[![C ABI](https://img.shields.io/badge/C%20ABI-1.9-0891b2?style=flat-square&labelColor=1f2937)](include/p2l_runtime.h)
 [![License](https://img.shields.io/badge/MIT-475569?style=flat-square&label=%E8%AE%B8%E5%8F%AF&labelColor=1f2937)](LICENSE)<br>
 [![PSD2Live](https://img.shields.io/github/v/release/@MAIN_REPO@?style=flat-square&logo=github&logoColor=white&label=PSD2Live%20%C2%B7%20%E7%BC%96%E8%BE%91%E5%99%A8&labelColor=1f2937&color=2563eb)](https://github.com/@MAIN_REPO@)
 [![p2l-player](https://img.shields.io/github/v/release/tsunehimatoi/p2l-player?style=flat-square&logo=github&logoColor=white&label=p2l-player%20%C2%B7%20%E7%8B%AC%E7%AB%8B%E9%A2%84%E8%A7%88%E5%99%A8%20%28MIT%29&labelColor=1f2937&color=7c3aed)](https://github.com/tsunehimatoi/p2l-player)
 
-[**下载发布包**](https://github.com/@DIST_REPO@/releases/latest) &nbsp;·&nbsp; [生态总览](#psd2live-生态) &nbsp;·&nbsp; [平台与 GPU 后端](#平台与-gpu-后端矩阵abi-18) &nbsp;·&nbsp; [预编译包](#构建变体与预编译包) &nbsp;·&nbsp; [快速开始](#快速开始) &nbsp;·&nbsp; [多语言绑定](bindings/README.zh.md) &nbsp;·&nbsp; [Godot](godot/README.zh.md) &nbsp;·&nbsp; [从源码构建](#从源码构建)
+[**下载发布包**](https://github.com/@DIST_REPO@/releases/latest) &nbsp;·&nbsp; [生态总览](#psd2live-生态) &nbsp;·&nbsp; [平台与 GPU 后端](#平台与-gpu-后端矩阵abi-19) &nbsp;·&nbsp; [预编译包](#构建变体与预编译包) &nbsp;·&nbsp; [快速开始](#快速开始) &nbsp;·&nbsp; [多语言绑定](bindings/README.zh.md) &nbsp;·&nbsp; [Godot](godot/README.zh.md) &nbsp;·&nbsp; [从源码构建](#从源码构建与-cargo-特性裁剪)
 
 > [!NOTE]
 > 本仓库是由 [`psd2live/runtime`](https://github.com/@MAIN_REPO@/tree/master/runtime) 自动同步的 **MIT 独立分发镜像**。
@@ -29,10 +29,10 @@
 | --- | --- | --- |
 | **`p2l-desktop`** | 完整桌面 2D 绑定与动画编辑器（含 `p2l companion` 托盘单面板模式） | [`@MAIN_REPO@`](https://github.com/@MAIN_REPO@) |
 | **`p2l-cli` / `p2l-mcp`** | 无界面命令行引擎（`server`、`call`、`export`、`help`）与面向 AI Agent 的本地 MCP 桥接 | [`@MAIN_REPO@`](https://github.com/@MAIN_REPO@) |
-| **`p2l-runtime`** *（本仓库）* | MIT 纯 Rust 核心运行时、C ABI 1.8、多后端 GPU 渲染器与多语言绑定 | [`@DIST_REPO@`](https://github.com/@DIST_REPO@) |
+| **`p2l-runtime`** *（本仓库）* | MIT 纯 Rust 核心运行时、C ABI 1.9、多后端 GPU 渲染器与多语言绑定 | [`@DIST_REPO@`](https://github.com/@DIST_REPO@) |
 | **`p2l-player`** | 基于 `p2l-runtime` 的 MIT 独立轻量跨平台 Live2D 预览器 | [`tsunehimatoi/p2l-player`](https://github.com/tsunehimatoi/p2l-player) |
 
-## 平台与 GPU 后端矩阵（ABI 1.8）
+## 平台与 GPU 后端矩阵（ABI 1.9）
 
 内置零外部运行时依赖的渲染后端（`p2l_gpu_*` + `p2l_render`），同时支持宿主直接提取求值后的网格数据接入自有渲染器：
 

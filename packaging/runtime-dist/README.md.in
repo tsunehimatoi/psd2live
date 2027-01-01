@@ -3,17 +3,17 @@
 
 # <img src="assets/psd2live.svg" alt="" width="34" align="absmiddle">&nbsp; p2l-runtime
 
-**Standalone MIT-licensed pure-Rust runtime for `.p2lrt` rigs** — plays 2D models compiled by [PSD2Live](https://github.com/@MAIN_REPO@) with deformation, pendulum physics, XPBD cloth/hair simulation, procedural behaviors, logic graph VM, depth-ordered pixel-accurate hit testing, dynamic external surfaces, and multi-backend native GPU / software rendering through one backward-compatible **C ABI 1.8**.
+**Standalone MIT-licensed pure-Rust runtime for `.p2lrt` rigs** — plays 2D models compiled by [PSD2Live](https://github.com/@MAIN_REPO@) with deformation, pendulum physics, XPBD cloth/hair simulation, procedural behaviors, logic graph VM, depth-ordered pixel-accurate hit testing, dynamic external surfaces, and multi-backend native GPU / software rendering through one backward-compatible **C ABI 1.9**.
 
 [![Release](https://img.shields.io/github/v/release/@DIST_REPO@?style=flat-square&label=Release&labelColor=1f2937&color=2563eb)](https://github.com/@DIST_REPO@/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/@DIST_REPO@/total?style=flat-square&label=Downloads&labelColor=1f2937&color=059669)](https://github.com/@DIST_REPO@/releases)
 [![Stars](https://img.shields.io/github/stars/@DIST_REPO@?style=flat-square&label=Stars&labelColor=1f2937&color=d97706)](https://github.com/@DIST_REPO@/stargazers)
-[![C ABI](https://img.shields.io/badge/C%20ABI-1.8-0891b2?style=flat-square&labelColor=1f2937)](include/p2l_runtime.h)
+[![C ABI](https://img.shields.io/badge/C%20ABI-1.9-0891b2?style=flat-square&labelColor=1f2937)](include/p2l_runtime.h)
 [![License](https://img.shields.io/badge/MIT-475569?style=flat-square&label=License&labelColor=1f2937)](LICENSE)<br>
 [![PSD2Live](https://img.shields.io/github/v/release/@MAIN_REPO@?style=flat-square&logo=github&logoColor=white&label=PSD2Live%20%C2%B7%20Editor&labelColor=1f2937&color=2563eb)](https://github.com/@MAIN_REPO@)
 [![p2l-player](https://img.shields.io/github/v/release/tsunehimatoi/p2l-player?style=flat-square&logo=github&logoColor=white&label=p2l-player%20%C2%B7%20Viewer%20%28MIT%29&labelColor=1f2937&color=7c3aed)](https://github.com/tsunehimatoi/p2l-player)
 
-[**Releases**](https://github.com/@DIST_REPO@/releases/latest) &nbsp;·&nbsp; [Ecosystem](#psd2live-ecosystem) &nbsp;·&nbsp; [GPU Backends](#platform--gpu-backend-matrix-abi-18) &nbsp;·&nbsp; [Prebuilt Releases](#build-variants--prebuilt-releases) &nbsp;·&nbsp; [Quick Start](#quick-start) &nbsp;·&nbsp; [Bindings](bindings/README.md) &nbsp;·&nbsp; [Godot](godot/README.md) &nbsp;·&nbsp; [Build](#building-from-source)
+[**Releases**](https://github.com/@DIST_REPO@/releases/latest) &nbsp;·&nbsp; [Ecosystem](#psd2live-ecosystem) &nbsp;·&nbsp; [GPU Backends](#platform--gpu-backend-matrix-abi-19) &nbsp;·&nbsp; [Prebuilt Releases](#build-variants--prebuilt-releases) &nbsp;·&nbsp; [Quick Start](#quick-start) &nbsp;·&nbsp; [Bindings](bindings/README.md) &nbsp;·&nbsp; [Godot](godot/README.md) &nbsp;·&nbsp; [Build](#building-from-source--cargo-features)
 
 > [!NOTE]
 > This repository is an **automated MIT distribution mirror** synced from [`psd2live/runtime`](https://github.com/@MAIN_REPO@/tree/master/runtime).
@@ -29,10 +29,10 @@
 | --- | --- | --- |
 | **`p2l-desktop`** | Full desktop 2D rigging & animation editor (+ `p2l companion` tray mode) | [`@MAIN_REPO@`](https://github.com/@MAIN_REPO@) |
 | **`p2l-cli` / `p2l-mcp`** | Headless CLI engine (`server`, `call`, `export`, `help`) & local MCP bridge for AI Agents | [`@MAIN_REPO@`](https://github.com/@MAIN_REPO@) |
-| **`p2l-runtime`** *(this repo)* | MIT pure-Rust core runtime, C ABI 1.8, multi-backend GPU renderers & language bindings | [`@DIST_REPO@`](https://github.com/@DIST_REPO@) |
+| **`p2l-runtime`** *(this repo)* | MIT pure-Rust core runtime, C ABI 1.9, multi-backend GPU renderers & language bindings | [`@DIST_REPO@`](https://github.com/@DIST_REPO@) |
 | **`p2l-player`** | MIT standalone lightweight cross-platform Live2D viewer powered by `p2l-runtime` | [`tsunehimatoi/p2l-player`](https://github.com/tsunehimatoi/p2l-player) |
 
-## Platform & GPU Backend Matrix (ABI 1.8)
+## Platform & GPU Backend Matrix (ABI 1.9)
 
 Built-in zero-external-runtime-dependency renderers (`p2l_gpu_*` + `p2l_render`) alongside host mesh-data extraction:
 

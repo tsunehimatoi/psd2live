@@ -509,6 +509,312 @@ fn several_expressions_play_at_once() {
     }
 }
 
+/// One parameter at 4 and expressions over it, each (fade time in and out, blend, value).
+fn faces(expressions: &[(f32, crate::expression::Blend, f32)]) -> Rig {
+    let mut r = triangle(None);
+    r.parameters[0] = parameter("A", -10.0, 10.0, 4.0);
+    r.expressions = expressions.iter().enumerate()
+        .map(|(i, &(fade, blend, v))| crate::expression::Expression {
+            id: i.to_string(), name: i.to_string(), fade_in: fade, fade_out: fade, parameters: vec![(0, blend, v)],
+        })
+        .collect();
+    r
+}
+
+/// What parameter 0 shows through expressions that start, stop, start again mid-fade and replace each other.
+unsafe fn faces_coming_and_going(handle: *mut Handle) -> Vec<f32> {
+    let mut shown = vec![];
+    let mut step = |times: usize| for _ in 0..times {
+        p2l_update(handle, 0.1);
+        shown.push(current(handle));
+    };
+    p2l_behaviors(handle, 0);
+    p2l_expression_add(handle, 2);
+    step(2);
+    p2l_expression_add(handle, 0);
+    step(1);
+    p2l_expression_add(handle, 1);
+    step(2);
+    p2l_expression_remove(handle, 2);
+    step(1);
+    p2l_expression_add(handle, 2);
+    step(2);
+    p2l_expression(handle, 1);
+    step(3);
+    p2l_expression(handle, -1);
+    step(3);
+    shown
+}
+
+#[test]
+fn expressions_of_equal_priority_apply_as_they_did_without_priorities() {
+    use crate::expression::Blend;
+    // Recorded with ABI 1.8, which had no priorities.
+    let recorded = [
+        2.535534, -1.0, -4.0355344, -3.375, -2.0, -1.2677672, -0.451903, -1.8661165, -0.14708573, 0.9375, 1.6338835, 3.0, 4.0, 4.0,
+    ];
+    let expressions = [(0.3, Blend::Add, 2.0), (0.2, Blend::Multiply, 0.5), (0.4, Blend::Overwrite, -6.0)];
+    let shown = |priority: Option<u32>| unsafe {
+        let handle = rig_on(faces(&expressions));
+        for i in 0..3 {
+            assert!(priority.is_none_or(|p| p2l_set_expression_priority(handle, i, p)));
+        }
+        let shown = faces_coming_and_going(handle);
+        p2l_rig_free(handle);
+        shown
+    };
+    let unset = shown(None);
+    assert_eq!(unset.len(), recorded.len());
+    assert!(unset.iter().zip(&recorded).all(|(a, b)| (a - b).abs() < 1e-5), "{unset:?}");
+    for priority in [0, 7, u32::MAX] {
+        assert_eq!(shown(Some(priority)), unset);
+    }
+}
+
+/// Two expressions overwriting parameter 0 with 1 and 2, without fades.
+fn rivals() -> Rig {
+    use crate::expression::Blend;
+    faces(&[(0.0, Blend::Overwrite, 1.0), (0.0, Blend::Overwrite, 2.0)])
+}
+
+#[test]
+fn the_expression_of_higher_priority_wins_whichever_started_later() {
+    // The last two pairs would change places if priorities were cut short, capped or signed.
+    for (priorities, winner) in [([1, 2], 2.0), ([2, 1], 1.0), ([0xFFFF, 0x10000], 2.0), ([u32::MAX, 1], 1.0)] {
+        for started in [[0u32, 1], [1, 0]] {
+            for set_first in [true, false] {
+                let handle = rig_on(rivals());
+                let set = || (0..2).for_each(|i| assert!(unsafe { p2l_set_expression_priority(handle, i, priorities[i as usize]) }));
+                unsafe {
+                    p2l_behaviors(handle, 0);
+                    if set_first {
+                        set();
+                    }
+                    p2l_expression(handle, started[0] as i32);
+                    assert!(p2l_expression_add(handle, started[1]));
+                    if !set_first {
+                        p2l_update(handle, 0.1);
+                        assert_eq!(current(handle), [1.0, 2.0][started[1] as usize]);
+                        set();
+                    }
+                    p2l_update(handle, 0.1);
+                    assert_eq!(current(handle), winner, "{priorities:?} {started:?} {set_first}");
+                    // The priorities outlast the expressions, also through updates with none on.
+                    p2l_expression(handle, -1);
+                    p2l_update(handle, 0.1);
+                    p2l_update(handle, 0.1);
+                    assert_eq!(current(handle), 4.0);
+                    assert!(p2l_expression_add(handle, started[0]) && p2l_expression_add(handle, started[1]));
+                    p2l_update(handle, 0.1);
+                    assert_eq!(current(handle), winner);
+                    p2l_rig_free(handle);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn three_expressions_apply_by_priority_then_by_when_they_started() {
+    use crate::expression::Blend;
+    // Blends that give another value in every order, one of them fading out while the others fade in.
+    let expressions = [(0.4, Blend::Add, 2.0), (0.8, Blend::Multiply, 0.5), (0.6, Blend::Overwrite, -6.0)];
+    for started in [[0usize, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]] {
+        for mix in 0..27 {
+            let priorities = [mix % 3, mix / 3 % 3, mix / 9];
+            for stopped in 0..3 {
+                let mut order = started;
+                order.sort_by_key(|&i| priorities[i]);
+                let want = order.iter().fold(4.0, |value, &i| {
+                    let (fade, blend, v) = expressions[i];
+                    let weight = if i == stopped { eased(0.3 / fade) * (1.0 - eased(0.1 / fade)) } else { eased(0.4 / fade) };
+                    match blend {
+                        Blend::Add => value + v * weight,
+                        Blend::Multiply => value * (1.0 + (v - 1.0) * weight),
+                        Blend::Overwrite => value * (1.0 - weight) + v * weight,
+                    }
+                });
+                let handle = rig_on(faces(&expressions));
+                unsafe {
+                    p2l_behaviors(handle, 0);
+                    for i in started {
+                        assert!(p2l_expression_add(handle, i as u32));
+                        assert!(p2l_set_expression_priority(handle, i as u32, priorities[i]));
+                    }
+                    p2l_update(handle, 0.3);
+                    assert!(p2l_expression_remove(handle, stopped as u32));
+                    p2l_update(handle, 0.1);
+                    assert!((current(handle) - want).abs() < 1e-4, "{started:?} {priorities:?} {stopped}: {} for {want}", current(handle));
+                    p2l_rig_free(handle);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn expressions_the_graph_starts_apply_by_priority_too() {
+    use crate::graph::*;
+    let mut r = rivals();
+    // Input 0 switches expression 0 by an op, input 1 expression 1 by a state.
+    let state = |id: &str, expression| SmState { id: id.into(), clip: -1, layer: 0, fade_in: 0.0, on_finish: ANY_STATE, expression };
+    r.extensions.graph = GraphProgram {
+        register_count: 2,
+        state_slots: 0,
+        inputs: vec![("a".into(), 0.0), ("b".into(), 0.0)],
+        ops: vec![
+            GraphOp::ReadInput { slot: 0, dst: 0 },
+            GraphOp::ReadInput { slot: 1, dst: 1 },
+            GraphOp::SetExpression { expr: 0, active: 0 },
+        ],
+        machines: vec![StateMachine {
+            id: "m".into(),
+            initial_state: 0,
+            states: vec![state("off", -1), state("on", 1)],
+            transitions: vec![SmTransition { from: 0, to: 1, cond_reg: 1, priority: 0, fade_time: 0.0 }],
+        }],
+    };
+    let model = Arc::new(Model::new(r));
+    for (priorities, winner) in [([1, 2], 2.0), ([2, 1], 1.0)] {
+        for started in [[0u32, 1], [1, 0]] {
+            let handle = Box::into_raw(Box::new(Handle::new(model.clone())));
+            unsafe {
+                p2l_behaviors(handle, 0);
+                for input in started {
+                    assert!(p2l_graph_set_input(handle, input, 1.0));
+                    p2l_update(handle, 0.1);
+                    assert_eq!(current(handle), [1.0, 2.0][input as usize]);
+                }
+                (0..2).for_each(|i| assert!(p2l_set_expression_priority(handle, i, priorities[i as usize])));
+                p2l_update(handle, 0.1);
+                assert_eq!(current(handle), winner, "{priorities:?} {started:?}");
+                p2l_rig_free(handle);
+            }
+        }
+    }
+}
+
+/// An expression overwriting parameter 0 with 10 that fades over a second, and one with -10 that does not.
+fn slow_and_instant() -> Rig {
+    use crate::expression::Blend;
+    faces(&[(1.0, Blend::Overwrite, 10.0), (0.0, Blend::Overwrite, -10.0)])
+}
+
+/// How far a fade in is at [x] of its time.
+fn eased(x: f32) -> f32 {
+    0.5 - 0.5 * (x * std::f32::consts::PI).cos()
+}
+
+/// The weight the expression at 10 has over the one at -10.
+fn weight_over(handle: *mut Handle) -> f32 {
+    (current(handle) + 10.0) / 20.0
+}
+
+#[test]
+fn changing_the_priority_of_a_playing_expression_keeps_its_fade() {
+    let handle = rig_on(slow_and_instant());
+    unsafe {
+        p2l_behaviors(handle, 0);
+        assert!(p2l_expression_add(handle, 0) && p2l_expression_add(handle, 1));
+        p2l_update(handle, 0.4);
+        assert_eq!(current(handle), -10.0);
+        // Moved over the other, it shows at the weight it has reached by now.
+        assert!(p2l_set_expression_priority(handle, 0, 3));
+        assert_eq!(current(handle), -10.0);
+        p2l_update(handle, 0.2);
+        assert!((weight_over(handle) - eased(0.6)).abs() < 1e-5);
+        p2l_set_expression_priority(handle, 0, 9);
+        p2l_update(handle, 0.1);
+        assert!((weight_over(handle) - eased(0.7)).abs() < 1e-5);
+        // Fading out, it moves and goes on the same way.
+        assert!(p2l_expression_remove(handle, 0));
+        p2l_update(handle, 0.2);
+        assert!((weight_over(handle) - eased(0.7) * (1.0 - eased(0.2))).abs() < 1e-5);
+        p2l_set_expression_priority(handle, 0, 0);
+        p2l_update(handle, 0.1);
+        assert_eq!(current(handle), -10.0);
+        p2l_set_expression_priority(handle, 0, 1);
+        p2l_update(handle, 0.1);
+        assert!((weight_over(handle) - eased(0.7) * (1.0 - eased(0.4))).abs() < 1e-5);
+        p2l_rig_free(handle);
+    }
+}
+
+#[test]
+fn an_expression_fading_out_stays_over_a_new_one_of_lower_priority() {
+    // By p2l_expression, which fades the others out, and by removing one and adding the other.
+    for alone in [true, false] {
+        let handle = rig_on(slow_and_instant());
+        unsafe {
+            p2l_behaviors(handle, 0);
+            assert!(p2l_set_expression_priority(handle, 0, 2) && p2l_set_expression_priority(handle, 1, 1));
+            p2l_expression(handle, 0);
+            p2l_update(handle, 1.0);
+            assert_eq!(current(handle), 10.0);
+            if alone {
+                p2l_expression(handle, 1);
+            } else {
+                assert!(p2l_expression_remove(handle, 0) && p2l_expression_add(handle, 1));
+            }
+            for passed in [0.25, 0.5, 0.75] {
+                p2l_update(handle, 0.25);
+                assert!((weight_over(handle) - (1.0 - eased(passed))).abs() < 1e-5);
+            }
+            p2l_update(handle, 0.25);
+            assert_eq!(current(handle), -10.0);
+            p2l_rig_free(handle);
+        }
+    }
+}
+
+#[test]
+fn rigs_of_one_model_have_expression_priorities_of_their_own() {
+    let model = Arc::new(Model::new(rivals()));
+    let rigs = [0; 3].map(|_| Box::into_raw(Box::new(Handle::new(model.clone()))));
+    unsafe {
+        p2l_set_expression_priority(rigs[0], 0, 1);
+        p2l_set_expression_priority(rigs[1], 1, 1);
+        for handle in rigs {
+            p2l_behaviors(handle, 0);
+            assert!(p2l_expression_add(handle, 1) && p2l_expression_add(handle, 0));
+            p2l_update(handle, 0.1);
+        }
+        // The last one has none set, so the expression started later wins there.
+        assert_eq!(rigs.map(current), [1.0, 2.0, 1.0]);
+        p2l_set_expression_priority(rigs[0], 1, 2);
+        rigs.iter().for_each(|&handle| p2l_update(handle, 0.1));
+        assert_eq!(rigs.map(current), [2.0, 2.0, 1.0]);
+        rigs.iter().for_each(|&handle| p2l_rig_free(handle));
+    }
+}
+
+#[test]
+fn priorities_leave_the_order_expressions_started_in_alone() {
+    let handle = rig_on(rivals());
+    unsafe {
+        p2l_behaviors(handle, 0);
+        let playing = |handle: *mut Handle| {
+            let mut out = [9u32; 2];
+            assert_eq!(p2l_expressions_playing(handle, out.as_mut_ptr(), 2), 2);
+            out
+        };
+        assert!(p2l_expression_add(handle, 1) && p2l_expression_add(handle, 0));
+        assert!(p2l_set_expression_priority(handle, 1, 5));
+        p2l_update(handle, 0.1);
+        assert_eq!((current(handle), playing(handle)), (2.0, [1, 0]));
+        // Back at equal priorities, the one started later wins again.
+        assert!(p2l_set_expression_priority(handle, 1, 0));
+        p2l_update(handle, 0.1);
+        assert_eq!((current(handle), playing(handle)), (1.0, [1, 0]));
+        // There is no expression 2, and no rig.
+        assert!(!p2l_set_expression_priority(handle, 2, 1));
+        assert!(!p2l_set_expression_priority(handle, u32::MAX, 1));
+        assert!(p2l_rig_failure(handle).is_null());
+        assert!(!p2l_set_expression_priority(ptr::null_mut(), 0, 1));
+        p2l_rig_free(handle);
+    }
+}
+
 #[test]
 fn the_host_sets_the_rig_opacity_and_colors_in_place_of_the_evaluated_ones() {
     let handle = rig_on(isolated());
@@ -889,6 +1195,149 @@ fn p2l_gpu_draw_rig_matches_p2l_render_across_isolated_groups_masks_and_extended
         p2l_gpu_free_texture(gpu, t2);
         p2l_gpu_destroy(gpu);
         p2l_rig_free(handle);
+    }
+}
+
+/// An opaque quad from 10 to 90 on both axes of a square canvas, and a software GPU target to draw it on.
+#[cfg(feature = "gpu-software")]
+struct QuadOnGpu {
+    rig: *mut Handle,
+    gpu: *mut crate::gpu::GpuDevice,
+    target: *mut crate::gpu::GpuRenderTarget,
+}
+
+#[cfg(feature = "gpu-software")]
+impl QuadOnGpu {
+    const WIDTH: u32 = 40;
+    const HEIGHT: u32 = 24;
+
+    fn new(canvas: f32) -> Self {
+        let mut m = mesh("M", None, vec![]);
+        m.page = 0;
+        m.geometry = Some(Geometry {
+            uvs: vec![0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            indices: vec![0, 2, 1, 1, 2, 3],
+            positions: vec![10.0, 10.0, 90.0, 10.0, 10.0, 90.0, 90.0, 90.0],
+        });
+        let mut r = rig(vec![], vec![], vec![m]);
+        (r.canvas.width, r.canvas.height) = (canvas, canvas);
+        r.textures = vec![Texture { kind: TextureKind::External, width: 4, height: 4, uri: "page.png".into(), data: vec![] }];
+        r.render.children = vec![RenderNode::Mesh(0)];
+        let rig = rig_on(r);
+        let page = [220u8, 80, 50, 255].repeat(16);
+        unsafe {
+            assert!(p2l_render_texture(rig, 0, page.as_ptr(), 4, 4));
+            let gpu = p2l_gpu_create_software();
+            let target = p2l_gpu_target_create(gpu);
+            let (w, h) = (Self::WIDTH, Self::HEIGHT);
+            let none = ptr::null_mut();
+            assert!(p2l_gpu_target_ensure(gpu, target, w, h, 0, 1, ptr::null_mut(), none, none, ptr::null_mut()));
+            Self { rig, gpu, target }
+        }
+    }
+
+    /// Draws through `transform`, or through null for `None`.
+    fn draw(&self, transform: Option<[f32; 6]>) -> bool {
+        let transform = transform.as_ref().map_or(ptr::null(), |t| t.as_ptr());
+        unsafe { p2l_gpu_draw_rig_transform(self.gpu, self.target, self.rig, ptr::null(), 0, Self::WIDTH, Self::HEIGHT, transform) }
+    }
+
+    fn draw_scaled(&self, scale: f32, x: f32, y: f32) -> bool {
+        unsafe { p2l_gpu_draw_rig(self.gpu, self.target, self.rig, ptr::null(), 0, Self::WIDTH, Self::HEIGHT, scale, x, y) }
+    }
+
+    fn pixels(&self) -> Vec<u8> {
+        let mut pixels = vec![0u8; (Self::WIDTH * Self::HEIGHT * 4) as usize];
+        assert!(unsafe { p2l_gpu_target_read_pixels(self.gpu, self.target, Self::WIDTH, Self::HEIGHT, pixels.as_mut_ptr()) });
+        pixels
+    }
+
+    /// What `p2l_render` draws through the same matrix.
+    fn rendered(&self, transform: Option<[f32; 6]>) -> Vec<u8> {
+        let transform = transform.as_ref().map_or(ptr::null(), |t| t.as_ptr());
+        let mut pixels = vec![9u8; (Self::WIDTH * Self::HEIGHT * 4) as usize];
+        assert!(unsafe { p2l_render(self.rig, pixels.as_mut_ptr(), Self::WIDTH, Self::HEIGHT, transform, 0) });
+        pixels
+    }
+
+    /// The columns and rows of the painted pixels, when they fill that rectangle.
+    fn painted(pixels: &[u8]) -> Option<(std::ops::Range<u32>, std::ops::Range<u32>)> {
+        let at = |(i, p): (usize, &[u8])| (p[3] != 0).then_some((i as u32 % Self::WIDTH, i as u32 / Self::WIDTH));
+        let points: Vec<(u32, u32)> = pixels.chunks_exact(4).enumerate().filter_map(at).collect();
+        let span = |of: fn(&(u32, u32)) -> u32| Some(points.iter().map(of).min()?..points.iter().map(of).max()? + 1);
+        let (x, y) = (span(|p| p.0)?, span(|p| p.1)?);
+        assert_eq!(points.len(), x.len() * y.len(), "the painted pixels are no rectangle");
+        Some((x, y))
+    }
+}
+
+#[cfg(feature = "gpu-software")]
+impl Drop for QuadOnGpu {
+    fn drop(&mut self) {
+        unsafe {
+            p2l_gpu_target_destroy(self.gpu, self.target);
+            p2l_gpu_destroy(self.gpu);
+            p2l_rig_free(self.rig);
+        }
+    }
+}
+
+#[test]
+#[cfg(feature = "gpu-software")]
+fn a_null_matrix_fits_the_canvas_as_in_p2l_render() {
+    // 100 canvas pixels into 24 image pixels: the quad goes from 2.4 to 21.6 and covers the centers of 2 to 21.
+    let quad = QuadOnGpu::new(100.0);
+    assert!(quad.draw(None));
+    assert_eq!(QuadOnGpu::painted(&quad.pixels()), Some((2..22, 2..22)));
+    assert_eq!(QuadOnGpu::painted(&quad.rendered(None)), Some((2..22, 2..22)));
+
+    // Nothing fits a rig without a canvas: both draw an empty picture over what was there.
+    let quad = QuadOnGpu::new(0.0);
+    assert!(quad.draw(Some([1.0, 0.0, 0.0, 1.0, 0.0, 0.0])));
+    assert!(QuadOnGpu::painted(&quad.pixels()).is_some());
+    assert!(quad.draw(None));
+    assert_eq!(QuadOnGpu::painted(&quad.pixels()), None);
+    assert_eq!(QuadOnGpu::painted(&quad.rendered(None)), None);
+}
+
+#[test]
+#[cfg(feature = "gpu-software")]
+fn a_matrix_that_is_not_finite_is_refused_and_leaves_the_target_alone() {
+    let quad = QuadOnGpu::new(100.0);
+    assert!(quad.draw(None));
+    let before = quad.pixels();
+    for at in 0..6 {
+        for value in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let mut transform = [1.0f32, 0.0, 0.0, 1.0, 0.0, 0.0];
+            transform[at] = value;
+            assert!(!quad.draw(Some(transform)), "{transform:?}");
+        }
+    }
+    let (w, h) = (QuadOnGpu::WIDTH, QuadOnGpu::HEIGHT);
+    let draw = |gpu, target, rig| unsafe { p2l_gpu_draw_rig_transform(gpu, target, rig, ptr::null(), 0, w, h, ptr::null()) };
+    assert!(!draw(ptr::null_mut(), quad.target, quad.rig));
+    assert!(!draw(quad.gpu, ptr::null_mut(), quad.rig));
+    assert!(!draw(quad.gpu, quad.target, ptr::null()));
+    assert!(quad.pixels() == before, "a refused draw changed the target");
+
+    // p2l_gpu_draw_rig has always taken such numbers and drawn nothing.
+    for (scale, x) in [(f32::NAN, 0.0), (f32::INFINITY, 0.0), (1.0, f32::NAN), (1.0, f32::NEG_INFINITY)] {
+        assert!(quad.draw(None));
+        assert!(quad.draw_scaled(scale, x, 0.0), "scale {scale}, offset {x}");
+        assert_eq!(QuadOnGpu::painted(&quad.pixels()), None, "scale {scale}, offset {x}");
+    }
+}
+
+#[test]
+#[cfg(feature = "gpu-software")]
+fn a_rig_far_larger_than_the_image_still_covers_it() {
+    let quad = QuadOnGpu::new(100.0);
+    // Past the range of i64 on both sides of the image, where the scissor is worked out in whole pixels.
+    for transform in [[1e18, 0.0, 0.0, 1.0, -5e19, 0.0], [1e18, -1e18, 0.0, 1.0, 0.0, 0.0], [-1e18, 0.0, 0.0, 1.0, 5e19, 0.0]] {
+        assert!(quad.draw(Some(transform)), "{transform:?}");
+        let rendered = QuadOnGpu::painted(&quad.rendered(Some(transform)));
+        assert_eq!(rendered, Some((0..40, 10..24)), "p2l_render, {transform:?}");
+        assert_eq!(QuadOnGpu::painted(&quad.pixels()), rendered, "{transform:?}");
     }
 }
 

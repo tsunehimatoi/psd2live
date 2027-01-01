@@ -22,7 +22,7 @@
 
 ## 注册表与配方规则
 
-`modules/app-core/src/main/kotlin/io/github/psd2live/core/recipe/RigModules.kt` 是唯一的权威注册表。
+`modules/app-core/src/main/kotlin/io/github/psd2live/document/settings/RigRecipe.kt` 中的 `RigModules` 是唯一的权威注册表。
 
 - **基础算法**：每个部位第一项固定为 `<部位>/legacy`；新算法登记在其后，最后一项为新工程默认。
 - **模块元数据**：每个模块声明重要程度（`CORE` / `MAJOR` / `MINOR`）、依赖（`requires`）、素材适用条件（`applies`）、新增参数、关闭时成本估计、物理组与可选旧开关映射。
@@ -38,7 +38,7 @@
   - `modules: {<模块>: {on, values}}`（`null` 恢复开启与默认数值）；
   - `moves`（特征手柄像素位移）与 `eyeParts`（眼部结构纠正）。
   - 未知 ID、越界数值或非法键在提交时拒绝；读取旧/新工程时跳过未知字段并将数值钳制到合法范围。
-- **重建与重放**：配方属于生成设置，进入 `RigBuilder.stageConfig` 与 `RigGenerationChange`。修改配方会触发基础 Rig 再生成并与当前作者态三方合并、写入 `rig_checkpoint`。
+- **重建**：配方属于生成设置，`RigBuilder` 据此构建基础 Rig。带修改器栈的工程会拒绝 `changes.rig`，请改用修改器操作编辑其预设。
 
 ## 部位与模块清单
 
@@ -92,7 +92,7 @@
 ### 眼部结构纠正
 
 - `module_catalog.eye_structure` 返回每眼的组件 ID、路径、上下归属、几何类型、接合区与来源摘要（`sourceStamp`）。
-- 可通过 `settings.rig.eyeParts[layerId][componentId]` 覆盖 `side`、`region`、`primitive`、`contacts` 与 `path`（采用眼部局部坐标，须携带匹配的 `sourceStamp`）。原画变化导致摘要不匹配时保留覆盖但不生效，传入 `null` 重置。含 `eyeParts` 的 `settings` 节点写入 schema 5（见[工程格式](PROJECT_FORMAT.md#节点-schema)）。
+- 可通过 `settings.rig.eyeParts[layerId][componentId]` 覆盖 `side`、`region`、`primitive`、`contacts` 与 `path`（采用眼部局部坐标，须携带匹配的 `sourceStamp`）。原画变化导致摘要不匹配时保留覆盖但不生效，传入 `null` 重置。这些覆盖随工程保存在 `settings` 子树中（见[工程格式](PROJECT_FORMAT.md#细粒度-merkle-树)）。
 
 ### 立体转头（`HeadTurn` / `face.depth-turn`）
 

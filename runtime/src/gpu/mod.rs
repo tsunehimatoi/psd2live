@@ -1,4 +1,4 @@
-//! Unified multi-platform 2D GPU rendering subsystem (`p2l_gpu_*`, ABI 1.8).
+//! Unified multi-platform 2D GPU rendering subsystem (`p2l_gpu_*`, ABI 1.9).
 //!
 //! Shares the host's native device/context across Metal, Direct3D 12, Direct3D 11, OpenGL / GLES,
 //! and Vulkan, alongside a reference `SoftwareBackend` for headless conformance testing.
@@ -38,6 +38,7 @@ pub use types::*;
 pub(crate) use engine::GpuEngine;
 
 use crate::ffi::Handle;
+use crate::render::Affine;
 use std::ffi::{c_void, CStr};
 
 // --- Public FFI opaque wrappers ---
@@ -463,16 +464,12 @@ impl GpuDevice {
         page_textures: &[u32],
         width: u32,
         height: u32,
-        scale: f32,
-        offset_x: f32,
-        offset_y: f32,
+        map: Affine,
     ) -> bool {
         dispatch_target!(
             &mut self.engine,
             &mut target.target,
-            |e, inner, ts| e.draw_rig(
-                inner, *ts, handle, page_textures, width, height, scale, offset_x, offset_y
-            ),
+            |e, inner, ts| e.draw_rig(inner, *ts, handle, page_textures, width, height, map),
             fallback: false
         )
     }
@@ -598,9 +595,7 @@ impl GpuDevice {
         _page_textures: &[u32],
         _width: u32,
         _height: u32,
-        _scale: f32,
-        _offset_x: f32,
-        _offset_y: f32,
+        _map: Affine,
     ) -> bool {
         match self.engine {}
     }
@@ -670,7 +665,7 @@ mod tests {
         let mut gpu = GpuEngine::new(software::SoftwareBackend::new());
         let mut target = gpu.backend.create_target().unwrap();
         gpu.backend.ensure_target(&mut target, SIDE, SIDE, 0, 1).unwrap();
-        assert!(gpu.draw_rig(&mut target, 1, &handle, &[], SIDE, SIDE, 1.0, 0.0, 0.0));
+        assert!(gpu.draw_rig(&mut target, 1, &handle, &[], SIDE, SIDE, Affine::scale_and_offset(1.0, 0.0, 0.0)));
         let mut got = vec![0u8; want.len()];
         assert!(gpu.backend.read_target_pixels(&mut target, SIDE, SIDE, &mut got));
         gpu.backend.destroy_target(target);
@@ -874,27 +869,39 @@ mod tests {
         handle
     }
 
-    /// Draws the rig moved by `offset` pixels on both axes, checks the frame against `p2l_render` and against the
-    /// expected number of opaque pixels, and returns how many mask passes the frame took.
-    fn check_masked_rig<B: GpuBackend>(gpu: &mut GpuEngine<B>, handle: &mut Handle, offset: f32, opaque: usize) -> usize {
+    /// Draws the rig, checks the frame against `p2l_render`, and returns how many opaque pixels it has and how many mask
+    /// passes it took. Where a turned edge meets the center of a pixel, hardware may decide otherwise than `p2l_render`,
+    /// so a turned frame may differ in one opaque pixel out of a hundred.
+    fn check_masked_rig<B: GpuBackend>(gpu: &mut GpuEngine<B>, handle: &mut Handle, map: Affine) -> (usize, usize) {
         let side = MASKED_FRAME;
-        let count = |pixels: &[u8]| pixels.chunks_exact(4).filter(|p| p[3] == 255).count();
         let mut want = vec![0u8; (side * side * 4) as usize];
-        let transform = [1.0f32, 0.0, 0.0, 1.0, offset, offset];
+        let transform = [map.a, map.b, map.c, map.d, map.tx, map.ty];
         assert!(unsafe { crate::ffi::p2l_render(handle, want.as_mut_ptr(), side, side, transform.as_ptr(), 0) });
-        assert_eq!(count(&want), opaque, "p2l_render at offset {offset}");
+        let opaque = want.chunks_exact(4).filter(|p| p[3] == 255).count();
 
         let mut target = gpu.backend.create_target().unwrap();
         gpu.backend.ensure_target(&mut target, side, side, 0, 1).unwrap();
-        assert!(gpu.draw_rig(&mut target, 1, handle, &[], side, side, 1.0, offset, offset));
+        assert!(gpu.draw_rig(&mut target, 1, handle, &[], side, side, map));
         let mut got = vec![0u8; want.len()];
         assert!(gpu.backend.read_target_pixels(&mut target, side, side, &mut got));
         gpu.backend.destroy_target(target);
-        assert_eq!(count(&got), opaque, "draw_rig at offset {offset}");
-        let max_diff = want.iter().zip(&got).map(|(&a, &b)| a.abs_diff(b)).max().unwrap();
-        assert!(max_diff <= 1, "draw_rig diverged from p2l_render by {max_diff} at offset {offset}");
+        let differs = |(a, b): &(&[u8], &[u8])| a.iter().zip(*b).any(|(a, b)| a.abs_diff(*b) > 1);
+        let strays = want.chunks_exact(4).zip(got.chunks_exact(4)).filter(differs).count();
+        let allowed = if map.b == 0.0 && map.c == 0.0 { 0 } else { opaque / 100 };
+        assert!(strays <= allowed, "draw_rig differs from p2l_render in {strays} of {opaque} pixels at {map:?}");
 
-        gpu.ops.iter().filter(|op| matches!(op, LowOp::BeginPass { pass: PassTarget::Mask, .. })).count()
+        let passes = gpu.ops.iter().filter(|op| matches!(op, LowOp::BeginPass { pass: PassTarget::Mask, .. })).count();
+        (opaque, passes)
+    }
+
+    /// Turned about the middle of the frame, the second one mirrored too.
+    fn turned_maps() -> [Affine; 2] {
+        let (sin, cos) = 30f32.to_radians().sin_cos();
+        let middle = MASKED_FRAME as f32 / 2.0;
+        [1.0, -1.0].map(|x| {
+            let (a, b, c, d) = (cos * x, -sin, sin * x, cos);
+            Affine { a, b, c, d, tx: middle - (a + b) * middle, ty: middle - (c + d) * middle }
+        })
     }
 
     fn check_masks_after_a_part_in_the_corner<B: GpuBackend>(backend: B, grouped: bool) {
@@ -902,7 +909,11 @@ mod tests {
         let mut handle = masked_rig(&[CORNER, CENTER], grouped);
         // The mask cuts the corner part to 15x15, wherever the view puts it; the other part is 40x40.
         for offset in [0.0, 6.0] {
-            check_masked_rig(&mut gpu, &mut handle, offset, 15 * 15 + 40 * 40);
+            let (opaque, _) = check_masked_rig(&mut gpu, &mut handle, Affine::scale_and_offset(1.0, offset, offset));
+            assert_eq!(opaque, 15 * 15 + 40 * 40, "offset {offset}");
+        }
+        for map in turned_maps() {
+            check_masked_rig(&mut gpu, &mut handle, map);
         }
     }
 
@@ -941,8 +952,12 @@ mod tests {
                 ([CENTER, overlapping], 40 * 40 + 25 * 25 - 20 * 20, 2),
             ] {
                 let mut handle = masked_rig(&areas, grouped);
-                let got = check_masked_rig(&mut gpu, &mut handle, 0.0, opaque);
-                assert_eq!(got, passes, "{areas:?}, grouped: {grouped}");
+                let got = check_masked_rig(&mut gpu, &mut handle, Affine::scale_and_offset(1.0, 0.0, 0.0));
+                assert_eq!(got, (opaque, passes), "{areas:?}, grouped: {grouped}");
+                // Turned areas take up other rectangles, so only the picture tells whether a mask was reused rightly.
+                for map in turned_maps() {
+                    check_masked_rig(&mut gpu, &mut handle, map);
+                }
             }
         }
     }
@@ -958,6 +973,38 @@ mod tests {
         check_mask_reuse(d3d11::D3d11Backend::new(0, 0).unwrap());
     }
 
+    /// Backends have always had the canvas positions, a scale and an offset for a rig that is not turned. As long as they
+    /// still do, they draw the same bytes as before rigs could be turned.
+    #[test]
+    fn a_rig_that_is_not_turned_reaches_the_backend_in_canvas_pixels() {
+        let mut gpu = GpuEngine::new(software::SoftwareBackend::new());
+        let quad = |[x0, y0, x1, y1]: [f32; 4]| [x0, y0, x1, y0, x0, y1, x1, y1];
+        let side = MASKED_FRAME;
+        for grouped in [false, true] {
+            let handle = masked_rig(&[CORNER, CENTER], grouped);
+            for (scale, [x, y], supersampling) in [(1.5, [7.3, -3.1], 1), (-0.7, [80.3, 76.9], 2)] {
+                let mut target = gpu.backend.create_target().unwrap();
+                gpu.backend.ensure_target(&mut target, side, side, 0, supersampling).unwrap();
+                let map = Affine::scale_and_offset(scale, x, y);
+                assert!(gpu.draw_rig(&mut target, supersampling, &handle, &[], side, side, map));
+                gpu.backend.destroy_target(target);
+
+                let s = supersampling as f32;
+                let mut drawn = vec![];
+                for op in &gpu.ops {
+                    if let LowOp::DrawTriangles { source: TriSource::Inline { pos_offset, pos_len, .. }, transform, .. } = op {
+                        assert_eq!(*transform, [scale * s, x * s, scale * s, y * s]);
+                        drawn.push(&gpu.frame_scratch.floats[*pos_offset..pos_offset + pos_len]);
+                    }
+                }
+                let mask = quad([0.0, 0.0, side as f32, side as f32]);
+                for positions in [mask, quad(CORNER), quad(CENTER)] {
+                    assert!(drawn.contains(&&positions[..]), "{positions:?} not among {drawn:?}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn a_mask_is_drawn_again_in_the_next_frame() {
         let mut gpu = GpuEngine::new(software::SoftwareBackend::new());
@@ -969,7 +1016,7 @@ mod tests {
         let mut target = gpu.backend.create_target().unwrap();
         gpu.backend.ensure_target(&mut target, side, side, 0, 1).unwrap();
         for (offset, opaque) in [(0.0, 100 * 100), (30.0, 70 * 70)] {
-            assert!(gpu.draw_rig(&mut target, 1, &handle, &[page], side, side, 1.0, offset, offset));
+            assert!(gpu.draw_rig(&mut target, 1, &handle, &[page], side, side, Affine::scale_and_offset(1.0, offset, offset)));
             let mut pixels = vec![0u8; (side * side * 4) as usize];
             assert!(gpu.backend.read_target_pixels(&mut target, side, side, &mut pixels));
             let got = pixels.chunks_exact(4).filter(|p| p[3] == 255).count();
@@ -1018,7 +1065,7 @@ mod tests {
                 .unwrap();
             let mut target = gpu.backend.create_target().unwrap();
             gpu.backend.ensure_target(&mut target, 16, 16, 0, scale).unwrap();
-            assert!(gpu.draw_rig(&mut target, scale, &h, &[tid], 16, 16, 1.0, 0.0, 0.0));
+            assert!(gpu.draw_rig(&mut target, scale, &h, &[tid], 16, 16, Affine::scale_and_offset(1.0, 0.0, 0.0)));
             let mut sw_px = vec![0u8; 16 * 16 * 4];
             assert!(gpu.backend.read_target_pixels(&mut target, 16, 16, &mut sw_px));
             assert_eq!(&sw_px[center..center + 4], &[220, 120, 60, 0], "sw_gpu scale={scale}");
@@ -1033,7 +1080,7 @@ mod tests {
                 .unwrap();
             let mut target = gpu.backend.create_target().unwrap();
             gpu.backend.ensure_target(&mut target, 16, 16, 0, 1).unwrap();
-            assert!(gpu.draw_rig(&mut target, 1, &h, &[tid], 16, 16, 1.0, 0.0, 0.0));
+            assert!(gpu.draw_rig(&mut target, 1, &h, &[tid], 16, 16, Affine::scale_and_offset(1.0, 0.0, 0.0)));
             let mut hw_px = vec![0u8; 16 * 16 * 4];
             assert!(gpu.backend.read_target_pixels(&mut target, 16, 16, &mut hw_px));
             assert_eq!(&hw_px[center..center + 4], &[220, 120, 60, 0], "d3d11 additive glow");

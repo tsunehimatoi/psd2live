@@ -22,7 +22,7 @@ This page specifies how automatic rig generation is organized per area into **ba
 
 ## Registry and Recipe Rules
 
-`modules/app-core/src/main/kotlin/io/github/psd2live/core/recipe/RigModules.kt` is the single authoritative registry.
+`RigModules` in `modules/app-core/src/main/kotlin/io/github/psd2live/document/settings/RigRecipe.kt` is the single authoritative registry.
 
 - **Base algorithms**: The first entry in every area is `<area>/legacy`; newer algorithms register after it, and the last entry is the default for new projects.
 - **Module metadata**: Each module declares importance (`CORE` / `MAJOR` / `MINOR`), dependencies (`requires`), artwork applicability (`applies`), added parameters, estimated disabled cost, physics groups, and optional legacy toggle mapping.
@@ -38,7 +38,7 @@ This page specifies how automatic rig generation is organized per area into **ba
   - `modules: {<module>: {on, values}}` (`null` resets to enabled with defaults);
   - `moves` (feature handle pixel offsets) and `eyeParts` (eye structure corrections).
   - Unknown IDs, out-of-range values, or invalid keys are rejected on commit; loading older/newer projects skips unknown fields and clamps values to valid ranges.
-- **Rebuild and replay**: The recipe is part of generation settings (`RigBuilder.stageConfig` and `RigGenerationChange`). Editing it triggers base-rig regeneration, three-way merge with the current authored state, and a `rig_checkpoint`.
+- **Rebuild**: The recipe is one of the generation settings `RigBuilder` builds the base rig from. A project with a modifier stack rejects `changes.rig`: edit its presets through modifier operations instead.
 
 ## Areas and Module Catalog
 
@@ -92,7 +92,7 @@ Facial features and head turns are driven by geometric feature extraction and pa
 ### Eye Structure Corrections
 
 - `module_catalog.eye_structure` returns each eye's component IDs, paths, upper/lower assignment, primitive type, contact zones, and `sourceStamp`.
-- Override `side`, `region`, `primitive`, `contacts`, and `path` (in eye-local coordinates, with matching `sourceStamp`) via `settings.rig.eyeParts[layerId][componentId]`. If artwork changes invalidate `sourceStamp`, overrides are kept inactive; passing `null` resets. `settings` nodes containing `eyeParts` write schema 5 (see [Project Format](PROJECT_FORMAT.md#node-and-revision-schemas)).
+- Override `side`, `region`, `primitive`, `contacts`, and `path` (in eye-local coordinates, with matching `sourceStamp`) via `settings.rig.eyeParts[layerId][componentId]`. If artwork changes invalidate `sourceStamp`, overrides are kept inactive; passing `null` resets. Overrides are saved with the project in its `settings` subtree (see [Project Format](PROJECT_FORMAT.md#fine-grained-merkle-tree)).
 
 ### 3D Head Turn (`HeadTurn` / `face.depth-turn`)
 

@@ -86,7 +86,7 @@ See [Deformers & Parameters](spec/DEFORMER_AND_PARAMETER_SPEC.md#tool-comparison
 
 ## Runtime & Stylization
 
-`p2l-runtime` (ABI 1.8) now includes multi-platform native GPU backends (D3D12 / D3D11 / Metal / OpenGL·ES / Vulkan), mobile support, and the standalone previewer `p2l-player`. Next directions:
+`p2l-runtime` (ABI 1.9) now includes multi-platform native GPU backends (D3D12 / D3D11 / Metal / OpenGL·ES / Vulkan), mobile support, and the standalone previewer `p2l-player`. Next directions:
 
 - [ ] [Later] **Engine bindings & example ecosystem** (p2lrt · deepen): add Unity, Godot, Web, and mobile integration sample projects and performance benchmark references.
 - [ ] [Later] **Flipbook animated texture atlases** (compat / p2lrt · new): play frame animations in the runtime, degrading to multi-mesh switching in Cubism.

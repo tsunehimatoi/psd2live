@@ -30,7 +30,7 @@ Little-endian binary compactly storing compiled IR (canvas, parameters, parents-
 
 - Writes version 2 by default (chunk TOC, 16-byte alignment, CRC, string table, typed arrays, `PGUI` / `META`, core native primitives `BONE` v2 / `INFL` / `SLCE`, and optional extension chunks; see [P2LRT_V2.md](P2LRT_V2.md));
 - Export option `v1` writes the sequential v1 stream; `compress` (plus `zstd` for zstd) compresses shrinking chunks; `compact_floats` encodes positions and UVs with `f16` / `unorm16`; `strip_names` removes display names; `hidden_parts` / `hidden_meshes` / `guide_parts` filter hidden objects via shared visibility pruning;
-- The reader (`runtime/src/rig.rs`, `container.rs`) parses both v1 and v2 into one `Rig` struct, strictly validating bounds, alignment, and lengths, skipping unknown optional chunks and rejecting unknown required chunks.
+- The reader (`runtime/src/rig/`, `container.rs`) parses both v1 and v2 into one `Rig` struct, strictly validating bounds, alignment, and lengths, skipping unknown optional chunks and rejecting unknown required chunks.
 
 ## Evaluation Rules
 
@@ -51,11 +51,11 @@ Outputs each mesh's canvas-pixel vertices (Y-down), opacity, multiply/screen col
   - Live simulation & collisions (`P2L_SIM` / `P2L_COLLISION`): Runs baked simulations live using the same XPBD solver as the editor with circles, tapered capsules, and ArtMesh CCD colliders across three modes (`Exclude` swept 2D CCD, `SideEnvelope` 2.5D layered cloth-over-body, and `OneWayFloor` support shelf). Mesh-bound collider endpoints support local offsets rotated with the mesh so colliders can extend outside incomplete meshes. Also supports interactive soft cloth grabbing (`p2l_sim_grab_*`) and auto-decaying external inertia (`p2l_inject_external_force`).
 - **Physics**: Compatible with Cubism `physics3.json` semantics (midpoint normalization, fixed-step interpolation, angle-only output scaling, reset after > 5 s), supporting vertical (Y) inputs/outputs (`PHYS` v2), custom gravity/wind (`PHYS` v3), runtime wind override (`p2l_physics_wind`), and stabilization (`p2l_physics_stabilize`).
 - **Motion clips**: Supports linear, restricted Bezier, stepped, and inverse-stepped curves; single-layer playback with cosine crossfades, and multi-layer playback up to `P2L_MAX_LAYERS` (16) with priority management.
-- **Procedural behaviors & logic graph**: Eye blink (`EyeBlink`, `p2l_blink_settings`, automatically inhibited when expressions close eyes), breathing (`Breath`), gaze follow (`look_at`, attenuated at large head turns), and lip sync (`lip_sync` / `p2l_lip_sync_samples`); optional AOT expression graph and anti-snap state machine VM (`GRPH`) running with zero heap allocations. Update order: clips → expressions → logic graph → procedural behaviors → physics → deformation & live sim.
+- **Procedural behaviors & logic graph**: Eye blink (`EyeBlink`, `p2l_blink_settings`, automatically inhibited when expressions close eyes), breathing (`Breath`), gaze follow (`look_at`, attenuated at large head turns), and lip sync (`lip_sync` / `p2l_lip_sync_samples`); optional AOT expression graph and anti-snap state machine VM (`GRPH`) running with zero heap allocations. Update order: clips → logic graph → expressions → procedural behaviors → physics → deformation & live sim.
 
-## C ABI (Current Version 1.8)
+## C ABI (Current Version 1.9)
 
-The header defines `P2L_ABI_VERSION_MAJOR = 1` and `P2L_ABI_VERSION_MINOR = 8`; hosts check compatibility via `P2L_ABI_COMPATIBLE(p2l_abi_version())` (200 pure exported C functions total, with zero Skiko, editor overlay, or desktop-only hooks):
+The header defines `P2L_ABI_VERSION_MAJOR = 1` and `P2L_ABI_VERSION_MINOR = 9`; hosts check compatibility via `P2L_ABI_COMPATIBLE(p2l_abi_version())` (202 pure exported C functions total, with zero Skiko, editor overlay, or desktop-only hooks):
 
 - **Core flow (1.0)**: `p2l_rig_load` / `p2l_rig_load_ex` → set pose (`p2l_parameter_values` / `p2l_set_parameter`) → `p2l_update(dt)` or `p2l_evaluate` → read vertices/colors/opacity/draw order and textures (`p2l_texture_png` / `p2l_texture_info`). Supports expressions (`p2l_expression`), hit testing (`p2l_hit_test`), user data (`p2l_mesh_user_data`), and mutually exclusive poses (`p2l_pose_show`).
 - **ABI 1.1**: Model/instance split (`p2l_model_load` read-only shared across threads + `p2l_rig_create` per-instance handle; individual handles are not thread-safe), staged updates (`p2l_update_stages`), host parameter overrides (`p2l_set_parameter_override`), part and isolated-group render commands (`p2l_render_commands` / `p2l_part_*`), and `PGUI` / `META` queries.
@@ -71,6 +71,9 @@ The header defines `P2L_ABI_VERSION_MAJOR = 1` and `P2L_ABI_VERSION_MINOR = 8`; 
 - **ABI 1.7–1.8 (Native Cross-Platform GPU Rendering & Mobile Host)**:
   - **ABI 1.7**: Native same-device / same-queue **Metal** and **Direct3D 12** GPU rendering backends (plus a reference software GPU backend for headless/driverless environments), supporting zero-copy model preview and binary canvas/atlas scene streams (precompiled DXBC and `.metallib` shaders).
   - **ABI 1.8**: Adds native **OpenGL 3.3 Core / OpenGL ES 3.0** (including standard `p2l_gpu_target_gl_framebuffer`), **Direct3D 11**, and **Vulkan 1.1+** GPU rendering backends focused on pure 2D layered mesh scenes, plus **iOS Metal** and optional Cubism Host support on Android, iOS, and HarmonyOS NEXT.
+- **ABI 1.9**:
+  - **Drawing through a full matrix**: Adds `p2l_gpu_draw_rig_transform`, which draws the model on the GPU through the same full matrix as `p2l_render` (`[a, b, c, d, tx, ty]`): any position, size, and angle, mirrored too. It returns `false` for a matrix with a NaN or an infinity in it; `p2l_gpu_draw_rig` with a scale and an offset is unchanged.
+  - **Expression priorities** (`p2l_set_expression_priority`): expressions apply from the lowest priority to the highest in whatever order they start, including those the logic graph starts; at equal priorities (0 by default) the one started later applies later. A priority belongs to the rig and can change while the expression plays, without restarting its fade. `p2l_expressions_playing` still lists them oldest first.
 - **Safety boundary**: All functions tolerate null handles; internal panics never unwind across FFI — instead the handle enters a failed state reported by `p2l_rig_failure` (except on WASM targets).
 
 ## Rendering Architecture, Software Rendering, and Platform Bindings
@@ -82,12 +85,12 @@ The header defines `P2L_ABI_VERSION_MAJOR = 1` and `P2L_ABI_VERSION_MINOR = 8`; 
   - **PSD2Live bundled & source cache**: PSD2Live desktop packages bundle native `p2l_runtime` (with `cubism-host`) alongside the separate `psd2live_desktop_host` library, while 6-platform headless portable packages bundle only `p2l_runtime` (never `psd2live_desktop_host`). The rolling `runtime-prebuilt` prerelease in the main repo publishes Windows, Linux, and macOS (`x86_64` & `aarch64`) shared libraries for both `p2l_runtime` and `psd2live_desktop_host` for source builds without `cargo`.
 - **Language and platform bindings** (see [`runtime/bindings/README.md`](../../../runtime/bindings/README.md)):
   - **C/C++**: Header and `runtime/examples/c/render_example.c`;
-  - **.NET / Unity**: `bindings/csharp/P2lNative.cs` (auto-generated with all 200 P/Invoke declarations), `P2l.cs`, and software-rendered `bindings/unity/P2LCharacter.cs`;
+  - **.NET / Unity**: `bindings/csharp/P2lNative.cs` (auto-generated with all 202 P/Invoke declarations), `P2l.cs`, and software-rendered `bindings/unity/P2LCharacter.cs`;
   - **Android / iOS**: `runtime/build_android.sh` builds `libp2l_runtime.so` for `arm64-v8a` / `armeabi-v7a` / `x86_64` via NDK, and CI builds the iOS XCFramework in parallel;
   - **Web**: Export target `web` emits `index.html`, `p2l.js` (ES module `P2LPlayer`), and `p2l_runtime.wasm` (rebuild via `./gradlew :targets:web:updateWasm` after runtime changes); WebGL implements all blend modes, masks, isolated groups, and advanced mode switching;
   - **Godot 4**: `runtime/godot/` provides `P2LCharacter`, implementing all blend modes, normal/inverted masks, and nested isolated groups via shaders and offscreen viewports.
 
-### Platform & GPU Backend Compatibility Matrix (ABI 1.8)
+### Platform & GPU Backend Compatibility Matrix (ABI 1.9)
 
 | Backend | Windows | Linux | macOS | Android | iOS | HarmonyOS NEXT | Web |
 | --- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |

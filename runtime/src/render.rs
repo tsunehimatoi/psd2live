@@ -63,9 +63,27 @@ pub struct Affine {
 }
 
 impl Affine {
+    /// The same scale on both axes, then an offset.
+    pub fn scale_and_offset(scale: f32, tx: f32, ty: f32) -> Affine {
+        Affine { a: scale, b: 0.0, c: 0.0, d: scale, tx, ty }
+    }
+
     #[inline]
     fn apply(&self, x: f32, y: f32) -> (f32, f32) {
         (self.a * x + self.b * y + self.tx, self.c * x + self.d * y + self.ty)
+    }
+
+    /// Maps interleaved points in place. Out of line, so that GPU frames which leave vertices alone do not pay for it.
+    #[cfg(p2l_has_gpu_backend)]
+    #[inline(never)]
+    pub(crate) fn apply_all(&self, points: &mut [f32]) {
+        for xy in points.chunks_exact_mut(2) {
+            (xy[0], xy[1]) = self.apply(xy[0], xy[1]);
+        }
+    }
+
+    pub(crate) fn is_finite(&self) -> bool {
+        [self.a, self.b, self.c, self.d, self.tx, self.ty].iter().all(|v| v.is_finite())
     }
 }
 

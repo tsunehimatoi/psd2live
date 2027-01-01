@@ -23,7 +23,7 @@ use std::sync::Arc;
 /// The ABI version, `p2l_abi_version`: the major changes when a function changes or goes, the minor when
 /// functions are added. Kept equal to `P2L_ABI_VERSION_MAJOR` / `_MINOR` in the header.
 pub const ABI_MAJOR: u32 = 1;
-pub const ABI_MINOR: u32 = 8;
+pub const ABI_MINOR: u32 = 9;
 
 pub use crate::gpu::{GlGetProcAddress, VulkanInit};
 
@@ -32,7 +32,7 @@ pub const MODEL_NONE: i32 = 0;
 pub const MODEL_P2LRT: i32 = 1;
 pub const MODEL_CUBISM: i32 = 2;
 
-/// `p2l_update_stages` bits: the layers an update runs, in this order.
+/// `p2l_update_stages` bits: the layers an update runs, in this order but for the graph, which follows the clips.
 pub const STAGE_CLIPS: u32 = 1;
 pub const STAGE_EXPRESSIONS: u32 = 2;
 pub const STAGE_BEHAVIORS: u32 = 4;

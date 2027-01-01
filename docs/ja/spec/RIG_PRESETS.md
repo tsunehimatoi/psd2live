@@ -22,7 +22,7 @@
 
 ## レジストリとレシピ規則
 
-`modules/app-core/src/main/kotlin/io/github/psd2live/core/recipe/RigModules.kt` が唯一の正規レジストリです。
+`modules/app-core/src/main/kotlin/io/github/psd2live/document/settings/RigRecipe.kt` の `RigModules` が唯一の正規レジストリです。
 
 - **基礎アルゴリズム**：各部位の先頭は `<部位>/legacy` に固定され、新アルゴリズムをその後に登録し、末尾が新規プロジェクトの既定となります。
 - **モジュールメタデータ**：各モジュールは重要度（`CORE` / `MAJOR` / `MINOR`）、依存（`requires`）、素材適用条件（`applies`）、追加パラメータ、オフ時のコスト見積もり、物理グループ、任意の旧スイッチ対応を宣言します。
@@ -38,7 +38,7 @@
   - `modules: {<モジュール>: {on, values}}`（`null` で有効化＋既定値復元）。
   - `moves`（特徴ハンドルのピクセル変位）と `eyeParts`（目構造補正）。
   - 未知 ID・範囲外数値・不正キーはコミット時に拒否します。旧/新プロジェクト読み込み時は未知フィールドをスキップし数値を合法範囲へクランプします。
-- **再構築とリプレイ**：レシピは生成設定の一部として `RigBuilder.stageConfig` と `RigGenerationChange` に入ります。レシピ変更は基礎 Rig の再生成と現在オーサリング態との 3 方向マージ、`rig_checkpoint` 書き込みを引き起こします。
+- **再構築**：レシピは生成設定の一部で、`RigBuilder` はこれをもとに基礎 Rig を構築します。モディファイアスタックを持つプロジェクトは `changes.rig` を拒否するため、プリセットはモディファイア操作で編集します。
 
 ## 部位とモジュール一覧
 
@@ -92,7 +92,7 @@
 ### 目構造の補正
 
 - `module_catalog.eye_structure` は各目のコンポーネント ID、パス、上下帰属、幾何種別、接合域、由来ダイジェスト（`sourceStamp`）を返します。
-- `settings.rig.eyeParts[layerId][componentId]` で `side`、`region`、`primitive`、`contacts`、`path`（目ローカル座標、一致する `sourceStamp` 必須）を上書きできます。原画変更でダイジェストが不一致になると上書きは保持しつつ無効化され、`null` でリセットします。`eyeParts` を含む `settings` ノードは schema 5 で保存されます（[プロジェクト形式](PROJECT_FORMAT.md#ノードとリビジョンのスキーマ)参照）。
+- `settings.rig.eyeParts[layerId][componentId]` で `side`、`region`、`primitive`、`contacts`、`path`（目ローカル座標、一致する `sourceStamp` 必須）を上書きできます。原画変更でダイジェストが不一致になると上書きは保持しつつ無効化され、`null` でリセットします。上書きはプロジェクトの `settings` サブツリーに保存されます（[プロジェクト形式](PROJECT_FORMAT.md#細粒度-merkle-ツリー)参照）。
 
 ### 立体振り向き（`HeadTurn` / `face.depth-turn`）
 

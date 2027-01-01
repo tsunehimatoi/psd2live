@@ -41,7 +41,7 @@ internal val v3PrettyJson: Json = Json { ignoreUnknownKeys = true; prettyPrint =
  * Project Format v3 container engine:
  * - Outer ZIP in `STORED` mode (zero double compression, O(1) seekable access).
  * - Seekable Zstd packfiles (`objects/pack/pack-*.p2lp` + `.p2li`).
- * - Fine-grained Merkle Tree snapshots + 64-entry chunked journal.
+ * - Fine-grained Merkle Tree snapshots.
  * - Precomputed `history/index.p2li` and `refs/` for O(HEAD) cold open.
  * - Incremental save (reuses existing packfiles verbatim) + auto-repack when packCount > 8 or looseRatio > 20%.
  */

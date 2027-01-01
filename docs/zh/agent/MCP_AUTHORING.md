@@ -212,7 +212,7 @@ MCP 端点将「**工具暴露形态（Shape）**」与「**能力范围（Scope
 | --- | --- |
 | `module_catalog` | 只读（无需打开工程）：列出全部部位、基础算法、可叠加模块及数值范围；打开工程时另返回 `modern`、启用状态、实测/估计成本与 `eye_structure`（含 `sourceStamp`） |
 | `settings_update` | 更新自动 Rig、网格（含 `meshUnits`、`meshTrace`、`meshWrap`、`meshAlphaCoverage`）、贴图高清化、物理、动作与导出配置；支持按字段合并 `rigTuning` 与 `rig`（`bases`/`modules`/`moves`/`eyeParts`） |
-| `rig_update_generation` | 用当前程序生成器三方合并已有固化点与作者 Rig，修复结构差异并追加新固化点（导入 CMO3 模型拒绝） |
+| `rig_update_generation` | 为兼容而保留，不做任何更改；带修改器栈的工程与导入的 CMO3 模型会拒绝。请改用 `rig_generate`。 |
 | `modifier_catalog` / `modifier_plan` / `modifier_stack` / `modifier_apply_plan` | 查询注册算法/预设组/`baselines`/`presets`；只读规划添加项（支持物理/动作/模拟预设）；读取当前栈、贡献、`owned_keyforms`、`override_issues` 与 `organization`；只读预览 `modifier_apply`（`scope: prefix | selected`）的影响 |
 | `modifier_convert` / `modifier_initialize` | 将旧工程显式转换为修改器栈（经模型与导出等价校验，不一致报 `modifier_conversion_mismatch`）；或在空白栈上完成源图导入初始化（`modifiers` + 可选 `preset`） |
 | `modifier_add` / `modifier_add_group` / `modifier_update` / `modifier_enable` / `modifier_move` / `modifier_organize` / `modifier_remove` | 编辑显式修改器栈实例、配置、启停、求值顺序、文件夹组织（不改变求值顺序）与移除（保留休眠覆盖并退休 ID） |
