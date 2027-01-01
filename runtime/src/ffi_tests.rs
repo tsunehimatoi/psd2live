@@ -613,6 +613,44 @@ fn the_expression_of_higher_priority_wins_whichever_started_later() {
 }
 
 #[test]
+fn three_expressions_apply_by_priority_then_by_when_they_started() {
+    use crate::expression::Blend;
+    // Blends that give another value in every order, one of them fading out while the others fade in.
+    let expressions = [(0.4, Blend::Add, 2.0), (0.8, Blend::Multiply, 0.5), (0.6, Blend::Overwrite, -6.0)];
+    for started in [[0usize, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]] {
+        for mix in 0..27 {
+            let priorities = [mix % 3, mix / 3 % 3, mix / 9];
+            for stopped in 0..3 {
+                let mut order = started;
+                order.sort_by_key(|&i| priorities[i]);
+                let want = order.iter().fold(4.0, |value, &i| {
+                    let (fade, blend, v) = expressions[i];
+                    let weight = if i == stopped { eased(0.3 / fade) * (1.0 - eased(0.1 / fade)) } else { eased(0.4 / fade) };
+                    match blend {
+                        Blend::Add => value + v * weight,
+                        Blend::Multiply => value * (1.0 + (v - 1.0) * weight),
+                        Blend::Overwrite => value * (1.0 - weight) + v * weight,
+                    }
+                });
+                let handle = rig_on(faces(&expressions));
+                unsafe {
+                    p2l_behaviors(handle, 0);
+                    for i in started {
+                        assert!(p2l_expression_add(handle, i as u32));
+                        assert!(p2l_set_expression_priority(handle, i as u32, priorities[i]));
+                    }
+                    p2l_update(handle, 0.3);
+                    assert!(p2l_expression_remove(handle, stopped as u32));
+                    p2l_update(handle, 0.1);
+                    assert!((current(handle) - want).abs() < 1e-4, "{started:?} {priorities:?} {stopped}: {} for {want}", current(handle));
+                    p2l_rig_free(handle);
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn expressions_the_graph_starts_apply_by_priority_too() {
     use crate::graph::*;
     let mut r = rivals();
