@@ -2431,6 +2431,9 @@ internal class CanvasEditor(
     var geometryEditStage by mutableStateOf("final")
         private set
     private var capturedEditStage: String? = null
+    private var editSourceOwner: RigPreviewModel? = null
+    private var editSourceKey: String? = null
+    private var editSourcePuppet: PuppetModel? = null
     private var stageSourceOwner: RigPreviewModel? = null
     private var stageSourceKey: String? = null
     private var stageSourcePuppet: PuppetModel? = null
@@ -2441,11 +2444,11 @@ internal class CanvasEditor(
             val current = state.previewModel ?: return null
             val stage = effectiveEditStage
             if (stage == "auto" || stage == "final") return current.rig.puppet
-            if (stageSourceOwner !== current || stageSourceKey != stage) {
-                stageSourceOwner = current; stageSourceKey = stage
-                stageSourcePuppet = runCatching { GeometryEditStages.resolve(current, stage).puppet }.getOrNull()
+            if (editSourceOwner !== current || editSourceKey != stage) {
+                editSourceOwner = current; editSourceKey = stage
+                editSourcePuppet = runCatching { GeometryEditStages.resolve(current, stage).puppet }.getOrNull()
             }
-            return stageSourcePuppet
+            return editSourcePuppet
         }
     /** Static edit-stage puppet (non-live); reflects the stack cursor across Edit/Deform/Select modes. */
     internal val stagePuppet: PuppetModel?
@@ -2474,21 +2477,22 @@ internal class CanvasEditor(
         stage.startsWith("after:") -> stage.removePrefix("after:")
         else -> null
     }
-    fun geometryEditStageLabel(stage: String): String {
-        val id = stageInstanceId(stage) ?: return tr("editor.deformation.stage.$stage")
+    private fun stageEntryInfo(stage: String): Triple<String, Boolean, String>? {
+        val id = stageInstanceId(stage) ?: return null
         val entry = state.previewModel?.modifierEvaluation?.entries?.firstOrNull { it.instance.id == id }
+        val isAuthorEdits = entry?.instance?.type == io.github.psd2live.core.modifier.ModifierAuthorEdits.TYPE
         val name = entry?.instance?.config?.get("name")?.jsonPrimitive?.contentOrNull
             ?: entry?.instance?.type?.let { if (it == io.github.psd2live.core.modifier.ModifierAuthorEdits.TYPE) tr("modifier.authorEdits") else io.github.psd2live.ui.views.modifierName(it) }
             ?: stage
-        return if (entry?.instance?.type == io.github.psd2live.core.modifier.ModifierAuthorEdits.TYPE) name
+        return Triple(id, isAuthorEdits, name)
+    }
+    fun geometryEditStageLabel(stage: String): String {
+        val (id, isAuthorEdits, name) = stageEntryInfo(stage) ?: return tr("editor.deformation.stage.$stage")
+        return if (isAuthorEdits) name
         else tr("editor.deformation.stage.after", name, id)
     }
     fun geometryEditStageDescription(stage: String): String {
-        val id = stageInstanceId(stage) ?: return tr("editor.deformation.stage.$stage.desc")
-        val entry = state.previewModel?.modifierEvaluation?.entries?.firstOrNull { it.instance.id == id }
-        val name = entry?.instance?.config?.get("name")?.jsonPrimitive?.contentOrNull
-            ?: entry?.instance?.type?.let { if (it == io.github.psd2live.core.modifier.ModifierAuthorEdits.TYPE) tr("modifier.authorEdits") else io.github.psd2live.ui.views.modifierName(it) }
-            ?: stage
+        val (id, _, name) = stageEntryInfo(stage) ?: return tr("editor.deformation.stage.$stage.desc")
         return tr("editor.deformation.stage.after.desc", name, id)
     }
     fun changeGeometryEditStage(stage: String) {
@@ -5220,6 +5224,29 @@ internal class CanvasEditor(
 		commit(SceneBezierEdits.prepare(model, "reset", bezierRequest(t)))
 	}
 
+    private fun applyBezierPreview(source: PuppetModel, t: CanvasTarget, effectiveCtrl: Boolean): Boolean {
+        val state = bezierState ?: return false
+        val warp = source.deformers.filterIsInstance<Deformer.Warp>().firstOrNull { it.id.raw == t.id } ?: return false
+        val evaluated = state.evaluateLattice(warp.rows, warp.columns).also { points ->
+            require(points.size == bezierResidual.size)
+            for (index in points.indices) points[index] += bezierResidual[index]
+        }
+        // Keep the authored handles when this lattice is committed. Reconstructing them
+        // from sampled anchors would straighten the curves before the next gesture.
+        bezierSourcePoints = evaluated.copyOf()
+        val cmd = SceneBezierEdits.materialize(
+            source,
+            t.id,
+            coordinate(t),
+            pose,
+            SceneBezierEdits.Controls(state, bezierResidual),
+            preserveChildren = effectiveCtrl,
+        )
+        preview = SceneCommandApplier.apply(source, cmd)
+        pending = cmd
+        return true
+    }
+
     fun clearHover() {
         hasPendingHoverState = false
         pendingHoverViewport = null
@@ -5816,16 +5843,9 @@ internal class CanvasEditor(
         }
 
         if (tool == CanvasTool.TRANSFORM) {
-            val cage = activeTransformCage()
-            if (cage != null) {
-                val hit = hitTestTransformCage(pos, viewport, cage, prevStickyCage, includeBody = true)
-                hoveredCageHandle = hit
-                if (hit != CageHandle.None || (!inElementFocus && hierarchyMode != EditHierarchyMode.EDIT)) return
-            } else {
-                val frame = transformFrame(viewport)
-                hoveredHandle = frame?.let { transformHandleAt(pos, it) } ?: BoundingHandle.NONE
-                if (hoveredHandle != BoundingHandle.NONE || (!inElementFocus && hierarchyMode != EditHierarchyMode.EDIT)) return
-            }
+            if (hitTestTransformOverlay(pos, viewport, prevStickyCage, includeBody = true) ||
+                (!inElementFocus && hierarchyMode != EditHierarchyMode.EDIT)
+            ) return
         }
 
         // Unified Rig mode (DEFORM / legacy SELECT): cleanly separated into Object Focus vs Element Focus.
@@ -5852,26 +5872,12 @@ internal class CanvasEditor(
                             stickyBezierHoverAnchor = prevStickyForBezier
                         }
                     }
-                    if (drawsTransformBox) {
-                        val frame = transformFrame(viewport)
-                        val handle = frame?.let { transformHandleAt(pos, it) } ?: BoundingHandle.NONE
-                        if (handle != BoundingHandle.NONE && handle != BoundingHandle.BODY) {
-                            hoveredHandle = handle
-                            return
-                        }
-                    }
+                    if (drawsTransformBox && hitTestTransformFrame(pos, viewport, includeBody = false)) return
                     if (1 in editLevels) {
                         updatePointHover(pos, viewport, t)
                         if (hoveredVertex != null) return
                     }
-                    if (drawsTransformBox) {
-                        val frame = transformFrame(viewport)
-                        val handle = frame?.let { transformHandleAt(pos, it) } ?: BoundingHandle.NONE
-                        if (handle != BoundingHandle.NONE) {
-                            hoveredHandle = handle
-                            return
-                        }
-                    }
+                    if (drawsTransformBox && hitTestTransformFrame(pos, viewport, includeBody = true)) return
                 } else if (t != null && t.kind == "mesh") {
                     if (tool !in DEFORM_BRUSH_TOOLS && paths().isNotEmpty()) {
                         val hit = pathControlHit(pos, t, viewport, onlyActive = activePath != null)
@@ -5881,42 +5887,10 @@ internal class CanvasEditor(
                             return
                         }
                     }
-                    if (drawsTransformBox) {
-                        val cage = activeTransformCage()
-                        if (cage != null) {
-                            val hit = hitTestTransformCage(pos, viewport, cage, prevStickyCage, includeBody = false)
-                            if (hit != CageHandle.None) {
-                                hoveredCageHandle = hit
-                                return
-                            }
-                        } else {
-                            val frame = transformFrame(viewport)
-                            val handle = frame?.let { transformHandleAt(pos, it) } ?: BoundingHandle.NONE
-                            if (handle != BoundingHandle.NONE && handle != BoundingHandle.BODY) {
-                                hoveredHandle = handle
-                                return
-                            }
-                        }
-                    }
+                    if (drawsTransformBox && hitTestTransformOverlay(pos, viewport, prevStickyCage, includeBody = false)) return
                     updatePointHover(pos, viewport, t)
                     if (tool !in DEFORM_BRUSH_TOOLS && (hoveredVertex != null || hoveredMeshVertex != null)) return
-                    if (drawsTransformBox) {
-                        val cage = activeTransformCage()
-                        if (cage != null) {
-                            val hit = hitTestTransformCage(pos, viewport, cage, prevStickyCage, includeBody = true)
-                            if (hit != CageHandle.None) {
-                                hoveredCageHandle = hit
-                                return
-                            }
-                        } else {
-                            val frame = transformFrame(viewport)
-                            val handle = frame?.let { transformHandleAt(pos, it) } ?: BoundingHandle.NONE
-                            if (handle != BoundingHandle.NONE) {
-                                hoveredHandle = handle
-                                return
-                            }
-                        }
-                    }
+                    if (drawsTransformBox && hitTestTransformOverlay(pos, viewport, prevStickyCage, includeBody = true)) return
                     if (tool == CanvasTool.SELECT || tool == CanvasTool.TRANSFORM || tool in DEFORM_BRUSH_TOOLS) {
                         hoveredOtherArtMeshLayer(pos, viewport)?.let { other ->
                             hoveredPick = HierarchyPick(layerId = other)
@@ -5937,23 +5911,9 @@ internal class CanvasEditor(
             }
 
             // Object Focus: TransformCage / TransformBox handles and body own hover on the selected object; outside it, preview hovered object.
-            if (tool == CanvasTool.SELECT && drawsTransformBox) {
-                val cage = activeTransformCage()
-                if (cage != null) {
-                    val hit = hitTestTransformCage(pos, viewport, cage, prevStickyCage, includeBody = true)
-                    if (hit != CageHandle.None) {
-                        hoveredCageHandle = hit
-                        return
-                    }
-                } else {
-                    val frame = transformFrame(viewport)
-                    val handle = frame?.let { transformHandleAt(pos, it) } ?: BoundingHandle.NONE
-                    if (handle != BoundingHandle.NONE) {
-                        hoveredHandle = handle
-                        return
-                    }
-                }
-            }
+            if (tool == CanvasTool.SELECT && drawsTransformBox &&
+                hitTestTransformOverlay(pos, viewport, prevStickyCage, includeBody = true)
+            ) return
             if (t != null && t.kind == "rotation") {
                 updatePointHover(pos, viewport, t)
                 if (hoveredVertex != null) return
@@ -6006,8 +5966,7 @@ internal class CanvasEditor(
                 }
             }
             if (drawsTransformBox) {
-                val cage = activeTransformCage()
-                if (cage != null) {
+                activeTransformCage()?.let { cage ->
                     val ringHit = hitTestTransformCage(pos, viewport, cage, prevStickyCage, includeBody = false)
                     if (ringHit != CageHandle.None) {
                         hoveredCageHandle = ringHit
@@ -6017,8 +5976,7 @@ internal class CanvasEditor(
             }
             updatePointHover(pos, viewport, t)
             if (drawsTransformBox && hoveredVertex == null && hoveredMeshVertex == null && hoveredHandle == BoundingHandle.NONE) {
-                val cage = activeTransformCage()
-                if (cage != null) {
+                activeTransformCage()?.let { cage ->
                     val bodyHit = hitTestTransformCage(pos, viewport, cage, prevStickyCage, includeBody = true)
                     if (bodyHit != CageHandle.None) {
                         hoveredCageHandle = bodyHit
@@ -6038,6 +5996,32 @@ internal class CanvasEditor(
                 }
             }
         }
+    }
+
+    private fun hitTestTransformFrame(pos: Offset, viewport: CanvasViewport, includeBody: Boolean): Boolean {
+        val frame = transformFrame(viewport)
+        val handle = frame?.let { transformHandleAt(pos, it) } ?: BoundingHandle.NONE
+        val matched = handle != BoundingHandle.NONE && (includeBody || handle != BoundingHandle.BODY)
+        if (matched) hoveredHandle = handle
+        return matched
+    }
+
+    private fun hitTestTransformOverlay(
+        pos: Offset,
+        viewport: CanvasViewport,
+        prevStickyCage: Pair<Int, Int>?,
+        includeBody: Boolean,
+    ): Boolean {
+        val cage = activeTransformCage()
+        if (cage != null) {
+            val hit = hitTestTransformCage(pos, viewport, cage, prevStickyCage, includeBody = includeBody)
+            if (hit != CageHandle.None) {
+                hoveredCageHandle = hit
+                return true
+            }
+            return false
+        }
+        return hitTestTransformFrame(pos, viewport, includeBody = includeBody)
     }
 
     /**
@@ -6108,18 +6092,9 @@ internal class CanvasEditor(
         for ((key, handle) in bState.handles) {
             if (key.first != anchor.first || key.second != anchor.second) continue
             val hp = screen(floatArrayOf(handle.x, handle.y), t, viewport).firstOrNull() ?: continue
-            if (pointToSegmentDistance(pos, ap, hp) <= 24f) return true
+            if (distanceToSegment(pos, ap, hp) <= 24f) return true
         }
         return false
-    }
-
-    private fun pointToSegmentDistance(p: Offset, a: Offset, b: Offset): Float {
-        val ab = b - a
-        val lenSq = ab.x * ab.x + ab.y * ab.y
-        if (lenSq <= 1e-6f) return (p - a).getDistance()
-        val u = (((p.x - a.x) * ab.x + (p.y - a.y) * ab.y) / lenSq).coerceIn(0f, 1f)
-        val proj = Offset(a.x + ab.x * u, a.y + ab.y * u)
-        return (p - proj).getDistance()
     }
 
     /**
@@ -6780,6 +6755,30 @@ internal class CanvasEditor(
         return true
     }
 
+    private fun fitTransformCage(
+        source: PuppetModel,
+        targets: List<CanvasTarget>,
+        carriedByTarget: Map<String, Set<Int>>,
+        divisions: Int,
+        keys: Map<String, Map<String, Float>> = targets.associate { t ->
+            t.id to canvasDeformationCoordinate(source, t.geometry.axes, pose, deformationParameters)
+        },
+        wsState: String? = viewModel.currentWorkspaceState(),
+    ): TransformCage? {
+        val targetIds = targets.mapTo(HashSet()) { it.id }
+        val worldsByTarget = targets.associate { it.id to it.mapping.localToWorld(it.geometry.points) }
+        return TransformCage.fit(
+            targetIds = targetIds,
+            worldsByTarget = worldsByTarget,
+            carriedByTarget = carriedByTarget,
+            keys = keys,
+            workspaceState = wsState,
+            divisions = divisions,
+            frameAngleDeg = 0f,
+            anchorUv = null,
+        )
+    }
+
     /** Returns the live unified Transform-Warp Cage without mutating Compose snapshot state during draw/composition. */
     internal fun activeTransformCage(
         source: PuppetModel? = if (cageDragging || cageCommitInFlight) original ?: editSource ?: preview else editSource ?: preview,
@@ -6803,17 +6802,7 @@ internal class CanvasEditor(
             c.workspaceState == wsState
         if (matches(transformCage)) return transformCage
         if (matches(autoFittedCage)) return autoFittedCage
-        val worldsByTarget = targets.associate { it.id to it.mapping.localToWorld(it.geometry.points) }
-        val fitted = TransformCage.fit(
-            targetIds = targetIds,
-            worldsByTarget = worldsByTarget,
-            carriedByTarget = carriedByTarget,
-            keys = keys,
-            workspaceState = wsState,
-            divisions = n,
-            frameAngleDeg = 0f,
-            anchorUv = null,
-        )
+        val fitted = fitTransformCage(source, targets, carriedByTarget, n, keys, wsState)
         autoFittedCage = fitted
         return fitted
     }
@@ -7041,18 +7030,7 @@ internal class CanvasEditor(
                 val picked = carried[t.id].orEmpty().filterTo(LinkedHashSet()) { it in 0 until t.count }
                 t.id to picked.ifEmpty { (0 until t.count).toSet() }
             }
-            val worldsByTarget = targets.associate { it.id to it.mapping.localToWorld(it.geometry.points) }
-            val keys = targets.associate { t ->
-                t.id to canvasDeformationCoordinate(source, t.geometry.axes, pose, deformationParameters)
-            }
-            transformCage = TransformCage.fit(
-                targetIds = targets.mapTo(HashSet()) { it.id },
-                worldsByTarget = worldsByTarget,
-                carriedByTarget = carriedMap,
-                keys = keys,
-                workspaceState = viewModel.currentWorkspaceState(),
-                divisions = transformCageDivisions,
-            )
+            transformCage = fitTransformCage(source, targets, carriedMap, transformCageDivisions)
         } else {
             transformCage = null
             activeTransformCage()
@@ -7101,7 +7079,8 @@ internal class CanvasEditor(
      * same one; see CanvasTopology.
      */
     fun topology(action: String, picked: Set<Int>? = null, edges: Set<MeshElement.Edge> = emptySet(),
-                 anchors: List<MeshRefinementOps.KnifeAnchor> = emptyList(), select: Set<Int>? = null) {
+                 anchors: List<MeshRefinementOps.KnifeAnchor> = emptyList(), select: Set<Int>? = null,
+                 precomputedOutcome: io.github.psd2live.rig.edit.TopologyOpResult? = null) {
         val t = target() ?: return
         if (t.kind != "mesh" || !editable) return
         gestureState = null
@@ -7143,8 +7122,8 @@ internal class CanvasEditor(
         // The pre-check runs here, on the UI thread, so a mesh too large to answer at once skips it: the reducer still
         // refuses what does not apply, and the selection afterwards is simply empty.
         val source = editSource
-        val prejudged = mesh != null && (action !in MANUAL_TOPOLOGY || mesh.triangleCount <= PREJUDGE_TRIANGLES)
-        val outcome = if (!prejudged || mesh == null) null else runCatching {
+        val prejudged = precomputedOutcome != null || (mesh != null && (action !in MANUAL_TOPOLOGY || mesh.triangleCount <= PREJUDGE_TRIANGLES))
+        val outcome = precomputedOutcome ?: if (!prejudged || mesh == null) null else runCatching {
             CanvasTopology.build(mesh, action, selected, anchors, chosenEdges) { source?.let { CanvasTopology.shapes(it, DrawableId(t.id)) } ?: MeshShapes() }
         }.getOrNull()
         // Refused before it is sent, so the notice names the op instead of the reducer's failure.
@@ -7161,7 +7140,7 @@ internal class CanvasEditor(
         }
     }
 
-    /** Where a point-tool press lands: on a vertex, on an edge (with its rest-space point), or free in rest space. */
+    /** Where a point-tool or knife press lands: on a vertex, on an edge (with its rest-space point), or free in rest space. */
     private sealed interface PointSpot {
         data class Vertex(val index: Int) : PointSpot
         data class Edge(val edge: MeshElement.Edge, val rest: MeshRefinementOps.KnifeAnchor.AtPoint) : PointSpot
@@ -7169,34 +7148,71 @@ internal class CanvasEditor(
     }
 
     /**
-     * Resolves [pos] for the point tool through the knife's screen-space snap: a vertex within [knifeSnapRadius] wins,
-     * then an edge, else a free point. Points are journalled in the rest mesh's space, so a point placed while a pose
-     * is shown lands where it was clicked at that pose. [hover] also moves the snap marker.
+     * Resolves [pos] through screen-space snapping: a vertex within [knifeSnapRadius] wins, then an edge,
+     * else a free rest-space point. Shared by the point tool and the knife tool so both honor identical snap geometry.
      */
-    private fun pointSpot(pos: Offset, t: CanvasTarget, viewport: CanvasViewport, hover: Boolean = false): PointSpot {
+    private fun resolveMeshSpot(
+        pos: Offset,
+        t: CanvasTarget,
+        viewport: CanvasViewport,
+        updateHover: Boolean = false,
+        bypassSnap: Boolean = false,
+    ): PointSpot {
         val points = screen(t.geometry.points, t, viewport)
         val geometry = t.geometry.base
-        fun mark(at: Offset, kind: String?) { if (hover) { knifeHover = at; knifeSnapKind = kind } }
-        val nearest = points.indices.minByOrNull { (points[it] - pos).getDistance() }
-        if (nearest != null && (points[nearest] - pos).getDistance() <= knifeSnapRadius) {
-            mark(points[nearest], "vertex")
-            return PointSpot.Vertex(nearest)
-        }
-        val edge = MeshTopology.uniqueEdges(t.indices).map { edge ->
-            val a = points[edge.endpointLow]; val b = points[edge.endpointHigh]
-            val fraction = CanvasGestureGeometry.project(pos, a, b)
-            Triple(edge, fraction, a + (b - a) * fraction)
-        }.minByOrNull { (it.third - pos).getDistance() }
-        if (edge != null && (edge.third - pos).getDistance() <= knifeSnapRadius) {
-            mark(edge.third, "edge")
-            val a = edge.first.endpointLow * 2; val b = edge.first.endpointHigh * 2
-            return PointSpot.Edge(edge.first, MeshRefinementOps.KnifeAnchor.AtPoint(
-                geometry[a] + (geometry[b] - geometry[a]) * edge.second, geometry[a + 1] + (geometry[b + 1] - geometry[a + 1]) * edge.second))
+        fun mark(at: Offset, kind: String?) { if (updateHover) { knifeHover = at; knifeSnapKind = kind } }
+        if (!bypassSnap) {
+            val nearest = points.indices.minByOrNull { (points[it] - pos).getDistance() }
+            if (nearest != null && (points[nearest] - pos).getDistance() <= knifeSnapRadius) {
+                mark(points[nearest], "vertex")
+                return PointSpot.Vertex(nearest)
+            }
+            val edge = MeshTopology.uniqueEdges(t.indices).map { edge ->
+                val a = points[edge.endpointLow]; val b = points[edge.endpointHigh]
+                val fraction = CanvasGestureGeometry.project(pos, a, b)
+                Triple(edge, fraction, a + (b - a) * fraction)
+            }.minByOrNull { (it.third - pos).getDistance() }
+            if (edge != null && (edge.third - pos).getDistance() <= knifeSnapRadius) {
+                mark(edge.third, "edge")
+                val a = edge.first.endpointLow * 2; val b = edge.first.endpointHigh * 2
+                return PointSpot.Edge(
+                    edge.first,
+                    MeshRefinementOps.KnifeAnchor.AtPoint(
+                        geometry[a] + (geometry[b] - geometry[a]) * edge.second,
+                        geometry[a + 1] + (geometry[b + 1] - geometry[a + 1]) * edge.second,
+                    ),
+                )
+            }
         }
         mark(pos, null)
         val (x, y) = local(pos, t, viewport)
         val rest = runCatching { DeformPathTools.bind(t.geometry.points, t.indices, x, y).position(t.geometry.base) }.getOrElse { x to y }
         return PointSpot.Free(MeshRefinementOps.KnifeAnchor.AtPoint(rest.first, rest.second))
+    }
+
+    private fun pointSpot(pos: Offset, t: CanvasTarget, viewport: CanvasViewport, hover: Boolean = false): PointSpot =
+        resolveMeshSpot(pos, t, viewport, updateHover = hover, bypassSnap = false)
+
+    private fun collectMeshEraserHits(
+        from: Offset,
+        to: Offset,
+        t: CanvasTarget,
+        viewport: CanvasViewport,
+        mesh: DrawableMesh?,
+    ): Pair<Set<Int>, Set<MeshElement.Edge>> {
+        val r = (radius * viewport.scale).toFloat()
+        val pts = screen(t.geometry.points, t, viewport)
+        val verts = if (from == to) {
+            pts.indices.filterTo(LinkedHashSet()) { (pts[it] - to).getDistance() <= r }
+        } else {
+            pts.indices.filterTo(LinkedHashSet()) { idx -> distanceToSegment(pts[idx], from, to) <= r }
+        }
+        val roles = mesh?.let { MeshMeshingOps.classifyEdges(it.indices, it.meshing) }.orEmpty()
+        val edges = edgesWithin(from, to, t, viewport).filterTo(LinkedHashSet()) { e ->
+            val role = roles[e]
+            role == MeshEdgeRole.USER || role == MeshEdgeRole.SUPPORT || role == MeshEdgeRole.BOUNDARY
+        }
+        return verts to edges
     }
 
     /** [pos] reflected across the vertical centre line of the mesh as it is shown, for the point tool's mirror option. */
@@ -7241,14 +7257,9 @@ internal class CanvasEditor(
         val mesh = editSource?.drawables?.firstOrNull { it.id.raw == t.id }?.mesh
         if (meshDeleteSubTool == MeshDeleteSubTool.ERASER) {
             meshDeleteHoveredVertex = null; meshDeleteHoveredEdge = null; meshDeleteHoveredEdgeRole = null
-            val r = (radius * viewport.scale).toFloat()
-            val pts = screen(t.geometry.points, t, viewport)
-            meshEraserVertices = pts.indices.filterTo(LinkedHashSet()) { (pts[it] - pos).getDistance() <= r }
-            val roles = mesh?.let { MeshMeshingOps.classifyEdges(it.indices, it.meshing) }.orEmpty()
-            meshEraserEdges = edgesWithin(pos, pos, t, viewport).filterTo(LinkedHashSet()) { e ->
-                val role = roles[e]
-                role == MeshEdgeRole.USER || role == MeshEdgeRole.SUPPORT || role == MeshEdgeRole.BOUNDARY
-            }
+            val (verts, edges) = collectMeshEraserHits(pos, pos, t, viewport, mesh)
+            meshEraserVertices = verts
+            meshEraserEdges = edges
             return
         }
         meshEraserVertices = emptySet(); meshEraserEdges = emptySet()
@@ -7331,7 +7342,7 @@ internal class CanvasEditor(
                         }
                     }.getOrNull() }
                     val newV = outcome?.newElements?.filterIsInstance<MeshElement.Vertex>()?.firstOrNull()?.index
-                    topology("insert_connected", picked = setOf(chainFrom), anchors = listOf(restPt), select = newV?.let(::setOf))
+                    topology("insert_connected", picked = setOf(chainFrom), anchors = listOf(restPt), select = newV?.let(::setOf), precomputedOutcome = outcome)
                     if (newV != null) {
                         meshAddChainVertex = if (keepHub) chainFrom else newV
                         meshAddChainDrawableId = t.id
@@ -7349,7 +7360,7 @@ internal class CanvasEditor(
                         }
                     }.getOrNull() }
                     val newV = outcome?.newElements?.filterIsInstance<MeshElement.Vertex>()?.firstOrNull()?.index
-                    topology("add_points", picked = emptySet(), anchors = anchors, select = newV?.let(::setOf))
+                    topology("add_points", picked = emptySet(), anchors = anchors, select = newV?.let(::setOf), precomputedOutcome = outcome)
                     if (newV != null) {
                         meshAddChainVertex = newV
                         meshAddChainDrawableId = t.id
@@ -7407,7 +7418,7 @@ internal class CanvasEditor(
                     }
                 }.getOrNull() }
                 val newV = outcome?.newElements?.filterIsInstance<MeshElement.Vertex>()?.firstOrNull()?.index
-                topology("insert_connected", picked = setOf(startV), anchors = listOf(restPt), select = newV?.let(::setOf))
+                topology("insert_connected", picked = setOf(startV), anchors = listOf(restPt), select = newV?.let(::setOf), precomputedOutcome = outcome)
                 if (newV != null) {
                     meshAddChainVertex = if (shift) startV else newV
                     meshAddChainDrawableId = t.id
@@ -7420,14 +7431,9 @@ internal class CanvasEditor(
         val mesh = editSource?.drawables?.firstOrNull { it.id.raw == t.id }?.mesh ?: return
         if (meshDeleteSubTool == MeshDeleteSubTool.ERASER) {
             targetAtPress = t; original = model; dragging = true; meshErasing = true
-            val r = (radius * viewport.scale).toFloat()
-            val pts = screen(t.geometry.points, t, viewport)
-            meshEraserVertices = pts.indices.filterTo(LinkedHashSet()) { (pts[it] - pos).getDistance() <= r }
-            val roles = MeshMeshingOps.classifyEdges(mesh.indices, mesh.meshing)
-            meshEraserEdges = edgesWithin(pos, pos, t, viewport).filterTo(LinkedHashSet()) { e ->
-                val role = roles[e]
-                role == MeshEdgeRole.USER || role == MeshEdgeRole.SUPPORT || role == MeshEdgeRole.BOUNDARY
-            }
+            val (verts, edges) = collectMeshEraserHits(pos, pos, t, viewport, mesh)
+            meshEraserVertices = verts
+            meshEraserEdges = edges
             return
         }
         val spot = pointSpot(pos, t, viewport)
@@ -7521,37 +7527,12 @@ internal class CanvasEditor(
      * away lands as a new free point. Edges take the point on them under the pointer - never their midpoint.
      * [bypass] is the Shift escape hatch, for the free point that has to sit on top of a vertex.
      */
-    private fun knifeAnchor(pos: Offset, t: CanvasTarget, viewport: CanvasViewport, bypass: Boolean = false): MeshRefinementOps.KnifeAnchor {
-        val points = screen(t.geometry.points, t, viewport)
-        knifeSnapKind = null
-        knifeHover = pos
-        if (!bypass) {
-            val nearest = points.indices.minByOrNull { (points[it] - pos).getDistance() }
-            if (nearest != null && (points[nearest] - pos).getDistance() <= knifeSnapRadius) {
-                knifeHover = points[nearest]; knifeSnapKind = "vertex"
-                return MeshRefinementOps.KnifeAnchor.AtVertex(nearest)
-            }
-            val edge = MeshTopology.uniqueEdges(t.indices).map { edge ->
-                val a = points[edge.endpointLow]; val b = points[edge.endpointHigh]
-                val fraction = CanvasGestureGeometry.project(pos, a, b)
-                Triple(edge, fraction, a + (b - a) * fraction)
-            }.minByOrNull { (it.third - pos).getDistance() }
-            if (edge != null && (edge.third - pos).getDistance() <= knifeSnapRadius) {
-                knifeHover = edge.third; knifeSnapKind = "edge"
-                val a = edge.first.endpointLow * 2; val b = edge.first.endpointHigh * 2
-                val geometry = t.geometry.base
-                // Journal anchors are in rest-mesh space, even while a parameter pose is displayed.
-                return MeshRefinementOps.KnifeAnchor.AtPoint(
-                    geometry[a] + (geometry[b] - geometry[a]) * edge.second,
-                    geometry[a + 1] + (geometry[b + 1] - geometry[a + 1]) * edge.second)
-            }
+    private fun knifeAnchor(pos: Offset, t: CanvasTarget, viewport: CanvasViewport, bypass: Boolean = false): MeshRefinementOps.KnifeAnchor =
+        when (val spot = resolveMeshSpot(pos, t, viewport, updateHover = true, bypassSnap = bypass)) {
+            is PointSpot.Vertex -> MeshRefinementOps.KnifeAnchor.AtVertex(spot.index)
+            is PointSpot.Edge -> spot.rest
+            is PointSpot.Free -> spot.rest
         }
-        val (x, y) = local(pos, t, viewport)
-        val rest = runCatching {
-            DeformPathTools.bind(t.geometry.points, t.indices, x, y).position(t.geometry.base)
-        }.getOrElse { x to y }
-        return MeshRefinementOps.KnifeAnchor.AtPoint(rest.first, rest.second)
-    }
 
     fun knifeAnchorScreen(anchor: MeshRefinementOps.KnifeAnchor, t: CanvasTarget, viewport: CanvasViewport): Offset? =
         when (anchor) {
@@ -7948,65 +7929,60 @@ internal class CanvasEditor(
      * while holding longer than [BRUSH_CLICK_MAX_MS] or dragging past [EDIT_OBJECT_PICK_DRAG_THRESHOLD_PX]
      * keeps sculpting the current target(s) without switching or exiting.
      */
-    private fun resolvePendingBrushArtMeshPick(
+    private fun resolvePendingArtMeshPick(
         pos: Offset,
         viewport: CanvasViewport,
         shift: Boolean,
         alt: Boolean,
-        ctrl: Boolean,
+        allowEmptyCanvas: Boolean,
+        requireEditedMesh: Boolean,
+        includeDeformerSwitch: Boolean,
+        nowMs: Long = 0L,
     ): PendingEditObjectPick? {
-        if (ctrl) return null
-        val isDeformBrush = tool in DEFORM_BRUSH_TOOLS && !(tool == CanvasTool.INFLATE && inflateMode == InflateMode.PIN)
-        val isWeightBrush = hierarchyMode == EditHierarchyMode.SIMULATE && tool in WEIGHT_TOOLS
-        if (!isDeformBrush && !isWeightBrush) return null
-        val now = gestureClockMs()
         val candidates = layerCandidates(pos, viewport)
         if (candidates.isEmpty()) {
-            return if (isDeformBrush && !shift && !alt && isEmptyCanvasAt(pos, viewport)) {
-                PendingEditObjectPick(layerId = null, shift = false, alt = false, startPos = pos, pressedAtMs = now)
+            return if (allowEmptyCanvas && !shift && !alt && isEmptyCanvasAt(pos, viewport)) {
+                PendingEditObjectPick(layerId = null, shift = false, alt = false, startPos = pos, pressedAtMs = nowMs)
             } else null
         }
         val editedLayers = activeEditMeshLayerIds()
+        if (requireEditedMesh && (editedLayers.isEmpty() || target()?.kind != "mesh")) return null
         val topLayer = candidates.first()
         val topIsMesh = target(model, topLayer, null)?.kind == "mesh"
-
-        // Shift + Click: add another ArtMesh to the active brush edit set in-place.
-        if (shift && !alt) {
-            return if (topIsMesh && (topLayer !in editedLayers || state.selectedDeformerId != null)) {
-                PendingEditObjectPick(topLayer, shift = true, alt = false, startPos = pos, pressedAtMs = now)
+        val switchesToTop = topLayer !in editedLayers || (includeDeformerSwitch && state.selectedDeformerId != null)
+        return when {
+            shift && !alt -> if (topIsMesh && switchesToTop) {
+                PendingEditObjectPick(topLayer, shift = true, alt = false, startPos = pos, pressedAtMs = nowMs)
             } else null
-        }
-
-        // Alt + Click: remove an already-edited ArtMesh when >1 mesh is in the active set.
-        if (alt && !shift) {
-            if (editedLayers.size > 1) {
-                val toRemove = candidates.firstOrNull { it in editedLayers }
-                if (toRemove != null) {
-                    return PendingEditObjectPick(toRemove, shift = false, alt = true, startPos = pos, pressedAtMs = now)
+            alt && !shift -> if (editedLayers.size > 1) {
+                candidates.firstOrNull { it in editedLayers }?.let { toRemove ->
+                    PendingEditObjectPick(toRemove, shift = false, alt = true, startPos = pos, pressedAtMs = nowMs)
                 }
-            }
-            return null
+            } else null
+            !shift && !alt && topIsMesh && switchesToTop ->
+                PendingEditObjectPick(topLayer, shift = false, alt = false, startPos = pos, pressedAtMs = nowMs)
+            else -> null
         }
-
-        // Plain Click: switch to a different ArtMesh in-place without leaving brush mode.
-        if (!shift && !alt && topIsMesh && (topLayer !in editedLayers || state.selectedDeformerId != null)) {
-            return PendingEditObjectPick(topLayer, shift = false, alt = false, startPos = pos, pressedAtMs = now)
-        }
-        return null
     }
 
-    /** Executes a deferred short-click ArtMesh or empty-canvas pick for brush tools. */
-    private fun applyPendingBrushArtMeshPick(pending: PendingEditObjectPick) {
+    private fun applyPendingArtMeshPick(
+        pending: PendingEditObjectPick,
+        clearSkeleton: Boolean,
+        requireEditedMesh: Boolean,
+        includeDeformerSwitch: Boolean,
+    ) {
         val layerId = pending.layerId
         if (layerId == null) {
             applyEmptyCanvasClick()
             return
         }
         val editedLayers = activeEditMeshLayerIds()
+        if (requireEditedMesh && (editedLayers.isEmpty() || target()?.kind != "mesh")) return
+        val needsSwitch = layerId !in editedLayers || (includeDeformerSwitch && state.selectedDeformerId != null)
         when {
             pending.shift && !pending.alt -> {
-                if (layerId !in editedLayers || state.selectedDeformerId != null) {
-                    deselectSkeleton()
+                if (needsSwitch) {
+                    if (clearSkeleton) deselectSkeleton()
                     objects = if (editedLayers.isEmpty()) setOf(layerId) else editedLayers + layerId
                     hoveredPick = null
                     notifyOverlayDraw()
@@ -8031,8 +8007,8 @@ internal class CanvasEditor(
                 }
             }
             !pending.shift && !pending.alt -> {
-                if (layerId !in editedLayers || state.selectedDeformerId != null) {
-                    deselectSkeleton()
+                if (needsSwitch) {
+                    if (clearSkeleton) deselectSkeleton()
                     selection = emptyMap()
                     selectedEdges = emptySet()
                     selectedFaces = emptySet()
@@ -8048,6 +8024,33 @@ internal class CanvasEditor(
             }
         }
     }
+
+    private fun resolvePendingBrushArtMeshPick(
+        pos: Offset,
+        viewport: CanvasViewport,
+        shift: Boolean,
+        alt: Boolean,
+        ctrl: Boolean,
+    ): PendingEditObjectPick? {
+        if (ctrl) return null
+        val isDeformBrush = tool in DEFORM_BRUSH_TOOLS && !(tool == CanvasTool.INFLATE && inflateMode == InflateMode.PIN)
+        val isWeightBrush = hierarchyMode == EditHierarchyMode.SIMULATE && tool in WEIGHT_TOOLS
+        if (!isDeformBrush && !isWeightBrush) return null
+        return resolvePendingArtMeshPick(
+            pos = pos,
+            viewport = viewport,
+            shift = shift,
+            alt = alt,
+            allowEmptyCanvas = isDeformBrush,
+            requireEditedMesh = false,
+            includeDeformerSwitch = true,
+            nowMs = gestureClockMs(),
+        )
+    }
+
+    /** Executes a deferred short-click ArtMesh or empty-canvas pick for brush tools. */
+    private fun applyPendingBrushArtMeshPick(pending: PendingEditObjectPick) =
+        applyPendingArtMeshPick(pending, clearSkeleton = true, requireEditedMesh = false, includeDeformerSwitch = true)
 
     /** Starts a deform brush stroke that was deferred while testing for a short-click ArtMesh switch. */
     private fun startDeferredDeformStroke(
@@ -8140,94 +8143,20 @@ internal class CanvasEditor(
     ): PendingEditObjectPick? {
         if (ctrl || (!inElementFocus && hierarchyMode != EditHierarchyMode.EDIT)) return null
         if (tool != CanvasTool.SELECT && tool != CanvasTool.TRANSFORM) return null
-        val candidates = layerCandidates(pos, viewport)
-        if (candidates.isEmpty()) {
-            return if (!shift && !alt && isEmptyCanvasAt(pos, viewport)) {
-                PendingEditObjectPick(layerId = null, shift = false, alt = false, startPos = pos)
-            } else null
-        }
-        val editedLayers = activeEditMeshLayerIds()
-        if (editedLayers.isEmpty() || target()?.kind != "mesh") return null
-        val topLayer = candidates.first()
-        val topIsMesh = target(model, topLayer, null)?.kind == "mesh"
-
-        // Shift + Click: add another ArtMesh to the active edited mesh set in-place.
-        if (shift && !alt) {
-            return if (topLayer !in editedLayers && topIsMesh) {
-                PendingEditObjectPick(topLayer, shift = true, alt = false, startPos = pos)
-            } else null
-        }
-
-        // Alt + Click: remove an already-edited ArtMesh when >1 mesh is in the edit set.
-        if (alt && !shift) {
-            if (editedLayers.size > 1) {
-                val toRemove = candidates.firstOrNull { it in editedLayers }
-                if (toRemove != null) {
-                    return PendingEditObjectPick(toRemove, shift = false, alt = true, startPos = pos)
-                }
-            }
-            return null
-        }
-
-        // Plain Click: switch to a non-edited ArtMesh in-place without exiting edit mode.
-        if (!shift && !alt && topLayer !in editedLayers && topIsMesh) {
-            return PendingEditObjectPick(topLayer, shift = false, alt = false, startPos = pos)
-        }
-        return null
+        return resolvePendingArtMeshPick(
+            pos = pos,
+            viewport = viewport,
+            shift = shift,
+            alt = alt,
+            allowEmptyCanvas = true,
+            requireEditedMesh = true,
+            includeDeformerSwitch = false,
+        )
     }
 
     /** Executes a deferred in-edit ArtMesh or empty-canvas click action on pointer release when no drag occurred. */
-    private fun applyPendingInEditArtMeshPick(pending: PendingEditObjectPick) {
-        val layerId = pending.layerId
-        if (layerId == null) {
-            applyEmptyCanvasClick()
-            return
-        }
-        val editedLayers = activeEditMeshLayerIds()
-        if (editedLayers.isEmpty() || target()?.kind != "mesh") return
-        when {
-            pending.shift && !pending.alt -> {
-                if (layerId !in editedLayers) {
-                    objects = editedLayers + layerId
-                    hoveredPick = null
-                    notifyOverlayDraw()
-                }
-            }
-            pending.alt && !pending.shift -> {
-                if (editedLayers.size > 1 && layerId in editedLayers) {
-                    val removedDrawableId = target(model, layerId, null)?.id
-                    if (removedDrawableId != null && removedDrawableId in selection) {
-                        selection = selection - removedDrawableId
-                    }
-                    if (state.selectedLayerId == layerId) {
-                        selectedEdges = emptySet()
-                        selectedFaces = emptySet()
-                        activePath = null
-                        pathPoint = -1
-                        pathDragging = false
-                    }
-                    objects = editedLayers - layerId
-                    hoveredPick = null
-                    notifyOverlayDraw()
-                }
-            }
-            !pending.shift && !pending.alt -> {
-                if (layerId !in editedLayers) {
-                    selection = emptyMap()
-                    selectedEdges = emptySet()
-                    selectedFaces = emptySet()
-                    activePath = null
-                    pathPoint = -1
-                    pathDragging = false
-                    frameAngle = 0f
-                    transformAnchor = null
-                    objects = setOf(layerId)
-                    hoveredPick = null
-                    notifyOverlayDraw()
-                }
-            }
-        }
-    }
+    private fun applyPendingInEditArtMeshPick(pending: PendingEditObjectPick) =
+        applyPendingArtMeshPick(pending, clearSkeleton = false, requireEditedMesh = true, includeDeformerSwitch = false)
 
     /**
      * Whether the point tools act on the whole edit set. Edge and face modes stay on the primary mesh:
@@ -9537,16 +9466,16 @@ internal class CanvasEditor(
         currentDragBounds = null
     }
 
-    /** Read-only transform target resolution safe to call during composition and overlay drawing. */
-    private fun peekTransformTargets(source: PuppetModel): List<CanvasTarget> {
+    private fun resolveTransformTargets(source: PuppetModel, expandSelection: Boolean): List<CanvasTarget> {
         if (objectMode) {
             if (state.selectedDeformerId != null) return listOfNotNull(target(source))
             val layers = LinkedHashSet(objects).apply { state.selectedLayerId?.let(::add) }
             return layers.mapNotNull { target(source, it, null) }.distinctBy { it.id }.ifEmpty { listOfNotNull(target(source)) }
         }
         if (editsMeshGeometry()) {
-            val expanded = weldGroups().expand(selection).filterValues { it.isNotEmpty() }
-            return strokeTargets(source).filter { expanded[it.id].orEmpty().isNotEmpty() }
+            val activeSelection = weldGroups().expand(selection).filterValues { it.isNotEmpty() }
+            if (expandSelection) selection = activeSelection
+            return strokeTargets(source).filter { activeSelection[it.id].orEmpty().isNotEmpty() }
         }
         if (editsMeshes()) {
             return editMeshTargets(source).filter { selection[it.id].orEmpty().isNotEmpty() }
@@ -9554,28 +9483,17 @@ internal class CanvasEditor(
         return listOfNotNull(target(source))
     }
 
+    /** Read-only transform target resolution safe to call during composition and overlay drawing. */
+    private fun peekTransformTargets(source: PuppetModel): List<CanvasTarget> =
+        resolveTransformTargets(source, expandSelection = false)
+
     /**
      * What a transform gesture edits: in Edit, every mesh with selected points - glue partners included,
      * so a glued point moves on both sides - and otherwise the one mesh or deformer the point tools are
      * working on. Object mode transforms every point of the selected layers or deformer.
      */
-    internal fun transformTargets(source: PuppetModel): List<CanvasTarget> {
-        if (objectMode) {
-            if (state.selectedDeformerId != null) return listOfNotNull(target(source))
-            val layers = LinkedHashSet(objects).apply { state.selectedLayerId?.let(::add) }
-            return layers.mapNotNull { target(source, it, null) }.distinctBy { it.id }.ifEmpty { listOfNotNull(target(source)) }
-        }
-        if (editsMeshGeometry()) {
-            // A gesture starts here, so this is where a selection made in edge or face mode - which only
-            // names the primary's vertices - is completed with the glued partners it moves.
-            selection = weldGroups().expand(selection).filterValues { it.isNotEmpty() }
-            return strokeTargets(source).filter { selection[it.id].orEmpty().isNotEmpty() }
-        }
-        if (editsMeshes()) {
-            return editMeshTargets(source).filter { selection[it.id].orEmpty().isNotEmpty() }
-        }
-        return listOfNotNull(target(source))
-    }
+    internal fun transformTargets(source: PuppetModel): List<CanvasTarget> =
+        resolveTransformTargets(source, expandSelection = true)
 
     /**
      * Freezes the pose a transform gesture is about to edit. The handle grab and the body move both
@@ -10430,19 +10348,9 @@ internal class CanvasEditor(
         }
         if (meshErasing) {
             targetAtPress?.let { t ->
-                val r = (radius * viewport.scale).toFloat()
-                val pts = screen(t.geometry.points, t, viewport)
-                val hitVerts = pts.indices.filterTo(LinkedHashSet()) { idx ->
-                    val frac = CanvasGestureGeometry.project(pts[idx], previous, pos)
-                    (pts[idx] - (previous + (pos - previous) * frac)).getDistance() <= r
-                }
-                meshEraserVertices = meshEraserVertices + hitVerts
                 val mesh = editSource?.drawables?.firstOrNull { it.id.raw == t.id }?.mesh
-                val roles = mesh?.let { MeshMeshingOps.classifyEdges(it.indices, it.meshing) }.orEmpty()
-                val hitEdges = edgesWithin(previous, pos, t, viewport).filterTo(LinkedHashSet()) { e ->
-                    val role = roles[e]
-                    role == MeshEdgeRole.USER || role == MeshEdgeRole.SUPPORT || role == MeshEdgeRole.BOUNDARY
-                }
+                val (hitVerts, hitEdges) = collectMeshEraserHits(previous, pos, t, viewport, mesh)
+                meshEraserVertices = meshEraserVertices + hitVerts
                 meshEraserEdges = meshEraserEdges + hitEdges
             }
             previous = pos
@@ -10502,16 +10410,7 @@ internal class CanvasEditor(
             val handleStart = activeBezierHandleStart ?: start
             val (lx, ly) = local(handleStart + (straightened(pos, shift) - start), t, viewport)
             bezierState?.moveHandle(br, bc, dir, lx, ly, smooth = !alt)
-            val warp = source.deformers.filterIsInstance<Deformer.Warp>().firstOrNull { it.id.raw == t.id } ?: return
-            val evaluated = bezierState?.evaluateLattice(warp.rows, warp.columns)?.also { points ->
-                require(points.size == bezierResidual.size); for (index in points.indices) points[index] += bezierResidual[index]
-            } ?: return
-            // Keep the authored handles when this lattice is committed. Reconstructing them
-            // from sampled anchors would straighten the curves before the next gesture.
-            bezierSourcePoints = evaluated.copyOf()
-            val cmd = SceneBezierEdits.materialize(source, t.id, coordinate(t), pose,
-                SceneBezierEdits.Controls(requireNotNull(bezierState), bezierResidual), preserveChildren = effectiveCtrl)
-            preview = SceneCommandApplier.apply(source, cmd); pending = cmd; previous = pos
+            if (applyBezierPreview(source, t, effectiveCtrl)) previous = pos
             return
         }
 
@@ -10522,15 +10421,8 @@ internal class CanvasEditor(
             val (lx, ly) = local(at, t, viewport)
             val (prevLx, prevLy) = local(previous, t, viewport)
             bezierState?.moveAnchor(br, bc, lx - prevLx, ly - prevLy)
-            val warp = source.deformers.filterIsInstance<Deformer.Warp>().firstOrNull { it.id.raw == t.id } ?: return
-            val evaluated = bezierState?.evaluateLattice(warp.rows, warp.columns)?.also { points ->
-                require(points.size == bezierResidual.size); for (index in points.indices) points[index] += bezierResidual[index]
-            } ?: return
-            bezierSourcePoints = evaluated.copyOf()
-            val cmd = SceneBezierEdits.materialize(source, t.id, coordinate(t), pose,
-                SceneBezierEdits.Controls(requireNotNull(bezierState), bezierResidual), preserveChildren = effectiveCtrl)
             // The anchor moves by steps from the last point, so that point is the straightened one.
-            preview = SceneCommandApplier.apply(source, cmd); pending = cmd; previous = at
+            if (applyBezierPreview(source, t, effectiveCtrl)) previous = at
             return
         }
 
