@@ -1,100 +1,120 @@
 <!-- lang: zh en ko ja -->
 > [中文](../../zh/spec/DOCUMENT_LAYER.md) · **English** · [한국어](../../ko/spec/DOCUMENT_LAYER.md) · [日本語](../../ja/spec/DOCUMENT_LAYER.md)
 
-# Document Layer: Generators, Overrides, and Rebuild Invariants
+# Document Layer: State, Build Routes, and Generated Content
 
 [Documentation](../README.md) · [Project Format](PROJECT_FORMAT.md) · [Deformers & Parameters](DEFORMER_AND_PARAMETER_SPEC.md) · [Modifiers & Manual Edits](MODIFIER_AUTHORING_AND_APPLY.md)
 
-PSD2Live models a project as "intent + user overrides". `PuppetModel` is not persistent state; it is derived deterministically by rebuilding and replaying `WorkspaceDocument` (source image, layer overrides, `RigEditOverlay`, settings, and mesh overrides).
+A project is its `WorkspaceDocument`: the artwork, the authored rig, the atlas, and the settings of everything generated on top of them. `PuppetModel` is not persistent state; it is built from the document. Edits change the document itself, so there is no edit journal to replay. Projects that still hold one are [converted](PROJECT_FORMAT.md#legacy-v1--v2-compatibility-and-conversion) before they open.
 
-## Skeleton skinning
+## Document State
 
-With an explicit modifier stack, `rigEdits.skeleton` stores the editable joints and rest-space weights. The `skeleton.skin` instance defines when they affect geometry. Older explicit stacks acquire the instance on load. Stackless documents use the legacy replay sequence below. The compiled binding supplies diagnostics and folded rotations for advanced runtime export.
+| Part | Contents |
+| --- | --- |
+| `source` and its overrides | Source layers as references into `assets`, with the user's classification, visibility, parent, and mesh settings per layer |
+| `assets` (`AssetPool`) | Every image and vector drawing |
+| `scene` (`SceneState`) | The authored rig: parts, deformers, ArtMeshes, parameters and their tree, keyforms, glue, deform paths, vertex groups, and reference images |
+| `atlas` (`AtlasState`) | Packing mode and configuration, per-island overrides, and the solved layout |
+| `rigEdits` (`RigEditOverlay`) | What is generated on the scene or kept beside it: modifier stack, skeleton, swings, simulations, interior effects, overrides of generated keyforms, motions, physics, expressions, and pose |
+| `settings`, `layout` | Generation and export settings; tags, generation state, and reference layers |
 
-## Core Infrastructure
+Texture coordinates of an ArtMesh count in pixels of its asset, not of an atlas page. Repacking the atlas therefore never changes the scene.
 
-| Module / Class | Location | Responsibility |
+## Build Routes
+
+`WorkspacePreviewBuilder` builds the model by one of three routes:
+
+| Document | Route |
+| --- | --- |
+| A scene with content and no modifier instances | `PSD2LivePipeline.buildPreviewFromScene` maps the scene onto the atlas. `RigBuilder` does not run. |
+| A modifier stack in any other case | `RigModifierPipeline` builds the base from the scene, or from the source art while the scene has no meshes, and evaluates the modifiers on it |
+| No scene and no stack | `RigBuilder` generates the rig from the source art and the settings |
+
+- **Additions to a scene**: Without a stack and with an atlas of its own (not `EXTERNAL`), the first route adds what the scene does not contain yet: the skeleton, then swings, simulations, and interior effects, then the user's overrides of their keyforms, and last the see-through copies over the bangs.
+- **Modifier stack**: Its stages, manual edits, and applying are described in [Modifiers & Manual Edits](MODIFIER_AUTHORING_AND_APPLY.md). `RigModifierPipeline` rejects swings, simulations, and interior effects in `rigEdits`; in a stack, swings and simulations are modifiers.
+
+## Where Edits Land
+
+- **Scene**: Without modifier instances, an edit changes `scene` directly through `SceneMutations` and `SceneCommandApplier`.
+- **Modifier stage**: With modifier instances, an edit is recorded on the stage it was made on. What belongs to no modifier goes to the scene.
+- **Override**: An edit of a keyform that a swing, simulation, or interior effect generates is kept as an override; see [Generated Overrides](#generated-overrides).
+- **See-through copies**: `SeeThroughLayers` makes the copies of brows and eyes over the bangs anew on every build. Edits that refer to a copy are rejected with `generated_copy`.
+- **Meshes with an interior effect**: An edit that changes the rest shape or topology of such a mesh bakes the effect again in the same step.
+
+## Skeleton Skinning
+
+- **With a modifier stack**: `rigEdits.skeleton` stores the joints and rest-space weights, and the `skeleton.skin` instance sets where in the stack they act on the geometry. A stack from before this modifier gets the instance when the project is loaded, unless the instance was removed or applied.
+- **Without a stack**: `SkeletonRig` bakes the skeleton into the model, unless the scene already contains its bones.
+
+## Generators and Ownership
+
+`DocumentGenerators.graph` lists the generators of a document with what each reads and owns. It gives the order in which swings, simulations, and interior effects run, and it tells which generator owns a keyform that the user edits. It does not decide what to build again. Objects are named `document:<part>`, `rig:<stage>`, `parameter:<id>`, and `keyform:<warp|mesh>:<target>@<parameter>`.
+
+| Node | Reads | Owns |
 | --- | --- | --- |
-| `ContentHash` | `:format-compile` (MIT) | Length-delimited SHA-256 hashing of canonical text and IR values |
-| `GeneratorGraph` | `:format-compile` (MIT) | Generator read/write dependency declarations, topological sort, cycle validation, and single-owner enforcement |
-| `GenerationCache` | `:format-compile` (MIT) | Input content-hash keyed LRU cache; misses are computed outside the lock |
-| `ThreeWayMerge` | `:format-compile` (MIT) | Per-key three-way merge: untouched keys follow the generator, generator-unchanged keys keep user values, two-sided conflicts keep user values and report |
-| `DocumentGenerators` | Root `core` | Registers the project generator dependency graph, computes invalidation sets, and provides object-level output reuse (`GeneratorReuse`) |
-| `GeneratedOverrides` | Root `core` | Captures edits on generator-owned keyforms as `generated_override` and three-way merges them after all generators |
-| `RigCheckpoint` / `RigRegeneration` | Root `core` | Authored-rig checkpoints, regeneration three-way merge, and merge quality reporting |
-| `MaterializedRigStore` | Root `project` | Saves and reuses authored-rig objects per revision |
+| `rig.footprints` | Source art, settings, per-layer mesh settings | `rig:footprints` |
+| `rig.scaffold` | `rig:footprints`, layer classification, settings, skeleton | `rig:scaffold` |
+| `rig.meshes`, or `mesh:<layer>` per layer | `rig:scaffold`, layer pixels, classification, mesh settings | The layer meshes |
+| `rig` | Layer meshes, `rig:scaffold`, source art, settings, classification | `rig:base` |
+| `skeleton` | `rig:base`, skeleton | `rig:skeleton` |
+| `journal` | `rig:skeleton` | `rig:authored`, the rig with the user's edits. The name remains from the former edit journal. |
+| `swing:<id>` | `rig:authored`, swing settings | Its parameters and their keyforms on the target warps |
+| `simulation:<id>` | `rig:authored`, simulation settings and bake | Its parameters and their keyforms on the baked meshes |
+| `interiorEffect:<id>` | `rig:authored`, effect settings, source parameters | Its parameters and their keyforms on the target mesh |
+| `modifier:<id>` | The stage before it, modifier settings | What the modifier wrote in the last evaluation |
+| `overrides` | Generated keyforms, override records | `rig:final` |
+| `seeThrough` | `rig:final`, settings | `rig:seeThrough` |
+| `physics` | `rig:final`, `rig:seeThrough`, generated parameters, physics, skeleton | `physics` |
+| `motions` | `rig:final`, `rig:seeThrough`, `physics`, motions, skeleton | `motions` |
 
-Framework components in `:format-compile` remain MIT-licensed and never depend on GPL modules.
+- **Single owner**: When two swings or simulations claim the same parameter or keyform, the first keeps it. An interior effect that claims one with an owner is refused. A later modifier takes over what it rewrites.
+- **Reuse**: A swing, simulation, or interior effect depends only on its settings and the part of the rig it reads. `GeneratorReuse` applies its last output again while both are unchanged.
 
-## Generator Dependency Graph and Replay Order
+## Generating Again
 
-`DocumentGenerators.graph` decomposes project rebuilds into ordered nodes (object ID conventions: `document:<part>`, `rig:<stage>`, `parameter:<id>`, `keyform:<warp|mesh>:<target>@<param>`):
-
-| Node | Primary Reads | Owned Outputs |
-| --- | --- | --- |
-| `rig.footprints` | Source image, settings, per-layer mesh settings | `rig:footprints` |
-| `rig.scaffold` | `rig:footprints`, layer classification, settings, skeleton definition | `rig:scaffold` |
-| `mesh:<layer>` | `rig:scaffold`, layer pixels, classification, mesh settings | `rig:mesh:<layer>` |
-| `rig` | Per-layer meshes, `rig:scaffold`, source image, settings, classification | `rig:base` |
-| `skeleton` | `rig:base`, skeleton definition | `rig:skeleton` |
-| `journal` | `rig:skeleton`, authoring journal | `rig:authored` |
-| `skeleton.skin` | `rig:authored`, skeleton definition (only for journal-reparented skeleton-bound meshes) | Keyforms on bone and pose parameters for those meshes |
-| `swing:<id>` | `rig:authored`, swing config | Swing parameters and keyforms on target warps |
-| `simulation:<id>` | `rig:authored`, simulation config and bake | Mode parameters and keyforms on baked meshes |
-| `interiorEffect:<id>` | `rig:authored`, interior effect config | Effect parameters and target mesh axes |
-| `overrides` | All generated keyforms, override records, generator set | `rig:final` |
-| `seeThrough` | `rig:final`, see-through settings | `rig:seeThrough` (see-through brow/eye copies and bangs windows) |
-| `physics` | `rig:final`, `rig:seeThrough`, generated parameters, physics and skeleton settings | `physics` |
-| `motions` | `rig:final`, `rig:seeThrough`, `physics`, motion and skeleton settings | `motions` |
-
-Key invariants:
-
-- **Single owner**: If multiple generators claim the same parameter, the first retains ownership and conflicts are reported by the generator.
-- **Topological replay**: `RigEditOverlay.applyTo` runs in two phases — first completing the authored stage (`replayAuthored`), then running `skeleton.skin`, swings, simulations, interior effects, override merge, see-through copies, and deferred panel edits in topological order (`finish`).
-- **Minimal invalidation**: `DocumentGenerators.stale(before, after)` marks only nodes reading changed inputs and their downstream dependents; at runtime `GeneratorReuse` also reuses unchanged generator patches by object-level read sets.
-- **See-through boundary**: `SeeThroughLayers` generates copies and bangs windows only in the finished rig. Copies do not exist in the authored rig; document edits referencing them are rejected with `generated_copy`, while preview drags sync appearance via `SeeThroughLayers.refresh`.
-
-## Checkpoints and Regeneration Merge
-
-Journal replay requires a stable base rig. When generation inputs change or the journal grows past a threshold, checkpoints (`rig_checkpoint`) avoid replaying old logs onto a shifted base:
-
-- **Regeneration merge**: When generation settings, layer classification, skeleton, parent/draw-order overrides, or splits change the base rig (`G → G′`), `RigRegeneration.merge` performs a three-way merge of old base `G`, new base `G′`, and current authored state `M`, writing the result and `G′` snapshot into `rig_checkpoint`. Merge issues surface via `RegenerationQuality` under `quality.regeneration` in `workspace_inspect`. Call `workspace_preview_regeneration` to dry-run before committing.
-- **Periodic checkpoints**: For generated models, a checkpoint of the current authored rig is automatically written before the first edit and every `RigEditOverlay.CHECKPOINT_INTERVAL` (32) journal entries after the last checkpoint. Subsequent builds replay directly from the latest checkpoint without regenerating the base rig.
-- **Unchanged finish phase**: Regardless of checkpoints, `generated_override` and deferred panel edits still scan the full journal and apply after all generators.
-- **Preset settings drafts**: UI sliders, numeric fields, and toggles coalesce continuous input via `WorkspaceSettingsIntent.patchSettings` and `WorkspaceSettingsDraft`, committing a single history node through `WorkspaceDraftQueue` and runtime CAS; no-op edits add no history.
+- **`rig_generate` without a stack**: The rig is generated from the source art and merged into the scene. Existing meshes keep their ID, geometry, and parent, and layers placed since the last generation get meshes. A layer whose image was replaced is meshed again. Generated parts, deformers, and parameters replace those with the same ID, and generated keyforms replace those of the same target; the others stay, as do reference images, hit areas, motions, and physics. Glue, deform paths, vertex groups, and parameter links are taken from the new rig, so manual ones are lost.
+- **`rig_generate` with a stack**: Layers without a mesh get one, and the preset group adds modifiers for meshes that no modifier covers yet.
+- **Recipe**: Changing `changes.rig` in a project without a stack builds the scene anew from the source art. Only the reference images are carried over; manual edits of the scene are not.
+- **Classification**: A new classification of a generated layer waits in `pendingClassifications` until the next `rig_generate`.
+- **Kept for compatibility**: `rig_update_generation` is accepted and changes nothing, and `quality.regeneration` in `workspace_inspect` never has findings.
 
 ## Generated Overrides
 
-- **Capture rules**: When an edit occurs at keyform coordinates where any generator-owned parameter deviates from its default, `GeneratedOverrides.capture` rewrites it on commit into `generated_override` (supporting canvas geometry, Bezier, rotation corrections, keyform `set`, and channel keyforms). Edits at default values still modify the rest pose and record as ordinary journal entries.
-- **Unsupported rewrites**: Child-preserving edits, cross-generated-grid copy/paste, and adding/removing keys on generator axes cannot be represented as overrides and are rejected by `GeneratedOverrides.ownedWrites`.
-- **Parameter adoption**: To use a generated parameter on another object, `GeneratedParameterAdoption` first creates that parameter in the journal with its current definition; the parameter then belongs to the document and the generator reuses it.
-- **Issue reporting**: Inactive overrides during replay are recorded as `GeneratedOverrideIssue` (`conflict` or `orphaned`, with reasons `missing_keyform`, `shape_mismatch`, or `superseded`) and surfaced by `GeneratedOverrideQuality` (version 4, domain `overrides`) as structured findings (`GENERATED_OVERRIDE_CONFLICT`, `GENERATED_OVERRIDE_ORPHANED`, `SUPERSEDED_ENTRY_SKIPPED`, `SEE_THROUGH_DROPPED`) in the inspector and `quality.overrides` of `workspace_inspect`.
+- **Capture**: An edit at a keyform where a parameter of a swing, simulation, or interior effect is away from its default is recorded as a `generated_override` in `rigEdits.generatorOverrides`. The record holds the generated form at the time of the edit and the user's form. It covers geometry, Bezier handles, keyform `set`, opacity, draw order, and colors. Corrections of a modifier's output are stored in the stack.
+- **Merge**: After the generators have run, `GeneratedOverrides` merges each record per control point, vertex, or channel component. Points the user left alone follow the generator, points the generator left alone keep the user's value, and where both changed, the user's value wins and a conflict is reported.
+- **Refused edits**: `GeneratedOverrides.ownedWrites` rejects edits that cannot become an override: keeping the children in place, copying a generated keyform or copying onto one, and adding or deleting keys on the generator's own parameter.
+- **Generated parameters**: A parameter that a generator adds cannot be deleted on its own (`owned_by_generator`); remove the generator instead.
+- **Reports**: `quality.overrides` in `workspace_inspect` lists `GENERATED_OVERRIDE_CONFLICT`, `GENERATED_OVERRIDE_ORPHANED` (with the reason `missing_keyform` or `shape_mismatch`), and `SEE_THROUGH_DROPPED` for copies over the bangs that could not be made. None of them blocks an edit or export.
 
-## Determinism, Caching, and Stage Boundaries
+## Determinism and Caching
 
-- **Deterministic IDs**: Newly created objects without explicit IDs derive deterministic IDs from request content via `StableIds` (colliding names receive `_2`, `_3`, etc.); eye/lip deform paths derive from mesh ID and role. Random UUIDs are forbidden.
-- **Rig stage caching**: `RigBuilder.build` is staged into `footprint`, scaffold, `deformers`, facial `lean`, per-layer `mesh:<layer>`, `channels`, `lips`, and `bound` skeleton, cached in `RigStageCache` by each stage's minimal read set and `RasterDigest`.
-- **Unbound rig & skeleton cache**: `RigBuilder` produces an unbound rig in canvas-unit offsets; the skeleton bakes on it before `UvBinding` / `LayerTexture` maps to current atlas UVs. Atlas repacking never triggers skeleton rebaking.
-- **Two-level skeleton cache**: `SkeletonRig` caches full bakes (`BAKE_VERSION = "skeleton-7"`) and per-mesh skinning (`SKIN_VERSION = "skin-4"`) by read set, while joint refinement (`SkeletonMeshRefine`) caches independently. ARAP uses Reverse Cuthill-McKee ordering and envelope Cholesky factorization, writing parallel samples back in deterministic order regardless of thread count.
-- **Journal-reparented meshes**: For skeleton-bound meshes reparented under a non-bone deformer by the journal (`SkeletonCanvasSkin`), the bake stage preserves joint refinement and welding without reparenting; the post-journal `skeleton.skin` node evaluates in canvas space and inverse-maps into the final parent space.
-- **Motion & export caching**: Generated motions participate in `GenerationCache` by preset and skeleton definition; `Moc3Target` caches unchanged physics/motion sidecar text; editor preview uses lazy strip PNG encoding (`AtlasPage.previewPng`) while export uses canonical PNG (`AtlasPage.png`), decoding to identical pixels.
+- **Deterministic IDs**: `StableIds` derives the IDs of rig objects that a request creates without naming them from the request itself; a taken ID gets `_2`, `_3`, and so on. The same request on the same document gives the same IDs, so a dry run and its commit agree.
+- **Rig stages**: `RigBuilder` runs in stages (`footprint`, `deformers`, `lean`, `mesh`, `channels`, `lips`, and `bound`). `RigStageCache` keeps the output of each stage by exactly what the stage reads, so changing one layer's mesh settings rebuilds that layer's mesh.
+- **Skeleton**: The skeleton is baked before `UvBinding` maps the rig to atlas pages, so repacking the atlas never bakes it again. `SkeletonRig` caches whole bakes and the skinning of each mesh, and `SkeletonMeshRefine` caches the vertices added at joints.
+- **Modifier stack**: `WorkspaceBuildPlanner` decides which cached modifier outputs a rebuild may check. Each cache still compares its own full key.
+- **Atlas**: `AtlasBuildCache` keeps solved and baked pages. Its key leaves out rest positions, deformers, keyforms, and parameters, so editing them never packs the atlas again.
+- **Motions and export**: `MotionPresets` caches generated motions by skeleton and settings, and `Moc3Target` caches unchanged physics, motion, and expression files. The editor preview uses the quickly encoded `AtlasPage.previewPng` and exports use `AtlasPage.png`; both hold the same pixels.
 
 ## Per-Layer Sizing, Atlas, and Painting
 
-- **Canvas rect decoupled from raster** (`core/LayerSpace.kt`): A layer's canvas placement is defined by floating-point `rect`, while source pixel resolution is raster `W×H`; native density is their ratio. Analysis, classification, and outlines read the canvas-resolution view (`CanvasDensityLayer`) under `meshTrace = CANVAS`; under `meshTrace = TEXTURE` (default for new projects), mesh outlines read native texture density. Limits (`LayerSizeBudget`): single-layer raster and canvas view ≤ 16 MP each, native density ≤ 256 px/unit per axis, rect ≥ 0.5 units per axis.
-- **Atlas layout** (`AtlasLayout`, `project/AtlasArrangement.kt`): Automatic packing uses deterministic MaxRects (`RectPack`) depending only on document content. When a saved `atlasArrangement` exists, non-colliding tiles stay in place, supporting rotation and grid-cell packing (`atlas_pack`). Dragging or density edits that displace kept tiles are rejected by `WorkspaceTextureEdits.requireKept` with `tile_collides`.
-- **Whole-layer transform** (`layer_transform`): Layer frames (bounds and `rect`) anchor pixels and UVs; the 2×3 affine `LayerTransform` is stored on the layer and presented as an object-mode geometry record without triggering base-rig regeneration.
-- **Painting and image replacement** (`core/PaintSpace.kt`, `core/LayerImageReplace.kt`): Painting operates in the layer's native raster density space without downsampling to canvas resolution. Mesh-preserving paint and image replacement swap pixels and freeze generation inputs as needed without altering existing meshes, keyforms, or bindings.
+- **Canvas rectangle and raster** (`LayerSpace`): A layer's place on the canvas is a floating-point `rect`, independent of its raster size; their ratio is the layer's density. Analysis and classification read the layer at canvas resolution (`CanvasDensityLayer`). Mesh outlines do so too under `meshTrace = CANVAS`; under `TEXTURE`, the default for new projects, they are traced in the layer's own pixels. Limits (`LayerSizeBudget`): raster and canvas view at most 16 MP each, density at most 256 px/unit per axis, rectangle at least 0.5 units per axis.
+- **Atlas modes** (`AtlasMode`): `AUTO` packs again when the silhouettes change. `MANUAL` keeps existing placements; `atlas_set_tile` and `atlas_pack` switch to it. `EXTERNAL` uses the pages of an imported model as they are until `atlas_take_over`. All packing goes through `AtlasEngine`. Edits that would make kept tiles collide or leave the page are rejected by `WorkspaceTextureEdits.requireKept` with `tile_collides`.
+- **Whole-layer transform** (`layer_transform`): Moves the layer's meshes and stores a 2×3 affine `LayerTransform` on the layer. Pixels, atlas tile, and texture coordinates stay, and generation does not read the transform.
+- **Painting** (`PaintSpace`): Painting works in the layer's own pixels, at the layer's density.
+- **Image replacement** (`LayerImageReplace`): The layer keeps its canvas rectangle, and its mesh unless `rebuild_mesh` is set. A generated layer is marked so that the next `rig_generate` can mesh it again.
 
-## Split Materialization and Legacy Replay Boundary
+## Splitting Layers
 
-- **Split materialization (`art_primitive`)**: Polygon, connected-component, and front/back depth splits replace the original layer with part layers, migrate user edits onto the parts via regeneration three-way merge, and write a `rig_checkpoint` immediately after `art_primitive`. Generated original meshes write version 2 (`authored` empty; parts participate in future base generation and merges); journal-created non-generated meshes write version 1 (parts carry full user data). Referencing a superseded layer or mesh ID returns an error listing the current replacement IDs.
-- **Legacy replay isolation (`core.legacy`)**: Old journals without checkpoints (legacy static fields, version 1 or authored-payload version 2 `art_primitive`, legacy migration entries `rig_generation_*` / `rig_mesh_activation`, legacy partition entries `canvas_source_partition` / `canvas_depth_split`) are replayed compatibly by `core.legacy` (`ArtPrimitiveReplay`, `ReplayCheckpoints`, `RigGenerationMigration`, `RigGenerationJournal`, `RigGenerationFrames`, `RigGenerationScaffold`, `RigGenerationTextures`, `RigMeshActivation`, `StubTolerance`, `VanishedParent`). Reading and history checkout never rewrite old entries; the first new edit continuing such a journal automatically writes a checkpoint at the end of the old journal, after which replay no longer enters legacy paths (guarded by `LegacyReplayBoundaryTest`).
+- **Polygon, components, and curves** (`source_split_polygon`, `source_split_components`, `source_split_curves`): The pieces replace the layer, each with its own asset and a new mesh that keeps the parent deformer, part, and draw order. Keyforms, deform paths, vertex groups, and glue of the split mesh are not carried over. Hit areas and modifier targets follow to the pieces.
+- **Front and back** (`source_split_depth`): Both slices copy the mesh and its pixels and are welded vertex by vertex. Keyforms, deform paths, vertex groups, and glue go to the back slice.
 
-## Interior Effect Generator
+## Interior Effects
 
-Optional `interiorEffect:<id>` nodes run after the authoring journal and before generated overrides:
+Interior effects work in projects without a modifier stack:
 
-- `NativeInteriorEffect` stores recipes, native blend fields, and physics groups in `rigEdits.interiorEffects`.
-- Existing input parameters are read-only; generated parameters and target mesh axes obey single-owner rules, and recipe edits participate in invalidation.
-- UI and MCP share `interior_put` and `interior_delete`; temporary test poses are not written to the document. Unused owned parameters of disabled or inactive effects are stripped only from export copies.
+- `NativeInteriorEffect` stores the recipe, the baked blend shapes, and the physics groups of one mesh in `rigEdits.interiorEffects`.
+- Existing source parameters are only read; the effect owns the parameters it creates.
+- The UI and MCP share `interior_put` and `interior_delete`. Trying an effect in the editor writes nothing to the document.
+- An effect whose mesh, pixels, or source parameters have changed is not applied, and the export reports it. Parameters that only disabled or inactive effects use are left out of exported copies, never out of the project.
+
+Implementation: [WorkspaceDocument](../../../modules/app-core/src/main/kotlin/io/github/psd2live/project/WorkspaceDocument.kt) · [WorkspacePreviewBuilder](../../../modules/app-core/src/main/kotlin/io/github/psd2live/application/media/WorkspacePreviewBuilder.kt) · [WorkspaceDocumentEdits](../../../modules/app-core/src/main/kotlin/io/github/psd2live/application/commands/WorkspaceDocumentEdits.kt) · [DocumentGenerators](../../../modules/app-core/src/main/kotlin/io/github/psd2live/core/rig/DocumentGenerators.kt) · [GeneratedOverrides](../../../modules/app-core/src/main/kotlin/io/github/psd2live/core/rig/GeneratedOverrides.kt) · [WorkspaceGenerationEdits](../../../modules/app-core/src/main/kotlin/io/github/psd2live/application/edits/WorkspaceGenerationEdits.kt)

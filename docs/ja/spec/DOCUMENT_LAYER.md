@@ -1,100 +1,120 @@
 <!-- lang: zh en ko ja -->
 > [中文](../../zh/spec/DOCUMENT_LAYER.md) · [English](../../en/spec/DOCUMENT_LAYER.md) · [한국어](../../ko/spec/DOCUMENT_LAYER.md) · **日本語**
 
-# ドキュメント層：ジェネレータ、オーバーライド、再構築の不変条件
+# ドキュメント層：状態、構築経路、生成コンテンツ
 
 [ドキュメント目次](../README.md) · [プロジェクト形式](PROJECT_FORMAT.md) · [デフォーマとパラメータ](DEFORMER_AND_PARAMETER_SPEC.md) · [モディファイアと手動編集](MODIFIER_AUTHORING_AND_APPLY.md)
 
-PSD2Live はプロジェクトを「意図＋ユーザーオーバーライド」としてモデル化します。`PuppetModel` は永続状態ではなく、`WorkspaceDocument`（ソース画像、レイヤーオーバーライド、`RigEditOverlay`、設定、メッシュオーバーライド）から決定的な再構築とリプレイによって派生する結果です。
+プロジェクトの実体は `WorkspaceDocument` です。原画、オーサリングリグ、テクスチャアトラス、そしてその上に生成されるすべての設定を含みます。`PuppetModel` は永続状態ではなく、ドキュメントから構築されます。編集はドキュメント自体を変更するため、リプレイする編集ジャーナルはありません。ジャーナルが残るプロジェクトは、開く前に[変換](PROJECT_FORMAT.md#旧-v1--v2-互換性と変換)されます。
+
+## ドキュメントの状態
+
+| 部分 | 内容 |
+| --- | --- |
+| `source` とその上書き | `assets` を参照するソースレイヤーと、レイヤーごとの分類・表示・親・メッシュ設定 |
+| `assets`（`AssetPool`） | すべての画像とベクター描画 |
+| `scene`（`SceneState`） | オーサリングリグ：パーツ、デフォーマ、ArtMesh、パラメータとそのツリー、キーフォーム、グルー、変形パス、頂点グループ、参照画像 |
+| `atlas`（`AtlasState`） | パッキングのモードと設定、アイランド単位の上書き、求解済みレイアウト |
+| `rigEdits`（`RigEditOverlay`） | シーン上に生成される、またはシーンと並んで保持される内容：モディファイアスタック、スケルトン、スイング、シミュレーション、内部造形、生成キーフォームの上書き、モーション、物理、表情、ポーズ |
+| `settings`、`layout` | 生成・書き出し設定、タグ、生成状態、参照レイヤー |
+
+ArtMesh のテクスチャ座標は、アトラスページではなく素材のピクセルを単位とします。そのため、アトラスを再パックしてもシーンは変わりません。
+
+## 構築経路
+
+`WorkspacePreviewBuilder` は次の 3 つの経路のいずれかでモデルを構築します。
+
+| ドキュメント | 経路 |
+| --- | --- |
+| シーンに内容があり、モディファイアのインスタンスがない | `PSD2LivePipeline.buildPreviewFromScene` がシーンをアトラスに対応付けます。`RigBuilder` は実行しません。 |
+| それ以外でモディファイアスタックがある | `RigModifierPipeline` がシーン（メッシュがまだない場合は原画）から土台を構築し、その上でモディファイアを評価します |
+| シーンもスタックもない | `RigBuilder` が原画と設定からリグを生成します |
+
+- **シーンへの追加**：スタックがなく、アトラスが `EXTERNAL` でない場合、最初の経路はシーンにまだ含まれない内容を追加します。まずスケルトン、次にスイング・シミュレーション・内部造形、続いてそれらのキーフォームに対するユーザーの上書き、最後に前髪の上に重ねる透け複製です。
+- **モディファイアスタック**：ステージ、手動編集、適用については[モディファイアと手動編集](MODIFIER_AUTHORING_AND_APPLY.md)を参照してください。`RigModifierPipeline` は `rigEdits` 内のスイング・シミュレーション・内部造形を拒否します。スタックでは、スイングとシミュレーションはモディファイアとして扱います。
+
+## 編集の反映先
+
+- **シーン**：モディファイアのインスタンスがない場合、編集は `SceneMutations` と `SceneCommandApplier` を通じて `scene` を直接変更します。
+- **モディファイアのステージ**：インスタンスがある場合、編集はそれを行ったステージに記録されます。どのモディファイアにも属さない編集はシーンに反映します。
+- **上書き**：スイング・シミュレーション・内部造形が生成するキーフォームの編集は、上書きとして保持します。[生成結果オーバーライド](#生成結果オーバーライド)を参照してください。
+- **透け複製**：`SeeThroughLayers` は前髪の上に重ねる眉と目の複製を構築のたびに作り直します。複製を参照する編集は `generated_copy` で拒否します。
+- **内部造形のあるメッシュ**：静止形状やトポロジーを変える編集を行うと、同じステップで効果を再ベイクします。
 
 ## ボーンスキニング
 
-明示的なスタックでは、編集用の関節と静止空間のウェイトを `rigEdits.skeleton` に保存し、`skeleton.skin` の位置でスキニングを評価します。旧スタックには読み込み時にこのノードを追加します。スタックを持たない文書には以下の従来の再生順序が適用されます。バインド結果から診断と高度なランタイムに渡す折り畳まれた回転ボーンが得られます。
+- **スタックがある場合**：`rigEdits.skeleton` が関節と静止空間ウェイトを保持し、`skeleton.skin` インスタンスがスタック内のどこでジオメトリに作用するかを決めます。このモディファイアより前に作られたスタックには、削除または適用済みでない限り、プロジェクトの読み込み時にインスタンスを追加します。
+- **スタックがない場合**：シーンにボーンがまだ含まれていなければ、`SkeletonRig` がスケルトンをモデルにベイクします。
 
-## コアインフラストラクチャ
+## ジェネレータと所有権
 
-| モジュール / クラス | 場所 | 責務 |
+`DocumentGenerators.graph` は、ドキュメントのジェネレータと、それぞれが読み取るもの・所有するものを一覧にします。スイング・シミュレーション・内部造形の実行順を決め、ユーザーが編集するキーフォームをどのジェネレータが所有するかを示します。何を再構築するかは決めません。オブジェクト名は `document:<部分>`、`rig:<段階>`、`parameter:<id>`、`keyform:<warp|mesh>:<対象>@<パラメータ>` です。
+
+| ノード | 読み取り | 所有 |
 | --- | --- | --- |
-| `ContentHash` | `:format-compile`（MIT） | 各部の正規テキストと IR 値の長さ区切り SHA-256 ハッシュ |
-| `GeneratorGraph` | `:format-compile`（MIT） | ジェネレータの読み書き依存宣言、トポロジカルソート、非循環検証、単一所有者制約 |
-| `GenerationCache` | `:format-compile`（MIT） | 入力内容ハッシュによる LRU キャッシュ。ミス時はロック外で計算 |
-| `ThreeWayMerge` | `:format-compile`（MIT） | キー単位の 3 方向マージ：未変更はジェネレータ追従、ジェネレータ未変更はユーザー値保持、双方競合はユーザー値保持の上で報告 |
-| `DocumentGenerators` | ルート `core` | プロジェクトのジェネレータ依存グラフ登録、無効化範囲計算、オブジェクト単位の出力再利用（`GeneratorReuse`） |
-| `GeneratedOverrides` | ルート `core` | ジェネレータ所有キーフォームへの編集を `generated_override` として捕捉し、全ジェネレータ後に 3 方向マージ |
-| `RigCheckpoint` / `RigRegeneration` | ルート `core` | オーサリング態 Rig の固定点、再生成 3 方向マージ、マージ品質レポート |
-| `MaterializedRigStore` | ルート `project` | リビジョン単位でのオーサリング態 Rig オブジェクトの保存と再利用 |
+| `rig.footprints` | 原画、設定、レイヤー別メッシュ設定 | `rig:footprints` |
+| `rig.scaffold` | `rig:footprints`、レイヤー分類、設定、スケルトン | `rig:scaffold` |
+| `rig.meshes`、またはレイヤー別の `mesh:<layer>` | `rig:scaffold`、レイヤーのピクセル、分類、メッシュ設定 | レイヤーのメッシュ |
+| `rig` | レイヤーのメッシュ、`rig:scaffold`、原画、設定、分類 | `rig:base` |
+| `skeleton` | `rig:base`、スケルトン | `rig:skeleton` |
+| `journal` | `rig:skeleton` | `rig:authored`（ユーザーの編集を含むリグ）。名前は以前の編集ジャーナルに由来します。 |
+| `swing:<id>` | `rig:authored`、スイング設定 | 自身のパラメータと、対象ワープ上のそのキーフォーム |
+| `simulation:<id>` | `rig:authored`、シミュレーション設定とベイク | 自身のパラメータと、ベイク済みメッシュ上のそのキーフォーム |
+| `interiorEffect:<id>` | `rig:authored`、効果設定、ソースパラメータ | 自身のパラメータと、対象メッシュ上のそのキーフォーム |
+| `modifier:<id>` | 直前のステージ、モディファイア設定 | 直近の評価でモディファイアが書き込んだ内容 |
+| `overrides` | 生成されたキーフォーム、上書き記録 | `rig:final` |
+| `seeThrough` | `rig:final`、設定 | `rig:seeThrough` |
+| `physics` | `rig:final`、`rig:seeThrough`、生成パラメータ、物理、スケルトン | `physics` |
+| `motions` | `rig:final`、`rig:seeThrough`、`physics`、モーション、スケルトン | `motions` |
 
-`:format-compile` のフレームワークコンポーネントは MIT ライセンスを維持し、いかなる GPL モジュールにも依存しません。
+- **単一所有者**：2 つのスイングまたはシミュレーションが同じパラメータやキーフォームを主張した場合、先のものが所有し続けます。所有者のいるものを内部造形が主張すると拒否します。後段のモディファイアは、自身が書き換えたものを引き継ぎます。
+- **再利用**：スイング・シミュレーション・内部造形は、自身の設定と、読み取るリグの部分だけに依存します。どちらも変わらなければ、`GeneratorReuse` が前回の出力を再び適用します。
 
-## ジェネレータ依存グラフとリプレイ順
+## 再生成
 
-`DocumentGenerators.graph` はプロジェクト再構築を順序付きノードに分解します（オブジェクト ID 規約：`document:<部>`、`rig:<段階>`、`parameter:<ID>`、`keyform:<warp|mesh>:<対象>@<パラメータ>`）。
-
-| ノード | 主な読み取り | 所有する出力 |
-| --- | --- | --- |
-| `rig.footprints` | ソース画像、設定、レイヤー別メッシュ設定 | `rig:footprints` |
-| `rig.scaffold` | `rig:footprints`、レイヤー分類、設定、スケルトン定義 | `rig:scaffold` |
-| `mesh:<レイヤー>` | `rig:scaffold`、該当レイヤーピクセル、分類、メッシュ設定 | `rig:mesh:<レイヤー>` |
-| `rig` | 各レイヤーメッシュ、`rig:scaffold`、ソース画像、設定、分類 | `rig:base` |
-| `skeleton` | `rig:base`、スケルトン定義 | `rig:skeleton` |
-| `journal` | `rig:skeleton`、オーサリング編集ログ | `rig:authored` |
-| `skeleton.skin` | `rig:authored`、スケルトン定義（ログ配置のボーンバインドメッシュのみ） | 該当メッシュのボーン・ポーズパラメータ上のキーフォーム |
-| `swing:<ID>` | `rig:authored`、該当揺れ設定 | 揺れパラメータおよび対象 Warp 上のキーフォーム |
-| `simulation:<ID>` | `rig:authored`、該当シミュレーション設定とベイク | モードパラメータおよびベイク対象メッシュ上のキーフォーム |
-| `interiorEffect:<ID>` | `rig:authored`、内部造形設定 | 効果パラメータと対象メッシュ軸 |
-| `overrides` | 全生成キーフォーム、オーバーライド記録、ジェネレータ集合 | `rig:final` |
-| `seeThrough` | `rig:final`、透け設定 | `rig:seeThrough`（眉目の透け複製と前髪窓抜き） |
-| `physics` | `rig:final`、`rig:seeThrough`、生成パラメータ、物理・スケルトン設定 | `physics` |
-| `motions` | `rig:final`、`rig:seeThrough`、`physics`、モーション・スケルトン設定 | `motions` |
-
-主な不変条件：
-
-- **単一所有者**：同一パラメータが複数のジェネレータに宣言された場合、先に宣言した側が所有権を保持し、競合はジェネレータが報告します。
-- **トポロジカルリプレイ**：`RigEditOverlay.applyTo` は 2 段階で動作します。まずオーサリング段階（`replayAuthored`）を完了し、次にグラフのトポロジカル順で `skeleton.skin`、揺れ、シミュレーション、内部造形、オーバーライドマージ、透け複製、遅延パネル編集（`finish`）を実行します。
-- **最小無効化集合**：`DocumentGenerators.stale(before, after)` は変更箇所を読み取るノードとその下流のみをマークします。実行時はさらに `GeneratorReuse` がオブジェクト単位の読み取り集合に基づき、未変更ジェネレータの出力パッチを再利用します。
-- **透け複製の境界**：`SeeThroughLayers` は完成 Rig 段階でのみ複製と前髪窓抜きを生成します。複製はオーサリング態 Rig に存在せず、それを参照するドキュメント編集は `generated_copy` で拒否されます。プレビュードラッグ時は `SeeThroughLayers.refresh` で外観を同期します。
-
-## 固定点と再生成マージ
-
-ログのリプレイには安定した基礎生成結果が必要です。生成入力が変化したときやログが閾値に達したとき、システムは固定点（`rig_checkpoint`）を用いて、変化後の基礎 Rig 上で古いログをリプレイする事態を避けます。
-
-- **再生成マージ**：生成設定、レイヤー分類、スケルトン、親/描画順オーバーライド、または分割によって基礎 Rig が変化した（`G → G′`）場合、旧基礎 `G`・新基礎 `G′`・現在オーサリング態 `M` で 3 方向マージ（`RigRegeneration.merge`）を行い、結果と `G′` スナップショットを `rig_checkpoint` に書き込みます。マージ上の問題は `RegenerationQuality` 経由で `workspace_inspect` の `quality.regeneration` に出力されます。コミット前に `workspace_preview_regeneration` で試運転できます。
-- **定期固定点**：生成モデルの初回編集時、および最後の固定点から `RigEditOverlay.CHECKPOINT_INTERVAL`（32）件のログに達した時点で、今回の新規エントリの直前に現在のオーサリング態 Rig の固定点を自動書き込みします。以降の構築は最後の固定点から後続エントリのみをリプレイし、基礎 Rig は再生成しません。
-- **仕上げ段階の不変性**：固定点を経由しても、`generated_override` と遅延パネル編集はログ全体を走査し、全ジェネレータ後に適用されます。
-- **プリセット設定ドラフト**：UI のスライダー、数値欄、トグルは `WorkspaceSettingsIntent.patchSettings` と `WorkspaceSettingsDraft` で連続サンプルを集約し、コミット時に `WorkspaceDraftQueue` とランタイム CAS を経て単一の履歴ノードとして公開します。変更がなければ履歴を追加しません。
+- **スタックなしの `rig_generate`**：原画からリグを生成し、シーンへマージします。既存のメッシュは ID・ジオメトリ・親を保ち、前回の生成後に配置したレイヤーにはメッシュを作成します。画像を差し替えたレイヤーはメッシュを作り直します。生成したパーツ・デフォーマ・パラメータは同じ ID のものを、生成したキーフォームは同じ対象のものを置き換えます。それ以外は残り、参照画像・当たり判定・モーション・物理も残ります。グルー・変形パス・頂点グループ・パラメータリンクは新しいリグのものになるため、手動で作成したものは失われます。
+- **スタックありの `rig_generate`**：メッシュのないレイヤーにメッシュを作成し、まだどのモディファイアも担当していないメッシュに対して、プリセットグループがモディファイアを追加します。
+- **レシピ**：スタックのないプロジェクトで `changes.rig` を変更すると、原画からシーンを作り直します。引き継ぐのは参照画像だけで、シーンの手動編集は引き継ぎません。
+- **分類**：生成済みレイヤーの新しい分類は `pendingClassifications` に保持され、次の `rig_generate` で反映されます。
+- **互換性のために残しているもの**：`rig_update_generation` は受け付けますが何も変更しません。`workspace_inspect` の `quality.regeneration` に検出項目が出ることはありません。
 
 ## 生成結果オーバーライド
 
-- **捕捉規則**：編集対象キーフォームの座標に既定値から外れたジェネレータ所有パラメータが含まれる場合、コミット時に `GeneratedOverrides.capture` が `generated_override` に書き換えます（キャンバスジオメトリ、ベジェ、回転補正、キーフォーム `set`、チャンネルキーフォームに対応）。既定値での編集は静止形状に作用するため通常ログとして記録されます。
-- **書き換え非対応の操作**：子の位置保持編集、生成グリッド点をまたぐコピー/貼り付け、ジェネレータ軸上のキー追加/削除はオーバーライドとして表現できないため、記録時に `GeneratedOverrides.ownedWrites` が拒否します。
-- **パラメータの取り込み**：別オブジェクトで生成パラメータを使う場合、`GeneratedParameterAdoption` がまず現在定義でそのパラメータをログに作成し、以降ドキュメント所有としてジェネレータが流用します。
-- **問題報告**：リプレイ時に未適用となったオーバーライドは `GeneratedOverrideIssue`（`conflict` または `orphaned`、理由は `missing_keyform` / `shape_mismatch` / `superseded`）として記録され、`GeneratedOverrideQuality`（バージョン 4、ドメイン `overrides`）により構造化所見（`GENERATED_OVERRIDE_CONFLICT`、`GENERATED_OVERRIDE_ORPHANED`、`SUPERSEDED_ENTRY_SKIPPED`、`SEE_THROUGH_DROPPED`）へ変換され、インスペクタと `workspace_inspect` の `quality.overrides` に表示されます。
+- **記録**：スイング・シミュレーション・内部造形のパラメータが既定値から外れたキーフォームを編集すると、`generated_override` として `rigEdits.generatorOverrides` に記録します。記録には編集時点の生成形状とユーザーの形状を含みます。ジオメトリ、ベジェハンドル、キーフォームの `set`、不透明度、描画順、色が対象です。モディファイア出力の補正はスタックに保存します。
+- **マージ**：ジェネレータの実行後、`GeneratedOverrides` が制御点・頂点・チャンネル成分ごとに各記録をマージします。ユーザーが変更していない点はジェネレータに従い、ジェネレータが変更していない点はユーザーの値を保ちます。双方が変更した点はユーザーの値を優先し、競合として報告します。
+- **拒否する編集**：`GeneratedOverrides.ownedWrites` は、上書きとして表せない編集を拒否します。子の位置を保つ編集、生成キーフォームからのコピーまたはそこへのコピー、ジェネレータ自身のパラメータへのキーの追加・削除です。
+- **生成パラメータ**：ジェネレータが追加したパラメータは単独では削除できません（`owned_by_generator`）。代わりにジェネレータを削除してください。
+- **報告**：`workspace_inspect` の `quality.overrides` は、`GENERATED_OVERRIDE_CONFLICT`、`GENERATED_OVERRIDE_ORPHANED`（理由は `missing_keyform` または `shape_mismatch`）、前髪の上の複製を作れなかった場合の `SEE_THROUGH_DROPPED` を列挙します。いずれも編集や書き出しを妨げません。
 
-## 決定性・キャッシュ・段階境界
+## 決定性とキャッシュ
 
-- **決定的な ID**：ID 未指定の新規オブジェクトは `StableIds` がリクエスト内容から決定的に導出します（重複時は `_2`、`_3` を付与）。目や唇の変形パスはメッシュ ID とロールから導出し、ランダム UUID は禁止です。
-- **Rig 段階キャッシュ**：`RigBuilder.build` はフットプリント（`footprint`）、骨格、デフォーマ（`deformers`）、顔前傾（`lean`）、レイヤー別メッシュ（`mesh:<レイヤー>`）、チャンネル（`channels`）、唇（`lips`）、バインド済みスケルトン（`bound`）に分かれ、`RigStageCache` が各段階の最小読み取り集合と `RasterDigest` でキャッシュします。
-- **未バインド Rig とスケルトンキャッシュ**：`RigBuilder` はまずキャンバス単位オフセットの未バインド Rig を出力し、その上でスケルトンをベイクしてから、`UvBinding` / `LayerTexture` で現在のアトラスページ UV へ写像します。アトラス配置変更ではスケルトン再ベイクは発生しません。
-- **スケルトン 2 段階キャッシュ**：`SkeletonRig` は読み取り集合ごとに全体ベイク（`BAKE_VERSION = "skeleton-7"`）と単一メッシュスキニング（`SKIN_VERSION = "skin-4"`）をキャッシュし、関節細分化（`SkeletonMeshRefine`）も独立キャッシュします。ARAP は逆 Cuthill-McKee 並べ替えとエンベロープ Cholesky 分解を用い、並列サンプリング後に確定順で書き戻すため、スレッド数に依存しません。
-- **ログ配置のメッシュ**：ボーンバインドされているがログで非ボーンデフォーマ配下に置かれたメッシュ（`SkeletonCanvasSkin`）は、ベイク段階では親付け替えを行わず関節細分化と溶接のみ保持し、ログ後の `skeleton.skin` ノードでキャンバス空間評価して最終親空間へ逆写像します。
-- **モーションと書き出しキャッシュ**：生成モーションはプリセットとスケルトン定義で `GenerationCache` に接続されます。`Moc3Target` は未変更の物理/モーションサイドカーテキストをキャッシュします。エディタプレビューは遅延ストライプ PNG エンコード（`AtlasPage.previewPng`）、書き出しは正規 PNG エンコード（`AtlasPage.png`）を使いますが、デコード後のピクセルは完全一致します。
+- **決定論的 ID**：リクエストが ID を指定せずにリグオブジェクトを作成する場合、`StableIds` がリクエスト自体から ID を導きます。使用済みの ID には `_2`、`_3` などを付けます。同じドキュメントへの同じリクエストは同じ ID になるため、ドライランとそのコミットは一致します。
+- **リグの段階**：`RigBuilder` は段階（`footprint`、`deformers`、`lean`、`mesh`、`channels`、`lips`、`bound`）に分かれて実行されます。`RigStageCache` は各段階が実際に読み取る内容だけをキーとして出力を保持するため、1 つのレイヤーのメッシュ設定を変えると、そのレイヤーのメッシュだけを作り直します。
+- **スケルトン**：スケルトンは、`UvBinding` がリグをアトラスページに対応付ける前にベイクします。そのため、アトラスを再パックしても再ベイクは起きません。`SkeletonRig` は全体のベイクとメッシュごとのスキニングを、`SkeletonMeshRefine` は関節に追加した頂点をキャッシュします。
+- **モディファイアスタック**：`WorkspaceBuildPlanner` が、再構築時にどのモディファイア出力のキャッシュを確認してよいかを決めます。各キャッシュは自身の完全なキーも比較します。
+- **アトラス**：`AtlasBuildCache` は求解・ベイク済みのページを保持します。キーに静止位置・デフォーマ・キーフォーム・パラメータを含まないため、それらを編集してもアトラスは再パックされません。
+- **モーションと書き出し**：`MotionPresets` は生成モーションをスケルトンと設定ごとに、`Moc3Target` は変更のない物理・モーション・表情ファイルをキャッシュします。エディタのプレビューは高速にエンコードした `AtlasPage.previewPng` を、書き出しは `AtlasPage.png` を使い、ピクセルは同一です。
 
 ## レイヤー別サイズ・テクスチャアトラス・ペイント
 
-- **キャンバス矩形とラスターの分離**（`core/LayerSpace.kt`）：キャンバス上の位置は浮動小数点 `rect`、ソース解像度はラスター `W×H` で決まり、ネイティブ密度はその比です。解析・分類・輪郭抽出は `meshTrace = CANVAS` ではキャンバス解像度ビュー（`CanvasDensityLayer`）を読み、`meshTrace = TEXTURE`（新規プロジェクト既定）ではメッシュ輪郭のみ元テクスチャ密度を読みます。サイズ上限（`LayerSizeBudget`）：単一レイヤーのラスターとキャンバスビューは各 ≤ 16 MP、ネイティブ密度は各軸 ≤ 256 px/単位、矩形は各軸 ≥ 0.5 単位。
-- **アトラスレイアウト**（`AtlasLayout`、`project/AtlasArrangement.kt`）：自動配置はドキュメント内容のみで決まる決定的な MaxRects（`RectPack`）を使用します。保存済み配置（`atlasArrangement`）がある場合は競合しないタイルを元の位置に維持し、回転およびメッシュ占有セル単位の配置（`atlas_pack`）に対応します。ドラッグや密度調整で維持対象タイルが押し出される場合、`WorkspaceTextureEdits.requireKept` が `tile_collides` でコミットを拒否します。
-- **レイヤー全体変形**（`layer_transform`）：レイヤーフレーム（境界と `rect`）がピクセルと UV を固定し、2×3 アフィン変換 `LayerTransform` はレイヤーに記録されてオブジェクトモードのジオメトリ記録として表示されます。基礎 Rig の再生成は引き起こしません。
-- **ペイントと画像差し替え**（`core/PaintSpace.kt`、`core/LayerImageReplace.kt`）：ペイントはレイヤー自身のラスター密度空間で行い、キャンバス解像度へダウンサンプリングしません。メッシュ維持のペイントおよび画像差し替えはピクセルのみ置き換えて必要に応じ生成入力を凍結し、既存メッシュ・キーフォーム・バインドを変更しません。
+- **キャンバス矩形とラスタ**（`LayerSpace`）：レイヤーのキャンバス上の位置は浮動小数の `rect` で、ラスタサイズとは独立しています。両者の比がレイヤーの密度です。解析と分類はキャンバス解像度のレイヤー（`CanvasDensityLayer`）を読み取ります。`meshTrace = CANVAS` ではメッシュ輪郭も同様で、新規プロジェクトの既定である `TEXTURE` ではレイヤー自身のピクセルで輪郭をたどります。制限（`LayerSizeBudget`）：ラスタとキャンバスビューは各 16 MP 以下、密度は軸ごとに 256 px/単位以下、矩形は軸ごとに 0.5 単位以上。
+- **アトラスモード**（`AtlasMode`）：`AUTO` はシルエットが変わると再パックします。`MANUAL` は既存の配置を保ち、`atlas_set_tile` と `atlas_pack` はこのモードに切り替えます。`EXTERNAL` は `atlas_take_over` を実行するまで、読み込んだモデルのページをそのまま使います。パッキングはすべて `AtlasEngine` を通ります。維持するタイル同士が衝突する、またはページからはみ出す編集は、`WorkspaceTextureEdits.requireKept` が `tile_collides` で拒否します。
+- **レイヤー全体の変換**（`layer_transform`）：レイヤーのメッシュを移動し、2×3 アフィン `LayerTransform` をレイヤーに保存します。ピクセル、アトラスタイル、テクスチャ座標は変わらず、生成処理はこの変換を読み取りません。
+- **ペイント**（`PaintSpace`）：レイヤー自身のピクセル上で、レイヤーの密度のまま描画します。
+- **画像の差し替え**（`LayerImageReplace`）：レイヤーはキャンバス矩形を保ち、`rebuild_mesh` を指定しない限りメッシュも保ちます。生成済みレイヤーには印を付け、次の `rig_generate` でメッシュを作り直せるようにします。
 
-## 分割のマテリアライズと旧版リプレイ境界
+## レイヤーの分割
 
-- **分割のマテリアライズ（`art_primitive`）**：ポリゴン・連結成分・前後レイヤー分割は元レイヤーをパーツレイヤーへ置換し、再生成 3 方向マージで元メッシュへのユーザー編集をパーツへ移行した上で、`art_primitive` の直後に `rig_checkpoint` を書き込みます。生成由来の元メッシュはバージョン 2 宣言（`authored` 空、パーツは以降の基礎生成とマージに参加）、ログ作成の非生成メッシュはバージョン 1（パーツは完全データを持つユーザーオブジェクト）として記録します。置換済みのレイヤーやメッシュ ID を参照した場合はエラーを返し、現在の代替 ID を列挙します。
-- **旧版リプレイの隔離（`core.legacy`）**：固定点を含まない旧ログ（旧形式静的フィールド、バージョン 1 またはオーサリングデータ付きバージョン 2 の `art_primitive`、旧生成移行記録 `rig_generation_*` / `rig_mesh_activation`、旧分割記録 `canvas_source_partition` / `canvas_depth_split`）は `core.legacy`（`ArtPrimitiveReplay`、`ReplayCheckpoints`、`RigGenerationMigration`、`RigGenerationJournal`、`RigGenerationFrames`、`RigGenerationScaffold`、`RigGenerationTextures`、`RigMeshActivation`、`StubTolerance`、`VanishedParent`）で互換リプレイします。読み込みや履歴切替で旧記録は書き換えず、そのログを引き継ぐ初回編集時に旧ログ末尾へ自動で固定点を書き込み、以降は旧版リプレイ経路に入りません（境界は `LegacyReplayBoundaryTest` で保護）。
+- **ポリゴン・連結成分・曲線**（`source_split_polygon`、`source_split_components`、`source_split_curves`）：分割した各部分が元のレイヤーに置き換わります。それぞれが素材と新しいメッシュを持ち、親デフォーマ・パーツ・描画順を引き継ぎます。元のメッシュのキーフォーム、変形パス、頂点グループ、グルーは引き継ぎません。当たり判定とモディファイアの対象は各部分へ移ります。
+- **前後分割**（`source_split_depth`）：前後のスライスはどちらもメッシュとピクセルを複製し、頂点ごとに溶接します。キーフォーム、変形パス、頂点グループ、グルーは後ろのスライスに移ります。
 
-## 内部造形ジェネレータ
+## 内部造形
 
-任意の `interiorEffect:<id>` ノードはオーサリングログの後、生成結果オーバーライドの前に実行されます。
+内部造形は、モディファイアスタックのないプロジェクトで使います。
 
-- `NativeInteriorEffect` は `rigEdits.interiorEffects` にレシピ、ネイティブブレンドフィールド、物理グループを保存します。
-- 既存の入力パラメータは読み取り専用であり、生成パラメータと対象メッシュ軸は単一所有者規則に従います。レシピ変更は無効化伝播に参加します。
-- UI と MCP は `interior_put` と `interior_delete` を共用し、一時プレビューはドキュメントに書き込みません。無効化または失効した効果の未使用独自パラメータは、書き出し用コピーでのみ整理されます。
+- `NativeInteriorEffect` は 1 つのメッシュのレシピ、ベイク済みブレンドシェイプ、物理グループを `rigEdits.interiorEffects` に保持します。
+- 既存のソースパラメータは読み取るだけで、効果が所有するのは自身が作成したパラメータです。
+- UI と MCP は `interior_put` と `interior_delete` を共用します。エディタで効果を試しても、ドキュメントには何も書き込みません。
+- メッシュ、ピクセル、ソースパラメータのいずれかが変わった効果は適用せず、書き出し時に報告します。無効または失効した効果だけが使うパラメータは書き出しコピーから除きますが、プロジェクトからは除きません。
+
+実装：[WorkspaceDocument](../../../modules/app-core/src/main/kotlin/io/github/psd2live/project/WorkspaceDocument.kt) · [WorkspacePreviewBuilder](../../../modules/app-core/src/main/kotlin/io/github/psd2live/application/media/WorkspacePreviewBuilder.kt) · [WorkspaceDocumentEdits](../../../modules/app-core/src/main/kotlin/io/github/psd2live/application/commands/WorkspaceDocumentEdits.kt) · [DocumentGenerators](../../../modules/app-core/src/main/kotlin/io/github/psd2live/core/rig/DocumentGenerators.kt) · [GeneratedOverrides](../../../modules/app-core/src/main/kotlin/io/github/psd2live/core/rig/GeneratedOverrides.kt) · [WorkspaceGenerationEdits](../../../modules/app-core/src/main/kotlin/io/github/psd2live/application/edits/WorkspaceGenerationEdits.kt)
