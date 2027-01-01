@@ -86,7 +86,7 @@
 
 ## 运行时与风格化
 
-`p2l-runtime`（ABI 1.8）已完成多平台原生 GPU 后端（D3D12 / D3D11 / Metal / OpenGL·ES / Vulkan）、移动端支持与独立预览器 `p2l-player`。后续方向：
+`p2l-runtime`（ABI 1.9）已完成多平台原生 GPU 后端（D3D12 / D3D11 / Metal / OpenGL·ES / Vulkan）、移动端支持与独立预览器 `p2l-player`。后续方向：
 
 - [ ] 【后续】**引擎绑定与示例生态**（p2lrt · 深化）：补充 Unity、Godot、Web 与移动端集成示例工程及性能基准参考。
 - [ ] 【后续】**flipbook 动图纹理集**（兼容 / p2lrt · 全新）：运行时播放帧动画，Cubism 降级为多网格切换。

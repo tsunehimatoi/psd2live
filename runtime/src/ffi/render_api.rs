@@ -3,7 +3,7 @@
 
 use super::{write_all, Handle, RENDER_KEEP, RENDER_STRAIGHT};
 use crate::hit::{AlphaMask, DEFAULT_ALPHA_THRESHOLD};
-use crate::rig::TextureKind;
+use crate::rig::{Rig, TextureKind};
 use std::ffi::c_char;
 use std::ptr;
 
@@ -22,6 +22,17 @@ pub unsafe extern "C" fn p2l_render_commands(handle: *const Handle, out: *mut i3
 
 // --- software rendering ---
 
+/// The matrix a render function got as [transform], `[a, b, c, d, tx, ty]`; null fits [rig]'s canvas into
+/// [width] x [height] pixels from the top left corner.
+pub(super) unsafe fn canvas_to_image(rig: &Rig, width: u32, height: u32, transform: *const f32) -> crate::render::Affine {
+    if transform.is_null() {
+        let scale = (width as f32 / rig.canvas.width).min(height as f32 / rig.canvas.height);
+        return crate::render::Affine::scale_and_offset(scale, 0.0, 0.0);
+    }
+    let t = std::slice::from_raw_parts(transform, 6);
+    crate::render::Affine { a: t[0], b: t[1], c: t[2], d: t[3], tx: t[4], ty: t[5] }
+}
+
 /// Draws the last evaluation into [rgba], [width] x [height] RGBA8 pixels, rows top first, by the drawing rules
 /// the header states. [transform] maps canvas pixels to image pixels as [a, b, c, d, tx, ty] (x' = a x + b y + tx,
 /// y' = c x + d y + ty); null fits the canvas into the image from its top left corner. [flags]: RENDER_STRAIGHT for
@@ -36,13 +47,7 @@ pub unsafe extern "C" fn p2l_render(handle: *mut Handle, rgba: *mut u8, width: u
     with_mut!(handle, false, |h_| {
         let model = &h_.model;
         let rig = &model.rig;
-        let transform = if transform.is_null() {
-            let scale = (w as f32 / rig.canvas.width).min(h as f32 / rig.canvas.height);
-            crate::render::Affine { a: scale, b: 0.0, c: 0.0, d: scale, tx: 0.0, ty: 0.0 }
-        } else {
-            let t = std::slice::from_raw_parts(transform, 6);
-            crate::render::Affine { a: t[0], b: t[1], c: t[2], d: t[3], tx: t[4], ty: t[5] }
-        };
+        let transform = canvas_to_image(rig, width, height, transform);
         let textures: Vec<Option<&crate::png::Image>> = (0..rig.textures.len())
             .map(|p| {
                 h_.textures[p].as_ref().or_else(|| {
