@@ -26,6 +26,9 @@ import kotlinx.serialization.json.jsonPrimitive
 internal class LegacyGeneratedMeshes private constructor(private val meshes: Map<String, JsonObject>, private val ids: Map<String, String>) {
 	val isEmpty: Boolean get() = meshes.isEmpty() && ids.isEmpty()
 
+	/** Whether the project keeps the meshes its edits were made on, so that today's mesher cannot change them. */
+	val keepsMeshes: Boolean get() = meshes.isNotEmpty()
+
 	/** [rig], generated without deformers, with the meshes and IDs the project keeps. */
 	fun applyTo(rig: BuiltRig, analysis: PipelineAnalysis): BuiltRig {
 		val drawables = rig.puppet.drawables.map { drawable ->

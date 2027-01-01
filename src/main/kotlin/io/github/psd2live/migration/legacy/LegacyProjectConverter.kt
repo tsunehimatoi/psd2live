@@ -155,6 +155,8 @@ data class LegacyConversionResult(
 	val backupFile: Path?,
 	val sourceContainerVersion: Int,
 	val reasons: List<String>,
+	/** The edits that could not be kept: their mesh has other vertices now. */
+	val skippedEdits: List<String> = emptyList(),
 )
 
 /**
@@ -166,6 +168,7 @@ data class LegacyConversionResult(
  * `atlasArrangement`, `TexturePin`, `modifier_rasters`) into clean `(AssetPool, SceneState, AtlasState)` v3.
  */
 internal object LegacyProjectConverter {
+	private val logger = System.getLogger("io.github.psd2live.migration.legacy.LegacyProjectConverter")
 	private const val LEGACY_ATLAS_ARRANGEMENT_KEY = "atlasArrangement"
 
 	/** Inspects [archivePath] read-only to decide whether explicit one-shot conversion is required. */
@@ -331,12 +334,13 @@ internal object LegacyProjectConverter {
 		}
 		progress(0.2f)
 
+		val skippedEdits = ArrayList<String>()
 		val tempWorkspace = Files.createTempDirectory("psd2live-legacy-conv-")
 		try {
 			val store = WorkspaceStore(tempWorkspace.resolve("store"))
 			val extracted = LegacyArchiveReader.open(normalized).use { reader ->
 				checkCancelled()
-				val clean = convertRawSnapshot(reader, path, checkCancelled) { frac ->
+				val clean = convertRawSnapshot(reader, path, checkCancelled, skippedEdits::add) { frac ->
 					progress(0.2f + frac * 0.6f)
 				}
 				val origPath = reader.readOriginalSource()?.let { (entryName, bytes) ->
@@ -390,6 +394,7 @@ internal object LegacyProjectConverter {
 			runCatching { ProjectArchive.deleteTemporaryDirectory(tempWorkspace) }
 		}
 
+		skippedEdits.forEach { logger.log(System.Logger.Level.WARNING, "Left out of the converted project: $it") }
 		progress(1f)
 		return LegacyConversionResult(
 			converted = true,
@@ -398,6 +403,7 @@ internal object LegacyProjectConverter {
 			backupFile = backupFile,
 			sourceContainerVersion = report.containerVersion,
 			reasons = report.reasons,
+			skippedEdits = skippedEdits,
 		)
 	}
 
@@ -557,6 +563,7 @@ internal object LegacyProjectConverter {
 		reader: LegacyArchiveReader,
 		path: ProjectMigrationPath,
 		checkCancelled: () -> Unit,
+		skipped: (String) -> Unit = {},
 		progress: (Float) -> Unit,
 	): WorkspaceDocument {
 		checkCancelled()
@@ -737,7 +744,7 @@ internal object LegacyProjectConverter {
 				val decoded = decodeLegacyCheckpoint(authoredIdx, reader)
 					?: throw IllegalStateException("Failed to decode legacy rig_checkpoint at journal #$cpIdx")
 				decoded.authored.rig.modifierRasterAssets.forEach { modifierTileArt.putIfAbsent(it.tile, it) }
-				LegacyJournalReplay.replay(decoded.authored, rawJournal, cpIdx + 1, panel, checkCancelled)
+				LegacyJournalReplay.replay(decoded.authored, rawJournal, cpIdx + 1, panel, checkCancelled = checkCancelled)
 			} else {
 				reader.readHeadMaterializedRigIndex()?.let { matIndex ->
 					decodeLegacyCheckpoint(matIndex, reader)?.let { decoded ->
@@ -817,8 +824,13 @@ internal object LegacyProjectConverter {
 			)
 			val hasEdits = hasLegacyPuppetEdits(rawRig) || rawJournal.any(LegacyJournalReplay::changesRig)
 			val generatedMeshes = LegacyGeneratedMeshes.of(rawRig, rawJournal)
-			fun edited(rig: BuiltRig): AuthoredRig = LegacyJournalReplay.replay(
-				AuthoredRig(rig.copy(puppet = applyLegacyRigEdits(rig.puppet, rawRig, panel))), rawJournal, panel = panel, checkCancelled = checkCancelled)
+			// Without stored meshes an edit may have been made on a mesh that the generator no longer makes.
+			val drifted = LegacyDriftedEdits().takeIf { !generatedMeshes.keepsMeshes && cpIdx < 0 }
+			fun edited(rig: BuiltRig): AuthoredRig {
+				val listed = AuthoredRig(rig.copy(puppet = applyLegacyRigEdits(rig.puppet, rawRig, panel, drifted)))
+				return LegacyJournalReplay.replay(listed, rawJournal, panel = panel, drifted = drifted, checkCancelled = checkCancelled)
+					.also { drifted?.skipped?.forEach(skipped) }
+			}
 			val changed = hasEdits || !generatedMeshes.isEmpty || deletedAfterEdits.isNotEmpty()
 			val earlier = if (recomputes) evalConfig else beforeEdits(evalConfig, rawJournal)
 			when {
@@ -1090,7 +1102,7 @@ internal object LegacyProjectConverter {
 					val base = imported()
 					AuthoredRig(base.copy(puppet = applyLegacyRigEdits(base.puppet, rawRig, panel)))
 				}
-				return LegacyJournalReplay.replay(start, rawJournal, cpIdx + 1, panel, checkCancelled)
+				return LegacyJournalReplay.replay(start, rawJournal, cpIdx + 1, panel, checkCancelled = checkCancelled)
 			}
 			val finishedRig = finished(
 				authored = decodedMaterializedRig?.let(::stored) ?: edited(),
@@ -1378,6 +1390,7 @@ internal object LegacyProjectConverter {
 		initial: PuppetModel,
 		rawRig: JsonObject,
 		panel: LegacyPanelEdits? = null,
+		drifted: LegacyDriftedEdits? = null,
 	): PuppetModel {
 		var puppet = initial
 		val deletedParams = (rawRig["deletedParameterIds"] as? JsonArray).orEmpty()
@@ -1437,7 +1450,8 @@ internal object LegacyProjectConverter {
 				)
 			}
 			if (coord.isNotEmpty() && (geo != null || ch != null)) {
-				puppet = applyKeyformSet(puppet, RigKeyformSetEdit(target, coord, geo, ch))
+				val edit = RigKeyformSetEdit(target, coord, geo, ch)
+				puppet = drifted?.apply(puppet, edit) ?: applyKeyformSet(puppet, edit)
 			}
 		}
 		val kfCopies = (rawRig["keyformCopies"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
@@ -1448,7 +1462,8 @@ internal object LegacyProjectConverter {
 			val dstCoord = (obj["destinationCoordinate"] as? JsonObject).orEmpty().mapValues { it.value.jsonPrimitive.floatOrNull ?: 0f }
 			val channels = (obj["channels"] as? JsonArray)?.mapNotNull { it.jsonPrimitive.contentOrNull }?.takeIf { it.isNotEmpty() }
 			if (srcCoord.isNotEmpty() && dstCoord.isNotEmpty()) {
-				puppet = applyKeyformCopy(puppet, RigKeyformCopyEdit(srcTarget, srcCoord, dstTarget, dstCoord, channels))
+				val edit = RigKeyformCopyEdit(srcTarget, srcCoord, dstTarget, dstCoord, channels)
+				puppet = drifted?.apply(puppet, edit) ?: applyKeyformCopy(puppet, edit)
 			}
 		}
 		val kfDeletes = (rawRig["keyformDeletes"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }

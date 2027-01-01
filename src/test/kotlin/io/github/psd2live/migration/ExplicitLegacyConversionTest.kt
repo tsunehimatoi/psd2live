@@ -871,6 +871,34 @@ class ExplicitLegacyConversionTest {
 		}
 	}
 
+	/** Without stored meshes an edit per vertex cannot be told from one on a mesh that is made otherwise now. */
+	@Test
+	fun anEditOfAMeshMadeOtherwiseNowIsLeftOutAndReported() = runBlocking<Unit> {
+		val head = Characters.head(physics = false)
+		val mesh = generatedHead().rig.puppet.drawables.first().id.raw
+		fun moved(channels: String) = """{"op":"set","target":"mesh:$mesh","key":{"P":1},"geometry":{"positionDeltas":[1,1,1,1]}$channels}"""
+		val edits = journal(
+			moved(""","channels":{"opacity":0.25}"""), """{"op":"canvas_geometry","kind":"mesh","id":"$mesh","key":{},"points":[1,1,2,2]}""",
+			"""{"op":"vertex_group_put","target":"mesh:$mesh","name":"Pin","kind":"pin","weights":[1,1]}""",
+			"""{"op":"structure","edits":[{"action":"rename","kind":"mesh","id":"$mesh","name":"Kept"}]}""")
+		val lists = buildJsonObject {
+			put("parameters", journal("""{"id":"P","name":"P","min":0,"max":1,"default":0,"created":true}"""))
+			put("keyformSets", journal("""{"target":{"kind":"ART_MESH","id":"$mesh"},"coordinate":{"P":1},"geometry":{"positionDeltas":[1,1,1,1]}}"""))
+		}
+		val archive = oldProject("drifted", head, edits, rig = mapOf("core" to lists))
+		val repo = ProjectRepository(writeHeadCache = false)
+		val result = ProjectMigrationGateway.convertLegacyArchive(archive, keepBackup = false, repository = repo)
+		assertEquals(listOf("a keyform", "journal entry #0 (set)", "journal entry #1 (canvas_geometry)", "journal entry #2 (vertex_group_put)"),
+			result.skippedEdits.map { it.substringBefore(" of mesh $mesh") })
+		val drawable = repo.open(archive).use { SceneStateMapper.toPuppetModel(it.history.head().snapshot.scene) }.drawables.single { it.id.raw == mesh }
+		assertEquals("Kept", drawable.name)
+		assertTrue(drawable.channelGrids.gridsByChannel.isNotEmpty(), "the opacity recorded with the offsets")
+		// A project that keeps its meshes cannot drift, so there the same edit is an error.
+		val seed = journal("""{"op":"rig_mesh_seed","layer_id":"none","mesh":{"layer_id":"none"}}""")
+		val failure = assertFailsWith<IllegalStateException> { opened(oldProject("seeded", head, JsonArray(seed + edits.drop(1)))) }
+		assertTrue("#1 (op=canvas_geometry)" in failure.message!! && "4.1.4" in failure.message!!, failure.message)
+	}
+
 	/** A swing's parameter that its author moved into a folder of their own stays there. */
 	@Test
 	fun aGeneratedParameterStaysInTheFolderItWasMovedTo() = runBlocking<Unit> {

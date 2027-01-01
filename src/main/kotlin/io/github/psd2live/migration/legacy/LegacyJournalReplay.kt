@@ -77,6 +77,7 @@ internal object LegacyJournalReplay {
 		journal: List<JsonObject>,
 		startIndex: Int = 0,
 		panel: LegacyPanelEdits? = null,
+		drifted: LegacyDriftedEdits? = null,
 		checkCancelled: () -> Unit = {},
 	): AuthoredRig {
 		for (index in startIndex until journal.size) if (op(journal[index]) == LegacyCreatedObjects.MESH) {
@@ -92,7 +93,7 @@ internal object LegacyJournalReplay {
 		val layers = carry(start.layerIdByDrawableId.mapValues { (mesh, layer) -> layer to (mesh in followers) }, journal, startIndex) { (layer, _) -> layer to true }
 		return AuthoredRig(
 			start.copy(
-				puppet = replay(start.puppet, journal, startIndex, panel, checkCancelled),
+				puppet = replay(start.puppet, journal, startIndex, panel, drifted, checkCancelled),
 				layerIdByDrawableId = layers.mapValues { it.value.first },
 				pageByDrawableId = carry(start.pageByDrawableId, journal, startIndex),
 				sourceBoundsByDrawableId = carry(start.sourceBoundsByDrawableId, journal, startIndex),
@@ -106,6 +107,7 @@ internal object LegacyJournalReplay {
 		journal: List<JsonObject>,
 		startIndex: Int = 0,
 		panel: LegacyPanelEdits? = null,
+		drifted: LegacyDriftedEdits? = null,
 		checkCancelled: () -> Unit = {},
 	): PuppetModel {
 		var puppet = model
@@ -122,7 +124,8 @@ internal object LegacyJournalReplay {
 			} catch (cancelled: CancellationException) {
 				throw cancelled
 			} catch (failure: Exception) {
-				throw unreadable(index, op, failure)
+				puppet = drifted?.remaining(puppet, entry, index, failure)?.fold(puppet) { model, rest -> apply(model, rest, panel) }
+					?: throw unreadable(index, op, failure)
 			}
 		}
 		return puppet
