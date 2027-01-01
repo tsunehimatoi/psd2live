@@ -212,7 +212,7 @@ MCP 엔드포인트는 「**도구 노출 형태(Shape)**」와 「**기능 범�
 | --- | --- |
 | `module_catalog` | 읽기 전용(프로젝트 미오픈 가능): 전체 부위, 기본 알고리즘, 조합 모듈 및 수치 범위 조회. 프로젝트가 열려 있으면 `modern`, 활성 상태, 실측/추정 비용, `eye_structure`(`sourceStamp` 포함) 추가 반환 |
 | `settings_update` | 자동 Rig, 메시(`meshUnits`, `meshTrace`, `meshWrap`, `meshAlphaCoverage` 포함), 텍스처 업스케일, 물리, 모션, 내보내기 설정 갱신. `rigTuning` 및 `rig`(`bases`/`modules`/`moves`/`eyeParts`) 필드 단위 병합 지원 |
-| `rig_update_generation` | 현재 프로그램 생성기로 기존 체크포인트와 저작 Rig를 삼자 병합해 구조 차이를 복구하고 새 체크포인트 추가(가져온 CMO3 모델은 거부) |
+| `rig_update_generation` | 호환성을 위해 유지하며 아무것도 바꾸지 않습니다. 모디파이어 스택이 있는 프로젝트와 가져온 CMO3 모델에서는 거부됩니다. 대신 `rig_generate`를 사용하세요. |
 | `modifier_catalog` / `modifier_plan` / `modifier_stack` / `modifier_apply_plan` | 등록된 알고리즘/프리셋 그룹/`baselines`/`presets` 조회; 추가 항목 읽기 전용 계획(물리/모션/시뮬레이션 프리셋 지원); 현재 스택·기여·`owned_keyforms`·`override_issues`·`organization` 조회; `modifier_apply`(`scope: prefix | selected`) 영향 읽기 전용 미리보기 |
 | `modifier_convert` / `modifier_initialize` | 기존 프로젝트를 명시적 모디파이어 스택으로 변환(모델 및 내보내기 동치 검증 수행, 불일치 시 `modifier_conversion_mismatch`), 또는 빈 스택에서 원본 이미지 가져오기 초기화(`modifiers` + 선택 `preset`) |
 | `modifier_add` / `modifier_add_group` / `modifier_update` / `modifier_enable` / `modifier_move` / `modifier_organize` / `modifier_remove` | 명시적 모디파이어 스택 인스턴스, 설정, 활성/비활성, 평가 순서, 폴더 정리(평가 순서 미변경), 제거(휴면 덮어쓰기 유지 및 ID 은퇴) 편집 |

@@ -397,6 +397,9 @@ namespace PSD2Live.Runtime
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         public static extern uint p2l_expressions_playing(IntPtr rig, uint[] @out, uint capacity);
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        [return: MarshalAs(UnmanagedType.I1)]
+        public static extern bool p2l_set_expression_priority(IntPtr rig, uint index, uint priority);
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         public static extern uint p2l_hit_area_count(IntPtr rig);
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         public static extern IntPtr p2l_hit_area_id(IntPtr rig, uint index);

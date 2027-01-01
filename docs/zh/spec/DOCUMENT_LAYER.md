@@ -1,100 +1,120 @@
 <!-- lang: zh en ko ja -->
 > **中文** · [English](../../en/spec/DOCUMENT_LAYER.md) · [한국어](../../ko/spec/DOCUMENT_LAYER.md) · [日本語](../../ja/spec/DOCUMENT_LAYER.md)
 
-# 文档层：生成器、覆盖与重建不变量
+# 文档层：状态、构建路径与生成内容
 
 [文档目录](../../README.md) · [工程格式](PROJECT_FORMAT.md) · [变形器与参数](DEFORMER_AND_PARAMETER_SPEC.md) · [修改器与手工编辑](MODIFIER_AUTHORING_AND_APPLY.md)
 
-PSD2Live 将工程建模为“意图 + 用户覆盖”。`PuppetModel` 不是持久状态，而是由 `WorkspaceDocument`（源图、图层覆盖、`RigEditOverlay`、设置与网格覆盖）经确定性重建与重放得到的派生结果。
+工程即其 `WorkspaceDocument`：原画、作者态 Rig、纹理集，以及在其上生成的一切内容的设置。`PuppetModel` 不是持久状态，而是由文档构建。编辑直接修改文档本身，因此没有需要重放的编辑日志。仍含日志的工程须先[转换](PROJECT_FORMAT.md#旧版-v1--v2-兼容与转换)才能打开。
+
+## 文档状态
+
+| 部分 | 内容 |
+| --- | --- |
+| `source` 及其覆盖 | 引用 `assets` 的源图层，以及用户为各图层设置的分类、可见性、父级与网格设置 |
+| `assets`（`AssetPool`） | 全部图片与矢量绘图 |
+| `scene`（`SceneState`） | 作者态 Rig：部件、变形器、ArtMesh、参数及其树、关键形、胶水、变形路径、顶点组与参考图 |
+| `atlas`（`AtlasState`） | 打包模式与配置、逐岛覆盖以及求解后的布局 |
+| `rigEdits`（`RigEditOverlay`） | 在场景上生成或与场景并存的内容：修改器栈、骨架、摆动、模拟、内部造型、对生成关键形的覆盖、动作、物理、表情与姿势 |
+| `settings`、`layout` | 生成与导出设置；标签、生成状态与参考图层 |
+
+ArtMesh 的纹理坐标以其素材的像素为单位，而非纹理集页面的像素，因此重新打包纹理集不会改变场景。
+
+## 构建路径
+
+`WorkspacePreviewBuilder` 按以下三种路径之一构建模型：
+
+| 文档 | 路径 |
+| --- | --- |
+| 场景有内容且没有修改器实例 | `PSD2LivePipeline.buildPreviewFromScene` 将场景映射到纹理集，不运行 `RigBuilder` |
+| 其他带修改器栈的情况 | `RigModifierPipeline` 以场景为基础（场景尚无网格时以源图为基础），并在其上求值各修改器 |
+| 既无场景也无修改器栈 | `RigBuilder` 根据源图与设置生成 Rig |
+
+- **对场景的补充**：没有修改器栈且纹理集不是 `EXTERNAL` 时，第一条路径会补上场景中尚未包含的内容：先是骨架，然后是摆动、模拟与内部造型，再是用户对其关键形的覆盖，最后是叠在刘海之上的透发复制件。
+- **修改器栈**：其阶段、手动编辑与应用见[修改器与手工编辑](MODIFIER_AUTHORING_AND_APPLY.md)。`RigModifierPipeline` 不接受 `rigEdits` 中的摆动、模拟与内部造型；在修改器栈中，摆动与模拟本身就是修改器。
+
+## 编辑的去向
+
+- **场景**：没有修改器实例时，编辑通过 `SceneMutations` 与 `SceneCommandApplier` 直接修改 `scene`。
+- **修改器阶段**：有修改器实例时，编辑记录在其所在的阶段；不属于任何修改器的部分写入场景。
+- **覆盖**：对摆动、模拟或内部造型所生成关键形的编辑保存为覆盖，见[生成结果覆盖](#生成结果覆盖)。
+- **透发复制件**：`SeeThroughLayers` 在每次构建时重新生成刘海之上的眉眼复制件。引用复制件的编辑以 `generated_copy` 拒绝。
+- **带内部造型的网格**：编辑改变此类网格的静止形状或拓扑时，会在同一步中重新烘焙该效果。
 
 ## 骨骼蒙皮
 
-显式修改器栈把可编辑关节和静止空间权重保存在 `rigEdits.skeleton`，由 `skeleton.skin` 的位置决定何时蒙皮。旧栈在读取时补入节点，无栈工程沿用下文的历史回放顺序。绑定结果提供质检数据以及高级运行时导出所需的折叠旋转骨。
+- **有修改器栈**：`rigEdits.skeleton` 保存关节与静止空间权重，`skeleton.skin` 实例决定它们在栈中的何处作用于几何。早于该修改器的栈会在加载工程时获得此实例，除非它已被移除或应用。
+- **没有修改器栈**：`SkeletonRig` 将骨架烘焙到模型中，除非场景已包含其骨骼。
 
-## 核心基础设施
+## 生成器与所有权
 
-| 模块 / 类 | 位置 | 职责 |
-| --- | --- | --- |
-| `ContentHash` | `:format-compile`（MIT） | 各部分规范文本与 IR 值的 SHA-256 哈希，按长度分隔 |
-| `GeneratorGraph` | `:format-compile`（MIT） | 生成器读写依赖声明、拓扑排序、无环校验与单拥有者约束 |
-| `GenerationCache` | `:format-compile`（MIT） | 按输入内容哈希缓存的 LRU；未命中时在锁外计算 |
-| `ThreeWayMerge` | `:format-compile`（MIT） | 逐键三方合并：未改项随生成器，生成器未变项保留用户值，双边冲突保留用户值并报告 |
-| `DocumentGenerators` | 根项目 `core` | 登记工程生成器依赖图、计算失效范围与对象级输出复用（`GeneratorReuse`） |
-| `GeneratedOverrides` | 根项目 `core` | 将生成器拥有的关键形编辑捕获为 `generated_override`，在全部生成器后三方合并 |
-| `RigCheckpoint` / `RigRegeneration` | 根项目 `core` | 作者态 Rig 固化点、再生成三方合并与合并质量报告 |
-| `MaterializedRigStore` | 根项目 `project` | 按修订保存和复用作者态 Rig 对象 |
+`DocumentGenerators.graph` 列出文档的各个生成器及其读取与拥有的对象。它给出摆动、模拟与内部造型的运行顺序，并指明用户所编辑的关键形归哪个生成器所有；它不决定需要重建哪些内容。对象命名为 `document:<部分>`、`rig:<阶段>`、`parameter:<id>` 与 `keyform:<warp|mesh>:<目标>@<参数>`。
 
-`:format-compile` 中的框架组件保持 MIT 许可，不依赖任何 GPL 模块。
-
-## 生成器依赖图与重放顺序
-
-`DocumentGenerators.graph` 将工程重建拆分为有序节点（对象 ID 约定：`document:<部分>`、`rig:<阶段>`、`parameter:<ID>`、`keyform:<warp|mesh>:<目标>@<参数>`）：
-
-| 节点 | 主要读取 | 拥有输出 |
+| 节点 | 读取 | 拥有 |
 | --- | --- | --- |
 | `rig.footprints` | 源图、设置、逐层网格设置 | `rig:footprints` |
-| `rig.scaffold` | `rig:footprints`、图层分类、设置、骨架定义 | `rig:scaffold` |
-| `mesh:<图层>` | `rig:scaffold`、该层像素、分类与网格设置 | `rig:mesh:<图层>` |
-| `rig` | 各层网格、`rig:scaffold`、源图、设置、分类 | `rig:base` |
-| `skeleton` | `rig:base`、骨架定义 | `rig:skeleton` |
-| `journal` | `rig:skeleton`、作者编辑日志 | `rig:authored` |
-| `skeleton.skin` | `rig:authored`、骨架定义（仅日志安放的骨骼绑定网格） | 对应网格在骨骼与姿态参数上的关键形 |
-| `swing:<ID>` | `rig:authored`、该摆动配置 | 摆动参数及目标 Warp 上的关键形 |
-| `simulation:<ID>` | `rig:authored`、该模拟配置与烘焙 | 模式参数及烘焙网格上的关键形 |
-| `interiorEffect:<ID>` | `rig:authored`、内部造型配置 | 效果参数与目标网格轴 |
-| `overrides` | 全部生成关键形、覆盖记录与生成器集合 | `rig:final` |
-| `seeThrough` | `rig:final`、透发设置 | `rig:seeThrough`（眉眼透发复制件与刘海开窗） |
-| `physics` | `rig:final`、`rig:seeThrough`、生成参数、物理与骨架设置 | `physics` |
-| `motions` | `rig:final`、`rig:seeThrough`、`physics`、动作与骨架设置 | `motions` |
+| `rig.scaffold` | `rig:footprints`、图层分类、设置、骨架 | `rig:scaffold` |
+| `rig.meshes`，或逐层的 `mesh:<layer>` | `rig:scaffold`、图层像素、分类、网格设置 | 图层网格 |
+| `rig` | 图层网格、`rig:scaffold`、源图、设置、分类 | `rig:base` |
+| `skeleton` | `rig:base`、骨架 | `rig:skeleton` |
+| `journal` | `rig:skeleton` | `rig:authored`，即包含用户编辑的 Rig。名称沿用自过去的编辑日志。 |
+| `swing:<id>` | `rig:authored`、摆动设置 | 其参数及目标曲面变形器上的对应关键形 |
+| `simulation:<id>` | `rig:authored`、模拟设置与烘焙 | 其参数及已烘焙网格上的对应关键形 |
+| `interiorEffect:<id>` | `rig:authored`、效果设置、源参数 | 其参数及目标网格上的对应关键形 |
+| `modifier:<id>` | 前一阶段、修改器设置 | 该修改器在上次求值中写入的内容 |
+| `overrides` | 生成的关键形、覆盖记录 | `rig:final` |
+| `seeThrough` | `rig:final`、设置 | `rig:seeThrough` |
+| `physics` | `rig:final`、`rig:seeThrough`、生成的参数、物理、骨架 | `physics` |
+| `motions` | `rig:final`、`rig:seeThrough`、`physics`、动作、骨架 | `motions` |
 
-关键不变式：
+- **唯一所有者**：两个摆动或模拟声明同一参数或关键形时，先声明者保留所有权。内部造型声明已有所有者的对象时会被拒绝。靠后的修改器接管其改写的内容。
+- **复用**：摆动、模拟或内部造型只依赖自身设置与其读取的 Rig 部分。两者均未变化时，`GeneratorReuse` 直接复用上次的输出。
 
-- **单拥有者**：同一参数若被多个生成器声明，先声明者保留拥有权，冲突由生成器报告。
-- **拓扑重放**：`RigEditOverlay.applyTo` 分两阶段运行——先完成作者态阶段（`replayAuthored`），再按图拓扑顺序执行 `skeleton.skin`、摆动、模拟、内部造型、覆盖合并、透发复制件与延后面板编辑（`finish`）。
-- **最小失效集**：`DocumentGenerators.stale(before, after)` 只标记读取了变化部分的节点及其下游；运行时另由 `GeneratorReuse` 按对象级读取集复用未变生成器的输出补丁。
-- **透发复制件边界**：`SeeThroughLayers` 只在成品 Rig 阶段生成复制件与刘海开窗；复制件不在作者态 Rig 中，引用它的文档编辑以 `generated_copy` 拒绝，预览拖拽通过 `SeeThroughLayers.refresh` 同步外观。
+## 再次生成
 
-## 固化点与再生成合并
-
-日志重放要求基础生成结果稳定。当生成输入变化或日志增长到阈值时，系统通过固化点（`rig_checkpoint`）避免在变化后的基础 Rig 上重放旧日志：
-
-- **再生成合并**：生成设置、图层分类、骨架、父级/绘制顺序覆盖或拆分改变了基础 Rig（`G → G′`）时，以旧基础 `G`、新基础 `G′` 与当前作者态 `M` 做三方合并（`RigRegeneration.merge`），将结果与 `G′` 快照写入 `rig_checkpoint`。合并问题通过 `RegenerationQuality` 进入 `workspace_inspect` 的 `quality.regeneration`。提交前可用 `workspace_preview_regeneration` 试运行。
-- **周期固化**：生成的模型在首次编辑时，以及最后一个固化点之后达到 `RigEditOverlay.CHECKPOINT_INTERVAL`（32）条日志时，自动在本次新条目之前写入当前作者态 Rig 的固化点。后续构建从最后一个固化点直接重放其后条目，不重新生成基础 Rig。
-- **收尾阶段不变**：无论是否经过固化点，`generated_override` 与延后面板编辑仍扫描整条日志并在全部生成器之后应用。
-- **预设设置草稿**：UI 滑块、数值框与开关通过 `WorkspaceSettingsIntent.patchSettings` 和 `WorkspaceSettingsDraft` 合并连续采样，提交时经 `WorkspaceDraftQueue` 与运行时 CAS 发布单个历史节点；无变化不追加历史。
+- **无修改器栈时的 `rig_generate`**：根据源图生成 Rig 并合并到场景。已有网格保留其 ID、几何与父级；上次生成之后放置的图层获得网格；图像已被替换的图层重新生成网格。生成的部件、变形器与参数替换同 ID 的对象，生成的关键形替换同一目标的关键形；其余的予以保留，参考图、判定区域、动作与物理也予以保留。胶水、变形路径、顶点组与参数联动取自新 Rig，因此手动创建的会丢失。
+- **有修改器栈时的 `rig_generate`**：为没有网格的图层生成网格，并由预设组为尚无修改器覆盖的网格添加修改器。
+- **配方**：在没有修改器栈的工程中修改 `changes.rig` 会根据源图重新构建场景，仅保留参考图，不保留对场景的手动编辑。
+- **分类**：已生成图层的新分类保存在 `pendingClassifications` 中，待下次 `rig_generate` 时生效。
+- **为兼容而保留**：`rig_update_generation` 仍可调用但不做任何更改，`workspace_inspect` 的 `quality.regeneration` 不会再有发现项。
 
 ## 生成结果覆盖
 
-- **捕获规则**：编辑的关键形坐标中若有生成器拥有的参数偏离默认值，提交时由 `GeneratedOverrides.capture` 改写为 `generated_override`（支持画布几何、Bezier、旋转修正、关键形 `set` 及通道关键形）。默认值处的编辑仍作用于静止形，记为普通日志。
-- **不支持改写的操作**：保留子级位置的编辑、跨生成格点的复制/粘贴以及在生成器轴上增删键，无法表达为覆盖，记录时由 `GeneratedOverrides.ownedWrites` 拒绝。
-- **参数领养**：在其他对象上使用生成参数时，通过 `GeneratedParameterAdoption` 先在日志中按当前定义创建该参数，之后参数归属文档，生成器沿用它。
-- **问题报告**：重放时将未生效覆盖记录为 `GeneratedOverrideIssue`（`conflict` 或 `orphaned`，原因含 `missing_keyform` / `shape_mismatch` / `superseded`），由 `GeneratedOverrideQuality`（版本 4，领域 `overrides`）转为结构化发现项（`GENERATED_OVERRIDE_CONFLICT`、`GENERATED_OVERRIDE_ORPHANED`、`SUPERSEDED_ENTRY_SKIPPED`、`SEE_THROUGH_DROPPED`），在检查器与 `workspace_inspect` 的 `quality.overrides` 中展示。
+- **记录**：在摆动、模拟或内部造型的参数偏离默认值的关键形上进行的编辑，会以 `generated_override` 记录到 `rigEdits.generatorOverrides`，其中包含编辑时的生成形状与用户的形状。适用于几何、贝塞尔手柄、关键形 `set`、不透明度、绘制顺序与颜色。对修改器输出的修正保存在修改器栈中。
+- **合并**：生成器运行之后，`GeneratedOverrides` 按控制点、顶点或通道分量逐一合并每条记录。用户未改动的点跟随生成器，生成器未改动的点保留用户的值；两者都改动时以用户的值为准，并报告冲突。
+- **被拒绝的编辑**：`GeneratedOverrides.ownedWrites` 拒绝无法表示为覆盖的编辑：保持子级不动、从生成的关键形复制或复制到其上，以及在生成器自身的参数上增删键。
+- **生成的参数**：生成器添加的参数不能单独删除（`owned_by_generator`），请改为移除该生成器。
+- **报告**：`workspace_inspect` 的 `quality.overrides` 列出 `GENERATED_OVERRIDE_CONFLICT`、`GENERATED_OVERRIDE_ORPHANED`（原因为 `missing_keyform` 或 `shape_mismatch`），以及刘海之上的复制件无法生成时的 `SEE_THROUGH_DROPPED`。它们都不会阻止编辑或导出。
 
-## 确定性、缓存与阶段边界
+## 确定性与缓存
 
-- **确定性 ID**：未指定 ID 的新建对象由 `StableIds` 按请求内容派生确定性 ID（重名依次加 `_2`、`_3`）；眼唇变形路径按网格 ID 与角色派生，禁止随机 UUID。
-- **Rig 阶段缓存**：`RigBuilder.build` 按足迹（`footprint`）、框架、变形器（`deformers`）、面部前倾（`lean`）、逐层网格（`mesh:<图层>`）、通道（`channels`）、嘴唇（`lips`）与绑定骨架（`bound`）分阶段，由 `RigStageCache` 按各阶段最小读取集与 `RasterDigest` 缓存。
-- **未绑定 Rig 与骨架缓存**：`RigBuilder` 先产出画布单位偏移的未绑定 Rig，骨架在其上烘焙，再由 `UvBinding` / `LayerTexture` 映射到当前图集页 UV。图集排布变化不触发骨架重烘。
-- **骨架两级缓存**：`SkeletonRig` 按读取集缓存整次烘焙（`BAKE_VERSION = "skeleton-7"`）与单网格蒙皮（`SKIN_VERSION = "skin-4"`），关节细分（`SkeletonMeshRefine`）独立缓存；ARAP 采用逆 Cuthill-McKee 排序与包络 Cholesky 分解，并行采样后按确定顺序回写，结果与线程数无关。
-- **日志安放的网格**：骨骼绑定但被日志挂到非骨骼变形器下的网格（`SkeletonCanvasSkin`），烘焙阶段仅保留关节细分与焊接而不改挂，由日志之后的 `skeleton.skin` 节点在画布空间求值并逆映射回最终父级空间。
-- **动作与导出缓存**：生成动作按预设与骨架定义接入 `GenerationCache`；`Moc3Target` 缓存未变的物理/动作旁车文本；编辑器预览使用惰性条带 PNG 编码（`AtlasPage.previewPng`），导出使用规范 PNG 编码（`AtlasPage.png`），两者解码像素完全一致。
+- **确定性 ID**：请求创建 Rig 对象而未指定 ID 时，`StableIds` 根据请求本身推导 ID；ID 已被占用时依次加 `_2`、`_3` 等后缀。同一文档上的相同请求得到相同的 ID，因此试运行与其提交一致。
+- **Rig 阶段**：`RigBuilder` 分阶段运行（`footprint`、`deformers`、`lean`、`mesh`、`channels`、`lips` 与 `bound`）。`RigStageCache` 仅以各阶段实际读取的内容为键保存其输出，因此修改单个图层的网格设置只会重建该图层的网格。
+- **骨架**：骨架在 `UvBinding` 将 Rig 映射到纹理集页面之前烘焙，因此重新打包纹理集不会重新烘焙骨架。`SkeletonRig` 缓存完整烘焙与逐网格蒙皮，`SkeletonMeshRefine` 缓存在关节处添加的顶点。
+- **修改器栈**：`WorkspaceBuildPlanner` 决定重建时可以检查哪些已缓存的修改器输出；各缓存仍会比对自己的完整键。
+- **纹理集**：`AtlasBuildCache` 保存已求解并烘焙的页面。其键不包含静止位置、变形器、关键形与参数，因此编辑这些内容不会重新打包纹理集。
+- **动作与导出**：`MotionPresets` 按骨架与设置缓存生成的动作，`Moc3Target` 缓存未变化的物理、动作与表情文件。编辑器预览使用快速编码的 `AtlasPage.previewPng`，导出使用 `AtlasPage.png`，两者像素相同。
 
 ## 逐层尺寸、纹理集与绘画
 
-- **画布矩形与栅格解耦**（`core/LayerSpace.kt`）：图层在画布上的位置由浮点 `rect` 决定，源像素分辨率由栅格 `W×H` 决定，原生密度为二者之比。分析、分类与轮廓在 `meshTrace = CANVAS` 下读画布分辨率视图（`CanvasDensityLayer`）；`meshTrace = TEXTURE`（新工程默认）下仅网格轮廓读原贴图密度。尺寸上限（`LayerSizeBudget`）：单层栅格与画布视图各 ≤ 16 MP，原生密度每轴 ≤ 256 px/单位，矩形每轴 ≥ 0.5 单位。
-- **图集布局**（`AtlasLayout`、`project/AtlasArrangement.kt`）：自动布局采用确定性 MaxRects 排布（`RectPack`），仅取决于文档内容；存在保存排布（`atlasArrangement`）时优先原位保留未冲突图块，支持旋转与按网格覆盖单元格排布（`atlas_pack`）。拖动或调整密度导致已保留图块被挤离时，由 `WorkspaceTextureEdits.requireKept` 以 `tile_collides` 拒绝提交。
-- **图层整体变换**（`layer_transform`）：图层帧（边界与 `rect`）锚定像素与 UV，2×3 仿射变换 `LayerTransform` 记在图层上并以物体模式几何记录呈现，不触发基础 Rig 再生成。
-- **绘画与换图**（`core/PaintSpace.kt`、`core/LayerImageReplace.kt`）：绘画在图层自身栅格密度空间进行，不降采样回画布分辨率；保留网格的绘画与换图仅替换像素并按需冻结生成输入，不改变已有网格、关键形与绑定。
+- **画布矩形与栅格**（`LayerSpace`）：图层在画布上的位置是浮点 `rect`，与栅格尺寸无关，两者之比即图层密度。分析与分类读取画布分辨率的图层（`CanvasDensityLayer`）。`meshTrace = CANVAS` 时网格轮廓同样如此；新工程默认的 `TEXTURE` 则按图层自身像素描绘轮廓。限制（`LayerSizeBudget`）：栅格与画布视图各不超过 16 MP，每轴密度不超过 256 px/单位，矩形每轴不小于 0.5 单位。
+- **纹理集模式**（`AtlasMode`）：`AUTO` 在轮廓变化时重新打包。`MANUAL` 保留已有位置，`atlas_set_tile` 与 `atlas_pack` 会切换到该模式。`EXTERNAL` 原样使用导入模型的页面，直到执行 `atlas_take_over`。所有打包都经由 `AtlasEngine`。会使保留的图块相互碰撞或超出页面的编辑由 `WorkspaceTextureEdits.requireKept` 以 `tile_collides` 拒绝。
+- **整层变换**（`layer_transform`）：移动图层的网格，并在图层上保存 2×3 仿射 `LayerTransform`。像素、图块与纹理坐标保持不变，生成过程不读取该变换。
+- **绘画**（`PaintSpace`）：绘画在图层自身的像素上进行，采用图层的密度。
+- **替换图像**（`LayerImageReplace`）：图层保留其画布矩形；除非设置 `rebuild_mesh`，否则也保留其网格。已生成的图层会被标记，以便下次 `rig_generate` 为其重新生成网格。
 
-## 拆分物化与旧版重放边界
+## 拆分图层
 
-- **拆分物化（`art_primitive`）**：多边形、连通块与前后分层拆分将原图层替换为部件图层，按再生成三方合并将用户对原网格的修改迁移到部件上，并在 `art_primitive` 后紧跟写入 `rig_checkpoint`。生成的原网格写版本 2 声明（`authored` 为空，部件参与后续基础生成与合并）；日志创建的非生成网格写版本 1（部件带完整数据作为用户对象）。引用已被取代的图层或网格 ID 时返回错误并列出当前替代 ID。
-- **旧版重放隔离（`core.legacy`）**：不含固化点的旧日志（含旧格式静态字段、版本 1 或带作者数据的版本 2 `art_primitive`、旧生成迁移记录 `rig_generation_*` / `rig_mesh_activation`、旧分区记录 `canvas_source_partition` / `canvas_depth_split`）由 `core.legacy`（`ArtPrimitiveReplay`、`ReplayCheckpoints`、`RigGenerationMigration`、`RigGenerationJournal`、`RigGenerationFrames`、`RigGenerationScaffold`、`RigGenerationTextures`、`RigMeshActivation`、`StubTolerance`、`VanishedParent`）兼容重放。读取与历史切换不改写旧记录；延续该日志的首次编辑会自动在原日志末尾写入固化点，之后不再进入旧版重放路径（边界由 `LegacyReplayBoundaryTest` 守卫）。
+- **多边形、连通块与曲线**（`source_split_polygon`、`source_split_components`、`source_split_curves`）：拆分出的部分取代原图层，各自拥有素材与新网格，并保留父变形器、部件与绘制顺序。原网格的关键形、变形路径、顶点组与胶水不会保留。判定区域与修改器目标转移到拆分后的各部分。
+- **前后拆分**（`source_split_depth`）：前后两片均复制网格及其像素，并逐顶点焊接。关键形、变形路径、顶点组与胶水归后片所有。
 
-## 内部造型生成器
+## 内部造型
 
-可选 `interiorEffect:<id>` 节点在作者日志之后、生成结果覆盖之前运行：
+内部造型用于没有修改器栈的工程：
 
-- `NativeInteriorEffect` 在 `rigEdits.interiorEffects` 中保存配方、原生混合字段与物理组。
-- 现有输入参数只读，生成参数与目标网格轴遵循单拥有者规则；配方变更参与失效传播。
-- UI 与 MCP 共用 `interior_put` 与 `interior_delete`，临时试动不写入文档；停用或失效效果的闲置自有参数仅在导出副本中清理。
+- `NativeInteriorEffect` 将单个网格的配方、烘焙后的混合形状与物理组保存在 `rigEdits.interiorEffects` 中。
+- 已有的源参数仅被读取；效果拥有其创建的参数。
+- UI 与 MCP 共用 `interior_put` 与 `interior_delete`。在编辑器中试用效果不会写入文档。
+- 网格、像素或源参数已发生变化的效果不会应用，并会在导出时报告。仅由已停用或失效的效果使用的参数会从导出副本中去除，但不会从工程中去除。
+
+实现：[WorkspaceDocument](../../../modules/app-core/src/main/kotlin/io/github/psd2live/project/WorkspaceDocument.kt) · [WorkspacePreviewBuilder](../../../modules/app-core/src/main/kotlin/io/github/psd2live/application/media/WorkspacePreviewBuilder.kt) · [WorkspaceDocumentEdits](../../../modules/app-core/src/main/kotlin/io/github/psd2live/application/commands/WorkspaceDocumentEdits.kt) · [DocumentGenerators](../../../modules/app-core/src/main/kotlin/io/github/psd2live/core/rig/DocumentGenerators.kt) · [GeneratedOverrides](../../../modules/app-core/src/main/kotlin/io/github/psd2live/core/rig/GeneratedOverrides.kt) · [WorkspaceGenerationEdits](../../../modules/app-core/src/main/kotlin/io/github/psd2live/application/edits/WorkspaceGenerationEdits.kt)

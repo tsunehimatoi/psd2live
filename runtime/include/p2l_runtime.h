@@ -74,7 +74,8 @@ extern "C" {
  * same-device/same-queue Metal and Direct3D 12 GPU rendering (plus a reference software GPU backend) for zero-copy
  * rig previews and binary canvas/atlas scene streams. 1.8 adds native OpenGL 3.3 Core / OpenGL ES 3.0,
  * Direct3D 11, and Vulkan 1.1+ GPU backends alongside iOS Metal and Android/iOS/HarmonyOS NEXT Cubism host support.
- * 1.9 adds GPU rig drawing through a full matrix, p2l_gpu_draw_rig_transform. */
+ * 1.9 adds GPU rig drawing through a full matrix, p2l_gpu_draw_rig_transform, and expression priorities,
+ * p2l_set_expression_priority. */
 #define P2L_ABI_VERSION_MAJOR 1
 #define P2L_ABI_VERSION_MINOR 9
 #define P2L_ABI_VERSION ((P2L_ABI_VERSION_MAJOR << 16) | P2L_ABI_VERSION_MINOR)
@@ -184,7 +185,8 @@ int32_t p2l_gui_node_label(const P2lRig *rig, uint32_t index, const char **prese
 void p2l_evaluate(P2lRig *rig);
 /* Advances clips, behaviors and physics by [dt] seconds over the current values, then evaluates. */
 void p2l_update(P2lRig *rig, float dt);
-/* p2l_update running only the layers in [stages], in this order; the others neither advance nor apply. */
+/* p2l_update running only the layers in [stages], in this order but for the graph, which runs between clips and
+ * expressions; the others neither advance nor apply. */
 #define P2L_STAGE_CLIPS 1u
 #define P2L_STAGE_EXPRESSIONS 2u
 #define P2L_STAGE_BEHAVIORS 4u
@@ -397,11 +399,17 @@ uint32_t p2l_expression_count(const P2lRig *rig);
 const char *p2l_expression_id(const P2lRig *rig, uint32_t index);
 const char *p2l_expression_name(const P2lRig *rig, uint32_t index);
 void p2l_expression(P2lRig *rig, int32_t index);
-/* Several expressions at once: add fades one in over those playing, remove fades one out; the playing ones
- * (not fading out) come oldest first. */
+/* Several expressions at once: add fades one in with those playing, remove fades one out; the playing ones
+ * (not fading out) come oldest first, whatever their priorities. */
 bool p2l_expression_add(P2lRig *rig, uint32_t index);
 bool p2l_expression_remove(P2lRig *rig, uint32_t index);
 uint32_t p2l_expressions_playing(const P2lRig *rig, uint32_t *out, uint32_t capacity);
+/* The order expressions apply in, however they start (p2l_expression, p2l_expression_add or the graph): from
+ * the lowest priority to the highest, so a higher one covers a lower one that started later. At equal
+ * priorities the one started later applies later. A priority is 0 until set, belongs to this rig and holds until
+ * set again, whether or not the expression plays. Setting it moves an expression that plays or fades out from
+ * the next p2l_update on; its fade goes on as it was. */
+bool p2l_set_expression_priority(P2lRig *rig, uint32_t index, uint32_t priority);
 /* Hit areas (e.g. "HitAreaHead", "HitAreaBody"): depth-ordered from topmost to bottommost visible mesh.
  * Meshes without a touch binding pass through to interactive meshes beneath them. */
 uint32_t p2l_hit_area_count(const P2lRig *rig);

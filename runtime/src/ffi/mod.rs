@@ -32,7 +32,7 @@ pub const MODEL_NONE: i32 = 0;
 pub const MODEL_P2LRT: i32 = 1;
 pub const MODEL_CUBISM: i32 = 2;
 
-/// `p2l_update_stages` bits: the layers an update runs, in this order.
+/// `p2l_update_stages` bits: the layers an update runs, in this order but for the graph, which follows the clips.
 pub const STAGE_CLIPS: u32 = 1;
 pub const STAGE_EXPRESSIONS: u32 = 2;
 pub const STAGE_BEHAVIORS: u32 = 4;

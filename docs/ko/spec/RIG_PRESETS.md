@@ -22,7 +22,7 @@
 
 ## 레지스트리와 레시피 규칙
 
-`modules/app-core/src/main/kotlin/io/github/psd2live/core/recipe/RigModules.kt`가 유일한 권위 레지스트리입니다.
+`modules/app-core/src/main/kotlin/io/github/psd2live/document/settings/RigRecipe.kt`의 `RigModules`가 유일한 권위 레지스트리입니다.
 
 - **기본 알고리즘**: 각 부위의 첫 번째 항목은 항상 `<부위>/legacy`이며, 새 알고리즘은 그 뒤에 등록되고 마지막 항목이 신규 프로젝트의 기본값이 됩니다.
 - **모듈 메타데이터**: 각 모듈은 중요도(`CORE` / `MAJOR` / `MINOR`), 의존성(`requires`), 소재 적용 조건(`applies`), 추가 파라미터, 비활성 시 예상 비용, 물리 그룹, 선택적 구버전 스위치 매핑을 선언합니다.
@@ -38,7 +38,7 @@
   - `modules: {<모듈>: {on, values}}`(`null`은 활성화 및 기본 수치 복원)
   - `moves`(특징 핸들 픽셀 변위) 및 `eyeParts`(눈 구조 보정)
   - 알 수 없는 ID, 범위 초과 수치, 잘못된 키는 커밋 시 거부됩니다. 기존/신규 프로젝트를 읽을 때는 알 수 없는 필드를 건너뛰고 수치를 유효 범위로 클램프합니다.
-- **재구축과 재생**: 레시피는 생성 설정에 속하며 `RigBuilder.stageConfig`와 `RigGenerationChange`에 포함됩니다. 레시피를 변경하면 기본 Rig를 재생성한 뒤 현재 저작 상태와 삼자 병합하고 `rig_checkpoint`를 기록합니다.
+- **재구축**: 레시피는 생성 설정에 속하며 `RigBuilder`가 이를 바탕으로 기본 Rig를 만듭니다. 모디파이어 스택이 있는 프로젝트는 `changes.rig`를 거부하므로 프리셋은 모디파이어 작업으로 편집합니다.
 
 ## 부위 및 모듈 목록
 
@@ -92,7 +92,7 @@
 ### 눈 구조 보정
 
 - `module_catalog.eye_structure`는 각 눈의 컴포넌트 ID, 경로, 상하 귀속, 기하 유형, 접합 구역 및 소스 요약(`sourceStamp`)을 반환합니다.
-- `settings.rig.eyeParts[layerId][componentId]`로 `side`, `region`, `primitive`, `contacts`, `path`를 덮어쓸 수 있습니다(눈 로컬 좌표 사용, 일치하는 `sourceStamp` 필수). 원화가 바뀌어 요약이 불일치하면 덮어쓰기를 유지하되 비활성화하며, `null`을 넘기면 초기화됩니다. `eyeParts`가 포함된 `settings` 노드는 스키마 5로 기록됩니다([프로젝트 형식](PROJECT_FORMAT.md#노드-및-리비전-스키마) 참조).
+- `settings.rig.eyeParts[layerId][componentId]`로 `side`, `region`, `primitive`, `contacts`, `path`를 덮어쓸 수 있습니다(눈 로컬 좌표 사용, 일치하는 `sourceStamp` 필수). 원화가 바뀌어 요약이 불일치하면 덮어쓰기를 유지하되 비활성화하며, `null`을 넘기면 초기화됩니다. 덮어쓰기는 프로젝트의 `settings` 서브트리에 저장됩니다([프로젝트 형식](PROJECT_FORMAT.md#세밀한-merkle-트리) 참조).
 
 ### 입체 고개 돌리기 (`HeadTurn` / `face.depth-turn`)
 

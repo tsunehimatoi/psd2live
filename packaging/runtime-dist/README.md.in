@@ -13,7 +13,7 @@
 [![PSD2Live](https://img.shields.io/github/v/release/@MAIN_REPO@?style=flat-square&logo=github&logoColor=white&label=PSD2Live%20%C2%B7%20Editor&labelColor=1f2937&color=2563eb)](https://github.com/@MAIN_REPO@)
 [![p2l-player](https://img.shields.io/github/v/release/tsunehimatoi/p2l-player?style=flat-square&logo=github&logoColor=white&label=p2l-player%20%C2%B7%20Viewer%20%28MIT%29&labelColor=1f2937&color=7c3aed)](https://github.com/tsunehimatoi/p2l-player)
 
-[**Releases**](https://github.com/@DIST_REPO@/releases/latest) &nbsp;·&nbsp; [Ecosystem](#psd2live-ecosystem) &nbsp;·&nbsp; [GPU Backends](#platform--gpu-backend-matrix-abi-19) &nbsp;·&nbsp; [Prebuilt Releases](#build-variants--prebuilt-releases) &nbsp;·&nbsp; [Quick Start](#quick-start) &nbsp;·&nbsp; [Bindings](bindings/README.md) &nbsp;·&nbsp; [Godot](godot/README.md) &nbsp;·&nbsp; [Build](#building-from-source)
+[**Releases**](https://github.com/@DIST_REPO@/releases/latest) &nbsp;·&nbsp; [Ecosystem](#psd2live-ecosystem) &nbsp;·&nbsp; [GPU Backends](#platform--gpu-backend-matrix-abi-19) &nbsp;·&nbsp; [Prebuilt Releases](#build-variants--prebuilt-releases) &nbsp;·&nbsp; [Quick Start](#quick-start) &nbsp;·&nbsp; [Bindings](bindings/README.md) &nbsp;·&nbsp; [Godot](godot/README.md) &nbsp;·&nbsp; [Build](#building-from-source--cargo-features)
 
 > [!NOTE]
 > This repository is an **automated MIT distribution mirror** synced from [`psd2live/runtime`](https://github.com/@MAIN_REPO@/tree/master/runtime).

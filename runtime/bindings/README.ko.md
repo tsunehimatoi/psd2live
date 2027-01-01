@@ -3,7 +3,7 @@
 
 # 다른 언어 및 플랫폼에서 `p2l-runtime` 사용하기
 
-`p2l-runtime`은 [PSD2Live](https://github.com/tsunehimatoi/psd2live) 생태계(`p2l-desktop`, `p2l-cli` / `p2l-mcp`, `p2l-runtime` 및 독립 경량 뷰어 [`p2l-player`](https://github.com/tsunehimatoi/p2l-player))의 MIT 라이선스 재생 코어이며, `include/p2l_runtime.h`를 통해 하위 호환 단일 **C ABI 1.9**을 제공합니다. 아래 모든 경로와 명령은 `runtime/` 디렉터리(또는 `p2l-runtime` 저장소 루트) 기준입니다.
+`p2l-runtime`은 [PSD2Live](https://github.com/tsunehimatoi/psd2live) 생태계(`p2l-desktop`, `p2l-cli` / `p2l-mcp`, `p2l-runtime` 및 독립 경량 뷰어 [`p2l-player`](https://github.com/tsunehimatoi/p2l-player))의 MIT 라이선스 재생 코어이며, `include/p2l_runtime.h`를 통해 하위 호환 단일 **C ABI 1.9**를 제공합니다. 아래 모든 경로와 명령은 `runtime/` 디렉터리(또는 `p2l-runtime` 저장소 루트) 기준입니다.
 
 **연동에 Rust 툴체인이 필요하지 않습니다**: [`tsunehimatoi/p2l-runtime` Releases](https://github.com/tsunehimatoi/p2l-runtime/releases/latest)에서 바로 사용할 수 있는 사전 빌드 SDK(Windows `x64`/`arm64`, macOS `universal2`, Linux `x86_64`/`aarch64` glibc 및 정적 `musl`, Android NDK, iOS `P2lRuntime.xcframework`, Web/WASM, Godot 4 데스크톱+Android, Unity UPM — 순수 `.p2lrt` 및 `-cubism-host` 변형과 내장 GPU 백엔드를 제외한 경량 **`-lite`** C/C++ SDK 아카이브 포함)를 다운로드하세요. `cargo build --release` 소스 빌드는 세분화된 피처 구성이나 정적 링크가 필요할 때만 수행하면 됩니다. 시작 시 `P2L_ABI_COMPATIBLE(p2l_abi_version())`을 확인한 뒤 다음 중 하나를 선택합니다:
 - 내장 하드웨어 가속 GPU 백엔드(`p2l_gpu_*`: **Direct3D 12**, **Direct3D 11**, macOS & iOS **Metal**, `p2l_gpu_target_gl_framebuffer`를 포함한 **OpenGL 3.3 Core / OpenGL ES 3.0**, **Vulkan 1.1+**) 또는 내장 소프트웨어 렌더러(`p2l_render`)로 순수 2D 레이어 메시 씬을 직접 렌더링하거나,

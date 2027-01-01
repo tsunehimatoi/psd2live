@@ -212,7 +212,7 @@ MCP エンドポイントでは「**ツール公開形態（Shape）**」と「*
 | --- | --- |
 | `module_catalog` | 読み取り専用（プロジェクト未開放でも可）：全部位・ベースアルゴリズム・重ね掛けモジュールと数値範囲を一覧表示。プロジェクト開放時は `modern`・有効状態・実測 / 推定コスト・`eye_structure`（`sourceStamp` 含む）も返す |
 | `settings_update` | 自動リグ、メッシュ（`meshUnits`、`meshTrace`、`meshWrap`、`meshAlphaCoverage` 含む）、テクスチャ高解像度化、物理、モーション、書き出し設定を更新。`rigTuning` と `rig`（`bases` / `modules` / `moves` / `eyeParts`）のフィールド単位マージ対応 |
-| `rig_update_generation` | 現行ジェネレーターで既存の確定ポイントとオーサリングリグを 3 方向マージし、構造差分を修復して新しい確定ポイントを追加（CMO3 読み込みモデルは拒否） |
+| `rig_update_generation` | 互換性のために残しているもので、何も変更しません。モディファイアスタックのあるプロジェクトと CMO3 読み込みモデルでは拒否します。代わりに `rig_generate` を使ってください。 |
 | `modifier_catalog` / `modifier_plan` / `modifier_stack` / `modifier_apply_plan` | 登録済みアルゴリズム / プリセット群 / `baselines` / `presets` を照会。追加計画の読み取り専用プレビュー（物理・モーション・シミュレーションプリセット対応）。現在のスタック・寄与・`owned_keyforms`・`override_issues`・`organization` を取得。`modifier_apply`（`scope: prefix | selected`）の影響を読み取り専用プレビュー |
 | `modifier_convert` / `modifier_initialize` | 旧プロジェクトを明示的モディファイアスタックへ変換（モデルと書き出しの等価検証を実施し、不一致時は `modifier_conversion_mismatch`）。または空スタック上でソース画像読み込み時の初期化を実行（`modifiers` + 任意 `preset`） |
 | `modifier_add` / `modifier_add_group` / `modifier_update` / `modifier_enable` / `modifier_move` / `modifier_organize` / `modifier_remove` | 明示的モディファイアスタックのインスタンス追加、設定変更、有効 / 無効、評価順変更、フォルダー整理（評価順不変）、削除（休眠上書きを保持し ID を退役） |

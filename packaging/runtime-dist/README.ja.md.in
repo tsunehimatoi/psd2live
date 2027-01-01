@@ -13,7 +13,7 @@
 [![PSD2Live](https://img.shields.io/github/v/release/@MAIN_REPO@?style=flat-square&logo=github&logoColor=white&label=PSD2Live%20%C2%B7%20%E3%82%A8%E3%83%87%E3%82%A3%E3%82%BF%E3%83%BC&labelColor=1f2937&color=2563eb)](https://github.com/@MAIN_REPO@)
 [![p2l-player](https://img.shields.io/github/v/release/tsunehimatoi/p2l-player?style=flat-square&logo=github&logoColor=white&label=p2l-player%20%C2%B7%20%E3%83%93%E3%83%A5%E3%83%BC%E3%82%A2%E3%83%BC%20%28MIT%29&labelColor=1f2937&color=7c3aed)](https://github.com/tsunehimatoi/p2l-player)
 
-[**リリース**](https://github.com/@DIST_REPO@/releases/latest) &nbsp;·&nbsp; [エコシステム](#psd2live-エコシステム) &nbsp;·&nbsp; [GPU バックエンド](#プラットフォームと-gpu-バックエンド一覧abi-19) &nbsp;·&nbsp; [ビルド済みリリース](#ビルドバリアントとビルド済みリリース) &nbsp;·&nbsp; [クイックスタート](#クイックスタート) &nbsp;·&nbsp; [バインディング](bindings/README.ja.md) &nbsp;·&nbsp; [Godot](godot/README.ja.md) &nbsp;·&nbsp; [ビルド](#ソースからビルド)
+[**リリース**](https://github.com/@DIST_REPO@/releases/latest) &nbsp;·&nbsp; [エコシステム](#psd2live-エコシステム) &nbsp;·&nbsp; [GPU バックエンド](#プラットフォームと-gpu-バックエンド一覧abi-19) &nbsp;·&nbsp; [ビルド済みリリース](#ビルドバリアントとビルド済みリリース) &nbsp;·&nbsp; [クイックスタート](#クイックスタート) &nbsp;·&nbsp; [バインディング](bindings/README.ja.md) &nbsp;·&nbsp; [Godot](godot/README.ja.md) &nbsp;·&nbsp; [ビルド](#ソースからビルドcargo-フィーチャ構成)
 
 > [!NOTE]
 > 本リポジトリは [`psd2live/runtime`](https://github.com/@MAIN_REPO@/tree/master/runtime) から自動同期される **MIT 配布ミラー** です。
