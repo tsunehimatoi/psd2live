@@ -24,6 +24,7 @@ import io.github.psd2live.core.PSD2LivePipeline
 import io.github.psd2live.core.RigGeometryTools
 import io.github.psd2live.core.RigIrCompiler
 import io.github.psd2live.core.RigPreviewModel
+import io.github.psd2live.core.SeeThroughLayers
 import io.github.psd2live.core.atlas.AtlasBuildOutput
 import io.github.psd2live.core.import.Cmo3ModelImport
 import io.github.psd2live.core.modifier.BuiltinModifierPlugins
@@ -78,6 +79,7 @@ import io.github.psd2live.project.WorkspaceStore
 import io.github.psd2live.project.config
 import io.github.psd2live.rig.model.Deformer
 import io.github.psd2live.rig.model.DrawableMesh
+import io.github.psd2live.rig.model.ParameterNode
 import io.github.psd2live.rig.model.PuppetModel
 import io.github.psd2live.scenario.Characters
 import io.github.psd2live.targets.cubism.Cmo3Target
@@ -694,6 +696,11 @@ class ExplicitLegacyConversionTest {
 	private suspend fun shown(document: WorkspaceDocument): BuiltRig = WorkspacePreviewBuilder().build(document).rig
 	private fun BuiltRig.mesh(id: String) = puppet.drawables.single { it.id.raw == id }
 	private fun BuiltRig.meshOf(layer: String) = ownLayerIdByDrawableId.entries.single { it.value == layer }.key
+	private fun on(vararg layers: Pair<String, Boolean>) = buildJsonObject { putJsonObject("layerVisibility") { layers.forEach { (id, shown) -> put(id, shown) } } }
+	private fun visibility(mesh: String, shown: Boolean) =
+		"""{"op":"structure","edits":[{"action":"visibility","kind":"mesh","id":"$mesh","visible":$shown}]}"""
+	private fun renamed(kind: String, from: String, to: String) = """{"op":"convert_id","renames":[{"kind":"$kind","from":"$from","to":"$to"}]}"""
+	private fun pasted(mesh: String, copy: String) = """{"op":"object_paste","objects":[{"kind":"mesh","id":"$mesh","new_id":"$copy"}]}"""
 
 	/** [source] whose [layer] shows a picture of one [colour] at [bounds]. */
 	private fun repainted(source: SourceArt, layer: String, bounds: LayerBounds, colour: Int): SourceArt {
@@ -739,6 +746,62 @@ class ExplicitLegacyConversionTest {
 		val far = """{"op":"canvas_geometry","kind":"mesh","id":"${mesh.id.raw}","key":{},"preserve_image":true,"v":2,"n":${mesh.mesh!!.positions.size},"q":0,"i":[0],"d":[9000,0]}"""
 		val document = opened(oldProject("far", head, journal(far)))
 		assertTrue(document.assets.assets.all { it.width <= 80 && it.height <= 80 }, document.assets.assets.map { "${it.width}x${it.height}" }.toString())
+	}
+
+	/** An order set on a layer goes over the recorded ones and follows the layer's own mesh, not its copies. */
+	@Test
+	fun theDrawOrderOfALayerGoesOverTheEdits() = runBlocking<Unit> {
+		val head = Characters.head(physics = false)
+		val mesh = generatedHead().rig.meshOf("face")
+		val edits = journal(pasted(mesh, "Copy"), renamed("mesh", mesh, "Mine"),
+			"""{"op":"structure","edits":[{"action":"static","kind":"mesh","id":"Mine","draw_order":444},{"action":"static","kind":"mesh","id":"Copy","draw_order":555}]}""")
+		val settings = buildJsonObject { putJsonObject("drawOrderOverrides") { put("face", 777) } }
+		for ((name, stack) in listOf("ordered" to RigModifierStack(), "ordered-stackless" to null)) {
+			val rig = shown(opened(oldProject(name, head, edits, stack, settings = settings)))
+			assertEquals(777f to 555f, rig.mesh("Mine").drawOrder to rig.mesh("Copy").drawOrder, name)
+		}
+	}
+
+	/** The app shows the meshes of a layer that is on, which must not bring back one that was hidden by itself. */
+	@Test
+	fun aMeshHiddenByHandStaysHiddenInALayerThatIsOn() = runBlocking<Unit> {
+		val head = Characters.head(physics = false)
+		val (hair, face) = generatedHead().rig.let { it.meshOf("hair") to it.meshOf("face") }
+		// A copy is shown with its original's layer, and its original being hidden does not matter.
+		val edits = journal(visibility(face, false), pasted(hair, "Copy"), pasted(face, "FaceCopy"))
+		val document = opened(oldProject("hidden", head, edits, layers = on("face" to true, "hair" to false)))
+		val rig = shown(document)
+		assertEquals(mapOf(face to false, hair to false, "Copy" to false, "FaceCopy" to true), rig.puppet.drawables.associate { it.id.raw to it.isVisible })
+		assertTrue(document.source.layers.single { it.id.raw == "face" }.visible)
+		assertEquals(mapOf("hair" to false), document.layerVisibility)
+	}
+
+	/** Without a stack the release made the copies over the bangs itself, on top of the stored rig and its edits. */
+	@Test
+	fun theCopiesOverTheBangsAreMadeOfAStoredRig() = runBlocking<Unit> {
+		val figure = Characters.browed()
+		val generated = PSD2LivePipeline().buildPreview(figure.source, figure.config().copy(seeThroughBrows = false, seeThroughEyes = false))
+		val (brow, bangs) = generated.rig.let { it.meshOf("brow_l") to it.meshOf("front_hair") }
+		val objects = LinkedHashMap<String, ByteArray>()
+		val edits = JsonArray(listOf(checkpoint(generated.rig.copy(seeThrough = null), objects)) + journal(renamed("mesh", brow, "MyBrow"), renamed("mesh", bangs, "MyBangs")))
+		suspend fun copies(name: String, on: Boolean) = shown(opened(oldProject(name, figure, edits, stack = null, objects = objects,
+			settings = buildJsonObject { put("seeThroughBrows", on); put("seeThroughEyes", on) }))).puppet.drawables.filter { it.id.raw.endsWith(SeeThroughLayers.SUFFIX) }
+		val copy = copies("browed", true).single { it.id.raw == "MyBrow" + SeeThroughLayers.SUFFIX }
+		assertEquals(listOf("MyBangs"), copy.maskedBy.map { it.raw })
+		assertTrue(copies("browed-off", false).isEmpty())
+	}
+
+	/** A swing's parameter that its author moved into a folder of their own stays there. */
+	@Test
+	fun aGeneratedParameterStaysInTheFolderItWasMovedTo() = runBlocking<Unit> {
+		val head = Characters.head(physics = false)
+		val warp = PSD2LivePipeline().buildPreview(head.source, head.config()).rig.puppet.deformers.first { it is Deformer.Warp }.id.raw
+		val swing = RigSwingEdit("sway", "Sway", listOf(warp), listOf(SwingMotion(SwingKind.LATERAL, listOf("ParamSway"))))
+		val edits = journal("""{"op":"structure","edits":[{"action":"create","kind":"param_group","id":"Folder","name":"Folder","parent_id":null}]}""",
+			"""{"op":"structure","edits":[{"action":"move","kind":"parameter","id":"ParamSway","parent_id":"Folder"}]}""")
+		val puppet = shown(opened(oldProject("swing", head, edits, stack = null, rig = mapOf("swings" to JsonArray(listOf(swing.toJson())))))).puppet
+		val folder = puppet.parameterTree.filterIsInstance<ParameterNode.Group>().single { it.id.raw == "Folder" }
+		assertEquals(listOf("ParamSway"), folder.children.map { (it as ParameterNode.Param).id.raw })
 	}
 
 	/** A project names the meshes of some layers; the mesh of another layer must not keep a name that one of those has. */

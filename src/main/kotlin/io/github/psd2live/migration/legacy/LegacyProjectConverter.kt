@@ -14,6 +14,8 @@ import io.github.psd2live.core.PackedAtlas
 import io.github.psd2live.core.PhysicsCatalog
 import io.github.psd2live.core.PipelineAnalysis
 import io.github.psd2live.core.ProgressListener
+import io.github.psd2live.core.RigBuilder
+import io.github.psd2live.core.RigIdConversion
 import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.core.RigStructureEdits
 import io.github.psd2live.core.SeeThroughLayers
@@ -30,8 +32,11 @@ import io.github.psd2live.core.modifier.BuiltinModifierPlugins
 import io.github.psd2live.core.modifier.RigModifierRasterAssets
 import io.github.psd2live.core.modifier.RigModifierStack
 import io.github.psd2live.core.scene.SceneStateMapper
+import io.github.psd2live.core.withDrawOrderOverrides
+import io.github.psd2live.core.withSeeThrough
 import io.github.psd2live.document.LayerCanvasRect
 import io.github.psd2live.document.LayerClassificationOverride
+import io.github.psd2live.document.LayerGroup
 import io.github.psd2live.document.LayerTransform
 import io.github.psd2live.document.LayerType
 import io.github.psd2live.document.MeshEdgeMode
@@ -657,6 +662,10 @@ internal object LegacyProjectConverter {
 		val hasStandaloneSkeleton = effectiveRigBase.modifierStack == null && effectiveRigBase.skeleton?.enabled == true
 		val hasStandaloneGeneratorOverrides = effectiveRigBase.modifierStack == null && effectiveRigBase.generatorOverrides.isNotEmpty()
 
+		val panel = LegacyPanelEdits(effectiveRigBase, rawRig, rawJournal)
+		// Without a stack the document makes its copies over the bangs each time it opens.
+		val preserveNullModifierStack = path == ProjectMigrationPath.IMPORT_PURE_IR ||
+			(!keepLiveModifierStack && (hasLegacyGenerators || hasStandaloneSkeleton || hasStandaloneGeneratorOverrides))
 		val evaluation = ProgressListener { _, frac ->
 			checkCancelled()
 			progress(frac.toFloat().coerceIn(0f, 1f) * 0.6f)
@@ -683,6 +692,21 @@ internal object LegacyProjectConverter {
 			return cachedAnalysis ?: PSD2LivePipeline().analyzeSource(backedSource, cfg).also { cachedAnalysis = it }
 		}
 
+		/** [authored] as the release that wrote it showed it: [overlay]'s generators first, then what goes over them. */
+		fun finished(authored: AuthoredRig, overlay: RigEditOverlay, config: PipelineConfig): BuiltRig {
+			val kept = finished(authored, overlay, panel, config)
+			val copies = SeeThroughLayers.Settings.of(config)
+			if (effectiveRigBase.modifierStack != null || preserveNullModifierStack || !copies.enabled) return kept
+			val renamed = RigIdConversion.renames(rawJournal)
+			val covered = kept.seeThrough?.map { candidate ->
+				candidate.copy(original = renamed.current("mesh", candidate.original), bangs = candidate.bangs.map { renamed.current("mesh", it) })
+			} ?: resolveAnalysis(config)?.let { analysis ->
+				val heads = analysis.layers.filter { RigBuilder.inferredGroup(it, analysis.anchors) == LayerGroup.HEAD }.associateBy { it.source.id.raw }
+				SeeThroughLayers.candidates(kept.puppet, config.alphaThreshold, analysis.source.groups) { heads[kept.layerIdByDrawableId[it.raw]] }
+			}
+			return kept.copy(seeThrough = covered).withSeeThrough(copies)
+		}
+
 		// For LOSSLESS_SOLIDIFY / IMPORT_PURE_IR / READ_ONLY_INSPECT:
 		// 1. Honor the last RigCheckpoint in authoringJournal (replaying post-checkpoint edits).
 		// 2. Otherwise honor the archive's stored MaterializedRig cache (`rig/revisions/<headRev>.json`)
@@ -698,7 +722,7 @@ internal object LegacyProjectConverter {
 				val decoded = decodeLegacyCheckpoint(authoredIdx, reader)
 					?: throw IllegalStateException("Failed to decode legacy rig_checkpoint at journal #$cpIdx")
 				decoded.authored.rig.modifierRasterAssets.forEach { modifierTileArt.putIfAbsent(it.tile, it) }
-				LegacyJournalReplay.replay(decoded.authored, rawJournal, cpIdx + 1, checkCancelled)
+				LegacyJournalReplay.replay(decoded.authored, rawJournal, cpIdx + 1, panel, checkCancelled)
 			} else {
 				reader.readHeadMaterializedRigIndex()?.let { matIndex ->
 					decodeLegacyCheckpoint(matIndex, reader)?.let { decoded ->
@@ -729,24 +753,13 @@ internal object LegacyProjectConverter {
 						decodedAuthored = decodedAuthored.copy(rig = nextRig)
 					}
 				}
-				val finishedRig = if (finishOverlay.modifierStack == null) {
-					decodedAuthored.finished(
-						overlay = finishOverlay,
-						layerVisibility = baseCfg.layerVisibility,
-						drawOrderOverrides = baseCfg.drawOrderOverrides,
-						seeThrough = SeeThroughLayers.Settings.OFF,
-					)
-				} else {
-					decodedAuthored.finished(
-						overlay = RigEditOverlay.Empty,
-						layerVisibility = baseCfg.layerVisibility,
-						drawOrderOverrides = baseCfg.drawOrderOverrides,
-						seeThrough = SeeThroughLayers.Settings.OFF,
-					)
-				}
+				val finishedRig = finished(decodedAuthored, if (finishOverlay.modifierStack == null) finishOverlay else RigEditOverlay.Empty, baseCfg)
 				if (cpIdx >= 0 && finishOverlay.modifierStack != null && hasActiveUpgradedModifiers && path != ProjectMigrationPath.IMPORT_PURE_IR) {
 					// The checkpoint is the rig as its author edited it, before the modifiers.
-					val config = baseCfg.copy(rigEdits = effectiveRigBase.copy(modifierStack = upgradedModifierStack))
+					val config = baseCfg.copy(
+						rigEdits = effectiveRigBase.copy(modifierStack = upgradedModifierStack),
+						layerVisibility = layersShownWithMeshes(baseCfg.layerVisibility, finishedRig),
+					)
 					useModel(underModifiers(PSD2LivePipeline(), finishedRig, backedSource, reboundPool, config, evaluation))
 				} else {
 					evaluatedRig = finishedRig
@@ -788,24 +801,21 @@ internal object LegacyProjectConverter {
 			val hasEdits = hasLegacyPuppetEdits(rawRig) || rawJournal.any(LegacyJournalReplay::changesRig)
 			val generatedMeshes = LegacyGeneratedMeshes.of(rawRig, rawJournal)
 			fun edited(rig: BuiltRig): AuthoredRig = LegacyJournalReplay.replay(
-				AuthoredRig(rig.copy(puppet = applyLegacyRigEdits(rig.puppet, rawRig))), rawJournal, checkCancelled = checkCancelled)
+				AuthoredRig(rig.copy(puppet = applyLegacyRigEdits(rig.puppet, rawRig, panel))), rawJournal, panel = panel, checkCancelled = checkCancelled)
 			val changed = hasEdits || !generatedMeshes.isEmpty
 			when {
 				recomputes || !changed -> useModel(pipeline.buildPreview(genSource, evalConfig, evaluation))
 				evalRigEdits.modifierStack == null -> useModel(pipeline.buildPreview(genSource, evalConfig, evaluation)) { preview ->
-					if (!hasLegacyGenerators && !hasStandaloneGeneratorOverrides) preview.copy(rig = edited(preview.rig).rig)
-					else preview.copy(rig = edited(preview.baseRig).finished(
-						overlay = evalRigEdits,
-						layerVisibility = evalConfig.layerVisibility,
-						drawOrderOverrides = evalConfig.drawOrderOverrides,
-						seeThrough = SeeThroughLayers.Settings.of(evalConfig),
-					))
+					preview.copy(rig = finished(edited(preview.baseRig), evalRigEdits, evalConfig))
 				}
 				// The modifiers shape the rig its author edited, so the edits go first, onto the plain meshes.
 				else -> useModel(pipeline.buildPreview(genSource, evalConfig.copy(rigEdits = evalRigEdits.copy(modifierStack = plainStack)), evaluation)) { plain ->
-					val authored = edited(generatedMeshes.applyTo(plain.rig, plain.analysis)).rig
+					val authored = finished(edited(generatedMeshes.applyTo(plain.rig, plain.analysis)), RigEditOverlay.Empty, evalConfig)
 					val instances = evalRigEdits.modifierStack["instances"] as? JsonArray
-					if (instances.isNullOrEmpty()) plain.copy(rig = authored) else underModifiers(pipeline, authored, backedSource, reboundPool, evalConfig, evaluation)
+					if (instances.isNullOrEmpty()) plain.copy(rig = authored) else underModifiers(
+						pipeline, authored, backedSource, reboundPool,
+						evalConfig.copy(layerVisibility = layersShownWithMeshes(evalConfig.layerVisibility, authored)), evaluation,
+					)
 				}
 			}
 		}
@@ -904,12 +914,6 @@ internal object LegacyProjectConverter {
 				plan = solvedPlan.copy(mode = targetMode),
 			)
 		}
-		val preserveNullModifierStack = path == ProjectMigrationPath.IMPORT_PURE_IR ||
-			(!keepLiveModifierStack && (
-				hasLegacyGenerators ||
-					hasStandaloneSkeleton ||
-					hasStandaloneGeneratorOverrides
-				))
 		val baseCleanOverlay = cleanRigOverlay(
 			source = effectiveRigBase.copy(modifierStack = upgradedModifierStack),
 			physics = evaluatedPhysics,
@@ -918,8 +922,10 @@ internal object LegacyProjectConverter {
 			solidifyStackToEmpty = !keepLiveModifierStack && !preserveNullModifierStack,
 			stripLegacyGenerators = hasLegacyGenerators && keepLiveModifierStack,
 		)
+		val shownLayers = evaluatedRig?.let { layersShownWithMeshes(layerVisibility, it) } ?: layerVisibility
 		val preSolidified = baseDoc.copy(
-			source = finalSource,
+			source = (layerVisibility.keys - shownLayers.keys).fold(finalSource) { source, layer -> source.updateRecord(layer) { it.copy(visible = true) } },
+			layerVisibility = shownLayers,
 			assets = finalPool,
 			scene = finalScene,
 			atlas = finalAtlas,
@@ -1238,6 +1244,24 @@ internal object LegacyProjectConverter {
 		)
 	}
 
+	/**
+	 * [visibility] without the layers that are on while a mesh of theirs was hidden by itself. A document shows all the
+	 * meshes of a layer that is on, so such a layer leaves it to its meshes.
+	 */
+	private fun layersShownWithMeshes(visibility: Map<String, Boolean>, rig: BuiltRig): Map<String, Boolean> {
+		val hidden = rig.puppet.drawables.filterNot { it.isVisible }.mapNotNullTo(HashSet()) { rig.layerIdByDrawableId[it.id.raw] }
+		return visibility.filterNot { (layer, shown) -> shown && layer in hidden }
+	}
+
+	/**
+	 * [authored] with what old releases put on top of its author's edits, in their order: what the generators of [overlay]
+	 * make, the edits of that, the layers that are off, and the draw orders set on layers.
+	 */
+	private fun finished(authored: AuthoredRig, overlay: RigEditOverlay, panel: LegacyPanelEdits, config: PipelineConfig): BuiltRig {
+		val generated = authored.finished(overlay, config.layerVisibility)
+		return generated.copy(puppet = panel.applyTo(generated.puppet)).withDrawOrderOverrides(config.drawOrderOverrides)
+	}
+
 	/** The preview of [authored], a rig without modifiers, with the modifier stack of [config] run over it. */
 	private fun underModifiers(
 		pipeline: PSD2LivePipeline,
@@ -1264,7 +1288,11 @@ internal object LegacyProjectConverter {
 		listOf("parameters", "deletedParameterIds", "structure", "warps", "keyformSets", "keyformCopies", "keyformDeletes")
 			.any { key -> (rawRig[key] as? JsonArray)?.isNotEmpty() == true }
 
-	private fun applyLegacyRigEdits(initial: PuppetModel, rawRig: JsonObject): PuppetModel {
+	private fun applyLegacyRigEdits(
+		initial: PuppetModel,
+		rawRig: JsonObject,
+		panel: LegacyPanelEdits? = null,
+	): PuppetModel {
 		var puppet = initial
 		val deletedParams = (rawRig["deletedParameterIds"] as? JsonArray).orEmpty()
 			.mapNotNull { it.jsonPrimitive.contentOrNull }
@@ -1294,7 +1322,7 @@ internal object LegacyProjectConverter {
 		for (we in (rawRig["warps"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }.map(RigWarpEdit::fromJson)) {
 			if (we.id !in createdWarps) puppet = we.applyTo(puppet)
 		}
-		puppet = RigStructureEdits.replay(puppet, structureEdits)
+		puppet = RigStructureEdits.replay(puppet, structureEdits.filterNot { panel?.waits(it) == true })
 		val kfSets = (rawRig["keyformSets"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
 		for (obj in kfSets) {
 			val target = decodeLegacyTargetRef(obj["target"] as? JsonObject ?: continue)

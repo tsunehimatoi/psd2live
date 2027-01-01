@@ -73,6 +73,7 @@ internal object LegacyJournalReplay {
 		authored: AuthoredRig,
 		journal: List<JsonObject>,
 		startIndex: Int = 0,
+		panel: LegacyPanelEdits? = null,
 		checkCancelled: () -> Unit = {},
 	): AuthoredRig {
 		for (index in startIndex until journal.size) if (op(journal[index]) == LegacyCreatedObjects.MESH) {
@@ -88,7 +89,7 @@ internal object LegacyJournalReplay {
 		val layers = carry(start.layerIdByDrawableId.mapValues { (mesh, layer) -> layer to (mesh in followers) }, journal, startIndex) { (layer, _) -> layer to true }
 		return AuthoredRig(
 			start.copy(
-				puppet = replay(start.puppet, journal, startIndex, checkCancelled),
+				puppet = replay(start.puppet, journal, startIndex, panel, checkCancelled),
 				layerIdByDrawableId = layers.mapValues { it.value.first },
 				pageByDrawableId = carry(start.pageByDrawableId, journal, startIndex),
 				sourceBoundsByDrawableId = carry(start.sourceBoundsByDrawableId, journal, startIndex),
@@ -101,6 +102,7 @@ internal object LegacyJournalReplay {
 		model: PuppetModel,
 		journal: List<JsonObject>,
 		startIndex: Int = 0,
+		panel: LegacyPanelEdits? = null,
 		checkCancelled: () -> Unit = {},
 	): PuppetModel {
 		var puppet = model
@@ -113,7 +115,7 @@ internal object LegacyJournalReplay {
 				"Legacy journal entry #$index ($op) cannot be converted. $ELSEWHERE"
 			}
 			try {
-				puppet = apply(puppet, entry)
+				puppet = apply(puppet, entry, panel)
 			} catch (cancelled: CancellationException) {
 				throw cancelled
 			} catch (failure: Exception) {
@@ -147,9 +149,9 @@ internal object LegacyJournalReplay {
 		return result
 	}
 
-	private fun apply(model: PuppetModel, entry: JsonObject): PuppetModel = when (op(entry)) {
+	private fun apply(model: PuppetModel, entry: JsonObject, panel: LegacyPanelEdits?): PuppetModel = when (op(entry)) {
 		// An edit may name a mesh or a parent the generated rig no longer has. Old releases skipped it and kept the rest.
-		"structure" -> RigStructureEdits.replay(model, entry.getValue("edits").jsonArray.map { it.jsonObject })
+		"structure" -> RigStructureEdits.replay(model, entry.getValue("edits").jsonArray.map { it.jsonObject }.filterNot { panel?.waits(it) == true })
 		PASTE -> paste(model, copies(entry))
 		LAYER_DELETE -> deleteMeshes(model, meshes(entry).mapTo(HashSet(), ::DrawableId))
 		MESH_REBUILD -> rebuildMesh(model, entry)

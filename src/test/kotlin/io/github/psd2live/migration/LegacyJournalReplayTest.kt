@@ -7,7 +7,9 @@ import io.github.psd2live.core.RigGeometryTools
 import io.github.psd2live.core.RigWarpTopology
 import io.github.psd2live.core.modifier.RigModifierStack
 import io.github.psd2live.core.scene.TextureCoordinates
+import io.github.psd2live.document.RigEditOverlay
 import io.github.psd2live.migration.legacy.LegacyJournalReplay
+import io.github.psd2live.migration.legacy.LegacyPanelEdits
 import io.github.psd2live.project.config
 import io.github.psd2live.rig.model.BlendMode
 import io.github.psd2live.rig.model.ChannelValue
@@ -27,6 +29,7 @@ import io.github.psd2live.rig.model.KeyformGrid
 import io.github.psd2live.rig.model.MeshDeltaForm
 import io.github.psd2live.rig.model.OrgChild
 import io.github.psd2live.rig.model.Parameter
+import io.github.psd2live.rig.model.ParameterGroupId
 import io.github.psd2live.rig.model.ParameterId
 import io.github.psd2live.rig.model.ParameterNode
 import io.github.psd2live.rig.model.Part
@@ -297,6 +300,22 @@ class LegacyJournalReplayTest {
 		// The first mesh of a layer is the layer's own, also after it was renamed.
 		val own = LegacyJournalReplay.carry(mapOf("a" to "layer a"), journal.take(2)) { "$it, pasted" }
 		assertEquals(listOf("b9" to "layer a", "a2" to "layer a, pasted"), own.toList())
+	}
+
+	/** An applied effect leaves parameters behind that later edits move, under the names later conversions gave them. */
+	@Test
+	fun editsOfGeneratedParametersWaitForTheGenerators() {
+		val journal = listOf("""{"op":"modifier_applied","panel_after_generation":["p","gone"]}""",
+			"""{"op":"structure","edits":[{"action":"delete","kind":"parameter","id":"gone"},{"action":"move","kind":"parameter","id":"p","parent_id":"Folder"},
+				{"action":"rename","kind":"mesh","id":"a","name":"Mine"}]}""",
+			"""{"op":"convert_id","renames":[{"kind":"parameter","from":"p","to":"q"}]}""").map(::entry)
+		val panel = LegacyPanelEdits(RigEditOverlay.Empty, JsonObject(emptyMap()), journal)
+		fun move(id: String) = entry("""{"action":"move","kind":"parameter","id":"$id","parent_id":"Folder"}""")
+		assertEquals(listOf(true, false), listOf("q", "gone").map { panel.waits(move(it)) })
+		val folder = ParameterNode.Group(ParameterGroupId("Folder"), "Folder", true, emptyList())
+		val generated = rig().let { it.copy(parameters = it.parameters.map { p -> p.copy(id = ParameterId("q")) }, parameterTree = listOf(ParameterNode.Param(ParameterId("q")), folder)) }
+		val placed = panel.applyTo(generated).parameterTree.single() as ParameterNode.Group
+		assertEquals(listOf(ParameterNode.Param(ParameterId("q"))), placed.children)
 	}
 
 	@Test
