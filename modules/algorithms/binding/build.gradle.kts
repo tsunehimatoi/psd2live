@@ -207,7 +207,7 @@ private val bindingManifestSpecs = listOf(
         composableKinds = listOf("mesh", "part", "hierarchy", "relations", "glue")),
 )
 
-val pluginPackages by tasks.registering {
+val pluginPackages = tasks.register("pluginPackages") {
     val jarFile = mainJar.flatMap { it.archiveFile }
     val output = layout.buildDirectory.dir("plugin-packages")
     val packageVersion = project.version.toString()

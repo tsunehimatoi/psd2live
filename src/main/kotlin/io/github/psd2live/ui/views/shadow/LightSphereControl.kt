@@ -107,7 +107,7 @@ private class LightSphereSkiaResources : AutoCloseable {
             gradColors[0] = accentGlowArgb
             gradColors[1] = panelElevArgb
             gradColors[2] = panelBgArgb
-            sphereShader = SkiaShader.makeRadialGradient(hx, hy, gradRadius, gradColors)
+            sphereShader = SkiaShader.makeRadialGradient(hx, hy, gradRadius, io.github.psd2live.ui.components.skiaArgbGradient(gradColors))
             lastHx = hx
             lastHy = hy
             lastGradRadius = gradRadius

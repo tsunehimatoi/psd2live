@@ -37,8 +37,8 @@ p2lrt-only = ["host-allocator"]
 
 [dependencies]
 # Chunk decompression for .p2lrt 2 and .zip bundles: zlib (deflate) and zstd, both pure Rust so WebAssembly builds keep them.
-miniz_oxide = "0.8"
-ruzstd = "0.8"
+miniz_oxide = "0.9"
+ruzstd = "0.9"
 
 [profile.release]
 lto = true

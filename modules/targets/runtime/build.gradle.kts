@@ -13,7 +13,7 @@ dependencies {
 	api(project(":format-compile"))
 	implementation(project(":format-eval"))
 	// zstd chunk compression, pure Java (Apache-2.0).
-	implementation("io.airlift:aircompressor:0.27")
+	implementation("io.airlift:aircompressor:2.0.3")
 	testImplementation(kotlin("test"))
 }
 

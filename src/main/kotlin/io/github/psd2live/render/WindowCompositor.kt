@@ -101,9 +101,12 @@ internal class WindowCompositor(
 	private var hooked: Boolean? = null
 	private var sceneLazy: Lazy<*>? = null
 	private var hookedScene: Any? = null
-	private var installedHook: InvalidationHook? = null
+	private var installedHooks: List<InvalidationHook> = emptyList()
 	private var directMediator = false
-	private var sceneHasInvalidationsMethod: Method? = null
+	private var sceneHasPendingLayoutMethod: Method? = null
+	private var sceneHasPendingDrawMethod: Method? = null
+	private var frameRecomposer: Any? = null
+	private var frameRecomposerHasPendingWorkMethod: Method? = null
 	private var frameClock: Any? = null
 	private var frameClockHasAwaitersMethod: Method? = null
 	private var sceneOffset: () -> Pair<Float, Float> = { 0f to 0f }
@@ -613,11 +616,12 @@ internal class WindowCompositor(
 	fun close(releaseGpuResources: Boolean) {
 		if (closed) return
 		closed = true
-		installedHook?.let { hook -> if (hook.target === this) hook.target = null }
-		installedHook = null
+		installedHooks.forEach { hook -> if (hook.target === this) hook.target = null }
+		installedHooks = emptyList()
 		dirtyTracker.close()
 		hookedScene = null
 		sceneLazy = null
+		frameRecomposer = null
 		frameClock = null
 		updateSceneOffset = null
 		views.clear()
@@ -992,12 +996,19 @@ internal class WindowCompositor(
 			return direct() || invalidated.get()
 		}
 		val scene = hookedScene ?: return true
-		val hasInvalidations = sceneHasInvalidationsMethod ?: return true
+		val hasPendingLayout = sceneHasPendingLayoutMethod ?: return true
+		val hasPendingDraw = sceneHasPendingDrawMethod ?: return true
+		val recomposer = frameRecomposer ?: return true
+		val hasPendingWork = frameRecomposerHasPendingWorkMethod ?: return true
 		val clock = frameClock ?: return true
 		val hasAwaiters = frameClockHasAwaitersMethod ?: return true
 		if (!directMediator && !gpu.hasReplacedWrapper) return true
 		return runCatching {
-			(hasInvalidations.invoke(scene) as Boolean) || (hasAwaiters.invoke(clock) as Boolean) || invalidated.get()
+			(hasPendingLayout.invoke(scene) as Boolean) ||
+				(hasPendingDraw.invoke(scene) as Boolean) ||
+				(hasPendingWork.invoke(recomposer) as Boolean) ||
+				(hasAwaiters.invoke(clock) as Boolean) ||
+				invalidated.get()
 		}.getOrDefault(true)
 	}
 
@@ -1032,21 +1043,31 @@ internal class WindowCompositor(
 			sceneLazy = lazy
 			hookedScene = scene
 			directMediator = (inner === mediator)
-			sceneHasInvalidationsMethod = SkikoInternals.findDeclaredMethod(scene.javaClass, "hasInvalidations")
-			frameClock = SkikoInternals.findField(scene.javaClass, "frameClock")?.get(scene)
+			sceneHasPendingLayoutMethod = SkikoInternals.findDeclaredMethod(scene.javaClass, "getHasPendingMeasureOrLayout")
+			sceneHasPendingDrawMethod = SkikoInternals.findDeclaredMethod(scene.javaClass, "getHasPendingDraw")
+			val recomposer = SkikoInternals.findField(scene.javaClass, "frameRecomposer")?.get(scene) ?: error("no frameRecomposer")
+			frameRecomposer = recomposer
+			frameRecomposerHasPendingWorkMethod = SkikoInternals.findDeclaredMethod(recomposer.javaClass, "hasPendingWork")
+			frameClock = SkikoInternals.findField(recomposer.javaClass, "frameClock")?.get(recomposer)
 			frameClockHasAwaitersMethod = frameClock?.let { fc -> SkikoInternals.findDeclaredMethod(fc.javaClass, "getHasAwaiters") }
-			val trackerField = SkikoInternals.findField(scene.javaClass, "snapshotInvalidationTracker") ?: error("no snapshotInvalidationTracker")
-			val tracker = trackerField.get(scene) ?: error("no tracker")
-			val invalidateField = SkikoInternals.findField(tracker.javaClass, "invalidate") ?: error("no tracker.invalidate")
-			@Suppress("UNCHECKED_CAST")
-			val existing = invalidateField.get(tracker) as () -> Unit
-			val hook = if (existing is InvalidationHook) {
-				existing.target = this
-				existing
-			} else {
-				InvalidationHook(existing, this).also { invalidateField.set(tracker, it) }
+			fun wrapCallbackField(owner: Any, fieldName: String): InvalidationHook {
+				val field = SkikoInternals.findField(owner.javaClass, fieldName) ?: error("no ${owner.javaClass.simpleName}.$fieldName")
+				@Suppress("UNCHECKED_CAST")
+				val existing = field.get(owner) as () -> Unit
+				return if (existing is InvalidationHook) {
+					existing.target = this
+					existing
+				} else {
+					InvalidationHook(existing, this).also { field.set(owner, it) }
+				}
 			}
-			installedHook = hook
+			val hooks = ArrayList<InvalidationHook>(2)
+			hooks += wrapCallbackField(recomposer, "invalidate")
+			val renderingScope = SkikoInternals.findField(mediator.javaClass, "sceneRenderingScope")?.get(mediator)
+			if (renderingScope != null) {
+				hooks += wrapCallbackField(renderingScope, "scheduleFrame")
+			}
+			installedHooks = hooks
 			sceneOffset = offsetGetter
 			dirtyTracker.attach(scene)
 			fullInvalidated.set(true)

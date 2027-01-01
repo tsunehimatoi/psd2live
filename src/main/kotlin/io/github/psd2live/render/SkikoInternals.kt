@@ -319,11 +319,13 @@ internal object SkikoInternals {
 
 	const val COMPOSE_SCENE_MEDIATOR_CLASS = "androidx.compose.ui.scene.ComposeSceneMediator"
 	const val BASE_COMPOSE_SCENE_CLASS = "androidx.compose.ui.scene.BaseComposeScene"
-	const val SNAPSHOT_INVALIDATION_TRACKER_CLASS = "androidx.compose.ui.node.SnapshotInvalidationTracker"
+	const val FRAME_RECOMPOSER_CLASS = "androidx.compose.ui.platform.FrameRecomposer"
+	const val RENDERING_SCOPE_CLASS = "androidx.compose.ui.scene.SingleComposeSceneRenderingScope"
 
 	val composeSceneMediatorClass: Class<*>? by lazy { findClass(COMPOSE_SCENE_MEDIATOR_CLASS) }
 	val baseComposeSceneClass: Class<*>? by lazy { findClass(BASE_COMPOSE_SCENE_CLASS) }
-	val snapshotInvalidationTrackerClass: Class<*>? by lazy { findClass(SNAPSHOT_INVALIDATION_TRACKER_CLASS) }
+	val frameRecomposerClass: Class<*>? by lazy { findClass(FRAME_RECOMPOSER_CLASS) }
+	val renderingScopeClass: Class<*>? by lazy { findClass(RENDERING_SCOPE_CLASS) }
 
 	/** Walks a wrapped [SkikoRenderDelegate] chain to find the underlying `ComposeSceneMediator`. */
 	fun mediatorOf(delegate: SkikoRenderDelegate, depth: Int = 0): Any? =
@@ -394,20 +396,28 @@ internal object SkikoInternals {
 		checkPresent("AWTLinuxDrawingSurfaceKt.lockLinuxDrawingSurface", linuxLockDrawingSurface)
 		checkPresent("AWTLinuxDrawingSurfaceKt.unlockLinuxDrawingSurface", linuxUnlockDrawingSurface)
 		checkPresent("LinuxOpenGLRedrawerKt.makeCurrent", glxMakeCurrent)
-		// ComposeSceneMediator / BaseComposeScene / SnapshotInvalidationTracker
+		// ComposeSceneMediator / BaseComposeScene / FrameRecomposer / SingleComposeSceneRenderingScope
 		composeSceneMediatorClass?.let { cls ->
 			checkPresent("ComposeSceneMediator.scene\$delegate", findField(cls, "scene\$delegate"))
 			checkPresent("ComposeSceneMediator.sceneBoundsInPx", findField(cls, "sceneBoundsInPx"))
+			checkPresent("ComposeSceneMediator.sceneRenderingScope", findField(cls, "sceneRenderingScope"))
 			checkPresent("ComposeSceneMediator.getContentComponent", findDeclaredMethod(cls, "getContentComponent"))
 		} ?: missing.add(COMPOSE_SCENE_MEDIATOR_CLASS)
 		baseComposeSceneClass?.let { cls ->
-			checkPresent("BaseComposeScene.hasInvalidations", findDeclaredMethod(cls, "hasInvalidations"))
-			checkPresent("BaseComposeScene.frameClock", findField(cls, "frameClock"))
-			checkPresent("BaseComposeScene.snapshotInvalidationTracker", findField(cls, "snapshotInvalidationTracker"))
+			checkPresent("BaseComposeScene.frameRecomposer", findField(cls, "frameRecomposer"))
 		} ?: missing.add(BASE_COMPOSE_SCENE_CLASS)
-		snapshotInvalidationTrackerClass?.let { cls ->
-			checkPresent("SnapshotInvalidationTracker.invalidate", findField(cls, "invalidate"))
-		} ?: missing.add(SNAPSHOT_INVALIDATION_TRACKER_CLASS)
+		findClass("androidx.compose.ui.scene.ComposeScene")?.let { cls ->
+			checkPresent("ComposeScene.getHasPendingMeasureOrLayout", findDeclaredMethod(cls, "getHasPendingMeasureOrLayout"))
+			checkPresent("ComposeScene.getHasPendingDraw", findDeclaredMethod(cls, "getHasPendingDraw"))
+		} ?: missing.add("androidx.compose.ui.scene.ComposeScene")
+		frameRecomposerClass?.let { cls ->
+			checkPresent("FrameRecomposer.frameClock", findField(cls, "frameClock"))
+			checkPresent("FrameRecomposer.invalidate", findField(cls, "invalidate"))
+			checkPresent("FrameRecomposer.hasPendingWork", findDeclaredMethod(cls, "hasPendingWork"))
+		} ?: missing.add(FRAME_RECOMPOSER_CLASS)
+		renderingScopeClass?.let { cls ->
+			checkPresent("SingleComposeSceneRenderingScope.scheduleFrame", findField(cls, "scheduleFrame"))
+		} ?: missing.add(RENDERING_SCOPE_CLASS)
 		findClass("androidx.compose.runtime.BroadcastFrameClock")?.let { cls ->
 			checkPresent("BroadcastFrameClock.getHasAwaiters", findDeclaredMethod(cls, "getHasAwaiters"))
 		} ?: missing.add("androidx.compose.runtime.BroadcastFrameClock")

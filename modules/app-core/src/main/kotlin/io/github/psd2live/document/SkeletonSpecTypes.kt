@@ -73,6 +73,7 @@ sealed interface BoneAttachment {
 }
 
 /** Authored samples in rest canvas space. Triangles interpolate new/refined vertices without index assumptions. */
+@ConsistentCopyVisibility
 data class SkeletonWeightMap private constructor(
     val positions: List<Float>,
     val triangles: List<Int>,

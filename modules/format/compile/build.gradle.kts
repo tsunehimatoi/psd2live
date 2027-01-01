@@ -15,7 +15,7 @@ dependencies {
 }
 
 // The compiler version every export records, so two runs of one file are comparable.
-val writeCompilerVersion by tasks.registering {
+val writeCompilerVersion = tasks.register("writeCompilerVersion") {
 	val output = layout.buildDirectory.dir("generated/compiler-version")
 	val version = rootProject.version.toString()
 	inputs.property("version", version)

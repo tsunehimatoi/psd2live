@@ -15,7 +15,7 @@ dependencies {
     implementation(project(":algorithm-worker"))
     testImplementation(kotlin("test"))
 }
-val swingThin by configurations.creating {
+val swingThin = configurations.create("swingThin") {
     isCanBeConsumed = false
     isCanBeResolved = true
     isTransitive = false

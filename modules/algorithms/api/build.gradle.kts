@@ -12,7 +12,7 @@ java { withSourcesJar() }
 
 dependencies {
     api(project(":format-model"))
-    api("org.jetbrains.kotlinx:kotlinx-serialization-json:1.11.0")
+    api("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
     testImplementation(kotlin("test"))
 }
 

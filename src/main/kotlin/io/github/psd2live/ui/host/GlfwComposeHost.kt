@@ -14,8 +14,11 @@ import androidx.compose.ui.input.pointer.PointerButtons
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerKeyboardModifiers
 import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.platform.FrameRecomposer
 import androidx.compose.ui.scene.CanvasLayersComposeScene
 import androidx.compose.ui.scene.ComposeScene
+import androidx.compose.ui.scene.SingleComposeSceneRenderingScope
+import androidx.compose.ui.scene.hasInvalidations
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
@@ -103,6 +106,7 @@ object GlfwComposeHost {
 		val windowHandle: Long,
 		val windowGpu: WindowGpu,
 		val scene: ComposeScene,
+		private val frameRecomposer: FrameRecomposer,
 		val dispatcher: MainThreadDispatcher,
 		private val directContext: DirectContext,
 		private val openFlag: AtomicBoolean,
@@ -327,6 +331,7 @@ object GlfwComposeHost {
 			try {
 				runCatching { GLFW.glfwMakeContextCurrent(windowHandle) }
 				runCatching { scene.close() }
+				runCatching { frameRecomposer.close() }
 				SkiaGpu.unregisterExternalPrimary(windowGpu)
 			} finally {
 				openFlag.set(false)
@@ -346,7 +351,7 @@ object GlfwComposeHost {
 		}
 
 		internal fun waitForNextEventOrFrame(timeoutSeconds: Double = 0.016) {
-			if (!redrawFlag.get() && !scene.hasInvalidations()) {
+			if (!redrawFlag.get() && !scene.hasInvalidations() && !frameRecomposer.hasPendingWork()) {
 				GLFW.glfwWaitEventsTimeout(timeoutSeconds)
 			}
 		}
@@ -441,25 +446,34 @@ object GlfwComposeHost {
 			initialH = hBuf.get(0).coerceAtLeast(1)
 		}
 
+		val invalidateScene: () -> Unit = {
+			redrawFlag.set(true)
+			windowGpu.markExternalSceneInvalidated()
+			GLFW.glfwPostEmptyEvent()
+		}
+		val frameRecomposer = FrameRecomposer(
+			coroutineContext = dispatcher,
+			invalidate = invalidateScene,
+		)
+		val renderingScope = SingleComposeSceneRenderingScope(scheduleFrame = invalidateScene)
 		val scene = CanvasLayersComposeScene(
+			frameRecomposer = frameRecomposer,
 			density = Density(cachedScale, 1f),
 			layoutDirection = LayoutDirection.Ltr,
 			size = IntSize(initialW, initialH),
-			coroutineContext = dispatcher,
-			invalidate = {
-				redrawFlag.set(true)
-				windowGpu.markExternalSceneInvalidated()
-				GLFW.glfwPostEmptyEvent()
-			},
+			invalidateLayout = renderingScope::onSceneInvalidation,
+			invalidateDraw = renderingScope::onSceneInvalidation,
 		)
 		val renderDelegate = object : SkikoRenderDelegate {
 			override fun onRender(canvas: SkiaCanvas, width: Int, height: Int, nanoTime: Long) {
-				scene.render(canvas.asComposeCanvas(), nanoTime)
+				with(renderingScope) {
+					scene.render(frameRecomposer, canvas.asComposeCanvas(), nanoTime)
+				}
 			}
 		}
 		windowGpu.installExternalCompositor(
 			renderDelegate = renderDelegate,
-			hasInvalidations = { scene.hasInvalidations() },
+			hasInvalidations = { scene.hasInvalidations() || frameRecomposer.hasPendingWork() },
 			sceneObject = scene,
 		)
 
@@ -467,6 +481,7 @@ object GlfwComposeHost {
 			windowHandle = handle,
 			windowGpu = windowGpu,
 			scene = scene,
+			frameRecomposer = frameRecomposer,
 			dispatcher = dispatcher,
 			directContext = directContext,
 			openFlag = openFlag,
@@ -526,7 +541,7 @@ object GlfwComposeHost {
 			}
 		}
 
-		scene.setContent(content)
+		scene.setContent(frameRecomposer.compositionContext, content)
 		// Run an initial turn so WindowGpu initializes OpenGL capabilities + p2l_gpu immediately.
 		session.stepFrame(pollEvents = true, swapBuffers = true)
 		return session

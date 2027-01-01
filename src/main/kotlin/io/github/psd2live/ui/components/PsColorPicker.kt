@@ -154,13 +154,13 @@ private class PsSvSkiaResources : AutoCloseable {
 			hueShader?.close()
 			huePair[0] = 0xFFFFFFFF.toInt()
 			huePair[1] = pureArgb
-			hueShader = SkiaShader.makeLinearGradient(0f, 0f, width, 0f, huePair)
+			hueShader = SkiaShader.makeLinearGradient(0f, 0f, width, 0f, skiaArgbGradient(huePair))
 			cachedHueArgb = pureArgb
 			cachedW = width
 		}
 		if (valShader == null || height != cachedH) {
 			valShader?.close()
-			valShader = SkiaShader.makeLinearGradient(0f, 0f, 0f, height, valPair)
+			valShader = SkiaShader.makeLinearGradient(0f, 0f, 0f, height, skiaArgbGradient(valPair))
 			cachedH = height
 		}
 		val rect = SkiaRect.makeWH(width, height)
@@ -215,7 +215,7 @@ private class PsHueSkiaResources : AutoCloseable {
 		}
 		if (hueShader == null || height != cachedH) {
 			hueShader?.close()
-			hueShader = SkiaShader.makeLinearGradient(0f, 0f, 0f, height, PS_HUE_COLORS)
+			hueShader = SkiaShader.makeLinearGradient(0f, 0f, 0f, height, skiaArgbGradient(PS_HUE_COLORS))
 			cachedH = height
 		}
 		val inset = 5f * density

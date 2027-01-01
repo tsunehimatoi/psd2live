@@ -19,10 +19,10 @@ import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
 
 plugins {
-	kotlin("jvm") version "2.4.10"
-	kotlin("plugin.serialization") version "2.4.10"
-	id("org.jetbrains.compose") version "1.11.1"
-	id("org.jetbrains.kotlin.plugin.compose") version "2.4.10"
+	kotlin("jvm") version "2.5.0"
+	kotlin("plugin.serialization") version "2.5.0"
+	id("org.jetbrains.compose") version "1.12.2"
+	id("org.jetbrains.kotlin.plugin.compose") version "2.5.0"
 }
 
 group = "io.github.psd2live"
@@ -76,7 +76,7 @@ dependencies {
 
 	// LWJGL (OpenGL rendering pipeline + desktop STB fallback decoder + native file dialogs)
 	val lwjglNatives = "natives-$hostOs" + if (hostArm) "-arm64" else ""
-	implementation(platform("org.lwjgl:lwjgl-bom:3.4.2"))
+	implementation(platform("org.lwjgl:lwjgl-bom:3.4.3"))
 	implementation("org.lwjgl:lwjgl")
 	implementation("org.lwjgl:lwjgl-opengl")
 	// The editing canvas renders on its own hidden-window GL context (io.github.psd2live.render).
@@ -95,9 +95,9 @@ dependencies {
 	implementation(compose.desktop.currentOs) {
 		exclude(group = "org.jetbrains.compose.material")
 	}
-	implementation("org.jetbrains.compose.runtime:runtime:1.11.1")
-	implementation("org.jetbrains.compose.foundation:foundation:1.11.1")
-	implementation("org.jetbrains.compose.ui:ui:1.11.1")
+	implementation("org.jetbrains.compose.runtime:runtime:1.12.2")
+	implementation("org.jetbrains.compose.foundation:foundation:1.12.2")
+	implementation("org.jetbrains.compose.ui:ui:1.12.2")
 	testImplementation(kotlin("test"))
 }
 
@@ -713,7 +713,7 @@ afterEvaluate {
 tasks.withType<Sync>().matching { it.name == "prepareAppResources" }.configureEach {
 	dependsOn(buildRuntime, fetchPrebuiltRuntime, buildDesktopHost, fetchPrebuiltDesktopHost)
 	from("LICENSE", "THIRD_PARTY_NOTICES.md", "tools/mcp_proxy.py")
-	from("licenses") { into("licenses") }
+	from("docs/licenses") { into("licenses") }
 	from(runtimeLibrary.parentFile) { include(runtimeLibrary.name) }
 	from(desktopHostLibrary.parentFile) { include(desktopHostLibrary.name) }
 }

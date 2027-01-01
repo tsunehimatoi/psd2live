@@ -337,6 +337,14 @@ private class ColorPickerLiveState(initialHue: Float, initialSat: Float, initial
     @Volatile var rgb: Int = initialRgb and 0xFFFFFF
 }
 
+internal fun skiaArgbGradient(argbs: IntArray): org.jetbrains.skia.Gradient =
+    org.jetbrains.skia.Gradient(
+        org.jetbrains.skia.Gradient.Colors(
+            colors = Array(argbs.size) { org.jetbrains.skia.Color4f(argbs[it]) },
+            tileMode = org.jetbrains.skia.FilterTileMode.CLAMP,
+        ),
+    )
+
 private class ColorPickerSvSkiaResources : AutoCloseable {
     val fillPaint = SkiaPaint().apply { isAntiAlias = true; mode = SkiaPaintMode.FILL }
     val strokePaint = SkiaPaint().apply { isAntiAlias = true; mode = SkiaPaintMode.STROKE }
@@ -355,13 +363,13 @@ private class ColorPickerSvSkiaResources : AutoCloseable {
             hueShader?.close()
             huePair[0] = 0xFFFFFFFF.toInt()
             huePair[1] = pureHueArgb
-            hueShader = SkiaShader.makeLinearGradient(0f, 0f, width, 0f, huePair)
+            hueShader = SkiaShader.makeLinearGradient(0f, 0f, width, 0f, skiaArgbGradient(huePair))
             cachedHueArgb = pureHueArgb
             cachedW = width
         }
         if (valShader == null || height != cachedH) {
             valShader?.close()
-            valShader = SkiaShader.makeLinearGradient(0f, 0f, 0f, height, valPair)
+            valShader = SkiaShader.makeLinearGradient(0f, 0f, 0f, height, skiaArgbGradient(valPair))
             cachedH = height
         }
         val rect = SkiaRect.makeWH(width, height)
@@ -403,7 +411,7 @@ private class ColorPickerHueSkiaResources : AutoCloseable {
         if (width <= 0f || height <= 0f) return
         if (hueShader == null || width != cachedW) {
             hueShader?.close()
-            hueShader = SkiaShader.makeLinearGradient(0f, 0f, width, 0f, COLOR_PICKER_HUE_COLORS)
+            hueShader = SkiaShader.makeLinearGradient(0f, 0f, width, 0f, skiaArgbGradient(COLOR_PICKER_HUE_COLORS))
             cachedW = width
         }
         fillPaint.shader = hueShader
