@@ -549,7 +549,7 @@ private fun RecentBrowser(
 					)
 				}
 			}
-			selection.recentGrid -> BoxWithConstraints(
+			selection.recentGrid -> Box(
 				Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
 			) {
 				val cols = model.columns.coerceIn(StartPageModel.MIN_COLUMNS, StartPageModel.MAX_COLUMNS)
