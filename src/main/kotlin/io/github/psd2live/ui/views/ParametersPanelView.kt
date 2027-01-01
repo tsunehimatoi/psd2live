@@ -158,7 +158,6 @@ import io.github.psd2live.ui.components.InlineEditorRegions
 import io.github.psd2live.ui.components.LocalInlineEditorRegions
 import io.github.psd2live.ui.components.SliderKeyMark
 import io.github.psd2live.ui.components.SliderKeyShape
-import io.github.psd2live.ui.components.TreeContextMenu
 import io.github.psd2live.ui.componentsAtParameterKey
 import io.github.psd2live.ui.componentsAtParameterKeys
 import io.github.psd2live.ui.selectedParameterOwner

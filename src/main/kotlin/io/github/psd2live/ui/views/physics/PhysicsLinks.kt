@@ -36,12 +36,10 @@ import io.github.psd2live.ui.components.CompactButton
 import io.github.psd2live.ui.components.IconAdd
 import io.github.psd2live.ui.components.CompactDropdown
 import io.github.psd2live.ui.components.CompactIconButton
-import io.github.psd2live.ui.components.CompactMenuDivider
-import io.github.psd2live.ui.components.CompactMenuItem
-import io.github.psd2live.ui.components.CompactMenuSection
 import io.github.psd2live.ui.components.CompactToggleChip
 import io.github.psd2live.ui.components.IconClose
-import io.github.psd2live.ui.components.TreeContextMenu
+import io.github.psd2live.ui.views.tooloptions.ContextMenuBuilder
+import io.github.psd2live.ui.views.tooloptions.DropdownMenuPopup
 import io.github.psd2live.ui.theme.LocalToolColors
 import io.github.psd2live.ui.theme.LocalToolTypography
 import io.github.psd2live.rig.model.Parameter
@@ -62,26 +60,36 @@ internal fun AddParameterButton(
 	Box {
 		CompactButton(text = text, onClick = { open = true }, height = 18.dp,
 			leadingIcon = { IconAdd(modifier = Modifier.size(9.dp), tint = LocalToolColors.current.textPrimary) })
-		TreeContextMenu(expanded = open, onDismissRequest = { open = false }, maxWidth = 320.dp) {
-			for ((name, apply) in presets) CompactMenuItem(name, { open = false; apply() })
-			if (presets.isNotEmpty()) CompactMenuDivider()
-			ParameterMenuItems(parameters.filter { it.id.raw !in exclude }, driven, label) { open = false; onAdd(it) }
+		DropdownMenuPopup(expanded = open, onDismissRequest = { open = false }, width = 268.dp, maxHeight = 320.dp) {
+			for ((name, apply) in presets) action(name, onClick = { open = false; apply() })
+			if (presets.isNotEmpty()) divider()
+			addParameterMenuItems(parameters.filter { it.id.raw !in exclude }, driven, label) { open = false; onAdd(it) }
 		}
 	}
 }
 
-/** The model's standard inputs first, then the rest in panel order, in a scrolling list. */
-@Composable
-internal fun ColumnScope.ParameterMenuItems(parameters: List<Parameter>, driven: Map<String, String>, label: (String) -> String, onPick: (String) -> Unit) {
+/** The model's standard inputs first, then the rest in panel order. */
+internal fun ContextMenuBuilder.addParameterMenuItems(
+	parameters: List<Parameter>,
+	driven: Map<String, String>,
+	label: (String) -> String,
+	onPick: (String) -> Unit,
+) {
 	val common = listOf("ParamAngleX", "ParamAngleY", "ParamAngleZ", "ParamBodyAngleX", "ParamBodyAngleY", "ParamBodyAngleZ")
 	val sorted = parameters.sortedBy { p -> common.indexOf(p.id.raw).let { if (it < 0) Int.MAX_VALUE else it } }
-	Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
-		if (sorted.isEmpty()) CompactMenuSection(tr("physics.noParameters"))
-		for (p in sorted) {
-			val owner = driven[p.id.raw]
-			CompactMenuItem(label(p.id.raw), { onPick(p.id.raw) }, enabled = owner == null,
-				trailingText = owner?.let { tr("physics.drivenBy", it) } ?: p.id.raw.takeIf { it != label(it) })
-		}
+	if (sorted.isEmpty()) {
+		section(tr("physics.noParameters"))
+		return
+	}
+	for (p in sorted) {
+		val owner = driven[p.id.raw]
+		val display = label(p.id.raw)
+		action(
+			label = display,
+			trailing = owner?.let { tr("physics.drivenBy", it) } ?: p.id.raw.takeIf { it != display },
+			enabled = owner == null,
+			onClick = { onPick(p.id.raw) },
+		)
 	}
 }
 

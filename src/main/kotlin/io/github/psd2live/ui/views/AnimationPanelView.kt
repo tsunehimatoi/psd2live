@@ -68,9 +68,6 @@ import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.components.CompactButton
 import io.github.psd2live.ui.components.CompactCheckbox
 import io.github.psd2live.ui.components.CompactIconButton
-import io.github.psd2live.ui.components.CompactMenuDivider
-import io.github.psd2live.ui.components.CompactMenuItem
-import io.github.psd2live.ui.components.CompactMenuSection
 import io.github.psd2live.ui.components.CompactNumberSpinner
 import io.github.psd2live.ui.components.CompactTextField
 import io.github.psd2live.ui.components.GridIcon
@@ -81,9 +78,9 @@ import io.github.psd2live.ui.components.IconPause
 import io.github.psd2live.ui.components.IconPlay
 import io.github.psd2live.ui.components.IconReset
 import io.github.psd2live.ui.components.IconTrash
-import io.github.psd2live.ui.components.TreeContextMenu
 import io.github.psd2live.ui.views.tooloptions.ContextMenuBuilder
 import io.github.psd2live.ui.views.tooloptions.ContextMenuPopup
+import io.github.psd2live.ui.views.tooloptions.DropdownMenuPopup
 import io.github.psd2live.ui.state.MotionEditorState
 import io.github.psd2live.ui.state.PSD2LiveState
 import io.github.psd2live.ui.state.PSD2LiveViewModel
@@ -251,28 +248,30 @@ private fun NewMotionMenu(
 	onDismiss: () -> Unit,
 ) {
 	val presets = state.rigEdits.motionPresets
-	TreeContextMenu(expanded = open, onDismissRequest = onDismiss) {
-		CompactMenuItem(text = tr("animation.newBlank"), onClick = { onDismiss(); viewModel.createMotionClip() })
-		CompactMenuItem(text = tr("animation.controller.open"), onClick = { onDismiss(); viewModel.openControllerRecorderDialog() })
-		CompactMenuItem(text = tr("animation.template.applyMenu"), onClick = { onDismiss(); viewModel.openApplyTemplateDialog() })
-		CompactMenuItem(text = tr("animation.lipSync.menu"), onClick = { onDismiss(); viewModel.openBakeLipSyncDialog() })
+	DropdownMenuPopup(expanded = open, onDismissRequest = onDismiss, width = 228.dp) {
+		action(tr("animation.newBlank"), onClick = { onDismiss(); viewModel.createMotionClip() })
+		action(tr("animation.controller.open"), onClick = { onDismiss(); viewModel.openControllerRecorderDialog() })
+		action(tr("animation.template.applyMenu"), onClick = { onDismiss(); viewModel.openApplyTemplateDialog() })
+		action(tr("animation.lipSync.menu"), onClick = { onDismiss(); viewModel.openBakeLipSyncDialog() })
 		val playable = MotionClips.BUILTIN_NAMES.filter {
 			state.motionPresetGroupOn(it) && MotionClips.builtinTracks(it, state.rigEdits.skeleton).isNotEmpty()
 		}
-		CompactMenuDivider()
-		CompactMenuSection(tr("animation.newFromPreset"))
-		for (name in playable) {
-			CompactMenuItem(text = builtinMotionTitle(name), onClick = { onDismiss(); viewModel.createMotionClip(fromBuiltin = name) })
+		if (playable.isNotEmpty()) {
+			divider()
+			section(tr("animation.newFromPreset"))
+			for (name in playable) {
+				action(builtinMotionTitle(name), onClick = { onDismiss(); viewModel.createMotionClip(fromBuiltin = name) })
+			}
 		}
 		val deleted = playable.filter { presets[it]?.deleted == true }
 		if (deleted.isNotEmpty()) {
-			CompactMenuDivider()
-			CompactMenuSection(tr("animation.restorePreset"))
+			divider()
+			section(tr("animation.restorePreset"))
 			for (name in deleted) {
-				CompactMenuItem(text = builtinMotionTitle(name), onClick = { onDismiss(); viewModel.restoreMotionPreset(name) })
+				action(builtinMotionTitle(name), onClick = { onDismiss(); viewModel.restoreMotionPreset(name) })
 			}
 		}
-		NewExpressionMenuItems(viewModel, state, onDismiss)
+		addNewExpressionMenuItems(viewModel, state, onDismiss)
 	}
 }
 

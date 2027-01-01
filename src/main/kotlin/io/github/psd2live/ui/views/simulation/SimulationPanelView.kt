@@ -63,16 +63,14 @@ import io.github.psd2live.ui.components.CompactButton
 import io.github.psd2live.ui.components.CompactCheckbox
 import io.github.psd2live.ui.components.CompactDropdown
 import io.github.psd2live.ui.components.CompactIconButton
-import io.github.psd2live.ui.components.CompactMenuDivider
-import io.github.psd2live.ui.components.CompactMenuItem
 import io.github.psd2live.ui.components.CompactNumberSpinner
 import io.github.psd2live.ui.components.CompactSlider
 import io.github.psd2live.ui.components.IconAdd
 import io.github.psd2live.ui.components.IconClose
 import io.github.psd2live.ui.components.IconReset
 import io.github.psd2live.ui.components.IconTrash
-import io.github.psd2live.ui.components.TreeContextMenu
 import io.github.psd2live.ui.views.tooloptions.ContextMenuPopup
+import io.github.psd2live.ui.views.tooloptions.DropdownMenuPopup
 import io.github.psd2live.ui.state.PSD2LiveState
 import io.github.psd2live.ui.state.PSD2LiveViewModel
 import io.github.psd2live.ui.theme.LocalToolColors
@@ -225,8 +223,8 @@ private fun SimulationToolbar(
 				tooltip = tr("sim.newTip")) {
 				IconAdd(modifier = Modifier.size(10.dp), tint = colors.textPrimary)
 			}
-			TreeContextMenu(expanded = newMenuOpen, onDismissRequest = { newMenuOpen = false }, minWidth = 140.dp) {
-				for (kind in SimKind.entries) CompactMenuItem(tr("sim.kind.${kind.jsonName}"), {
+			DropdownMenuPopup(expanded = newMenuOpen, onDismissRequest = { newMenuOpen = false }, width = 168.dp) {
+				for (kind in SimKind.entries) action(tr("sim.kind.${kind.jsonName}"), onClick = {
 					newMenuOpen = false
 					viewModel.createSimulationFromSelection(kind)?.let(onCreated)
 				})

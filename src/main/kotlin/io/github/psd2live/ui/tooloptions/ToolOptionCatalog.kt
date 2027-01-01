@@ -264,23 +264,23 @@ internal val PAINT_SELECT_KIND = ChoiceOption("variant.paintSelect", "editor.too
 
 internal val PAINT_SELECT_OP = ChoiceOption("paint.selectOp", "editor.paintSelect.op", { io.github.psd2live.ui.PAINT_SELECT_OP_LABELS.map { it.first } },
     { _, op -> tr(io.github.psd2live.ui.PAINT_SELECT_OP_LABELS.first { it.first == op }.second) }, { it.paintSelectOp },
-    { e, op -> e.paintSelectOp = op }, inline = false)
+    { e, op -> e.paintSelectOp = op }, inline = false, place = OptionPlace.BAR)
 
 internal val PAINT_FEATHER = SliderOption("paint.feather", "editor.paintSelect.feather", OptionUnit.PX, { 1f..256f },
-    { it.paintFeather }, { e, v -> e.paintFeather = v }, logarithmic = true)
+    { it.paintFeather }, { e, v -> e.paintFeather = v }, logarithmic = true, place = OptionPlace.BAR)
 
 internal val PAINT_SELECT_GROW = SliderOption("paint.selectGrow", "editor.paintSelect.grow", OptionUnit.PX, { 1f..256f },
-    { it.paintSelectGrow }, { e, v -> e.paintSelectGrow = v }, logarithmic = true)
+    { it.paintSelectGrow }, { e, v -> e.paintSelectGrow = v }, logarithmic = true, place = OptionPlace.BAR)
 
 internal val PAINT_TRANSFORM_SMOOTH = ToggleOption("paint.transformSmooth", "editor.paintTransform.smooth",
-    { it.paintTransformSmooth }, { e, on -> e.paintTransformSmooth = on })
+    { it.paintTransformSmooth }, { e, on -> e.paintTransformSmooth = on }, place = OptionPlace.BAR)
 
 internal val PAINT_GRADIENT_KIND = ChoiceOption("paint.gradientKind", "editor.paintGradient.kind", { listOf(false, true) },
     { _, radial -> tr(if (radial) "editor.paintGradient.radial" else "editor.paintGradient.linear") }, { it.paintGradientRadial },
-    { e, radial -> e.paintGradientRadial = radial })
+    { e, radial -> e.paintGradientRadial = radial }, place = OptionPlace.BAR)
 
 internal val PAINT_GRADIENT_END = ChoiceOption("paint.gradientEnd", "editor.paintGradient.end", { io.github.psd2live.ui.PaintGradientEnd.entries },
-    { _, end -> tr(end.labelKey) }, { it.paintGradientEnd }, { e, end -> e.paintGradientEnd = end })
+    { _, end -> tr(end.labelKey) }, { it.paintGradientEnd }, { e, end -> e.paintGradientEnd = end }, place = OptionPlace.BAR)
 
 internal val PAINT_BLUR_STRENGTH = SliderOption("paint.blurStrength", "editor.strength", OptionUnit.PERCENT, { 0.05f..1f },
     { it.paintBlurStrength }, { e, v -> e.paintBlurStrength = v }, role = OptionRole.OPACITY)
@@ -472,7 +472,6 @@ private fun MutableList<ToolOption>.addPlacement(editor: CanvasEditor, kind: Cre
 
 private fun MutableList<ToolOption>.addGlue(editor: CanvasEditor) {
     val pair = editor.glueMeshPair()
-    add(GLUE_SUB)
     if (editor.glueSubTool == GlueSubTool.WEIGHT) {
         add(ChoiceOption("glue.weightSide", "editor.glueWeight", { GLUE_WEIGHT_MODE_LABELS.map { it.first } },
             { _, mode -> GLUE_WEIGHT_MODE_LABELS.first { it.first == mode }.second }, { it.glueWeightMode },
@@ -651,7 +650,7 @@ private fun MutableList<ToolOption>.addPointModes(editor: CanvasEditor) {
                 add(ActionOption("inflate.pin.cancel", "action.cancel",
                     { !it.busy && it.hasActiveInflatePin }, { it.cancelInflatePin() },
                     OptionIcon.CANCEL, place = OptionPlace.TOP))
-                add(BRUSH_FALLOFF)
+                add(SOFT_FALLOFF)
             } else {
                 add(BRUSH_TIP)
                 add(BRUSH_RADIUS)
@@ -670,12 +669,10 @@ private fun MutableList<ToolOption>.addPointModes(editor: CanvasEditor) {
                 OptionIcon.SUBDIVIDE, primary = true))
         }
         CanvasTool.MESH_POINT -> if (editor.meshPointMode == io.github.psd2live.ui.MeshPointMode.POINT) {
-            add(MESH_POINT_MODE)
             add(POINT_SPACING)
             add(POINT_SNAP)
             add(POINT_MIRROR)
         } else {
-            add(MESH_POINT_MODE)
             add(POINT_SNAP)
             add(ActionOption("knife.finish", "editor.finishCut", { it.editable && it.knifeDraft.size >= 2 }, { it.finishKnife() },
                 OptionIcon.CONFIRM, primary = true, place = OptionPlace.TOP))
@@ -827,7 +824,7 @@ private fun MutableList<ToolOption>.addSimulate(editor: CanvasEditor) {
             { it.simObstacleTool.subMode },
             { e, m -> e.simObstacleTool.subMode = m },
             inline = false,
-            place = OptionPlace.BOTH,
+            place = OptionPlace.BAR,
         ))
         add(SliderOption("simObstacle.radius", "sim.obstacle.defaultRadius", OptionUnit.PX, { 4f..160f },
             { it.simObstacleTool.defaultRadius }, { e, v -> e.simObstacleTool.defaultRadius = io.github.psd2live.ui.simulation.SimulationObstacleGeometry.roundRadius(v) },
@@ -946,12 +943,10 @@ private fun MutableList<ToolOption>.addSimulate(editor: CanvasEditor) {
 private fun MutableList<ToolOption>.addSkeleton(editor: CanvasEditor) {
     when (editor.tool) {
         CanvasTool.SKELETON_POSE -> {
-            add(SKELETON_POSE_SUB)
             add(ActionOption("skeleton.resetPose", "animation.resetPose", { it.bakedSkeleton != null }, { it.resetSkeletonPose() },
                 OptionIcon.RESET, place = OptionPlace.MENU))
         }
         CanvasTool.SKELETON_EDIT -> {
-            add(SKELETON_EDIT_SUB)
             if (editor.skeletonEditSubTool == SkeletonEditSubTool.WEIGHTS) {
                 add(SKELETON_WEIGHT_MODE)
                 add(SKELETON_WEIGHT_RADIUS)
@@ -1014,7 +1009,6 @@ private fun MutableList<ToolOption>.addPaint(editor: CanvasEditor) {
             add(PAINT_LOCK_ALPHA)
         }
         CanvasTool.PAINT_SHAPE -> {
-            add(PAINT_SHAPE_KIND)
             add(PAINT_SHAPE_SIZE)
             add(PAINT_OPACITY)
             if (editor.paintShape.canFill) add(PAINT_FILL)
@@ -1029,7 +1023,6 @@ private fun MutableList<ToolOption>.addPaint(editor: CanvasEditor) {
                 OptionIcon.CANCEL, place = OptionPlace.TOP))
         }
         CanvasTool.PAINT_SELECT -> {
-            add(PAINT_SELECT_KIND)
             add(PAINT_SELECT_OP)
             if (editor.paintSelectShape == io.github.psd2live.ui.PaintSelectShape.WAND) {
                 add(PAINT_TOLERANCE)

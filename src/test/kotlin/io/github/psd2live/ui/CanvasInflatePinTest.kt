@@ -149,6 +149,7 @@ class CanvasInflatePinTest {
             assertFalse("inflate.mode" in idleMenuIds, "Top-bar inflate.mode must not duplicate in context menu")
             assertFalse("inflate.pin.radius" in idleMenuIds, "Top-bar inflate.pin.radius must not duplicate in context menu")
             assertFalse("inflate.pin.strength" in idleMenuIds, "Top-bar inflate.pin.strength must not duplicate in context menu")
+            assertFalse("soft.falloff" in idleMenuIds, "Pin mode falloff belongs in bottom bar, not context menu")
             assertFalse("inflate.pin.apply" in idleMenuIds, "Disabled inflate.pin.apply must be hidden in context menu")
             assertFalse("inflate.pin.cancel" in idleMenuIds, "Disabled inflate.pin.cancel must be hidden in context menu")
             assertFalse("deformation.stage" in idleMenuIds, "Geometry stage belongs in bottom options bar, not context menu")

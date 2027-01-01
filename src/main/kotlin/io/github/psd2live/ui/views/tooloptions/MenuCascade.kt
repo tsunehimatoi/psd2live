@@ -38,6 +38,7 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import io.github.psd2live.ui.views.PressMenu
+import io.github.psd2live.ui.views.texture.FloatingMenu
 import io.github.psd2live.ui.views.texture.FloatingMenuAction
 import io.github.psd2live.ui.views.texture.FloatingMenuActionStrip
 import io.github.psd2live.ui.views.texture.FloatingMenuDivider
@@ -282,6 +283,36 @@ internal fun ContextMenuPopup(
     if (topActions.isEmpty() && items.isEmpty()) return
     PressMenu(expanded = true, press = press, onDismissRequest = onDismissRequest) {
         CascadingContextMenu(items = items, topActions = topActions, width = width)
+    }
+}
+
+/**
+ * Button-anchored dropdown popup sharing the exact same [ContextMenuBuilder] DSL, [MenuGlide] motion,
+ * divider normalization, and frosted chrome as [ContextMenuPopup].
+ */
+@Composable
+internal fun DropdownMenuPopup(
+    expanded: Boolean,
+    onDismissRequest: () -> Unit,
+    width: Dp = 220.dp,
+    maxHeight: Dp = 360.dp,
+    alignment: Alignment = Alignment.TopStart,
+    rise: Boolean = false,
+    content: ContextMenuBuilder.() -> Unit,
+) {
+    if (!expanded) return
+    val items = contextMenuItems(content)
+    if (items.isEmpty()) return
+    FloatingMenu(
+        expanded = true,
+        onDismiss = onDismissRequest,
+        width = width,
+        alignment = alignment,
+        rise = rise,
+    ) {
+        Column(Modifier.heightIn(max = maxHeight).verticalScroll(rememberScrollState())) {
+            CascadingContextMenu(items = items, width = width)
+        }
     }
 }
 

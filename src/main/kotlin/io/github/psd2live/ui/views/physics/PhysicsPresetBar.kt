@@ -21,10 +21,8 @@ import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.components.CompactButton
 import io.github.psd2live.ui.components.CompactDropdown
 import io.github.psd2live.ui.components.CompactIconButton
-import io.github.psd2live.ui.components.CompactMenuDivider
-import io.github.psd2live.ui.components.CompactMenuItem
 import io.github.psd2live.ui.components.CompactTextField
-import io.github.psd2live.ui.components.TreeContextMenu
+import io.github.psd2live.ui.views.tooloptions.DropdownMenuPopup
 import io.github.psd2live.ui.state.PhysicsPresetStore
 import io.github.psd2live.ui.theme.LocalToolColors
 import io.github.psd2live.ui.theme.LocalToolTypography
@@ -86,16 +84,23 @@ internal fun PhysicsPresetBar(kind: PhysicsPresets.Kind, groupId: String, settin
 			CompactIconButton(onClick = { menu = true }, size = 20.dp, tooltip = tr("physics.more")) {
 				Text("⋯", style = LocalToolTypography.current.body.copy(fontSize = 12.sp), color = colors.textMuted)
 			}
-			TreeContextMenu(expanded = menu, onDismissRequest = { menu = false }) {
-				CompactMenuItem(tr("physics.preset.saveAs"), { menu = false; draft = ""; namingState = library.state; namingSetting = setting; naming = true })
-				CompactMenuItem(tr("physics.preset.overwrite"), {
-					menu = false
-					update { PhysicsPresetStore.save(library.state, PhysicsPresets.capture(kind, chosen.preset.name, setting)) }
-				}, enabled = !chosen.preset.builtin)
-				CompactMenuItem(tr("physics.rename"), { menu = false; draft = chosen.preset.name; namingState = library.state; namingId = chosen.id; naming = false }, enabled = !chosen.preset.builtin)
-				CompactMenuDivider()
-				CompactMenuItem(tr("physics.delete"), { menu = false; update { PhysicsPresetStore.delete(library.state, chosen.id); chosenId = null } },
-					enabled = !chosen.preset.builtin, danger = true)
+			DropdownMenuPopup(expanded = menu, onDismissRequest = { menu = false }, width = 188.dp) {
+				action(tr("physics.preset.saveAs"), onClick = {
+					menu = false; draft = ""; namingState = library.state; namingSetting = setting; naming = true
+				})
+				if (!chosen.preset.builtin) {
+					action(tr("physics.preset.overwrite"), onClick = {
+						menu = false
+						update { PhysicsPresetStore.save(library.state, PhysicsPresets.capture(kind, chosen.preset.name, setting)) }
+					})
+					action(tr("physics.rename"), onClick = {
+						menu = false; draft = chosen.preset.name; namingState = library.state; namingId = chosen.id; naming = false
+					})
+					divider()
+					action(tr("physics.delete"), danger = true, onClick = {
+						menu = false; update { PhysicsPresetStore.delete(library.state, chosen.id); chosenId = null }
+					})
+				}
 			}
 		}
 	}

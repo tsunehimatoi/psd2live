@@ -62,20 +62,18 @@ import io.github.psd2live.algorithms.motion.MotionEvent
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.components.CompactButton
 import io.github.psd2live.ui.components.CompactIconButton
-import io.github.psd2live.ui.components.CompactMenuDivider
-import io.github.psd2live.ui.components.CompactMenuItem
-import io.github.psd2live.ui.components.CompactMenuSection
 import io.github.psd2live.ui.components.CompactNumberSpinner
 import io.github.psd2live.ui.components.CompactTextField
+import io.github.psd2live.ui.components.IconCheck
 import io.github.psd2live.ui.components.IconChevron
 import io.github.psd2live.ui.components.IconClose
 import io.github.psd2live.ui.components.IconEye
 import io.github.psd2live.ui.components.IconManualEdits
 import io.github.psd2live.ui.components.IconReset
 import io.github.psd2live.ui.components.IconTrash
-import io.github.psd2live.ui.components.TreeContextMenu
 import io.github.psd2live.ui.views.tooloptions.ContextMenuBuilder
 import io.github.psd2live.ui.views.tooloptions.ContextMenuPopup
+import io.github.psd2live.ui.views.tooloptions.DropdownMenuPopup
 import io.github.psd2live.ui.state.PSD2LiveState
 import io.github.psd2live.ui.state.PSD2LiveViewModel
 import io.github.psd2live.ui.state.addPoseGroup
@@ -119,16 +117,18 @@ internal fun sidecarsMatch(state: PSD2LiveState, needle: String): Boolean =
 		io.github.psd2live.core.MotionCatalog.entries(state.rigEdits).any { clip -> clip.events.any { it.value.contains(needle, ignoreCase = true) } }
 
 /** The new menu's expression items: from the pose shown now, empty, or from a saved snapshot. */
-@Composable
-internal fun NewExpressionMenuItems(viewModel: PSD2LiveViewModel, state: PSD2LiveState, onDismiss: () -> Unit) {
-	CompactMenuDivider()
-	CompactMenuSection(tr("expression.section"))
-	CompactMenuItem(text = tr("expression.newFromPose"), onClick = { onDismiss(); viewModel.createExpression(fromPose = true) })
-	CompactMenuItem(text = tr("expression.newBlank"), onClick = { onDismiss(); viewModel.createExpression(fromPose = false) })
+internal fun ContextMenuBuilder.addNewExpressionMenuItems(viewModel: PSD2LiveViewModel, state: PSD2LiveState, onDismiss: () -> Unit) {
+	divider()
+	section(tr("expression.section"))
+	action(tr("expression.newFromPose"), onClick = { onDismiss(); viewModel.createExpression(fromPose = true) })
+	action(tr("expression.newBlank"), onClick = { onDismiss(); viewModel.createExpression(fromPose = false) })
 	for (snapshot in state.parameterSnapshots) {
-		CompactMenuItem(
-			text = tr("expression.newFromSnapshot", snapshot.name.ifBlank { tr("parameters.snapshotName", snapshot.number) }),
-			onClick = { onDismiss(); viewModel.createExpression(fromPose = false, snapshotId = snapshot.id) },
+		action(
+			label = tr("expression.newFromSnapshot", snapshot.name.ifBlank { tr("parameters.snapshotName", snapshot.number) }),
+			onClick = {
+				onDismiss()
+				viewModel.createExpression(fromPose = false, snapshotId = snapshot.id)
+			},
 		)
 	}
 }
@@ -374,13 +374,17 @@ private fun ExpressionRow(
 		Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
 			Box {
 				var adding by remember { mutableStateOf(false) }
-				CompactButton(text = tr("expression.addParameter"), onClick = { adding = true }, height = 20.dp)
-				TreeContextMenu(expanded = adding, onDismissRequest = { adding = false }, minWidth = 180.dp) {
-					for (parameter in parameters.filter { expression.entry(it.id.raw) == null }) {
-						CompactMenuItem(text = names.getValue(parameter.id.raw), onClick = {
-							adding = false
-							viewModel.setExpressionEntry(expression.id, parameter.id.raw, blend = ExpressionBlend.ADD)
-						})
+				val available = parameters.filter { expression.entry(it.id.raw) == null }
+				CompactButton(text = tr("expression.addParameter"), onClick = { adding = true }, enabled = available.isNotEmpty(), height = 20.dp)
+				DropdownMenuPopup(expanded = adding, onDismissRequest = { adding = false }, width = 204.dp) {
+					for (parameter in available) {
+						action(
+							label = names.getValue(parameter.id.raw),
+							onClick = {
+								adding = false
+								viewModel.setExpressionEntry(expression.id, parameter.id.raw, blend = ExpressionBlend.ADD)
+							},
+						)
 					}
 				}
 			}
@@ -406,12 +410,17 @@ private fun ExpressionEntryRow(viewModel: PSD2LiveViewModel, expressionId: Strin
 		Box {
 			var choosing by remember { mutableStateOf(false) }
 			CompactButton(text = blendLabel(entry.blend), onClick = { choosing = true }, height = 20.dp)
-			TreeContextMenu(expanded = choosing, onDismissRequest = { choosing = false }, minWidth = 120.dp) {
+			DropdownMenuPopup(expanded = choosing, onDismissRequest = { choosing = false }, width = 148.dp) {
 				for (blend in ExpressionBlend.entries) {
-					CompactMenuItem(text = blendLabel(blend), active = blend == entry.blend, onClick = {
-						choosing = false
-						if (blend != entry.blend) viewModel.setExpressionEntry(expressionId, entry.parameterId, blend = blend)
-					})
+					val selected = blend == entry.blend
+					action(
+						label = blendLabel(blend),
+						onClick = {
+							choosing = false
+							if (!selected) viewModel.setExpressionEntry(expressionId, entry.parameterId, blend = blend)
+						},
+						icon = if (selected) { tint -> IconCheck(Modifier.size(11.dp), tint) } else null,
+					)
 				}
 			}
 		}
@@ -474,13 +483,13 @@ private fun PoseGroupRow(
 				Box {
 					var linking by remember { mutableStateOf(false) }
 					CompactButton(text = tr("pose.link"), onClick = { linking = true }, enabled = free.isNotEmpty() || links.isNotEmpty(), height = 20.dp)
-					TreeContextMenu(expanded = linking, onDismissRequest = { linking = false }, minWidth = 180.dp) {
-						for (link in links) CompactMenuItem(text = tr("pose.unlink", name(link)), onClick = {
+					DropdownMenuPopup(expanded = linking, onDismissRequest = { linking = false }, width = 204.dp) {
+						for (link in links) action(tr("pose.unlink", name(link)), onClick = {
 							linking = false
 							viewModel.setPoseGroup(index, parts.map { (p, l) -> p to if (p == part) l - link else l })
 						})
-						if (links.isNotEmpty() && free.isNotEmpty()) CompactMenuDivider()
-						for ((id, partName) in free) CompactMenuItem(text = partName.ifBlank { id }, onClick = {
+						if (links.isNotEmpty() && free.isNotEmpty()) divider()
+						for ((id, partName) in free) action(partName.ifBlank { id }, onClick = {
 							linking = false
 							viewModel.setPoseGroup(index, parts.map { (p, l) -> p to if (p == part) l + id else l })
 						})
@@ -494,8 +503,8 @@ private fun PoseGroupRow(
 		Box {
 			var adding by remember { mutableStateOf(false) }
 			CompactButton(text = tr("pose.addPart"), onClick = { adding = true }, enabled = free.isNotEmpty(), height = 20.dp)
-			TreeContextMenu(expanded = adding, onDismissRequest = { adding = false }, minWidth = 180.dp) {
-				for ((id, partName) in free) CompactMenuItem(text = partName.ifBlank { id }, onClick = {
+			DropdownMenuPopup(expanded = adding, onDismissRequest = { adding = false }, width = 204.dp) {
+				for ((id, partName) in free) action(partName.ifBlank { id }, onClick = {
 					adding = false
 					viewModel.setPoseGroup(index, parts + (id to emptyList()))
 				})
@@ -515,8 +524,8 @@ private fun PoseFooter(viewModel: PSD2LiveViewModel, pose: ModelPose?, free: Lis
 			Box {
 				var adding by remember { mutableStateOf(false) }
 				CompactButton(text = tr("pose.addGroup"), onClick = { adding = true }, enabled = free.isNotEmpty(), height = 20.dp)
-				TreeContextMenu(expanded = adding, onDismissRequest = { adding = false }, minWidth = 180.dp) {
-					for ((id, partName) in free) CompactMenuItem(text = partName.ifBlank { id }, onClick = { adding = false; viewModel.addPoseGroup(id) })
+				DropdownMenuPopup(expanded = adding, onDismissRequest = { adding = false }, width = 204.dp) {
+					for ((id, partName) in free) action(partName.ifBlank { id }, onClick = { adding = false; viewModel.addPoseGroup(id) })
 				}
 			}
 			if (pose != null) SettingField(tr("pose.fadeIn"), pose.fadeIn, 0f, ModelExpression.MAX_FADE, 0.1, 1, "", true, Modifier.weight(1f), viewModel) {

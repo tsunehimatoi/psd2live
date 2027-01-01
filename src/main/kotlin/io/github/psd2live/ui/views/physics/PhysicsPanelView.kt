@@ -52,15 +52,13 @@ import io.github.psd2live.core.PhysicsIssue
 import io.github.psd2live.core.PhysicsOrigin
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.components.CompactCheckbox
-import io.github.psd2live.ui.components.CompactMenuDivider
-import io.github.psd2live.ui.components.CompactMenuItem
 import io.github.psd2live.ui.components.IconAdd
 import io.github.psd2live.ui.components.IconManualEdits
 import io.github.psd2live.ui.components.IconReset
 import io.github.psd2live.ui.components.IconTrash
-import io.github.psd2live.ui.components.TreeContextMenu
 import io.github.psd2live.ui.views.tooloptions.ContextMenuBuilder
 import io.github.psd2live.ui.views.tooloptions.ContextMenuPopup
+import io.github.psd2live.ui.views.tooloptions.DropdownMenuPopup
 import io.github.psd2live.ui.state.PSD2LiveState
 import io.github.psd2live.ui.state.PSD2LiveViewModel
 import io.github.psd2live.ui.state.previewPanelState
@@ -225,27 +223,31 @@ private fun NewPhysicsMenu(
 	onDismiss: () -> Unit,
 	onCreated: (String) -> Unit,
 ) {
-	TreeContextMenu(expanded = open, onDismissRequest = onDismiss) {
-		CompactMenuItem(text = tr("physics.newBlank"), onClick = {
+	DropdownMenuPopup(expanded = open, onDismissRequest = onDismiss, width = 220.dp) {
+		action(tr("physics.newBlank"), onClick = {
 			onDismiss()
 			viewModel.createPhysicsGroup(onCreated = onCreated)
 		})
-		CompactMenuItem(text = tr("physics.duplicate"), enabled = selected != null && selected.origin != PhysicsOrigin.MODIFIER, onClick = {
-			onDismiss()
-			selected?.let { viewModel.createPhysicsGroup(it.setting, onCreated) }
-		})
-		CompactMenuItem(text = tr("physics.import"), onClick = {
+		if (selected != null && selected.origin != PhysicsOrigin.MODIFIER) {
+			action(tr("physics.duplicate"), onClick = {
+				onDismiss()
+				viewModel.createPhysicsGroup(selected.setting, onCreated)
+			})
+		}
+		action(tr("physics.import"), onClick = {
 			onDismiss()
 			NativeFilePicker.choosePhysicsFile()?.let { path -> viewModel.importPhysics(path, onCreated) }
 		})
-		CompactMenuDivider()
 		val targets = viewModel.canvasEditor.swingTargets()
-		CompactMenuItem(text = tr("physics.newSwing"), enabled = targets.isNotEmpty(), onClick = {
-			onDismiss()
-            if (viewModel.state.value.rigEdits.modifierStack != null) {
-                viewModel.openModifierAddition(); viewModel.previewModifierAddition("swing", null)
-            } else viewModel.beginSwing(targets)
-		})
+		if (targets.isNotEmpty()) {
+			divider()
+			action(tr("physics.newSwing"), onClick = {
+				onDismiss()
+				if (viewModel.state.value.rigEdits.modifierStack != null) {
+					viewModel.openModifierAddition(); viewModel.previewModifierAddition("swing", null)
+				} else viewModel.beginSwing(targets)
+			})
+		}
 	}
 }
 
