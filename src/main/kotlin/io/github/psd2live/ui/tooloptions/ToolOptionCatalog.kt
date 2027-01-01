@@ -49,24 +49,28 @@ internal val BRUSH_FALLOFF = ChoiceOption("brush.falloff", "editor.falloff", { B
 internal val BRUSH_CONNECTED = ToggleOption("brush.connected", "editor.connectedOnly", { it.connectedOnly }, { e, on -> e.connectedOnly = on })
 internal val GEOMETRY_EDIT_STAGE = ChoiceOption("deformation.stage", "editor.deformation.stage", { it.geometryEditStages() },
     { editor, stage -> editor.geometryEditStageLabel(stage) }, { it.geometryEditStage }, { editor, stage -> editor.changeGeometryEditStage(stage) },
-    inline = false, description = { editor, stage -> editor.geometryEditStageDescription(stage) })
+    inline = false, place = OptionPlace.BAR, description = { editor, stage -> editor.geometryEditStageDescription(stage) })
 internal val GEOMETRY_CORRECTION_MODE = ChoiceOption("deformation.correctionMode", "editor.deformation.correctionMode", { listOf("delta", "absolute") },
     { _, mode -> tr("editor.deformation.correctionMode.$mode") },
-    { it.geometryCorrectionMode }, { e, mode -> e.geometryCorrectionMode = mode }, inline = false,
+    { it.geometryCorrectionMode }, { e, mode -> e.geometryCorrectionMode = mode }, inline = false, place = OptionPlace.BAR,
     description = { _, mode -> tr("editor.deformation.correctionMode.$mode.desc") })
 internal val DEFORMATION_KEY_POLICY = ChoiceOption("deformation.keyPolicy", "editor.deformation.keyPolicy", { listOf(false, true) },
     { _, snap -> tr(if (snap) "editor.deformation.keyPolicy.nearest" else "editor.deformation.keyPolicy.current") },
-    { it.snapDeformationToKeys }, { e, snap -> e.snapDeformationToKeys = snap }, inline = false,
+    { it.snapDeformationToKeys }, { e, snap -> e.snapDeformationToKeys = snap }, inline = false, place = OptionPlace.BAR,
     description = { _, snap -> tr(if (snap) "editor.deformation.keyPolicy.nearest.desc" else "editor.deformation.keyPolicy.current.desc") })
 
 internal val TEMPORARY_WARP_DIVISIONS = ChoiceOption("tempWarp.divisions", "editor.tempWarp.divisions", { (1..4).toList() },
-    { _, n -> "$n×$n" }, { it.temporaryWarpDivisions }, { e, n -> e.changeTemporaryWarpDivisions(n) })
+    { _, n -> "$n×$n" }, { it.temporaryWarpDivisions }, { e, n -> e.changeTemporaryWarpDivisions(n) }, place = OptionPlace.BAR)
 
 internal val SOFT_SELECTION = ToggleOption("soft.selection", "editor.softSelection", { it.softSelection }, { e, on -> e.softSelection = on },
     place = OptionPlace.TOP)
 
 internal val SOFT_RADIUS = SliderOption("soft.radius", "editor.softRadius", OptionUnit.PX, { 1f..it },
-    { it.softRadius }, { e, v -> e.softRadius = v }, logarithmic = true, role = OptionRole.SIZE)
+    { it.softRadius }, { e, v -> e.softRadius = v }, logarithmic = true, role = OptionRole.SIZE, place = OptionPlace.BAR)
+
+internal val SOFT_FALLOFF = ChoiceOption("soft.falloff", "editor.falloff", { BrushFalloff.entries }, { _, f -> tr(f.labelKey) },
+    { it.brushFalloff }, { e, f -> e.brushFalloff = f }, inline = false, place = OptionPlace.BAR,
+    description = { _, f -> tr("${f.labelKey}.desc") })
 
 internal val INFLATE_MODE = ChoiceOption(
     id = "inflate.mode",
@@ -147,10 +151,10 @@ internal val SPLIT_LINK_LR = ToggleOption("split.linkLR", "editor.split.linkLR",
     { it.splitSession?.linkLeftRight == true }, { e, on -> e.splitSession?.linkLeftRight = on })
 
 internal val SPLIT_SHOW_COLORS = ToggleOption("split.showColors", "editor.split.showColors",
-    { it.splitSession?.showRegionColors == true }, { e, on -> e.splitSession?.showRegionColors = on })
+    { it.splitSession?.showRegionColors == true }, { e, on -> e.splitSession?.showRegionColors = on }, place = OptionPlace.BAR)
 
 internal val SPLIT_SHOW_MESH = ToggleOption("split.showMesh", "editor.split.showMesh",
-    { it.splitSession?.showPreviewMesh == true }, { e, on -> e.splitSession?.togglePreviewMesh(on) })
+    { it.splitSession?.showPreviewMesh == true }, { e, on -> e.splitSession?.togglePreviewMesh(on) }, place = OptionPlace.BAR)
 
 internal val GLUE_DISTANCE = SliderOption("glue.distance", "editor.glueDistance", OptionUnit.PX, { 0.5f..200f },
     { it.glueDistance }, { e, v -> e.glueDistance = v }, logarithmic = true, role = OptionRole.SIZE)
@@ -171,17 +175,17 @@ internal val WEIGHT_SOURCE_KIND = ChoiceOption("weight.sourceKind", "editor.weig
             e.weightInfluenceBlendMode = io.github.psd2live.rig.model.InfluenceBlendMode.WEIGHTED_SUM
         }
     },
-    inline = false)
+    inline = false, place = OptionPlace.BAR)
 
 internal val WEIGHT_BLEND_MODE = ChoiceOption("weight.blendMode", "editor.weightBinding.blendMode",
     { io.github.psd2live.rig.model.InfluenceBlendMode.entries },
     { _, m -> tr("editor.weightBinding.blendMode.${m.name.lowercase()}") },
     { it.weightInfluenceBlendMode },
     { e, m -> e.weightInfluenceBlendMode = m },
-    inline = false)
+    inline = false, place = OptionPlace.BAR)
 
 internal val WEIGHT_SYNC_CROSS_LAYER = ToggleOption("weight.crossLayerSync", "editor.weightBinding.crossLayerSync",
-    { it.weightSyncCrossLayer }, { e, on -> e.weightSyncCrossLayer = on })
+    { it.weightSyncCrossLayer }, { e, on -> e.weightSyncCrossLayer = on }, place = OptionPlace.BAR)
 
 // ─── Skeleton weights ───────────────────────────────────────────────────────
 
@@ -335,9 +339,11 @@ internal fun toolOptions(editor: CanvasEditor): List<ToolOption> = buildList {
 
 /**
  * The options of [toolOptions] the canvas context menu shows:
- * - Excludes all persistent tool settings ([SliderOption], [ToggleOption], [ChoiceOption]) because
- *   those already live in the top mode bar, bottom tool options bar, or left toolbar; the canvas
- *   right-click menu is reserved strictly for contextual commands and submenus.
+ * - Keeps live brush/stroke tuning controls ([OptionPlace.BOTH] and [OptionPlace.MENU]) so right-clicking
+ *   with a brush tool lets users adjust radius, hardness, strength, opacity, tip shape, falloff, etc. right
+ *   under the cursor, while excluding top-mode-bar chrome ([OptionPlace.TOP] non-actions such as element mode,
+ *   soft selection, inflate pin mode) and bottom-bar-only pipeline/workflow settings ([OptionPlace.BAR] such
+ *   as geometry edit stage, keyform policy, correction mode, weight source/blend).
  * - Filters out [ActionOption]s whose precondition (`enabled(editor)`) is currently false.
  * - Keeps only menu-scoped (`OptionPlace.MENU`) non-blank [NoteOption]s and drops any [SectionOption]
  *   left empty after filtering.
@@ -347,7 +353,7 @@ internal fun menuOptions(editor: CanvasEditor): List<ToolOption> =
         .filter { option ->
             if (!option.place.menu) return@filter false
             when (option) {
-                is SliderOption, is ToggleOption, is ChoiceOption<*> -> false
+                is SliderOption, is ToggleOption, is ChoiceOption<*> -> option.place != OptionPlace.TOP
                 is ActionOption -> option.enabled(editor)
                 is NoteOption -> option.place == OptionPlace.MENU && !option.text(editor).isNullOrBlank()
                 else -> true
@@ -448,7 +454,7 @@ internal fun CanvasEditor.pickVariant(n: Int): Boolean {
     }
 }
 
-private val SEQUENTIAL_CREATE = ToggleOption("create.sequential", "editor.sequentialCreate", { it.sequentialCreate }, { e, on -> e.sequentialCreate = on })
+private val SEQUENTIAL_CREATE = ToggleOption("create.sequential", "editor.sequentialCreate", { it.sequentialCreate }, { e, on -> e.sequentialCreate = on }, place = OptionPlace.BAR)
 
 private fun MutableList<ToolOption>.addPlacement(editor: CanvasEditor, kind: CreatePlacementKind) {
     if (kind == CreatePlacementKind.PATH) {
@@ -710,7 +716,7 @@ private fun MutableList<ToolOption>.addPointModes(editor: CanvasEditor) {
         add(SOFT_SELECTION)
         if (editor.softSelection) {
             add(SOFT_RADIUS)
-            add(BRUSH_FALLOFF)
+            add(SOFT_FALLOFF)
         }
     }
     if (editing && mesh && !editor.knifing) {

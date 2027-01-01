@@ -7,9 +7,6 @@ import io.github.psd2live.scenario.Characters
 import io.github.psd2live.testing.awaitState
 import io.github.psd2live.ui.state.DesktopWorkspace
 import io.github.psd2live.ui.state.PSD2LiveViewModel
-import io.github.psd2live.ui.tooloptions.ChoiceOption
-import io.github.psd2live.ui.tooloptions.SliderOption
-import io.github.psd2live.ui.tooloptions.ToggleOption
 import io.github.psd2live.ui.tooloptions.menuOptions
 import io.github.psd2live.ui.tooloptions.topOptions
 import kotlinx.coroutines.Dispatchers
@@ -127,6 +124,16 @@ class CanvasInflatePinTest {
             assertEquals(InflateMode.BRUSH, editor.inflateMode)
             val brushTopIds = topOptions(editor).map { it.id }
             assertTrue("inflate.mode" in brushTopIds, "Expected inflate.mode in topOptions: $brushTopIds")
+            // Brush mode right-click menu exposes quick brush tuning under the cursor without mode/stage chrome.
+            val brushMenuIds = menuOptions(editor).map { it.id }
+            assertTrue("brush.radius" in brushMenuIds, "Brush right-click menu should expose radius: $brushMenuIds")
+            assertTrue("brush.hardness" in brushMenuIds, "Brush right-click menu should expose hardness: $brushMenuIds")
+            assertTrue("brush.strength" in brushMenuIds, "Brush right-click menu should expose strength: $brushMenuIds")
+            assertTrue("variant.brushTip" in brushMenuIds, "Brush right-click menu should expose brush tip: $brushMenuIds")
+            assertFalse("inflate.mode" in brushMenuIds, "Top-bar inflate.mode must not duplicate in context menu")
+            assertFalse("deformation.stage" in brushMenuIds, "Global geometry stage must stay in bottom options bar")
+            assertFalse("deformation.keyPolicy" in brushMenuIds, "Global key policy must stay in bottom options bar")
+            assertFalse("deformation.correctionMode" in brushMenuIds, "Global correction mode must stay in bottom options bar")
 
             editor.selectInflateMode(InflateMode.PIN)
             assertEquals(InflateMode.PIN, editor.inflateMode)
@@ -137,17 +144,24 @@ class CanvasInflatePinTest {
             assertTrue("inflate.pin.apply" in pinTopIds)
             assertTrue("inflate.pin.cancel" in pinTopIds)
 
-            // Context menu must contain ONLY contextual commands/submenus — never duplicated
-            // top/bottom toolbar sliders, switches, or choice dropdowns, and never disabled actions.
-            val idleMenuOptions = menuOptions(editor)
-            val idleMenuIds = idleMenuOptions.map { it.id }
-            assertTrue(
-                idleMenuOptions.none { it is SliderOption || it is ToggleOption || it is ChoiceOption<*> },
-                "Canvas context menu must not duplicate toolbar sliders/toggles/choices: $idleMenuIds",
-            )
+            // Pin mode top-bar controls and global pipeline settings stay out of the context menu; disabled actions are hidden.
+            val idleMenuIds = menuOptions(editor).map { it.id }
+            assertFalse("inflate.mode" in idleMenuIds, "Top-bar inflate.mode must not duplicate in context menu")
+            assertFalse("inflate.pin.radius" in idleMenuIds, "Top-bar inflate.pin.radius must not duplicate in context menu")
+            assertFalse("inflate.pin.strength" in idleMenuIds, "Top-bar inflate.pin.strength must not duplicate in context menu")
             assertFalse("inflate.pin.apply" in idleMenuIds, "Disabled inflate.pin.apply must be hidden in context menu")
             assertFalse("inflate.pin.cancel" in idleMenuIds, "Disabled inflate.pin.cancel must be hidden in context menu")
             assertFalse("deformation.stage" in idleMenuIds, "Geometry stage belongs in bottom options bar, not context menu")
+
+            // Select tool in Deform mode must stay free of stage/policy/element/soft-selection chrome.
+            editor.activateTool(CanvasTool.SELECT)
+            editor.softSelection = true
+            val selectMenuIds = menuOptions(editor).map { it.id }
+            assertFalse("edit.element" in selectMenuIds, "Element mode belongs in top bar, not context menu")
+            assertFalse("soft.selection" in selectMenuIds, "Soft selection toggle belongs in top bar, not context menu")
+            assertFalse("soft.radius" in selectMenuIds, "Soft radius belongs in bottom bar, not context menu")
+            assertFalse("deformation.stage" in selectMenuIds, "Geometry stage belongs in bottom bar, not context menu")
+            editor.softSelection = false
         }
     }
 
