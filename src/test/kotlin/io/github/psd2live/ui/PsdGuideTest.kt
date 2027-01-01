@@ -103,6 +103,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.coroutines.CoroutineContext
 import kotlin.io.path.extension
+import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -572,7 +573,7 @@ class PsdGuideTest {
 		fun focus(vararg names: String) { guide.bindingFocus = names.map { guide.layer(it).source.id.raw } }
 
 		// The scene has the PSD's size, so its pixels are the canvas's.
-		SceneProbe(420, 420, currentCoroutineContext()) { BindingGuidePreview(guide, source) }.use { probe ->
+		SceneProbe(420, 420, currentCoroutineContext()) { BindingGuidePreview(guide, source, vm.state.value.keymap) }.use { probe ->
 			val covered = 210 to 100 // The face lies over the back hair here.
 			val aside = 210 to 270 // Only the skirt.
 			val face = guide.layer("face").pixel(covered)
@@ -612,7 +613,7 @@ class PsdGuideTest {
 		val guide = vm.psdGuide
 		settled(guide)
 		val source = assertNotNull(guide.source)
-		SceneProbe(420, 420, currentCoroutineContext()) { BindingGuidePreview(guide, source) }.use { probe ->
+		SceneProbe(420, 420, currentCoroutineContext()) { BindingGuidePreview(guide, source, vm.state.value.keymap) }.use { probe ->
 			probe.pixels()
 			probe.click(Offset(210f, 270f))
 			assertEquals(listOf(guide.layer("skirt").source.id.raw), guide.bindingFocus)
@@ -630,7 +631,7 @@ class PsdGuideTest {
 		}
 	}
 
-	/** The canvases of the split and the mesh step, around [middle] of a scene of 840 by 600, and the eyes as their selection. */
+	/** The canvases of the steps that pick layers, around [middle] of a scene of 840 by 600, and the eyes as their selection. */
 	private class CanvasStep(
 		val name: String,
 		val middle: Offset,
@@ -653,10 +654,12 @@ class PsdGuideTest {
 			// Right of its layer list.
 			CanvasStep("Mesh", Offset(530f, 300f), { MeshGuidePreview(guide, source, keymap) },
 				{ guide.selectMeshLayer(eyes) }, { guide.meshFocus == eyes }),
+			CanvasStep("Binding", Offset(420f, 300f), { BindingGuidePreview(guide, source, keymap) },
+				{ guide.bindingFocus = listOf(eyes) }, { guide.bindingFocus == listOf(eyes) }),
 		)
 	}
 
-	@Test fun theSplitAndTheMeshStepZoomAndPanUnderTheMouse() = editor { vm, _ ->
+	@Test fun everyCanvasOfTheGuideZoomsAndPansUnderTheMouse() = editor { vm, _ ->
 		for (step in canvasSteps(vm)) SceneProbe(840, 600, currentCoroutineContext(), step.preview).use { probe ->
 			// On the top, the skirt and the end of a leg, clear of the eyes the steps mark.
 			fun onArtwork(by: Offset) = listOf(Offset(0f, -40f), Offset(20f, 60f), Offset(-30f, 250f))
@@ -686,16 +689,18 @@ class PsdGuideTest {
 		for (step in canvasSteps(vm)) SceneProbe(840, 600, currentCoroutineContext(), step.preview).use { probe ->
 			probe.pixels()
 			step.select()
-			repeat(3) { probe.pixels() } // The camera glides to the eyes.
+			repeat(3) { probe.pixels() } // The camera glides to the eyes where the step frames its selection.
 			fun belowTheEyes(draggedBy: Int) = 420 + draggedBy to 450
 			val face = probe.pixels(belowTheEyes(0))
 
 			probe.drag(step.middle, Offset(-220f, 0f))
 			probe.pixels()
 			assertTrue(step.hasSelection(), step.name)
-			probe.key(Key.F)
-			probe.until("${step.name} must frame the selection again") { probe.pixels(belowTheEyes(0)) == face }
-			probe.drag(step.middle, Offset(-220f, 0f))
+			if (step.name != "Binding") { // Which frames a selection only on request.
+				probe.key(Key.F)
+				probe.until("${step.name} must frame the selection again") { probe.pixels(belowTheEyes(0)) == face }
+				probe.drag(step.middle, Offset(-220f, 0f))
+			}
 			probe.drag(step.middle, Offset(-170f, 0f))
 			repeat(3) { probe.pixels() }
 			if (step.name == "Split") {
@@ -731,6 +736,64 @@ class PsdGuideTest {
 			assertNotEquals(character, source().model.analysis.anchors.character, "What the overview shows must have changed")
 			repeat(3) { probe.pixels() }
 			assertEquals(before, probe.pixels(*artwork))
+		}
+	}
+
+	@Test fun theBindingCameraFollowsTheSelectionOnRequest() = editor { vm, _ ->
+		vm.openExternalFile(Characters.figurePsd(temp).toString())
+		val guide = vm.psdGuide
+		settled(guide)
+		val source = assertNotNull(guide.source)
+		val focusChip = tr("psdGuide.binding.zoomFocus")
+		val allChip = tr("psdGuide.binding.zoomAll")
+		fun focus(vararg names: String) { guide.bindingFocus = names.map { guide.layer(it).source.id.raw } }
+
+		// The scene has the PSD's size, so its pixels are the canvas's while everything shows.
+		SceneProbe(420, 420, currentCoroutineContext()) { BindingGuidePreview(guide, source, vm.state.value.keymap) }.use { probe ->
+			/** Waits until [layer] shows its pixel [from] at [at], off by what magnifying it blends in. */
+			suspend fun shows(layer: String, from: Pair<Int, Int>, at: Pair<Int, Int>, message: String) {
+				val expected = guide.layer(layer).pixel(from)
+				probe.until("$message: the $layer's $from must show at $at") {
+					val actual = probe.pixels(at).single()
+					listOf(16, 8, 0).all { abs((expected shr it and 0xff) - (actual shr it and 0xff)) <= 2 }
+				}
+			}
+			val middle = 210 to 210
+			probe.pixels()
+			assertFalse(probe.has(focusChip) || probe.has(allChip))
+
+			focus("face")
+			shows("face", 190 to 100, 190 to 100, "Selecting a layer must leave the view alone")
+			assertTrue(probe.has(focusChip) && !probe.has(allChip))
+			focus("skirt")
+			shows("skirt", 210 to 270, 210 to 270, "As must selecting another one")
+			probe.click(focusChip)
+			shows("skirt", 210 to 267, middle, "The skirt must move into the middle")
+			shows("skirt", 181 to 267, 130 to 210, "The skirt must fill the view")
+			focus("face")
+			shows("face", 210 to 70, middle, "The camera must go on to the next layer")
+			probe.click(allChip)
+			shows("face", 190 to 100, 190 to 100, "Everything must show again")
+
+			// A view moved by hand stays there whatever is selected, until it is asked for everything.
+			probe.drag(Offset(210f, 330f), Offset(40f, 20f))
+			focus("skirt")
+			shows("skirt", 210 to 270, 250 to 290, "Selecting a layer must leave a moved view alone")
+			focus()
+			shows("skirt", 210 to 270, 250 to 290, "Deselecting it must as well")
+			assertTrue(probe.has(allChip) && !probe.has(focusChip))
+			probe.click(allChip)
+			shows("skirt", 210 to 270, 210 to 270, "Everything must show again")
+			probe.until("The bar must leave with its last chip") { !probe.has(allChip) }
+
+			// The keys do the same, and without a selection to follow the camera shows everything.
+			probe.click(Offset(210f, 270f))
+			shows("skirt", 210 to 270, 210 to 270, "Clicking a layer must leave the view alone")
+			probe.key(Key.F)
+			shows("skirt", 210 to 267, middle, "The skirt must move into the middle")
+			probe.key(Key.Escape)
+			assertEquals(emptyList(), guide.bindingFocus)
+			shows("skirt", 210 to 270, 210 to 270, "Everything must show again")
 		}
 	}
 
@@ -978,13 +1041,17 @@ class PsdGuideTest {
 			scene.sendKeyEvent(KeyEvent(key, KeyEventType.KeyUp))
 		}
 
-		fun click(text: String) {
+		private fun find(text: String): SemanticsNode? {
 			fun find(node: SemanticsNode): SemanticsNode? =
 				if (node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == text }) node
 				else node.children.firstNotNullOfOrNull(::find)
 			pixels()
-			click(assertNotNull(scene.semanticsOwners.firstNotNullOfOrNull { find(it.rootSemanticsNode) }, "No '$text' to click").boundsInRoot.center)
+			return scene.semanticsOwners.firstNotNullOfOrNull { find(it.rootSemanticsNode) }
 		}
+
+		fun has(text: String): Boolean = find(text) != null
+
+		fun click(text: String) = click(assertNotNull(find(text), "No '$text' to click").boundsInRoot.center)
 
 		override fun close() = scene.close()
 	}

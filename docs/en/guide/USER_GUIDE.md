@@ -16,7 +16,7 @@ Use your own layered PSD, or [download the TML example ZIP](https://github.com/t
 
 1. On **Start**, click **Open** to select a layered PSD (or drag the PSD into the window, or press `Ctrl+Shift+O`). Walk through the wizard steps (the app may jump straight to **Choose Preset**; the top step bar lets you review any step at any time):
    - **Mode**: Choose **Auto-Generate with Algorithms** or **Manual Rigging (No Presets)**.
-   - **Split**: If left and right parts share one layer, check the split preview first. Layers already separated by part can stay single-layer.
+   - **Split**: If left and right parts share one layer, check the split preview first. Layers already separated by part can stay single-layer. On the canvases of **Split**, **Mesh**, and **Bindings**, scroll to zoom and drag with the left or middle button to pan; after a click on the canvas, `F` frames the selected layer and `Home` shows everything again.
    - **Mesh**: Search and focus individual layers via live cropped thumbnails on the left, and tune adaptive streamline mesh spine/fill budgets and contour guard bands on the right.
    - **Bindings**: Prioritize left/right conflicts and unclassified layers that should move. Every layer has a cropped thumbnail, and selecting an item draws it over the dimmed artwork on the canvas (**Isolate** hides the other layers, **Show All** restores them; click an empty area or the selected item again to deselect); adjust **Part** or **Side** using the character's own left/right. Keep decorative layers as needed.
    - **Choose Preset**: For a first run, keep **Stylized (Recommended)** and **Simulate Clothing**, and set **Preset Richness** to **Standard**. Wait for "Preparing preview…" to finish, then move the mouse over the preview to test motion.
