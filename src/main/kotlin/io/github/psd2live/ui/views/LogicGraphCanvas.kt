@@ -52,8 +52,13 @@ import io.github.psd2live.core.graph.LogicSocketType
 import io.github.psd2live.document.RigLogicLink
 import io.github.psd2live.document.RigLogicNode
 import io.github.psd2live.i18n.tr
-import io.github.psd2live.ui.components.CompactTextField
+import io.github.psd2live.ui.components.AUTO_MULTI_COLUMN_THRESHOLD
+import io.github.psd2live.ui.components.AUTO_SEARCH_THRESHOLD
+import io.github.psd2live.ui.components.CategorizedMenuGrid
+import io.github.psd2live.ui.components.MenuCategoryColumn
+import io.github.psd2live.ui.components.MenuCategoryGroup
 import io.github.psd2live.ui.components.Text
+import io.github.psd2live.ui.components.distributeMenuColumns
 import io.github.psd2live.ui.theme.Corners
 import io.github.psd2live.ui.theme.LocalToolColors
 import io.github.psd2live.ui.theme.LocalToolTypography
@@ -189,7 +194,6 @@ internal fun LogicGraphCanvas(
 	var spaceHeld by remember { mutableStateOf(false) }
 	var lastHeaderClick by remember { mutableStateOf<Pair<String, Long>?>(null) }
 	var inlineChoiceMenu by remember { mutableStateOf<ConfigRowHit?>(null) }
-	var addSearchQuery by remember { mutableStateOf("") }
 
 	val currentDoc by rememberUpdatedState(document)
 	val currentEditable by rememberUpdatedState(editable)
@@ -264,7 +268,6 @@ internal fun LogicGraphCanvas(
 				}
 				when {
 					ev.key == Key.A && ev.isShiftPressed && currentEditable -> {
-						addSearchQuery = ""
 						canvasState.showAddMenuAt = lastPointerScreen
 						true
 					}
@@ -378,7 +381,6 @@ internal fun LogicGraphCanvas(
 						if (hitN.id !in canvasState.selectedIds) canvasState.selectedIds = setOf(hitN.id)
 						canvasState.contextMenuNode = hitN.id to screenPos
 					} else {
-						addSearchQuery = ""
 						canvasState.showAddMenuAt = screenPos
 					}
 					change.consume()
@@ -722,8 +724,6 @@ internal fun LogicGraphCanvas(
 				properties = PopupProperties(focusable = true),
 			) {
 				AddNodeMenuPopup(
-					query = addSearchQuery,
-					onQueryChange = { addSearchQuery = it },
 					onPick = { kind ->
 						val gPos = canvasState.screenToGraph(addAt)
 						val extraConfig = when (kind) {
@@ -805,31 +805,33 @@ internal fun LogicGraphCanvas(
 			if (node != null) {
 				val options = configChoicesFor(node, choiceHit.key, parameterIds, expressionIds, document)
 				if (options.isNotEmpty()) {
+					val currentVal = node.config[choiceHit.key]
 					Popup(
 						offset = IntOffset(choiceHit.screenPos.x.roundToInt(), choiceHit.screenPos.y.roundToInt()),
 						onDismissRequest = { inlineChoiceMenu = null },
 						properties = PopupProperties(focusable = true),
 					) {
-						Column(
+						Box(
 							modifier = Modifier
-								.width(188.dp)
-								.heightIn(max = 260.dp)
-								.clip(RoundedCornerShape(Corners.Control))
+								.clip(RoundedCornerShape(Corners.Panel))
 								.background(colors.panelElevated)
-								.border(1.dp, colors.border, RoundedCornerShape(Corners.Control))
-								.verticalScroll(rememberScrollState())
+								.border(1.dp, colors.border, RoundedCornerShape(Corners.Panel))
 								.padding(4.dp),
-							verticalArrangement = Arrangement.spacedBy(2.dp),
 						) {
-							val currentVal = node.config[choiceHit.key]
-							for ((value, label) in options) {
-								MenuActionRow(label, selected = value == currentVal) {
+							CategorizedMenuGrid(
+								columns = distributeMenuColumns(options),
+								isSelected = { it.first == currentVal },
+								label = { it.second },
+								onSelect = { (value, _) ->
 									onDocumentChange(document.updateNode(node.id) { n ->
 										n.copy(config = n.config + (choiceHit.key to value))
 									})
 									inlineChoiceMenu = null
-								}
-							}
+								},
+								columnWidth = if (options.size > AUTO_MULTI_COLUMN_THRESHOLD) 152.dp else 184.dp,
+								maxHeight = 320.dp,
+								searchable = options.size > AUTO_SEARCH_THRESHOLD,
+							)
 						}
 					}
 				}
@@ -840,53 +842,73 @@ internal fun LogicGraphCanvas(
 
 @Composable
 private fun AddNodeMenuPopup(
-	query: String,
-	onQueryChange: (String) -> Unit,
 	onPick: (LogicNodeKind) -> Unit,
 ) {
 	val colors = LocalToolColors.current
-	val typo = LocalToolTypography.current
-	val q = query.trim().lowercase()
-	val filtered = remember(q) {
-		LogicNodeKind.entries.filter { k ->
-			q.isEmpty() || tr(k.titleKey).lowercase().contains(q) || k.id.contains(q) || k.category.name.lowercase().contains(q)
-		}
-	}
-	Column(
-		modifier = Modifier
-			.width(216.dp)
-			.heightIn(max = 340.dp)
-			.clip(RoundedCornerShape(Corners.Control))
-			.background(colors.panelElevated)
-			.border(1.dp, colors.border, RoundedCornerShape(Corners.Control))
-			.padding(6.dp),
-		verticalArrangement = Arrangement.spacedBy(4.dp),
-	) {
-		CompactTextField(
-			value = query,
-			onValueChange = onQueryChange,
-			placeholder = tr("logicGraph.addNode.search"),
-			modifier = Modifier.fillMaxWidth(),
-			height = 22.dp,
+	val columns = remember {
+		listOf(
+			MenuCategoryColumn(
+				listOf(
+					MenuCategoryGroup(
+						title = categoryLabel(LogicNodeCategory.INPUT),
+						items = LogicNodeKind.entries.filter { it.category == LogicNodeCategory.INPUT },
+					),
+				),
+			),
+			MenuCategoryColumn(
+				listOf(
+					MenuCategoryGroup(
+						title = categoryLabel(LogicNodeCategory.MATH),
+						items = LogicNodeKind.entries.filter { it.category == LogicNodeCategory.MATH },
+					),
+				),
+			),
+			MenuCategoryColumn(
+				listOf(
+					MenuCategoryGroup(
+						title = categoryLabel(LogicNodeCategory.LOGIC),
+						items = LogicNodeKind.entries.filter { it.category == LogicNodeCategory.LOGIC },
+					),
+					MenuCategoryGroup(
+						title = categoryLabel(LogicNodeCategory.DYNAMICS),
+						items = LogicNodeKind.entries.filter { it.category == LogicNodeCategory.DYNAMICS },
+					),
+				),
+			),
+			MenuCategoryColumn(
+				listOf(
+					MenuCategoryGroup(
+						title = categoryLabel(LogicNodeCategory.OUTPUT),
+						items = LogicNodeKind.entries.filter { it.category == LogicNodeCategory.OUTPUT },
+					),
+				),
+			),
 		)
-		Column(
-			modifier = Modifier.verticalScroll(rememberScrollState()),
-			verticalArrangement = Arrangement.spacedBy(2.dp),
-		) {
-			for (cat in LogicNodeCategory.entries) {
-				val items = filtered.filter { it.category == cat }
-				if (items.isEmpty()) continue
-				Text(
-					text = categoryLabel(cat),
-					style = typo.caption.copy(fontWeight = FontWeight.SemiBold, fontSize = 9.5.sp),
-					color = colors.textMuted,
-					modifier = Modifier.padding(start = 4.dp, top = 4.dp, bottom = 1.dp),
-				)
-				for (kind in items) {
-					MenuActionRow(tr(kind.titleKey)) { onPick(kind) }
-				}
-			}
-		}
+	}
+	Box(
+		modifier = Modifier
+			.clip(RoundedCornerShape(Corners.Panel))
+			.background(colors.panelElevated)
+			.border(1.dp, colors.border, RoundedCornerShape(Corners.Panel))
+			.padding(6.dp),
+	) {
+		CategorizedMenuGrid(
+			columns = columns,
+			isSelected = { false },
+			label = { tr(it.titleKey) },
+			onSelect = onPick,
+			columnWidth = 136.dp,
+			maxHeight = 360.dp,
+			searchable = true,
+			searchPlaceholder = tr("logicGraph.addNode.search"),
+			searchMatcher = { kind, q ->
+				tr(kind.titleKey).lowercase().contains(q) ||
+					kind.id.contains(q) ||
+					kind.category.name.lowercase().contains(q) ||
+					categoryLabel(kind.category).lowercase().contains(q)
+			},
+			showCheckSlot = false,
+		)
 	}
 }
 

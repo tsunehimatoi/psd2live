@@ -564,7 +564,7 @@ class PsdGuideTest {
 		val source = assertNotNull(guide.source)
 		fun focus(vararg names: String) { guide.bindingFocus = names.map { guide.layer(it).source.id.raw } }
 
-		// The scene has the PSD's size, so its pixels are the canvas's.
+		// The scene has the PSD's size, so in full view its pixels match canvas coordinates 1:1.
 		SceneProbe(420, 420, currentCoroutineContext()) { BindingGuidePreview(guide, source) }.use { probe ->
 			val covered = 210 to 100 // The face lies over the back hair here.
 			val aside = 210 to 270 // Only the skirt.
@@ -573,7 +573,10 @@ class PsdGuideTest {
 			val skirt = guide.layer("skirt").pixel(aside)
 			assertEquals(listOf(face, skirt), probe.pixels(covered, aside))
 
+			// Focusing a layer smoothly frames it (auto-focus on by default, matching Split step),
+			// and clicking Full View returns to 1:1 overview while keeping the layer focused.
 			focus("back_hair")
+			probe.click(tr("psdGuide.binding.zoomAll"))
 			probe.until("The focused layer must show through the layers above it") { probe.pixels(covered).single() == hair }
 			val dimmed = probe.pixels(aside).single()
 			guide.bindingOtherLayersMode = GuideOtherLayersMode.HIDE
@@ -610,7 +613,8 @@ class PsdGuideTest {
 			probe.click(Offset(210f, 270f))
 			assertEquals(listOf(guide.layer("skirt").source.id.raw), guide.bindingFocus)
 			probe.pixels()
-			probe.click(Offset(60f, 270f))
+			// Bottom-right corner is empty canvas outside both the framed skirt and the top-left/bottom-left bars.
+			probe.click(Offset(410f, 410f))
 			assertEquals(emptyList(), guide.bindingFocus)
 		}
 		SceneProbe(420, 1200, currentCoroutineContext()) { BindingGuideControls(guide) }.use { probe ->

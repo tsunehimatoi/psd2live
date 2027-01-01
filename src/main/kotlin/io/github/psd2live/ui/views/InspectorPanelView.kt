@@ -55,7 +55,10 @@ import io.github.psd2live.core.GeneratedOverrideIssueKind
 import io.github.psd2live.core.GeneratedOverrideOrphanReason
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.CanvasEditor
+import io.github.psd2live.ui.components.AUTO_MULTI_COLUMN_THRESHOLD
+import io.github.psd2live.ui.components.CategorizedMenuGrid
 import io.github.psd2live.ui.components.ColorPickerPopupContent
+import io.github.psd2live.ui.components.distributeMenuColumns
 import io.github.psd2live.ui.components.CompactButton
 import io.github.psd2live.ui.components.CompactCheckbox
 import io.github.psd2live.ui.components.CompactDropdown
@@ -530,23 +533,47 @@ private fun ArtMeshInspector(
                     ) {
                         ListIcon(color = colors.textPrimary)
                     }
+                    val clipCandidates = remember(allDrawables, drawable.id.raw) {
+                        allDrawables.filter { it.first != drawable.id.raw }
+                    }
                     AppDropdownMenu(
                         expanded = clipIdPickerOpen,
                         onDismissRequest = { clipIdPickerOpen = false },
-                        // A long list of meshes scrolls inside the menu rather than running off the window.
-                        modifier = Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
+                        modifier = if (clipCandidates.size > AUTO_MULTI_COLUMN_THRESHOLD) Modifier
+                            else Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
                     ) {
-                        allDrawables.filter { it.first != drawable.id.raw }.forEach { (dId, dName) ->
-                            val isMask = drawable.maskedBy.any { it.raw == dId }
-                            AppMenuItem(text = "$dName ($dId)", isChecked = isMask, onClick = {
-                                val nextList = if (isMask) {
-                                    drawable.maskedBy.filter { it.raw != dId }
-                                } else {
-                                    drawable.maskedBy + DrawableId(dId)
-                                }
-                                viewModel.applyRigStaticNow("mesh", drawable.id.raw, "masked_by" to JsonArray(nextList.map { JsonPrimitive(it.raw) }))
-                                clipIdPickerOpen = false
-                            })
+                        if (clipCandidates.size > AUTO_MULTI_COLUMN_THRESHOLD) {
+                            CategorizedMenuGrid(
+                                columns = distributeMenuColumns(clipCandidates),
+                                isSelected = { (dId, _) -> drawable.maskedBy.any { it.raw == dId } },
+                                label = { (dId, dName) -> "$dName ($dId)" },
+                                onSelect = { (dId, _) ->
+                                    val isMask = drawable.maskedBy.any { it.raw == dId }
+                                    val nextList = if (isMask) {
+                                        drawable.maskedBy.filter { it.raw != dId }
+                                    } else {
+                                        drawable.maskedBy + DrawableId(dId)
+                                    }
+                                    viewModel.applyRigStaticNow("mesh", drawable.id.raw, "masked_by" to JsonArray(nextList.map { JsonPrimitive(it.raw) }))
+                                    clipIdPickerOpen = false
+                                },
+                                columnWidth = 176.dp,
+                                maxHeight = 420.dp,
+                                searchable = clipCandidates.size > 16,
+                            )
+                        } else {
+                            clipCandidates.forEach { (dId, dName) ->
+                                val isMask = drawable.maskedBy.any { it.raw == dId }
+                                AppMenuItem(text = "$dName ($dId)", isChecked = isMask, onClick = {
+                                    val nextList = if (isMask) {
+                                        drawable.maskedBy.filter { it.raw != dId }
+                                    } else {
+                                        drawable.maskedBy + DrawableId(dId)
+                                    }
+                                    viewModel.applyRigStaticNow("mesh", drawable.id.raw, "masked_by" to JsonArray(nextList.map { JsonPrimitive(it.raw) }))
+                                    clipIdPickerOpen = false
+                                })
+                            }
                         }
                     }
                 }

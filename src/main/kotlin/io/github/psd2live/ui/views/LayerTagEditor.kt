@@ -8,15 +8,16 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.shape.RoundedCornerShape
+import io.github.psd2live.ui.components.CategorizedMenuGrid
+import io.github.psd2live.ui.components.CompactTextField
+import io.github.psd2live.ui.components.MenuCategoryColumn
+import io.github.psd2live.ui.components.MenuCategoryGroup
 import io.github.psd2live.ui.components.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -27,19 +28,98 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.psd2live.core.LayerTags
 import io.github.psd2live.document.SemanticTag
 import io.github.psd2live.document.Side
 import io.github.psd2live.i18n.tr
-import io.github.psd2live.ui.components.CompactTextField
 import io.github.psd2live.ui.localizedName
 import io.github.psd2live.ui.theme.LocalToolColors
 import io.github.psd2live.ui.views.texture.FloatingMenu
 import io.github.psd2live.ui.views.texture.FloatingMenuDivider
 import io.github.psd2live.ui.views.texture.FloatingMenuRow
 import io.github.psd2live.ui.views.texture.FloatingMenuSection
+
+/**
+ * Blender-style 4-column categorization of all [SemanticTag] body/face parts so part pickers open
+ * as a compact scannable rectangle instead of a 31-row vertical tower.
+ */
+internal fun semanticTagMenuColumns(): List<MenuCategoryColumn<SemanticTag>> = listOf(
+	MenuCategoryColumn(
+		listOf(
+			MenuCategoryGroup(
+				title = tr("semantic.category.headHair"),
+				items = listOf(
+					SemanticTag.FRONT_HAIR,
+					SemanticTag.BACK_HAIR,
+					SemanticTag.HEADWEAR,
+					SemanticTag.FACE,
+					SemanticTag.FACE_DETAIL,
+					SemanticTag.EARS,
+					SemanticTag.EARWEAR,
+					SemanticTag.NOSE,
+				),
+			),
+		),
+	),
+	MenuCategoryColumn(
+		listOf(
+			MenuCategoryGroup(
+				title = tr("semantic.category.eyes"),
+				items = listOf(
+					SemanticTag.EYEBROW,
+					SemanticTag.EYELASH,
+					SemanticTag.EYEWHITE,
+					SemanticTag.IRIDES,
+					SemanticTag.EYE_CLOSE,
+					SemanticTag.EYEWEAR,
+				),
+			),
+		),
+	),
+	MenuCategoryColumn(
+		listOf(
+			MenuCategoryGroup(
+				title = tr("semantic.category.mouth"),
+				items = listOf(
+					SemanticTag.MOUTH,
+					SemanticTag.MOUTH_OPEN,
+					SemanticTag.MOUTH_CLOSE,
+					SemanticTag.TOOTH_T,
+					SemanticTag.TOOTH_B,
+					SemanticTag.TONGUE,
+				),
+			),
+		),
+	),
+	MenuCategoryColumn(
+		listOf(
+			MenuCategoryGroup(
+				title = tr("semantic.category.body"),
+				items = listOf(
+					SemanticTag.NECK,
+					SemanticTag.NECKWEAR,
+					SemanticTag.TOPWEAR,
+					SemanticTag.HANDWEAR,
+					SemanticTag.BOTTOMWEAR,
+					SemanticTag.LEGWEAR,
+					SemanticTag.FOOTWEAR,
+				),
+			),
+			MenuCategoryGroup(
+				title = tr("semantic.category.extra"),
+				items = listOf(
+					SemanticTag.TAIL,
+					SemanticTag.WINGS,
+					SemanticTag.OBJECTS,
+					SemanticTag.UNKNOWN,
+				),
+			),
+		),
+	),
+)
 
 /** A tag's display name: a vocabulary word in the interface language, a user's tag as typed. */
 internal fun tagLabel(tag: String): String = if (LayerTags.isSemantic(tag)) tr("tag.word.$tag") else tag
@@ -83,7 +163,7 @@ internal fun LayerTagCell(tags: Set<String>, pending: Boolean, onSet: (Set<Strin
 			if (tags.isEmpty()) Text(tr("layers.tags.none"), color = colors.textDisabled, fontSize = 10.sp, maxLines = 1)
 			for (tag in orderedTags(tags)) TagChip(tag)
 		}
-		FloatingMenu(expanded = open, onDismiss = { open = false }, width = 240.dp) {
+		FloatingMenu(expanded = open, onDismiss = { open = false }, width = Dp.Unspecified) {
 			TagMenu(tags, onSet)
 		}
 	}
@@ -143,23 +223,31 @@ private fun TagMenu(tags: Set<String>, onSet: (Set<String>) -> Unit) {
 	FloatingMenuDivider()
 	FloatingMenuSection(tr("layers.tags.section.part"))
 	val resolution = LayerTags.resolve(tags)
-	Column(Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState())) {
-		for ((part, words) in LayerTags.parts) {
-			FloatingMenuRow(part.localizedName(), {
-				// A part replaces the words of the current part; the side and the user's tags stay.
-				val current = LayerTags.parts[resolution.tag].orEmpty()
-				onSet(tags - current + words)
-			}, selected = resolution.tag == part, hint = words.joinToString(" + ") { tagLabel(it) })
-		}
-		FloatingMenuRow(SemanticTag.UNKNOWN.localizedName(), { onSet(tags - LayerTags.parts[resolution.tag].orEmpty()) },
-			selected = resolution.tag == SemanticTag.UNKNOWN)
-	}
+	CategorizedMenuGrid(
+		columns = semanticTagMenuColumns(),
+		isSelected = { resolution.tag == it },
+		label = { it.localizedName() },
+		onSelect = { part ->
+			val current = LayerTags.parts[resolution.tag].orEmpty()
+			val words = LayerTags.parts[part].orEmpty()
+			onSet(tags - current + words)
+		},
+		columnWidth = 128.dp,
+		maxHeight = 360.dp,
+	)
 	FloatingMenuDivider()
 	FloatingMenuSection(tr("layers.tags.section.side"))
-	for (side in Side.entries) {
-		FloatingMenuRow(side.localizedName(), {
-			val base = tags - LayerTags.LEFT - LayerTags.RIGHT
-			onSet(when (side) { Side.LEFT -> base + LayerTags.LEFT; Side.RIGHT -> base + LayerTags.RIGHT; Side.NONE -> base })
-		}, selected = resolution.side == side)
+	Row(
+		modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
+		horizontalArrangement = Arrangement.spacedBy(4.dp),
+	) {
+		for (side in Side.entries) {
+			Box(Modifier.weight(1f)) {
+				FloatingMenuRow(side.localizedName(), {
+					val base = tags - LayerTags.LEFT - LayerTags.RIGHT
+					onSet(when (side) { Side.LEFT -> base + LayerTags.LEFT; Side.RIGHT -> base + LayerTags.RIGHT; Side.NONE -> base })
+				}, selected = resolution.side == side, bar = false)
+			}
+		}
 	}
 }

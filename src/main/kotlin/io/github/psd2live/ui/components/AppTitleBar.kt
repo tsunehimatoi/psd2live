@@ -1193,9 +1193,11 @@ fun AppDropdownMenu(
 	val density = LocalDensity.current
 	var anchorWidthPx by remember { mutableStateOf(0) }
 	val gapPx = with(density) { 2.dp.roundToPx() }
+	val marginPx = with(density) { 8.dp.roundToPx() }
 	val shiftX = with(density) { offset.x.roundToPx() }
 	val shiftY = with(density) { offset.y.roundToPx() }
-	val positionProvider = remember(gapPx, shiftX, shiftY) {
+	var transformOrigin by remember { mutableStateOf(TransformOrigin(0.12f, 0f)) }
+	val positionProvider = remember(gapPx, marginPx, shiftX, shiftY) {
 		object : androidx.compose.ui.window.PopupPositionProvider {
 			override fun calculatePosition(
 				anchorBounds: androidx.compose.ui.unit.IntRect,
@@ -1204,10 +1206,16 @@ fun AppDropdownMenu(
 				popupContentSize: androidx.compose.ui.unit.IntSize,
 			): IntOffset {
 				if (anchorWidthPx != anchorBounds.width) anchorWidthPx = anchorBounds.width
-				val x = (anchorBounds.left + shiftX).coerceAtMost(windowSize.width - popupContentSize.width).coerceAtLeast(0)
+				val maxX = (windowSize.width - popupContentSize.width - marginPx).coerceAtLeast(0)
+				val rawX = anchorBounds.left + shiftX
+				val x = if (rawX <= maxX) rawX.coerceAtLeast(0) else maxX
 				val below = anchorBounds.bottom + gapPx + shiftY
-				val y = if (below + popupContentSize.height <= windowSize.height) below
+				val openUp = below + popupContentSize.height > windowSize.height - marginPx &&
+					anchorBounds.top - gapPx - popupContentSize.height - shiftY >= 0
+				val y = if (!openUp) below.coerceAtMost((windowSize.height - popupContentSize.height - marginPx).coerceAtLeast(0))
 					else (anchorBounds.top - gapPx - popupContentSize.height - shiftY).coerceAtLeast(0)
+				val pivotX = if (rawX > maxX) 0.88f else 0.12f
+				transformOrigin = TransformOrigin(pivotX, if (openUp) 1f else 0f)
 				return IntOffset(x, y)
 			}
 		}
@@ -1225,7 +1233,7 @@ fun AppDropdownMenu(
 		) {
 			Box(
 				Modifier
-					.menuAppearance(visibility, TransformOrigin(0.12f, 0f), rise = false)
+					.menuAppearance(visibility, transformOrigin, rise = transformOrigin.pivotFractionY > 0.5f)
 					.menuPanel()
 					.padding(4.dp),
 			) {

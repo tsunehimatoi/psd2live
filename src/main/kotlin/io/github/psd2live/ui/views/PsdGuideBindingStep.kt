@@ -2,6 +2,7 @@ package io.github.psd2live.ui.views
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
@@ -15,8 +16,7 @@ import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -55,6 +55,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -62,6 +63,8 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -74,10 +77,18 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.onPointerEvent
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -100,8 +111,8 @@ import io.github.psd2live.document.SemanticTag
 import io.github.psd2live.document.Side
 import io.github.psd2live.document.art.SourceArt
 import io.github.psd2live.i18n.tr
+import io.github.psd2live.ui.components.CompactCategorizedSelect
 import io.github.psd2live.ui.components.CompactIconButton
-import io.github.psd2live.ui.components.CompactSelect
 import io.github.psd2live.ui.components.CompactTextField
 import io.github.psd2live.ui.components.IconChevron
 import io.github.psd2live.ui.components.IconClose
@@ -109,7 +120,12 @@ import io.github.psd2live.ui.components.IconReset
 import io.github.psd2live.ui.components.IconSearch
 import io.github.psd2live.ui.components.IconUndo
 import io.github.psd2live.ui.state.GuideOtherLayersMode
+import io.github.psd2live.ui.state.Keymap
 import io.github.psd2live.ui.state.PsdGuideState
+import io.github.psd2live.ui.state.ShortcutAction
+import io.github.psd2live.ui.state.ShortcutScope
+import io.github.psd2live.ui.state.buttonBindingOf
+import io.github.psd2live.ui.state.wheelBindingOf
 import io.github.psd2live.ui.theme.Corners
 import io.github.psd2live.ui.theme.LocalToolColors
 import io.github.psd2live.ui.theme.LocalToolTypography
@@ -126,86 +142,20 @@ import io.github.psd2live.ui.views.texture.MenuGlide
 import io.github.psd2live.ui.views.texture.canvasChrome
 import io.github.psd2live.ui.views.texture.glideItem
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.jetbrains.skia.Bitmap
-import kotlin.math.ceil
-import kotlin.math.floor
+import java.awt.Cursor
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 private enum class BindingFilterTab { TODO, AUTO, ALL }
 
 /** Panel width below which a finding shows one thumbnail, so that its title stays readable. */
 private val CompactFindingWidth = 360.dp
-
-/** Exact source-to-canvas viewport mapping shared between canvas drawing and pointer hit-testing. */
-private data class BindingCanvasViewport(
-    val srcOffset: IntOffset,
-    val srcSize: IntSize,
-    val dstOffset: IntOffset,
-    val dstSize: IntSize,
-    val scaleX: Float,
-    val scaleY: Float,
-) {
-    fun toCanvas(x: Float, y: Float): Offset = Offset(
-        dstOffset.x + (x - srcOffset.x) * scaleX,
-        dstOffset.y + (y - srcOffset.y) * scaleY,
-    )
-
-    fun toImage(position: Offset): Offset? {
-        if (scaleX <= 0f || scaleY <= 0f) return null
-        if (position.x < dstOffset.x || position.x > dstOffset.x + dstSize.width ||
-            position.y < dstOffset.y || position.y > dstOffset.y + dstSize.height
-        ) {
-            return null
-        }
-        return Offset(
-            srcOffset.x + (position.x - dstOffset.x) / scaleX,
-            srcOffset.y + (position.y - dstOffset.y) / scaleY,
-        )
-    }
-}
-
-private fun computeBindingViewport(
-    canvasSize: IntSize,
-    imageWidth: Int,
-    imageHeight: Int,
-    focusedLayers: List<ClassifiedLayer>,
-    zoomToFocus: Boolean,
-): BindingCanvasViewport? {
-    if (canvasSize.width <= 0 || canvasSize.height <= 0 || imageWidth <= 0 || imageHeight <= 0) return null
-    val (srcOffset, srcSize) = if (zoomToFocus && focusedLayers.isNotEmpty()) {
-        val union = focusedLayers.map { it.bounds }.reduce(Bounds::union)
-        val pad = maxOf(union.width, union.height, 32f) * 0.35f
-        val left = floor(union.left - pad).toInt().coerceIn(0, imageWidth - 1)
-        val top = floor(union.top - pad).toInt().coerceIn(0, imageHeight - 1)
-        val right = ceil(union.right + pad).toInt().coerceIn(left + 1, imageWidth)
-        val bottom = ceil(union.bottom + pad).toInt().coerceIn(top + 1, imageHeight)
-        IntOffset(left, top) to IntSize(right - left, bottom - top)
-    } else {
-        IntOffset.Zero to IntSize(imageWidth, imageHeight)
-    }
-
-    val scale = minOf(
-        canvasSize.width.toFloat() / srcSize.width.toFloat(),
-        canvasSize.height.toFloat() / srcSize.height.toFloat(),
-    )
-    val dstW = (srcSize.width * scale).roundToInt().coerceAtLeast(1)
-    val dstH = (srcSize.height * scale).roundToInt().coerceAtLeast(1)
-    val dstOffset = IntOffset(
-        ((canvasSize.width - dstW) * 0.5f).roundToInt(),
-        ((canvasSize.height - dstH) * 0.5f).roundToInt(),
-    )
-    val dstSize = IntSize(dstW, dstH)
-    return BindingCanvasViewport(
-        srcOffset = srcOffset,
-        srcSize = srcSize,
-        dstOffset = dstOffset,
-        dstSize = dstSize,
-        scaleX = dstSize.width.toFloat() / srcSize.width.toFloat(),
-        scaleY = dstSize.height.toFloat() / srcSize.height.toFloat(),
-    )
-}
 
 /** [layers] without the rest of the artwork; [bitmap]'s top-left pixel lies at [origin] on the PSD canvas. */
 private class BindingLayerArt(val layers: List<ClassifiedLayer>, val origin: IntOffset, val bitmap: Bitmap) {
@@ -233,31 +183,25 @@ private fun rememberLayerArt(source: SourceArt, layers: List<ClassifiedLayer>): 
         }
     }
 
-/** Draws [art] exactly where the composite shows the same pixels in [viewport], and no further than it does. */
-private fun DrawScope.drawLayerArt(art: BindingLayerArt, viewport: BindingCanvasViewport, alpha: Float = 1f) {
+/** Draws [art] at its exact canvas coordinates inside the full-image camera [viewport]. */
+private fun DrawScope.drawLayerArt(art: BindingLayerArt, viewport: GuideCameraViewport, alpha: Float = 1f) {
     withTransform({
-        clipRect(
-            left = viewport.dstOffset.x.toFloat(),
-            top = viewport.dstOffset.y.toFloat(),
-            right = (viewport.dstOffset.x + viewport.dstSize.width).toFloat(),
-            bottom = (viewport.dstOffset.y + viewport.dstSize.height).toFloat(),
-        )
         val origin = viewport.toCanvas(0f, 0f)
         translate(origin.x, origin.y)
-        scale(viewport.scaleX, viewport.scaleY, pivot = Offset.Zero)
+        scale(viewport.scale, viewport.scale, pivot = Offset.Zero)
     }) {
         drawImage(image = art.image, dstOffset = art.origin, alpha = alpha, filterQuality = FilterQuality.High)
     }
 }
 
-private fun hitTestLayer(
+private fun hitTestBindingLayer(
     position: Offset,
-    viewport: BindingCanvasViewport?,
+    viewport: GuideCameraViewport?,
     report: PsdGuideBindings.Result?,
 ): ClassifiedLayer? {
     val vp = viewport ?: return null
     val layers = report?.layers ?: return null
-    val point = vp.toImage(position) ?: return null
+    val point = vp.toImage(position)
     return layers
         .filter { layer ->
             point.x >= layer.bounds.left && point.x <= layer.bounds.right &&
@@ -281,17 +225,27 @@ private fun effectiveClassification(
 ): LayerClassificationOverride = report.overrides[layer.source.id.raw] ?: PsdGuideBindings.classification(layer)
 
 /**
- * Interactive PSD layer preview for the Binding step: supports full/focused zoom, direct
- * click-to-pick on canvas bounds (a click beside every layer clears the focus), focused layers
- * drawn over their dimmed or hidden surroundings, focus bounding boxes with clamped name pills,
- * and status bar.
+ * Interactive PSD layer preview for the Binding step:
+ * - Reuses the Split step's full-image smooth animated camera, pan/zoom gestures, and real mesh-contour highlighting.
+ * - Keeps surrounding artwork visible while smoothly framing focused layers (auto-deselecting when panned/zoomed away).
+ * - Preserves Dim Others / Isolate / Show All artwork rendering and direct click-to-pick / click-empty-to-clear.
  */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-internal fun BindingGuidePreview(state: PsdGuideState, source: WorkspacePsdGuide.Candidate) {
+internal fun BindingGuidePreview(
+    state: PsdGuideState,
+    source: WorkspacePsdGuide.Candidate,
+    keymap: Keymap = Keymap.DEFAULT,
+) {
     val colors = LocalToolColors.current
     val typography = LocalToolTypography.current
     val measurer = rememberTextMeasurer()
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current.density
+    val focusInsetPx = with(LocalDensity.current) { 14.dp.toPx() }
+    val focusRequester = remember { FocusRequester() }
+
+    val baseModel = state.guide?.base?.model ?: source.model
     val previewImage = source.model.analysis.preview
     val bitmap = remember(previewImage) { previewImage.toImageBitmapFast() }
     val report = state.bindings
@@ -299,28 +253,192 @@ internal fun BindingGuidePreview(state: PsdGuideState, source: WorkspacePsdGuide
     val focusedLayers = remember(layers, state.bindingFocus) {
         layers.filter { it.source.id.raw in state.bindingFocus }
     }
+    val meshesByLayerId = remember(baseModel, layers) {
+        layers.associate { it.source.id.raw to buildGuideLayerMesh(baseModel, it.source.id.raw) }
+    }
     val othersMode = if (focusedLayers.isEmpty()) GuideOtherLayersMode.SHOW else state.bindingOtherLayersMode
     val focusedArt by rememberLayerArt(
         source.model.analysis.source,
         if (othersMode == GuideOtherLayersMode.SHOW) emptyList() else focusedLayers,
     )
-    var zoomToFocus by remember(source) { mutableStateOf(false) }
-    val effectiveZoom = zoomToFocus && focusedLayers.isNotEmpty()
-    LaunchedEffect(focusedLayers.isEmpty()) {
-        if (focusedLayers.isEmpty()) zoomToFocus = false
+
+    val imageBounds = remember(bitmap.width, bitmap.height) {
+        Bounds(0f, 0f, bitmap.width.toFloat(), bitmap.height.toFloat())
     }
+    val defaultCenterX = bitmap.width * 0.5f
+    val defaultCenterY = bitmap.height * 0.5f
+
+    var autoFocus by remember(source) { mutableStateOf(true) }
+    val effectiveZoom = autoFocus && focusedLayers.isNotEmpty()
 
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
-    val pointerViewport = remember(canvasSize, bitmap.width, bitmap.height, focusedLayers, effectiveZoom) {
-        computeBindingViewport(canvasSize, bitmap.width, bitmap.height, focusedLayers, effectiveZoom)
-    }
     var hoveredLayerId by remember { mutableStateOf<String?>(null) }
 
-    val currentPointerViewport by rememberUpdatedState(pointerViewport)
+    val camCenterX = remember(source) { Animatable(defaultCenterX) }
+    val camCenterY = remember(source) { Animatable(defaultCenterY) }
+    val camZoom = remember(source) { Animatable(1f) }
+    var cameraAnimJob by remember { mutableStateOf<Job?>(null) }
+    var skipNextResetAnimation by remember { mutableStateOf(false) }
+    var focusedTarget by remember { mutableStateOf<GuideCameraTarget?>(null) }
+    var initializedSize by remember(source) { mutableStateOf(false) }
+
+    var spaceHeld by remember { mutableStateOf(false) }
+    var isPanning by remember { mutableStateOf(false) }
+    val pointerNav = remember {
+        object {
+            var panFrom: Offset? = null
+            var panButton: PointerButton? = null
+            var zoomDragAnchor: Offset? = null
+            var zoomDragLastY: Float = 0f
+            var primaryDownAt: Offset? = null
+            var primaryDragged: Boolean = false
+        }
+    }
+
+    val baseScale = remember(canvasSize, imageBounds, bitmap.width, bitmap.height) {
+        computeGuideBaseScale(canvasSize, imageBounds, bitmap.width, bitmap.height, insetPx = 0f)
+    }
+
+    fun currentViewport(): GuideCameraViewport? {
+        if (canvasSize.width <= 0 || canvasSize.height <= 0) return null
+        return GuideCameraViewport(
+            canvasSize = canvasSize,
+            centerX = camCenterX.value,
+            centerY = camCenterY.value,
+            scale = (baseScale * camZoom.value).coerceAtLeast(1e-4f),
+        )
+    }
+
+    fun cancelCameraAnimation() {
+        cameraAnimJob?.cancel()
+        cameraAnimJob = null
+    }
+
+    fun animateCameraTo(target: GuideCameraTarget, snap: Boolean = false) {
+        cancelCameraAnimation()
+        cameraAnimJob = scope.launch {
+            if (snap) {
+                camCenterX.snapTo(target.centerX)
+                camCenterY.snapTo(target.centerY)
+                camZoom.snapTo(target.zoom)
+            } else {
+                val spec = tween<Float>(Motion.Fold, easing = FastOutSlowInEasing)
+                coroutineScope {
+                    launch { camCenterX.animateTo(target.centerX, spec) }
+                    launch { camCenterY.animateTo(target.centerY, spec) }
+                    launch { camZoom.animateTo(target.zoom, spec) }
+                }
+            }
+        }
+    }
+
+    fun checkAutoDeselect() {
+        if (!autoFocus || focusedLayers.isEmpty()) return
+        val target = focusedTarget ?: return
+        val vp = currentViewport() ?: return
+        val union = focusedLayers.map { it.bounds }.reduce(Bounds::union)
+        val unionRect = vp.toCanvasRect(union)
+        val viewCenter = Offset(canvasSize.width * 0.5f, canvasSize.height * 0.5f)
+        val dx = abs(unionRect.center.x - viewCenter.x)
+        val dy = abs(unionRect.center.y - viewCenter.y)
+        val maxDx = maxOf(canvasSize.width * 0.44f, unionRect.width * 0.70f)
+        val maxDy = maxOf(canvasSize.height * 0.44f, unionRect.height * 0.70f)
+        val zoomOutTooFar = camZoom.value < target.zoom * 0.55f
+        val zoomInTooFar = camZoom.value > target.zoom * 2.6f
+        val pannedAway = dx > maxDx || dy > maxDy
+        if (zoomOutTooFar || zoomInTooFar || pannedAway) {
+            skipNextResetAnimation = true
+            state.bindingFocus = emptyList()
+        }
+    }
+
+    fun zoomAbout(anchorScreen: Offset, wheelDelta: Float) {
+        val vp = currentViewport() ?: return
+        cancelCameraAnimation()
+        val oldZoom = camZoom.value.toDouble()
+        val nextZoom = CanvasNavigation.wheelZoom(oldZoom, wheelDelta).toFloat()
+        if (nextZoom == camZoom.value) return
+        val anchorImage = vp.toImage(anchorScreen)
+        val nextScale = (baseScale * nextZoom).coerceAtLeast(1e-4f)
+        val nextCenterX = anchorImage.x - (anchorScreen.x - canvasSize.width * 0.5f) / nextScale
+        val nextCenterY = anchorImage.y - (anchorScreen.y - canvasSize.height * 0.5f) / nextScale
+        scope.launch {
+            camZoom.snapTo(nextZoom)
+            camCenterX.snapTo(nextCenterX)
+            camCenterY.snapTo(nextCenterY)
+            checkAutoDeselect()
+        }
+    }
+
+    fun panBy(deltaScreen: Offset) {
+        val vp = currentViewport() ?: return
+        cancelCameraAnimation()
+        val nextCenterX = camCenterX.value - deltaScreen.x / vp.scale
+        val nextCenterY = camCenterY.value - deltaScreen.y / vp.scale
+        scope.launch {
+            camCenterX.snapTo(nextCenterX)
+            camCenterY.snapTo(nextCenterY)
+            checkAutoDeselect()
+        }
+    }
+
+    fun runBindingNavCommand(action: ShortcutAction?): Boolean {
+        val center = Offset(canvasSize.width * 0.5f, canvasSize.height * 0.5f)
+        return when (action) {
+            ShortcutAction.ZOOM_IN -> { zoomAbout(center, -1f); true }
+            ShortcutAction.ZOOM_OUT -> { zoomAbout(center, 1f); true }
+            ShortcutAction.CANCEL -> {
+                if (state.bindingFocus.isNotEmpty()) {
+                    state.bindingFocus = emptyList()
+                    true
+                } else false
+            }
+            ShortcutAction.FRAME_VIEW -> {
+                if (focusedLayers.isNotEmpty()) {
+                    autoFocus = true
+                    val union = focusedLayers.map { it.bounds }.reduce(Bounds::union)
+                    animateCameraTo(computeGuideFocusTarget(canvasSize, baseScale, union, focusInsetPx))
+                } else {
+                    animateCameraTo(GuideCameraTarget(defaultCenterX, defaultCenterY, 1f))
+                }
+                true
+            }
+            ShortcutAction.RESET_CAMERA, ShortcutAction.ZOOM_RESET -> {
+                if (state.bindingFocus.isNotEmpty()) {
+                    state.bindingFocus = emptyList()
+                } else {
+                    animateCameraTo(GuideCameraTarget(defaultCenterX, defaultCenterY, 1f))
+                }
+                true
+            }
+            else -> false
+        }
+    }
+
+    LaunchedEffect(state.bindingFocus, effectiveZoom, canvasSize, baseScale) {
+        if (canvasSize.width <= 0 || canvasSize.height <= 0) return@LaunchedEffect
+        val firstLayout = !initializedSize
+        initializedSize = true
+        if (effectiveZoom && focusedLayers.isNotEmpty()) {
+            skipNextResetAnimation = false
+            val union = focusedLayers.map { it.bounds }.reduce(Bounds::union)
+            val target = computeGuideFocusTarget(canvasSize, baseScale, union, focusInsetPx)
+            focusedTarget = target
+            animateCameraTo(target, snap = firstLayout)
+        } else {
+            focusedTarget = null
+            if (skipNextResetAnimation) {
+                skipNextResetAnimation = false
+            } else {
+                animateCameraTo(GuideCameraTarget(defaultCenterX, defaultCenterY, 1f), snap = firstLayout)
+            }
+        }
+    }
+
     val currentReport by rememberUpdatedState(report)
     val currentBusy by rememberUpdatedState(state.busy)
-    val currentFocusedLayers by rememberUpdatedState(focusedLayers)
-    val currentEffectiveZoom by rememberUpdatedState(effectiveZoom)
+    val currentKeymap by rememberUpdatedState(keymap)
+    val currentSpace by rememberUpdatedState(spaceHeld)
 
     val hoveredLayer = remember(hoveredLayerId, layers) {
         hoveredLayerId?.let { id -> layers.firstOrNull { it.source.id.raw == id } }
@@ -346,134 +464,225 @@ internal fun BindingGuidePreview(state: PsdGuideState, source: WorkspacePsdGuide
         }
     }
 
+    val palette = splitPartPalette(colors)
+    val grabbingCursor = remember { PointerIcon(Cursor.getPredefinedCursor(Cursor.MOVE_CURSOR)) }
+
     GuideCanvasFrame(Modifier.fillMaxSize()) {
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
-                .onSizeChanged { canvasSize = it }
-                .handCursor(hoveredLayerId != null && !state.busy)
-                .onPointerEvent(PointerEventType.Move) { event ->
-                    val pos = event.changes.firstOrNull()?.position
-                    hoveredLayerId = if (pos != null && !currentBusy) {
-                        hitTestLayer(pos, currentPointerViewport, currentReport)?.source?.id?.raw
-                    } else null
+                .focusRequester(focusRequester)
+                .onKeyEvent { event ->
+                    if (event.key == Key.Spacebar) {
+                        spaceHeld = event.type == KeyEventType.KeyDown
+                        return@onKeyEvent true
+                    }
+                    if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
+                    runBindingNavCommand(currentKeymap.match(event, ShortcutScope.CANVAS))
                 }
-                .onPointerEvent(PointerEventType.Exit) { hoveredLayerId = null }
-                .pointerInput(report, zoomToFocus, focusedLayers) {
-                    awaitEachGesture {
-                        val down = awaitFirstDown(requireUnconsumed = true)
-                        if (currentBusy) return@awaitEachGesture
-                        val vp = computeBindingViewport(
-                            canvasSize = size,
-                            imageWidth = bitmap.width,
-                            imageHeight = bitmap.height,
-                            focusedLayers = currentFocusedLayers,
-                            zoomToFocus = currentEffectiveZoom,
-                        )
-                        val hit = hitTestLayer(down.position, vp, currentReport)
-                        down.consume()
-                        state.bindingFocus = listOfNotNull(hit?.source?.id?.raw)
+                .focusable()
+                .onSizeChanged { canvasSize = it }
+                .then(
+                    if (isPanning || spaceHeld) Modifier.pointerHoverIcon(grabbingCursor)
+                    else Modifier.handCursor(hoveredLayerId != null && !state.busy),
+                )
+                .onPointerEvent(PointerEventType.Scroll) { event ->
+                    val change = event.changes.firstOrNull() ?: return@onPointerEvent
+                    val notch = wheelBindingOf(change.scrollDelta, event.keyboardModifiers)
+                    if (runBindingNavCommand(currentKeymap.mouseCommand(notch, ShortcutScope.CANVAS))) {
+                        change.consume()
+                        return@onPointerEvent
+                    }
+                    val delta = if (change.scrollDelta.y != 0f) change.scrollDelta.y else change.scrollDelta.x
+                    if (delta == 0f) return@onPointerEvent
+                    zoomAbout(change.position, delta)
+                    change.consume()
+                }
+                .onPointerEvent(PointerEventType.Press) { event ->
+                    val change = event.changes.firstOrNull() ?: return@onPointerEvent
+                    focusRequester.requestFocus()
+                    val pressed = buttonBindingOf(event.button, event.keyboardModifiers)
+                    val gesture = currentKeymap.gesture(pressed)
+                    if (CanvasNavigation.pans(gesture, event.button, currentSpace)) {
+                        pointerNav.panFrom = change.position
+                        pointerNav.panButton = event.button
+                        isPanning = true
+                        if (hoveredLayerId != null) hoveredLayerId = null
+                        change.consume()
+                    } else if (gesture == ShortcutAction.ZOOM_DRAG) {
+                        pointerNav.zoomDragAnchor = change.position
+                        pointerNav.zoomDragLastY = change.position.y
+                        pointerNav.panButton = event.button
+                        if (hoveredLayerId != null) hoveredLayerId = null
+                        change.consume()
+                    } else if (runBindingNavCommand(currentKeymap.mouseCommand(pressed, ShortcutScope.CANVAS))) {
+                        change.consume()
+                    } else if (event.button == PointerButton.Primary && !currentBusy) {
+                        pointerNav.primaryDownAt = change.position
+                        pointerNav.primaryDragged = false
+                        change.consume()
+                    }
+                }
+                .onPointerEvent(PointerEventType.Move) { event ->
+                    val change = event.changes.firstOrNull() ?: return@onPointerEvent
+                    val zoomAnchor = pointerNav.zoomDragAnchor
+                    if (zoomAnchor != null) {
+                        zoomAbout(zoomAnchor, (change.position.y - pointerNav.zoomDragLastY) / (24f * density))
+                        pointerNav.zoomDragLastY = change.position.y
+                        change.consume()
+                        return@onPointerEvent
+                    }
+                    val from = pointerNav.panFrom
+                    if (from != null) {
+                        panBy(change.position - from)
+                        pointerNav.panFrom = change.position
+                        change.consume()
+                        return@onPointerEvent
+                    }
+                    val down = pointerNav.primaryDownAt
+                    if (down != null && (change.position - down).getDistance() > 4f * density) {
+                        pointerNav.primaryDragged = true
+                    }
+                    if (change.pressed) {
+                        if (hoveredLayerId != null) hoveredLayerId = null
+                        return@onPointerEvent
+                    }
+                    val nextHover = if (!currentBusy) {
+                        hitTestBindingLayer(change.position, currentViewport(), currentReport)?.source?.id?.raw
+                    } else null
+                    if (nextHover != hoveredLayerId) hoveredLayerId = nextHover
+                }
+                .onPointerEvent(PointerEventType.Release) { event ->
+                    val change = event.changes.firstOrNull()
+                    if (pointerNav.panButton != null && (event.button == null || event.button == pointerNav.panButton)) {
+                        pointerNav.panFrom = null
+                        pointerNav.zoomDragAnchor = null
+                        pointerNav.panButton = null
+                        if (isPanning) isPanning = false
+                        change?.consume()
+                        return@onPointerEvent
+                    }
+                    val down = pointerNav.primaryDownAt
+                    if (down != null && event.button == PointerButton.Primary) {
+                        val dragged = pointerNav.primaryDragged
+                        pointerNav.primaryDownAt = null
+                        pointerNav.primaryDragged = false
+                        if (!dragged && !currentBusy && change != null) {
+                            val hit = hitTestBindingLayer(change.position, currentViewport(), currentReport)
+                            state.bindingFocus = listOfNotNull(hit?.source?.id?.raw)
+                        }
+                        change?.consume()
+                    }
+                }
+                .onPointerEvent(PointerEventType.Exit) {
+                    if (hoveredLayerId != null) hoveredLayerId = null
+                    if (pointerNav.panFrom == null && pointerNav.zoomDragAnchor == null) {
+                        pointerNav.primaryDownAt = null
+                        pointerNav.primaryDragged = false
                     }
                 },
         ) {
+            if (size.width <= 0f || size.height <= 0f) return@Canvas
+
             drawGuideChecker(light = colors.checkerLight, dark = colors.checkerDark)
-            val vp = computeBindingViewport(
+            val vp = GuideCameraViewport(
                 canvasSize = IntSize(size.width.roundToInt(), size.height.roundToInt()),
-                imageWidth = bitmap.width,
-                imageHeight = bitmap.height,
-                focusedLayers = focusedLayers,
-                zoomToFocus = effectiveZoom,
-            ) ?: return@Canvas
-            if (othersMode != GuideOtherLayersMode.HIDE) {
-                drawImage(
-                    image = bitmap,
-                    srcOffset = vp.srcOffset,
-                    srcSize = vp.srcSize,
-                    dstOffset = vp.dstOffset,
-                    dstSize = vp.dstSize,
-                    alpha = if (othersMode == GuideOtherLayersMode.DIM) GUIDE_DIMMED_ALPHA else 1f,
-                    filterQuality = FilterQuality.High,
-                )
-            }
-            focusedArt?.takeIf { it.layers == focusedLayers }?.let { drawLayerArt(it, vp) }
+                centerX = camCenterX.value,
+                centerY = camCenterY.value,
+                scale = (baseScale * camZoom.value).coerceAtLeast(1e-4f),
+            )
+            val imgTopLeft = vp.toCanvas(0f, 0f)
+            val imgDstSize = IntSize(
+                (bitmap.width * vp.scale).roundToInt().coerceAtLeast(1),
+                (bitmap.height * vp.scale).roundToInt().coerceAtLeast(1),
+            )
 
             clipRect {
+                if (othersMode != GuideOtherLayersMode.HIDE) {
+                    drawImage(
+                        image = bitmap,
+                        srcOffset = IntOffset.Zero,
+                        srcSize = IntSize(bitmap.width, bitmap.height),
+                        dstOffset = IntOffset(imgTopLeft.x.roundToInt(), imgTopLeft.y.roundToInt()),
+                        dstSize = imgDstSize,
+                        alpha = if (othersMode == GuideOtherLayersMode.DIM) GUIDE_DIMMED_ALPHA else 1f,
+                        filterQuality = FilterQuality.High,
+                    )
+                }
+                focusedArt?.takeIf { it.layers == focusedLayers }?.let { drawLayerArt(it, vp) }
+
                 val hovered = if (state.busy) null else hoveredLayerId
                     ?.takeIf { id -> focusedLayers.none { it.source.id.raw == id } }
                     ?.let { id -> layers.firstOrNull { it.source.id.raw == id } }
                 if (hovered != null) {
                     hoveredArt?.takeIf { it.layers == listOf(hovered) }?.let { drawLayerArt(it, vp, GUIDE_HOVERED_ALPHA) }
-                    val tl = vp.toCanvas(hovered.bounds.left, hovered.bounds.top)
-                    val br = vp.toCanvas(hovered.bounds.right, hovered.bounds.bottom)
-                    drawRect(
-                        color = colors.accent.copy(alpha = 0.55f),
-                        topLeft = tl,
-                        size = Size((br.x - tl.x).coerceAtLeast(1f), (br.y - tl.y).coerceAtLeast(1f)),
-                        style = Stroke(1.dp.toPx()),
+                    val hoverRect = vp.toCanvasRect(hovered.bounds)
+                    drawGuideMeshHighlight(
+                        mesh = meshesByLayerId[hovered.source.id.raw],
+                        fallbackRect = hoverRect,
+                        viewport = vp,
+                        fillColor = if (othersMode == GuideOtherLayersMode.SHOW) colors.accent.copy(alpha = 0.14f) else Color.Transparent,
+                        contourColor = colors.accent.copy(alpha = 0.78f),
+                        contourWidth = 1.25.dp.toPx(),
                     )
                 }
 
                 val padH = 6.dp.toPx()
                 val padV = 3.dp.toPx()
-                val gap = 4.dp.toPx()
-                val edgeMargin = 4.dp.toPx()
+                val gap = 6.dp.toPx()
+                val edge = 6.dp.toPx()
+                val corner = CornerRadius(Corners.Control.toPx())
+                val maxLabelWidth = (size.width * 0.50f).roundToInt().coerceAtLeast(1)
+                val allFocusRects = focusedLayers.map { vp.toCanvasRect(it.bounds) }
                 val placedPills = mutableListOf<Rect>()
 
-                for (layer in focusedLayers) {
-                    val topLeft = vp.toCanvas(layer.bounds.left, layer.bounds.top)
-                    val bottomRight = vp.toCanvas(layer.bounds.right, layer.bounds.bottom)
-                    val boxSize = Size(
-                        (bottomRight.x - topLeft.x).coerceAtLeast(1f),
-                        (bottomRight.y - topLeft.y).coerceAtLeast(1f),
+                focusedLayers.forEachIndexed { idx, layer ->
+                    val regionRect = allFocusRects[idx]
+                    val highlightColor = if (focusedLayers.size > 1) palette[idx % palette.size] else colors.accent
+                    // Trace the real mesh silhouette (with translucent mesh tint only when surrounding layers stay full-alpha).
+                    drawGuideMeshHighlight(
+                        mesh = meshesByLayerId[layer.source.id.raw],
+                        fallbackRect = regionRect,
+                        viewport = vp,
+                        fillColor = if (othersMode == GuideOtherLayersMode.SHOW) highlightColor.copy(alpha = 0.24f) else Color.Transparent,
+                        contourColor = highlightColor,
+                        contourWidth = 1.5.dp.toPx(),
                     )
-                    // The tint only marks a layer among the others; drawn on its own it would just stain the artwork.
-                    if (othersMode == GuideOtherLayersMode.SHOW) {
-                        drawRect(colors.accent.copy(alpha = 0.18f), topLeft, boxSize)
-                    }
-                    drawRect(colors.accent, topLeft, boxSize, style = Stroke(1.5.dp.toPx()))
 
                     val measured = measurer.measure(
                         text = layer.source.name,
                         style = typography.captionSmall.copy(color = colors.textPrimary, fontWeight = FontWeight.Medium),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        constraints = Constraints(maxWidth = (size.width * 0.6f).roundToInt().coerceAtLeast(1)),
+                        constraints = Constraints(maxWidth = maxLabelWidth),
                     )
                     val pillSize = Size(measured.size.width + 2f * padH, measured.size.height + 2f * padV)
-                    val maxPillX = (size.width - pillSize.width - edgeMargin).coerceAtLeast(edgeMargin)
-                    val maxPillY = (size.height - pillSize.height - edgeMargin).coerceAtLeast(edgeMargin)
-                    val pillX = topLeft.x.coerceIn(edgeMargin, maxPillX)
-                    val preferredY = if (topLeft.y - pillSize.height - gap >= edgeMargin) {
-                        topLeft.y - pillSize.height - gap
-                    } else {
-                        bottomRight.y + gap
-                    }.coerceIn(edgeMargin, maxPillY)
-
-                    var pillRect = Rect(pillX, preferredY, pillX + pillSize.width, preferredY + pillSize.height)
-                    if (placedPills.any { it.overlaps(pillRect) }) {
-                        val belowY = (bottomRight.y + gap).coerceIn(edgeMargin, maxPillY)
-                        val altRect = Rect(pillX, belowY, pillX + pillSize.width, belowY + pillSize.height)
-                        pillRect = if (placedPills.none { it.overlaps(altRect) }) {
-                            altRect
-                        } else {
-                            val stackedY = (placedPills.maxOf { it.bottom } + gap).coerceIn(edgeMargin, maxPillY)
-                            Rect(pillX, stackedY, pillX + pillSize.width, stackedY + pillSize.height)
-                        }
-                    }
+                    val pillRect = placeGuideLabel(regionRect, allFocusRects, placedPills, pillSize, size, edge, gap)
                     placedPills += pillRect
 
-                    val pillOrigin = Offset(pillRect.left, pillRect.top)
+                    val anchor = closestPointOnRect(pillRect, regionRect.center)
+                    val targetEdge = closestPointOnRect(regionRect, anchor)
+                    if ((anchor - targetEdge).getDistance() > 2.dp.toPx()) {
+                        drawLine(
+                            color = highlightColor.copy(alpha = 0.72f),
+                            start = anchor,
+                            end = targetEdge,
+                            strokeWidth = 1.dp.toPx(),
+                        )
+                    }
+
+                    val pillOrigin = pillRect.topLeft
                     drawRoundRect(
                         color = colors.panelElevated.copy(alpha = 0.94f),
                         topLeft = pillOrigin,
                         size = pillSize,
-                        cornerRadius = CornerRadius(Corners.Control.toPx()),
+                        cornerRadius = corner,
                     )
                     drawRoundRect(
-                        color = colors.accent.copy(alpha = 0.55f),
+                        color = highlightColor.copy(alpha = 0.65f),
                         topLeft = pillOrigin,
                         size = pillSize,
-                        cornerRadius = CornerRadius(Corners.Control.toPx()),
+                        cornerRadius = corner,
                         style = Stroke(0.75.dp.toPx()),
                     )
                     drawText(measured, topLeft = pillOrigin + Offset(padH, padV))
@@ -491,7 +700,7 @@ internal fun BindingGuidePreview(state: PsdGuideState, source: WorkspacePsdGuide
                 BarChip(
                     label = tr(if (effectiveZoom) "psdGuide.binding.zoomAll" else "psdGuide.binding.zoomFocus"),
                     selected = effectiveZoom,
-                    onClick = { zoomToFocus = !zoomToFocus },
+                    onClick = { autoFocus = !autoFocus },
                     enabled = focusedLayers.isNotEmpty(),
                     icon = { tint -> IconSearch(Modifier.size(12.dp), tint = tint) },
                 )
@@ -1201,14 +1410,15 @@ private fun BindingSelectionInspector(
                 }
 
                 InspectorFormRow(tr("psdGuide.binding.part"), labelWidth = 72.dp) {
-                    CompactSelect(
-                        options = SemanticTag.entries,
+                    CompactCategorizedSelect(
+                        columns = semanticTagMenuColumns(),
                         selected = value.tag,
                         label = ::partLabel,
                         onSelect = { tag ->
                             state.classify(id, value.copy(tag = tag, role = value.role?.takeIf { it.fits(tag) }))
                         },
                         enabled = !state.busy,
+                        columnWidth = 134.dp,
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }

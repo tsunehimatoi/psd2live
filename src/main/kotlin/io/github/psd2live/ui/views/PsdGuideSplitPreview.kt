@@ -26,9 +26,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -92,16 +90,10 @@ internal fun splitSideShortLabel(side: Side): String? = when (side) {
     Side.NONE -> null
 }
 
-/** Precomputed per-component mesh triangles and outer boundary edges in source canvas coordinates. */
-private class SplitComponentMesh(
-    val triangles: FloatArray,
-    val boundaryEdges: FloatArray,
-)
-
 private fun buildSplitComponentMeshes(
     model: RigPreviewModel,
     item: BatchSplitItemState,
-): List<SplitComponentMesh> {
+): List<GuideLayerMesh> {
     val id = item.offer.layerId
     val count = item.count
     if (count <= 0) return emptyList()
@@ -153,81 +145,13 @@ private fun buildSplitComponentMeshes(
                 edges.add(canvasCoords[v * 2 + 1])
             }
         }
-        SplitComponentMesh(triLists[comp].toFloatArray(), edges.toFloatArray())
+        GuideLayerMesh(triLists[comp].toFloatArray(), edges.toFloatArray())
     }
-}
-
-/**
- * Full-image camera viewport: maps source-image coordinates to canvas pixels without cropping
- * the surrounding artwork, enabling smooth animated framing and consistent pan/zoom gestures.
- */
-private data class SplitCameraViewport(
-    val canvasSize: IntSize,
-    val centerX: Float,
-    val centerY: Float,
-    val scale: Float,
-) {
-    fun toCanvas(x: Float, y: Float): Offset = Offset(
-        canvasSize.width * 0.5f + (x - centerX) * scale,
-        canvasSize.height * 0.5f + (y - centerY) * scale,
-    )
-
-    fun toImage(pos: Offset): Offset = Offset(
-        centerX + (pos.x - canvasSize.width * 0.5f) / scale,
-        centerY + (pos.y - canvasSize.height * 0.5f) / scale,
-    )
-
-    fun toCanvasRect(bounds: Bounds): Rect {
-        val topLeft = toCanvas(bounds.left, bounds.top)
-        return Rect(topLeft, Size(bounds.width * scale, bounds.height * scale))
-    }
-}
-
-private data class SplitCameraTarget(
-    val centerX: Float,
-    val centerY: Float,
-    val zoom: Float,
-)
-
-private fun computeBaseScale(
-    canvasSize: IntSize,
-    characterBounds: Bounds,
-    imageWidth: Int,
-    imageHeight: Int,
-    insetPx: Float,
-): Float {
-    if (canvasSize.width <= 0 || canvasSize.height <= 0 || imageWidth <= 0 || imageHeight <= 0) return 1f
-    val w = characterBounds.width.coerceAtLeast(1f)
-    val h = characterBounds.height.coerceAtLeast(1f)
-    val availW = (canvasSize.width - 2f * insetPx).coerceAtLeast(1f)
-    val availH = (canvasSize.height - 2f * insetPx).coerceAtLeast(1f)
-    return minOf(availW / w, availH / h)
-}
-
-private fun computeFocusTarget(
-    canvasSize: IntSize,
-    baseScale: Float,
-    bounds: Bounds,
-    insetPx: Float,
-): SplitCameraTarget {
-    val cx = (bounds.left + bounds.right) * 0.5f
-    val cy = (bounds.top + bounds.bottom) * 0.5f
-    if (canvasSize.width <= 0 || canvasSize.height <= 0 || baseScale <= 0f) {
-        return SplitCameraTarget(cx, cy, 1f)
-    }
-    val margin = maxOf(bounds.width, bounds.height, 44f) * 0.55f
-    val framedW = (bounds.width + 2f * margin).coerceAtLeast(1f)
-    val framedH = (bounds.height + 2f * margin).coerceAtLeast(1f)
-    val availW = (canvasSize.width - 2f * insetPx).coerceAtLeast(1f)
-    val availH = (canvasSize.height - 2f * insetPx).coerceAtLeast(1f)
-    val targetScale = minOf(availW / framedW, availH / framedH)
-    val targetZoom = (targetScale / baseScale).coerceIn(1f, 16f)
-    return SplitCameraTarget(cx, cy, targetZoom)
 }
 
 private fun hitTestSplitLayer(
     position: Offset,
-    viewport: SplitCameraViewport?,
+    viewport: GuideCameraViewport?,
     candidates: List<BatchSplitItemState>,
 ): BatchSplitItemState? {
     viewport ?: return null
@@ -291,7 +215,7 @@ internal fun SplitGuidePreview(
     val camZoom = remember(baseModel) { Animatable(1f) }
     var cameraAnimJob by remember { mutableStateOf<Job?>(null) }
     var skipNextResetAnimation by remember { mutableStateOf(false) }
-    var focusedTarget by remember { mutableStateOf<SplitCameraTarget?>(null) }
+    var focusedTarget by remember { mutableStateOf<GuideCameraTarget?>(null) }
     var initializedSize by remember(baseModel) { mutableStateOf(false) }
 
     // Pointer / keyboard navigation state matching AtlasPageView & main canvas.
@@ -309,12 +233,12 @@ internal fun SplitGuidePreview(
     }
 
     val baseScale = remember(canvasSize, characterBounds, image.width, image.height, insetPx) {
-        computeBaseScale(canvasSize, characterBounds, image.width, image.height, insetPx)
+        computeGuideBaseScale(canvasSize, characterBounds, image.width, image.height, insetPx)
     }
 
-    fun currentViewport(): SplitCameraViewport? {
+    fun currentViewport(): GuideCameraViewport? {
         if (canvasSize.width <= 0 || canvasSize.height <= 0) return null
-        return SplitCameraViewport(
+        return GuideCameraViewport(
             canvasSize = canvasSize,
             centerX = camCenterX.value,
             centerY = camCenterY.value,
@@ -327,7 +251,7 @@ internal fun SplitGuidePreview(
         cameraAnimJob = null
     }
 
-    fun animateCameraTo(target: SplitCameraTarget, snap: Boolean = false) {
+    fun animateCameraTo(target: GuideCameraTarget, snap: Boolean = false) {
         cancelCameraAnimation()
         cameraAnimJob = scope.launch {
             if (snap) {
@@ -412,9 +336,9 @@ internal fun SplitGuidePreview(
                 val focused = focusedItem
                 if (focused != null && focused.offer.plan.componentBounds.isNotEmpty()) {
                     val union = focused.offer.plan.componentBounds.reduce(Bounds::union)
-                    animateCameraTo(computeFocusTarget(canvasSize, baseScale, union, insetPx))
+                    animateCameraTo(computeGuideFocusTarget(canvasSize, baseScale, union, insetPx))
                 } else {
-                    animateCameraTo(SplitCameraTarget(defaultCenterX, defaultCenterY, 1f))
+                    animateCameraTo(GuideCameraTarget(defaultCenterX, defaultCenterY, 1f))
                 }
                 true
             }
@@ -422,7 +346,7 @@ internal fun SplitGuidePreview(
                 if (state.splitFocus != null) {
                     state.showSplitPreview(null)
                 } else {
-                    animateCameraTo(SplitCameraTarget(defaultCenterX, defaultCenterY, 1f))
+                    animateCameraTo(GuideCameraTarget(defaultCenterX, defaultCenterY, 1f))
                 }
                 true
             }
@@ -439,7 +363,7 @@ internal fun SplitGuidePreview(
         if (focused != null && focused.offer.plan.componentBounds.isNotEmpty()) {
             skipNextResetAnimation = false
             val union = focused.offer.plan.componentBounds.reduce(Bounds::union)
-            val target = computeFocusTarget(canvasSize, baseScale, union, insetPx)
+            val target = computeGuideFocusTarget(canvasSize, baseScale, union, insetPx)
             focusedTarget = target
             animateCameraTo(target, snap = firstLayout)
         } else {
@@ -447,7 +371,7 @@ internal fun SplitGuidePreview(
             if (skipNextResetAnimation) {
                 skipNextResetAnimation = false
             } else {
-                animateCameraTo(SplitCameraTarget(defaultCenterX, defaultCenterY, 1f), snap = firstLayout)
+                animateCameraTo(GuideCameraTarget(defaultCenterX, defaultCenterY, 1f), snap = firstLayout)
             }
         }
     }
@@ -605,7 +529,7 @@ internal fun SplitGuidePreview(
             if (size.width <= 0f || size.height <= 0f) return@Canvas
 
             drawGuideChecker(light = colors.checkerLight, dark = colors.checkerDark)
-            val vp = SplitCameraViewport(
+            val vp = GuideCameraViewport(
                 canvasSize = IntSize(size.width.roundToInt(), size.height.roundToInt()),
                 centerX = camCenterX.value,
                 centerY = camCenterY.value,
@@ -671,7 +595,7 @@ internal fun SplitGuidePreview(
                             padH + dotRadius * 2f + dotGap + measured.size.width + padH,
                             measured.size.height + 2f * padV,
                         )
-                        val pillRect = placeLabel(rect, rects, placed, pillSize, size, edge, gap)
+                        val pillRect = placeGuideLabel(rect, rects, placed, pillSize, size, edge, gap)
                         placed += pillRect
 
                         val anchor = closestPointOnRect(pillRect, rect.center)
@@ -738,7 +662,7 @@ internal fun SplitGuidePreview(
                                     else -> 0.85f
                                 }
                                 val strokeWidth = if (isCompHighlighted || isHovered) 1.75.dp.toPx() else 1.25.dp.toPx()
-                                drawSplitComponentTint(
+                                drawGuideMeshHighlight(
                                     mesh = compMeshes.getOrNull(idx),
                                     fallbackRect = rect,
                                     viewport = vp,
@@ -749,7 +673,7 @@ internal fun SplitGuidePreview(
                             }
                         } else if (isHovered) {
                             rects.forEachIndexed { idx, rect ->
-                                drawSplitComponentTint(
+                                drawGuideMeshHighlight(
                                     mesh = compMeshes.getOrNull(idx),
                                     fallbackRect = rect,
                                     viewport = vp,
@@ -776,7 +700,7 @@ internal fun SplitGuidePreview(
                         val otherMeshes = meshesByLayerId[other.offer.layerId].orEmpty()
                         otherBounds.forEachIndexed { idx, b ->
                             val baseColor = palette[idx % palette.size]
-                            drawSplitComponentTint(
+                            drawGuideMeshHighlight(
                                 mesh = otherMeshes.getOrNull(idx),
                                 fallbackRect = vp.toCanvasRect(b),
                                 viewport = vp,
@@ -794,7 +718,7 @@ internal fun SplitGuidePreview(
 
                     if (!focusedItem.isSelected) {
                         rects.forEachIndexed { idx, rect ->
-                            drawSplitComponentTint(
+                            drawGuideMeshHighlight(
                                 mesh = compMeshes.getOrNull(idx),
                                 fallbackRect = rect,
                                 viewport = vp,
@@ -813,7 +737,7 @@ internal fun SplitGuidePreview(
                             constraints = Constraints(maxWidth = maxLabelWidth),
                         )
                         val pillSize = Size(label.size.width + 2f * padH, label.size.height + 2f * padV)
-                        val pillRect = placeLabel(unionRect, listOf(unionRect), emptyList(), pillSize, size, edge, gap)
+                        val pillRect = placeGuideLabel(unionRect, listOf(unionRect), emptyList(), pillSize, size, edge, gap)
                         drawRoundRect(colors.panelElevated.copy(alpha = 0.94f), pillRect.topLeft, pillRect.size, corner)
                         drawRoundRect(colors.border, pillRect.topLeft, pillRect.size, corner, style = Stroke(0.75.dp.toPx()))
                         drawText(label, topLeft = pillRect.topLeft + Offset(padH, padV))
@@ -833,7 +757,7 @@ internal fun SplitGuidePreview(
                             }
                             val strokeAlpha = if (isDimmed) 0.40f else 1f
                             val strokeWidth = if (isHighlighted) 2.25.dp.toPx() else 1.5.dp.toPx()
-                            drawSplitComponentTint(
+                            drawGuideMeshHighlight(
                                 mesh = compMeshes.getOrNull(idx),
                                 fallbackRect = rect,
                                 viewport = vp,
@@ -857,57 +781,6 @@ internal fun SplitGuidePreview(
     }
 }
 
-/**
- * Tints the actual mesh triangles and draws only the outer boundary edges of the component,
- * matching the editor's mesh-selection highlight style. Falls back to rounded bounds if mesh data is absent.
- */
-private fun DrawScope.drawSplitComponentTint(
-    mesh: SplitComponentMesh?,
-    fallbackRect: Rect,
-    viewport: SplitCameraViewport,
-    fillColor: Color,
-    contourColor: Color,
-    contourWidth: Float,
-    pathEffect: PathEffect? = null,
-) {
-    if (mesh == null || mesh.triangles.isEmpty()) {
-        val corner = CornerRadius(Corners.Control.toPx())
-        drawRoundRect(fillColor, fallbackRect.topLeft, fallbackRect.size, corner)
-        drawRoundRect(contourColor, fallbackRect.topLeft, fallbackRect.size, corner, style = Stroke(contourWidth, pathEffect = pathEffect))
-        return
-    }
-    val tris = mesh.triangles
-    val path = Path()
-    var i = 0
-    while (i + 5 < tris.size) {
-        val a = viewport.toCanvas(tris[i], tris[i + 1])
-        val b = viewport.toCanvas(tris[i + 2], tris[i + 3])
-        val c = viewport.toCanvas(tris[i + 4], tris[i + 5])
-        path.moveTo(a.x, a.y)
-        path.lineTo(b.x, b.y)
-        path.lineTo(c.x, c.y)
-        path.close()
-        i += 6
-    }
-    drawPath(path, fillColor)
-
-    val edges = mesh.boundaryEdges
-    var e = 0
-    while (e + 3 < edges.size) {
-        val p1 = viewport.toCanvas(edges[e], edges[e + 1])
-        val p2 = viewport.toCanvas(edges[e + 2], edges[e + 3])
-        drawLine(
-            color = contourColor,
-            start = p1,
-            end = p2,
-            strokeWidth = contourWidth,
-            cap = StrokeCap.Round,
-            pathEffect = pathEffect,
-        )
-        e += 4
-    }
-}
-
 private fun DrawScope.drawComponentLinks(rects: List<Rect>, color: Color, pathEffect: PathEffect) {
     if (rects.size < 2) return
     val sorted = rects.sortedWith(compareBy<Rect> { it.center.x }.thenBy { it.center.y })
@@ -920,66 +793,4 @@ private fun DrawScope.drawComponentLinks(rects: List<Rect>, color: Color, pathEf
             drawLine(color = color, start = start, end = end, strokeWidth = 1.dp.toPx(), pathEffect = pathEffect)
         }
     }
-}
-
-private fun closestPointOnRect(rect: Rect, point: Offset): Offset = Offset(
-    point.x.coerceIn(rect.left, rect.right),
-    point.y.coerceIn(rect.top, rect.bottom),
-)
-
-private fun placeLabel(
-    regionRect: Rect,
-    allRegions: List<Rect>,
-    placed: List<Rect>,
-    labelSize: Size,
-    canvasSize: Size,
-    edge: Float,
-    gap: Float,
-): Rect {
-    val maxX = (canvasSize.width - labelSize.width - edge).coerceAtLeast(edge)
-    val maxY = (canvasSize.height - labelSize.height - edge).coerceAtLeast(edge)
-    fun clamp(x: Float, y: Float) = Rect(Offset(x.coerceIn(edge, maxX), y.coerceIn(edge, maxY)), labelSize)
-
-    val primary = listOf(
-        clamp(regionRect.center.x - labelSize.width * 0.5f, regionRect.top - labelSize.height - gap),
-        clamp(regionRect.center.x - labelSize.width * 0.5f, regionRect.bottom + gap),
-        clamp(regionRect.left, regionRect.top - labelSize.height - gap),
-        clamp(regionRect.left, regionRect.bottom + gap),
-        clamp(regionRect.right - labelSize.width, regionRect.top - labelSize.height - gap),
-        clamp(regionRect.right - labelSize.width, regionRect.bottom + gap),
-        clamp(regionRect.right + gap, regionRect.top),
-        clamp(regionRect.left - labelSize.width - gap, regionRect.top),
-    )
-    val fallback = listOf(
-        clamp(regionRect.left + gap, regionRect.top + gap),
-        clamp(regionRect.left + gap, regionRect.bottom - labelSize.height - gap),
-    )
-    val nudges = placed.flatMap { other ->
-        listOf(
-            clamp(other.right + gap, other.top),
-            clamp(other.left - labelSize.width - gap, other.top),
-            clamp(other.left, other.bottom + gap),
-            clamp(other.left, other.top - labelSize.height - gap),
-        )
-    }
-
-    fun overlapsAny(rect: Rect, others: List<Rect>, padding: Float): Boolean {
-        val padded = Rect(rect.left - padding, rect.top - padding, rect.right + padding, rect.bottom + padding)
-        return others.any { it.overlaps(padded) }
-    }
-
-    return primary.firstOrNull { !overlapsAny(it, placed, gap) && !overlapsAny(it, allRegions, 0f) }
-        ?: primary.firstOrNull { !overlapsAny(it, placed, gap) }
-        ?: nudges.firstOrNull { !overlapsAny(it, placed, gap) && !overlapsAny(it, allRegions, 0f) }
-        ?: nudges.firstOrNull { !overlapsAny(it, placed, gap) }
-        ?: fallback.firstOrNull { !overlapsAny(it, placed, gap) }
-        ?: (primary + nudges + fallback).minBy { candidate ->
-            placed.sumOf { overlapArea(candidate, it).toDouble() }
-        }
-}
-
-private fun overlapArea(a: Rect, b: Rect): Float {
-    val w = (minOf(a.right, b.right) - maxOf(a.left, b.left)).coerceAtLeast(0f)
-    val h = (minOf(a.bottom, b.bottom) - maxOf(a.top, b.top)).coerceAtLeast(0f)
-    return w * h
 }

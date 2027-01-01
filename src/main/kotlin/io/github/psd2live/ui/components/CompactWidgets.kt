@@ -1006,17 +1006,32 @@ fun <T> CompactSelect(
 			IconChevron(expanded = true, tint = if (enabled) colors.textMuted else colors.textDisabled)
 		}
 		AppDropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-			for (option in options) {
-				AppMenuItem(
-					text = label(option),
-					isChecked = option == selected,
-					enabled = optionEnabled(option),
-					description = optionDescription?.invoke(option),
-					onClick = {
+			if (options.size > AUTO_MULTI_COLUMN_THRESHOLD) {
+				CategorizedMenuGrid(
+					columns = distributeMenuColumns(options),
+					isSelected = { it == selected },
+					label = label,
+					onSelect = { option ->
 						open = false
 						if (option != selected) onSelect(option)
 					},
+					itemEnabled = optionEnabled,
+					itemDescription = optionDescription,
+					searchable = options.size > AUTO_SEARCH_THRESHOLD,
 				)
+			} else {
+				for (option in options) {
+					AppMenuItem(
+						text = label(option),
+						isChecked = option == selected,
+						enabled = optionEnabled(option),
+						description = optionDescription?.invoke(option),
+						onClick = {
+							open = false
+							if (option != selected) onSelect(option)
+						},
+					)
+				}
 			}
 		}
 	}
@@ -2104,24 +2119,41 @@ fun <T> CompactDropdown(
 			IconChevron(expanded = expanded, modifier = Modifier.size(10.dp), tint = colors.textMuted)
 		}
 
+		val multiColumn = items.size > AUTO_MULTI_COLUMN_THRESHOLD
 		AppDropdownMenu(
 			expanded = expanded,
 			onDismissRequest = { expanded = false },
-			modifier = if (menuMaxHeight == null) Modifier
+			modifier = if (multiColumn || menuMaxHeight == null) Modifier
 				else Modifier.heightIn(max = menuMaxHeight).verticalScroll(rememberScrollState()),
 		) {
-			items.forEach { item ->
-				val isItemEnabled = itemEnabled(item)
-				AppMenuItem(
-					text = itemLabel(item),
-					isChecked = item == selectedItem,
-					enabled = isItemEnabled,
-					description = itemDescription?.invoke(item),
-					onClick = {
+			if (multiColumn) {
+				CategorizedMenuGrid(
+					columns = distributeMenuColumns(items),
+					isSelected = { it == selectedItem },
+					label = itemLabel,
+					onSelect = { item ->
 						onItemSelected(item)
 						expanded = false
 					},
+					itemEnabled = itemEnabled,
+					itemDescription = itemDescription,
+					maxHeight = menuMaxHeight ?: 420.dp,
+					searchable = items.size > AUTO_SEARCH_THRESHOLD,
 				)
+			} else {
+				items.forEach { item ->
+					val isItemEnabled = itemEnabled(item)
+					AppMenuItem(
+						text = itemLabel(item),
+						isChecked = item == selectedItem,
+						enabled = isItemEnabled,
+						description = itemDescription?.invoke(item),
+						onClick = {
+							onItemSelected(item)
+							expanded = false
+						},
+					)
+				}
 			}
 		}
 	}
