@@ -38,6 +38,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
@@ -756,6 +757,7 @@ private fun MeshGuideCanvas(
 
     var canvasOwnsHover by remember { mutableStateOf(false) }
     val camera = rememberGuideCamera(source.model.analysis.anchors.character, MeshFraming, focusedLayer?.bounds)
+    val canvasFocus = remember { FocusRequester() }
 
     fun runNavCommand(action: ShortcutAction): Boolean = when (action) {
         ShortcutAction.CANCEL -> {
@@ -773,6 +775,7 @@ private fun MeshGuideCanvas(
     }
 
     LaunchedEffect(focusedLayer?.layerId) { camera.frame(focusedLayer?.bounds) }
+    LaunchedEffect(focusedLayer?.bounds) { camera.follow(focusedLayer?.bounds) } // Another alpha threshold changes them.
 
     val statusLayer = hoveredLayer ?: focusedLayer
     val statusText = when {
@@ -811,6 +814,7 @@ private fun MeshGuideCanvas(
                         state.selectMeshLayer(if (stack == listOf(focusedId)) null else RigCanvasSupport.nextLayer(stack, focusedId))
                     },
                     onCommand = { runNavCommand(it) },
+                    focus = canvasFocus,
                 ),
         ) {
             drawGuideChecker(
@@ -961,7 +965,8 @@ private fun MeshGuideCanvas(
         FloatingBar(
             modifier = Modifier
                 .align(Alignment.TopStart)
-                .padding(Spacing.Margin),
+                .padding(Spacing.Margin)
+                .returnsFocusTo(canvasFocus),
         ) {
             BarChip(
                 label = tr("psdGuide.mesh.wireframes"),

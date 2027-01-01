@@ -1,6 +1,8 @@
 package io.github.psd2live.ui
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -22,6 +24,8 @@ import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
 import io.github.psd2live.application.PsdGuideBindings
 import io.github.psd2live.application.WorkspaceInitialModifiers
@@ -640,6 +644,7 @@ class PsdGuideTest {
 		val preview: @Composable () -> Unit,
 		val select: () -> Unit,
 		val hasSelection: () -> Boolean,
+		val clear: () -> Unit,
 	)
 
 	private suspend fun canvasSteps(vm: PSD2LiveViewModel): List<CanvasStep> {
@@ -652,12 +657,12 @@ class PsdGuideTest {
 		val eyes = guide.splitItems.single().offer.layerId
 		return listOf(
 			CanvasStep("Split", Offset(420f, 300f), { SplitGuidePreview(guide, source, keymap) },
-				{ guide.showSplitPreview(eyes) }, { guide.splitFocus == eyes }),
+				{ guide.showSplitPreview(eyes) }, { guide.splitFocus == eyes }, { guide.showSplitPreview(null) }),
 			// Right of its layer list.
 			CanvasStep("Mesh", Offset(530f, 300f), { MeshGuidePreview(guide, source, keymap) },
-				{ guide.selectMeshLayer(eyes) }, { guide.meshFocus == eyes }),
+				{ guide.selectMeshLayer(eyes) }, { guide.meshFocus == eyes }, { guide.selectMeshLayer(null) }),
 			CanvasStep("Binding", Offset(420f, 300f), { BindingGuidePreview(guide, source, keymap) },
-				{ guide.bindingFocus = listOf(eyes) }, { guide.bindingFocus == listOf(eyes) }),
+				{ guide.bindingFocus = listOf(eyes) }, { guide.bindingFocus == listOf(eyes) }, { guide.bindingFocus = emptyList() }),
 		)
 	}
 
@@ -694,6 +699,13 @@ class PsdGuideTest {
 			repeat(3) { probe.pixels() } // The camera glides to the eyes where the step frames its selection.
 			fun belowTheEyes(draggedBy: Int) = 420 + draggedBy to 450
 			val face = probe.pixels(belowTheEyes(0))
+			if (step.name != "Binding") {
+				step.clear()
+				repeat(3) { probe.pixels() }
+				probe.drag(step.middle, Offset(90f, 40f))
+				step.select()
+				probe.until("${step.name} must frame a selection wherever the view was moved") { probe.pixels(belowTheEyes(0)) == face }
+			}
 
 			probe.drag(step.middle, Offset(-220f, 0f))
 			probe.pixels()
@@ -711,6 +723,148 @@ class PsdGuideTest {
 			} else {
 				assertTrue(step.hasSelection(), step.name)
 			}
+		}
+	}
+
+	@Test fun theSplitStepKeepsItsSelectionCloseToTheView() = editor { vm, _ ->
+		val split = canvasSteps(vm).first()
+		var size by mutableStateOf(DpSize(840.dp, 600.dp))
+		SceneProbe(840, 600, currentCoroutineContext()) { Box(Modifier.fillMaxSize()) { Box(Modifier.size(size)) { split.preview() } } }.use { probe ->
+			fun select() {
+				split.select()
+				repeat(3) { probe.pixels() }
+				assertTrue(split.hasSelection())
+			}
+			/** [move] keeps the selection as often as [times] says, and drops it once more. */
+			fun dropsAfter(times: Int, what: String, move: () -> Unit) {
+				select()
+				repeat(times) { move() }
+				probe.pixels()
+				assertTrue(split.hasSelection(), "$what, $times times")
+				move()
+				probe.pixels()
+				assertFalse(split.hasSelection(), "$what, once more")
+			}
+			probe.pixels()
+			// 1.15 to the 4th is 1.75 times farther away, to the 5th 2.01 times: the limit is at 1 / 0.55.
+			dropsAfter(4, "Zooming out") { probe.wheel(split.middle, 1f) }
+			// And 2.31 and 2.66 times closer: here it is at 2.6.
+			dropsAfter(6, "Zooming in") { probe.wheel(split.middle, -1f) }
+			// 44% of the canvas are 264 pixels down and 369 across.
+			dropsAfter(4, "Dragging up") { probe.drag(split.middle, Offset(0f, -60f)) }
+			dropsAfter(4, "Dragging down") { probe.drag(split.middle, Offset(0f, 60f)) }
+			dropsAfter(6, "Dragging to the side") { probe.drag(split.middle, Offset(60f, 0f)) }
+
+			// Another size of the canvas is neither: the focused layer is as much in the middle as it was.
+			for ((from, to) in listOf(DpSize(420.dp, 300.dp) to DpSize(840.dp, 600.dp), DpSize(840.dp, 600.dp) to DpSize(420.dp, 300.dp))) {
+				size = from
+				select()
+				val middle = Offset(from.width.value / 2, from.height.value / 2)
+				probe.drag(middle, Offset(12f, 0f))
+				probe.wheel(middle, if (from.width < to.width) 1f else -1f)
+				size = to
+				repeat(3) { probe.pixels() }
+				probe.drag(Offset(to.width.value / 2, to.height.value / 2), Offset(8f, 0f))
+				probe.pixels()
+				assertTrue(split.hasSelection(), "$from to $to")
+				split.clear()
+				repeat(3) { probe.pixels() }
+			}
+		}
+	}
+
+	@Test fun escapeAndHomeDropTheSelectionAsEachStepDoes() = editor { vm, _ ->
+		for (step in canvasSteps(vm)) SceneProbe(840, 600, currentCoroutineContext(), step.preview).use { probe ->
+			probe.drag(step.middle, Offset(20f, 0f)) // Which gives the canvas the keys.
+			for ((key, keeps) in listOf(Key.Escape to false, Key.MoveHome to (step.name == "Binding"))) {
+				step.select()
+				probe.pixels()
+				probe.key(key)
+				probe.pixels()
+				assertEquals(keeps, step.hasSelection(), "${step.name}, $key")
+			}
+			// A chip of the bar leaves the keys to the canvas.
+			val chip = when (step.name) {
+				"Mesh" -> tr("psdGuide.mesh.fitView")
+				"Binding" -> tr("psdGuide.binding.zoomAll")
+				else -> continue
+			}
+			step.select()
+			probe.click(chip)
+			probe.pixels()
+			assertTrue(step.hasSelection(), step.name)
+			probe.key(Key.Escape)
+			assertFalse(step.hasSelection(), "${step.name} after a click on '$chip'")
+		}
+	}
+
+	@Test fun aSecondClickOnTheOnlyLayerThereClearsTheMeshFocus() = editor { vm, _ ->
+		val mesh = canvasSteps(vm)[1]
+		val guide = vm.psdGuide
+		SceneProbe(840, 600, currentCoroutineContext(), mesh.preview).use { probe ->
+			probe.pixels()
+			probe.click(mesh.middle + Offset(-30f, 250f)) // The end of a leg.
+			assertNotNull(guide.meshFocus)
+			repeat(3) { probe.pixels() } // The camera brings it into the middle.
+			probe.click(mesh.middle)
+			assertNull(guide.meshFocus)
+		}
+	}
+
+	@Test fun theMeshCameraStaysOnAFramedLayerWhoseBoundsChange() = editor { vm, _ ->
+		// A higher alpha threshold leaves nothing of this layer but a strip at its right end, and narrows the character.
+		val figure = Characters.figure().source
+		val glow = WorkspaceSourceLayer(LayerId("glow"), "glow", "", SourceLayerKind.Raster, true, 9, LayerBounds(10, 300, 130, 100), 1f,
+			false, LayerBlend.Normal, ChannelMask.ALL,
+			LayerRaster(130, 100, ByteArray(130 * 100 * 4) { if (it % 4 != 3) 90 else if (it / 4 % 130 > 100) -1 else 20 }), null, null, false)
+		val psd = PsdWriter.write(figure.widthPx, figure.heightPx, figure.layers + glow, figure.groups)
+		vm.openExternalFile(Files.write(temp.resolve("glow.psd"), psd).toString())
+		val guide = vm.psdGuide
+		settled(guide)
+		fun source() = assertNotNull(guide.source)
+		for (width in listOf(600, 840)) {
+			guide.applyGlobalMesh(assertNotNull(guide.guide).globalMeshSettings(source()).copy(alphaThreshold = 1))
+			settled(guide)
+			guide.selectMeshLayer(source().model.analysis.layers.single { it.source.name == "glow" }.source.id.raw)
+			SceneProbe(width, 600, currentCoroutineContext()) { MeshGuidePreview(guide, source(), vm.state.value.keymap) }.use { probe ->
+				val middle = (width + 220) / 2
+				val around = (-100..100 step 4).flatMap { listOf(middle + it to 300, middle to 300 + it) }.toTypedArray()
+				probe.pixels()
+				guide.applyGlobalMesh(assertNotNull(guide.guide).globalMeshSettings(source()).copy(alphaThreshold = 30))
+				settled(guide)
+				repeat(4) { probe.pixels() }
+				val followed = probe.pixels(*around)
+				probe.click(tr("psdGuide.mesh.fitView"))
+				repeat(3) { probe.pixels() }
+				assertEquals(probe.pixels(*around), followed, "On a canvas in $width pixels")
+			}
+		}
+	}
+
+	@Test fun theBindingStepNamesOnlyLayersInView() = editor { vm, _ ->
+		val binding = canvasSteps(vm).last()
+		SceneProbe(840, 600, currentCoroutineContext(), binding.preview).use { probe ->
+			vm.psdGuide.bindingOtherLayersMode = GuideOtherLayersMode.SHOW
+			val edge = (60..540 step 2).map { 825 to it }.toTypedArray()
+			probe.drag(binding.middle, Offset(400f, 0f))
+			probe.drag(Offset(100f, 300f), Offset(400f, 0f))
+			probe.move(Offset(100f, 300f))
+			val empty = probe.pixels(*edge)
+			binding.select()
+			probe.pixels()
+			assertEquals(empty, probe.pixels(*edge))
+		}
+	}
+
+	@Test fun theBarOfTheBindingStepFitsANarrowCanvas() = editor { vm, _ ->
+		val binding = canvasSteps(vm).last()
+		SceneProbe(200, 400, currentCoroutineContext(), binding.preview).use { probe ->
+			binding.select()
+			repeat(3) { probe.pixels() }
+			val chips = listOf("psdGuide.binding.zoomAll", "psdGuide.binding.zoomFocus", "psdGuide.mesh.others.dim",
+				"psdGuide.mesh.others.hide", "psdGuide.mesh.others.show").map { probe.bounds(tr(it)) }
+			for (chip in chips) assertTrue(chip.left >= 0f && chip.right <= 200f && chip.width > 20f, "$chips")
+			for ((index, chip) in chips.withIndex()) assertTrue(chips.drop(index + 1).none { it.overlaps(chip) }, "$chips")
 		}
 	}
 
@@ -738,18 +892,6 @@ class PsdGuideTest {
 			assertNotEquals(character, source().model.analysis.anchors.character, "What the overview shows must have changed")
 			repeat(3) { probe.pixels() }
 			assertEquals(before, probe.pixels(*artwork))
-		}
-	}
-
-	@Test fun theBarOfTheBindingStepFitsANarrowCanvas() = editor { vm, _ ->
-		val binding = canvasSteps(vm).last()
-		SceneProbe(200, 400, currentCoroutineContext(), binding.preview).use { probe ->
-			binding.select()
-			repeat(3) { probe.pixels() }
-			val chips = listOf("psdGuide.binding.zoomAll", "psdGuide.binding.zoomFocus", "psdGuide.mesh.others.dim",
-				"psdGuide.mesh.others.hide", "psdGuide.mesh.others.show").map { probe.bounds(tr(it)) }
-			for (chip in chips) assertTrue(chip.left >= 0f && chip.right <= 200f && chip.width > 20f, "$chips")
-			for ((index, chip) in chips.withIndex()) assertTrue(chips.drop(index + 1).none { it.overlaps(chip) }, "$chips")
 		}
 	}
 

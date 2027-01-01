@@ -5,6 +5,7 @@ import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.focusable
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -16,6 +17,7 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -25,13 +27,16 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerButton
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.input.pointer.isPressed
 import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
@@ -93,8 +98,11 @@ internal class GuideCamera(
     framed: Bounds?,
 ) {
     private var canvasSize = IntSize.Zero
-    private var framed by mutableStateOf(framed)
-    private var movedByHand by mutableStateOf(false)
+    private var framed = framed
+    private var movedByHand = false
+
+    /** The scale the camera framed at last. A view moved by hand keeps its own through a resize, and so this one too. */
+    private var framedScale = 1f
     private var glide: Job? = null
 
     /** What the canvas shows, or null until it is laid out. Changes with every step of a drag: read it while drawing. */
@@ -102,7 +110,7 @@ internal class GuideCamera(
         private set
 
     /** The zoom relative to where the camera framed last: below 1 is farther away, above 1 closer. */
-    val zoomSinceFramed: Float get() = viewport?.let { it.scale / fitted(framed).scale } ?: 1f
+    val zoomSinceFramed: Float get() = viewport?.let { it.scale / framedScale } ?: 1f
 
     /** Glides to [bounds], or to the overview without any. */
     fun frame(bounds: Bounds?) {
@@ -111,6 +119,7 @@ internal class GuideCamera(
         movedByHand = false
         val from = viewport ?: return // The first layout fits it.
         val to = fitted(bounds)
+        framedScale = to.scale
         if (from == to) return
         glide = scope.launch {
             animate(0f, 1f, animationSpec = tween(Motion.Fold, easing = FastOutSlowInEasing)) { t, _ ->
@@ -121,6 +130,11 @@ internal class GuideCamera(
                 )
             }
         }
+    }
+
+    /** What is framed now takes up [bounds]: glides along with it, unless the user moved the view. */
+    fun follow(bounds: Bounds?) {
+        if (!movedByHand && bounds != framed) frame(bounds)
     }
 
     /** Zooms by [wheelDelta] notches, negative ones closer, about the image point under [anchor]. */
@@ -161,7 +175,8 @@ internal class GuideCamera(
 
     private fun refit() {
         glide?.cancel()
-        viewport = viewport?.takeIf { movedByHand }?.copy(canvasSize = canvasSize) ?: fitted(framed)
+        viewport = viewport?.takeIf { movedByHand }?.copy(canvasSize = canvasSize)
+            ?: fitted(framed).also { framedScale = it.scale }
     }
 
     private fun moveTo(next: GuideViewport) {
@@ -225,7 +240,8 @@ private sealed class GuideDrag(val button: PointerButton?) {
  *
  * [onHover] gets the pointer while it only looks around and null when it drags or leaves, and [overTarget] tells whether
  * a click there would pick something. [onCommand] runs a canvas shortcut and tells whether it took it. [onMoved] follows
- * every move of the view by hand.
+ * every move of the view by hand. The keys go to the canvas while it has the focus, which a press gives to [focus]; a bar
+ * floating over it gives it back with [returnsFocusTo].
  *
  * Pass lambdas: Compose keeps a reference to a local function with what it captured at first.
  */
@@ -239,11 +255,14 @@ internal fun Modifier.guideCanvasInput(
     onClick: (Offset) -> Unit,
     onCommand: (ShortcutAction) -> Boolean,
     onMoved: () -> Unit = {},
+    focus: FocusRequester = remember { FocusRequester() },
 ): Modifier {
-    val focusRequester = remember { FocusRequester() }
     val pointer = remember { object { var drag: GuideDrag? = null } }
     var moving by remember { mutableStateOf(false) }
     var spaceHeld by remember { mutableStateOf(false) }
+    // Without the focus the canvas misses the release of Space, and every press would go on moving the view.
+    val windowFocused = LocalWindowInfo.current.isWindowFocused
+    LaunchedEffect(windowFocused) { if (!windowFocused) spaceHeld = false }
 
     fun begin(drag: GuideDrag) {
         pointer.drag = drag
@@ -254,7 +273,8 @@ internal fun Modifier.guideCanvasInput(
     fun runCommand(action: ShortcutAction?): Boolean = action != null && onCommand(action)
 
     return this
-        .focusRequester(focusRequester)
+        .focusRequester(focus)
+        .onFocusChanged { if (!it.isFocused) spaceHeld = false }
         .onKeyEvent { event ->
             if (event.key == Key.Spacebar) {
                 spaceHeld = event.type == KeyEventType.KeyDown
@@ -280,7 +300,12 @@ internal fun Modifier.guideCanvasInput(
         .onPointerEvent(PointerEventType.Press) { event ->
             val change = event.changes.firstOrNull() ?: return@onPointerEvent
             if (change.isConsumed) return@onPointerEvent
-            focusRequester.requestFocus()
+            focus.requestFocus()
+            val running = pointer.drag?.button
+            if (running != null && running != event.button && event.buttons.isPressed(running.index)) {
+                change.consume() // Another button does not take a drag over.
+                return@onPointerEvent
+            }
             val pressed = buttonBindingOf(event.button, event.keyboardModifiers)
             val gesture = keymap.gesture(pressed)
             when {
@@ -327,6 +352,11 @@ internal fun Modifier.guideCanvasInput(
         }
         .onPointerEvent(PointerEventType.Exit) { onHover(null) }
 }
+
+/** Hands the focus to [canvas] after a click on a control floating over it, so that the canvas's keys go on working. */
+@OptIn(ExperimentalComposeUiApi::class)
+internal fun Modifier.returnsFocusTo(canvas: FocusRequester): Modifier =
+    onPointerEvent(PointerEventType.Release, PointerEventPass.Final) { canvas.requestFocus() }
 
 /** Whether [change] is too far from the press of [click] to still be a click. */
 private fun Density.slipped(click: GuideDrag.Click, change: PointerInputChange): Boolean =

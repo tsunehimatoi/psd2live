@@ -58,6 +58,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -228,6 +229,7 @@ internal fun BindingGuidePreview(state: PsdGuideState, source: WorkspacePsdGuide
     val focusedBounds = focusedLayers.map { it.bounds }.reduceOrNull(Bounds::union)
     val psd = Bounds(0f, 0f, bitmap.width.toFloat(), bitmap.height.toFloat())
     val camera = rememberGuideCamera(psd, BindingFraming)
+    val canvasFocus = remember { FocusRequester() }
     var zoomToFocus by remember(source) { mutableStateOf(false) }
     var hoveredLayerId by remember { mutableStateOf<String?>(null) }
 
@@ -299,6 +301,7 @@ internal fun BindingGuidePreview(state: PsdGuideState, source: WorkspacePsdGuide
                         }
                     },
                     onCommand = { runNavCommand(it) },
+                    focus = canvasFocus,
                 ),
         ) {
             drawGuideChecker(light = colors.checkerLight, dark = colors.checkerDark)
@@ -395,7 +398,7 @@ internal fun BindingGuidePreview(state: PsdGuideState, source: WorkspacePsdGuide
             }
         }
 
-        FloatingBar(Modifier.align(Alignment.TopStart).padding(Spacing.Margin)) {
+        FloatingBar(Modifier.align(Alignment.TopStart).padding(Spacing.Margin).returnsFocusTo(canvasFocus)) {
             GuideBarChips {
                 // Always there and always first: no chip moves under the pointer while the view changes.
                 BarChip(label = tr("psdGuide.binding.zoomAll"), selected = false, onClick = { showAll() })

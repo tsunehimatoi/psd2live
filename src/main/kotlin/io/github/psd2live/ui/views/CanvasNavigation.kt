@@ -23,8 +23,12 @@ internal object CanvasNavigation {
 	const val MIN_ZOOM = 0.05
 	const val MAX_ZOOM = 64.0
 
-	/** [zoom] after the wheel turned by [wheelDelta] (negative zooms in). */
-	fun wheelZoom(zoom: Double, wheelDelta: Float): Double = (zoom * WHEEL_STEP.pow(-wheelDelta.toDouble())).coerceIn(MIN_ZOOM, MAX_ZOOM)
+	/**
+	 * [zoom] after the wheel turned by [wheelDelta] (negative zooms in). A zoom that is already beyond the limits,
+	 * as a view kept through a resize can be, goes no further, but comes back notch by notch instead of jumping.
+	 */
+	fun wheelZoom(zoom: Double, wheelDelta: Float): Double =
+		(zoom * WHEEL_STEP.pow(-wheelDelta.toDouble())).coerceIn(minOf(MIN_ZOOM, zoom), maxOf(MAX_ZOOM, zoom))
 
 	/**
 	 * Whether a press drags the view: one that starts the pan [gesture] (Keymap.gesture of the press), or the
