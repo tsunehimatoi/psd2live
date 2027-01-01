@@ -645,7 +645,7 @@ internal object LegacyProjectConverter {
 
 		val modifierTileArt = LinkedHashMap<String, TileArt>()
 		var finalPool = reboundPool
-		var evaluatedRig: io.github.psd2live.core.BuiltRig? = null
+		var evaluatedRig: BuiltRig? = null
 		var evaluatedAtlas: PackedAtlas? = null
 		var evaluatedPhysics: List<RigPhysicsEdit> = effectiveRigBase.physicsEdits
 		val upgradedModifierStack = upgradeBuiltinPluginReferences(effectiveRigBase.modifierStack)
@@ -657,6 +657,26 @@ internal object LegacyProjectConverter {
 		val hasStandaloneSkeleton = effectiveRigBase.modifierStack == null && effectiveRigBase.skeleton?.enabled == true
 		val hasStandaloneGeneratorOverrides = effectiveRigBase.modifierStack == null && effectiveRigBase.generatorOverrides.isNotEmpty()
 
+		val evaluation = ProgressListener { _, frac ->
+			checkCancelled()
+			progress(frac.toFloat().coerceIn(0f, 1f) * 0.6f)
+		}
+		/** Takes what [finish] makes of [model], and closes the builds of both, also when [finish] fails. */
+		fun useModel(model: RigPreviewModel, finish: (RigPreviewModel) -> RigPreviewModel = { it }) {
+			try {
+				val shown = finish(model)
+				try {
+					shown.rig.modifierRasterAssets.forEach { modifierTileArt.putIfAbsent(it.tile, it) }
+					evaluatedRig = shown.rig
+					evaluatedAtlas = shown.atlas
+					evaluatedPhysics = PhysicsCatalog.active(shown)
+				} finally {
+					if (shown.modifierBuildOwner !== model.modifierBuildOwner) runCatching { shown.modifierBuildOwner?.close() }
+				}
+			} finally {
+				runCatching { model.modifierBuildOwner?.close() }
+			}
+		}
 		var cachedAnalysis: PipelineAnalysis? = null
 		fun resolveAnalysis(cfg: PipelineConfig): PipelineAnalysis? {
 			if (backedSource.layers.isEmpty()) return null
@@ -724,27 +744,37 @@ internal object LegacyProjectConverter {
 						seeThrough = SeeThroughLayers.Settings.OFF,
 					)
 				}
-				evaluatedRig = finishedRig
-				val availableParams = finishedRig.puppet.parameters.mapTo(linkedSetOf()) { it.id.raw }
-				val physicsConfig = baseCfg.copy(rigEdits = finishOverlay)
-				evaluatedPhysics = if (finishOverlay.modifierStack == null) {
-					PhysicsCatalog.active(resolveAnalysis(physicsConfig), physicsConfig, availableParams, finishedRig.puppet)
+				if (cpIdx >= 0 && finishOverlay.modifierStack != null && hasActiveUpgradedModifiers && path != ProjectMigrationPath.IMPORT_PURE_IR) {
+					// The checkpoint is the rig as its author edited it, before the modifiers.
+					val config = baseCfg.copy(rigEdits = effectiveRigBase.copy(modifierStack = upgradedModifierStack))
+					useModel(underModifiers(PSD2LivePipeline(), finishedRig, PackedAtlas(emptyList(), emptyMap()), backedSource, reboundPool, config, evaluation))
 				} else {
-					PhysicsCatalog.ordered(finishOverlay.physicsEdits, finishOverlay.physicsOrder) { it.id }
-						.filter { it.id !in finishOverlay.disabledPhysicsIds && PhysicsCatalog.issueOf(it, availableParams)?.blocking != true }
+					evaluatedRig = finishedRig
+					val availableParams = finishedRig.puppet.parameters.mapTo(linkedSetOf()) { it.id.raw }
+					val physicsConfig = baseCfg.copy(rigEdits = finishOverlay)
+					evaluatedPhysics = if (finishOverlay.modifierStack == null) {
+						PhysicsCatalog.active(resolveAnalysis(physicsConfig), physicsConfig, availableParams, finishedRig.puppet)
+					} else {
+						PhysicsCatalog.ordered(finishOverlay.physicsEdits, finishOverlay.physicsOrder) { it.id }
+							.filter { it.id !in finishOverlay.disabledPhysicsIds && PhysicsCatalog.issueOf(it, availableParams)?.blocking != true }
+					}
 				}
 			}
 		}
 
 		if (evaluatedRig == null && layout.generation.generated && backedSource.layers.isNotEmpty()) {
 			val pipeline = PSD2LivePipeline().apply { deferRuntimeBundles = true }
-			val genSource = if (path != ProjectMigrationPath.RECOMPUTE_MODERN && raw["generationSource"] is JsonObject) {
+			val recomputes = path == ProjectMigrationPath.RECOMPUTE_MODERN
+			val genSource = if (!recomputes && raw["generationSource"] is JsonObject) {
 				val (decodedGen, _) = decodeLegacySource(raw.getValue("generationSource").jsonObject, deletedIds, finalPool, reader, rasterCache)
 				if (decodedGen.layers.isNotEmpty()) decodedGen else backedSource
 			} else backedSource
+			val plainStack = RigModifierStack().toJson()
 			val evalRigEdits = when {
-				path == ProjectMigrationPath.IMPORT_PURE_IR -> effectiveRigBase.copy(modifierStack = null)
-				hasLegacyGenerators && path == ProjectMigrationPath.RECOMPUTE_MODERN && upgradedModifierStack != null ->
+				path == ProjectMigrationPath.IMPORT_PURE_IR ->
+					// Without any stack the generator would build deformers the project does not have.
+					effectiveRigBase.copy(modifierStack = plainStack.takeUnless { effectiveRigBase.modifierStack == null || hasLegacyGenerators })
+				hasLegacyGenerators && recomputes && upgradedModifierStack != null ->
 					effectiveRigBase.copy(
 						modifierStack = upgradedModifierStack,
 						swingEdits = emptyList(),
@@ -755,38 +785,28 @@ internal object LegacyProjectConverter {
 				else -> effectiveRigBase.copy(modifierStack = upgradedModifierStack)
 			}
 			val evalConfig = baseDoc.config().copy(rigEdits = evalRigEdits)
-			val preview = pipeline.buildPreview(
-				genSource,
-				evalConfig,
-				ProgressListener { _, frac ->
-					checkCancelled()
-					progress(frac.toFloat().coerceIn(0f, 1f) * 0.6f)
-				},
-			)
-			try {
-				fun edited(rig: BuiltRig): AuthoredRig = LegacyJournalReplay.replay(
-					AuthoredRig(rig.copy(puppet = applyLegacyRigEdits(rig.puppet, rawRig))), rawJournal, checkCancelled = checkCancelled)
-				val hasReplayableJournal = rawJournal.any(LegacyJournalReplay::changesRig)
-				val builtRig = if (path != ProjectMigrationPath.RECOMPUTE_MODERN && (hasLegacyPuppetEdits(rawRig) || hasReplayableJournal)) {
-					if (evalRigEdits.modifierStack == null && (hasLegacyGenerators || hasStandaloneGeneratorOverrides)) {
-						edited(preview.baseRig).finished(
-							overlay = evalRigEdits,
-							layerVisibility = evalConfig.layerVisibility,
-							drawOrderOverrides = evalConfig.drawOrderOverrides,
-							seeThrough = SeeThroughLayers.Settings.of(evalConfig),
-						)
-					} else {
-						edited(preview.rig).rig
-					}
-				} else {
-					preview.rig
+			val hasEdits = hasLegacyPuppetEdits(rawRig) || rawJournal.any(LegacyJournalReplay::changesRig)
+			val generatedMeshes = LegacyGeneratedMeshes.of(rawRig, rawJournal)
+			fun edited(rig: BuiltRig): AuthoredRig = LegacyJournalReplay.replay(
+				AuthoredRig(rig.copy(puppet = applyLegacyRigEdits(rig.puppet, rawRig))), rawJournal, checkCancelled = checkCancelled)
+			val changed = hasEdits || !generatedMeshes.isEmpty
+			when {
+				recomputes || !changed -> useModel(pipeline.buildPreview(genSource, evalConfig, evaluation))
+				evalRigEdits.modifierStack == null -> useModel(pipeline.buildPreview(genSource, evalConfig, evaluation)) { preview ->
+					if (!hasLegacyGenerators && !hasStandaloneGeneratorOverrides) preview.copy(rig = edited(preview.rig).rig)
+					else preview.copy(rig = edited(preview.baseRig).finished(
+						overlay = evalRigEdits,
+						layerVisibility = evalConfig.layerVisibility,
+						drawOrderOverrides = evalConfig.drawOrderOverrides,
+						seeThrough = SeeThroughLayers.Settings.of(evalConfig),
+					))
 				}
-				builtRig.modifierRasterAssets.forEach { modifierTileArt.putIfAbsent(it.tile, it) }
-				evaluatedRig = builtRig
-				evaluatedAtlas = preview.atlas
-				evaluatedPhysics = PhysicsCatalog.active(preview.copy(rig = builtRig))
-			} finally {
-				runCatching { preview.modifierBuildOwner?.close() }
+				// The modifiers shape the rig its author edited, so the edits go first, onto the plain meshes.
+				else -> useModel(pipeline.buildPreview(genSource, evalConfig.copy(rigEdits = evalRigEdits.copy(modifierStack = plainStack)), evaluation)) { plain ->
+					val authored = edited(generatedMeshes.applyTo(plain.rig, plain.analysis)).rig
+					val instances = evalRigEdits.modifierStack["instances"] as? JsonArray
+					if (instances.isNullOrEmpty()) plain.copy(rig = authored) else underModifiers(pipeline, authored, plain.atlas, backedSource, reboundPool, evalConfig, evaluation)
+				}
 			}
 		}
 
@@ -1004,7 +1024,6 @@ internal object LegacyProjectConverter {
 		} else null
 		val shouldEvaluateCmo3ModifierStack = path != ProjectMigrationPath.RECOMPUTE_MODERN &&
 			path != ProjectMigrationPath.IMPORT_PURE_IR &&
-			cpIdx < 0 &&
 			decodedMaterializedRig == null &&
 			hasActiveUpgradedModifiers
 
@@ -1015,8 +1034,9 @@ internal object LegacyProjectConverter {
 			var pageIndexByDrawable = lazyImport.scene.meshes.associate { mesh ->
 				mesh.id to (extPlan.placementForMesh(mesh.id)?.page ?: 0)
 			}
-			val puppet: PuppetModel = when {
-				cpIdx >= 0 -> {
+			/** The model as its author edited it: from the last checkpoint, else from the import. */
+			fun editedPuppet(): PuppetModel {
+				val start = if (cpIdx >= 0) {
 					val authoredIdx = rawJournal[cpIdx]["authored"]?.jsonObject
 						?: throw IllegalStateException("Legacy CMO3 rig_checkpoint at journal #$cpIdx is missing 'authored' index")
 					val decoded = decodeLegacyCheckpoint(authoredIdx, reader)
@@ -1025,9 +1045,14 @@ internal object LegacyProjectConverter {
 					if (decoded.authored.rig.pageByDrawableId.isNotEmpty()) {
 						pageIndexByDrawable = decoded.authored.rig.pageByDrawableId
 					}
-					pageIndexByDrawable = LegacyJournalReplay.carry(pageIndexByDrawable, rawJournal, cpIdx + 1)
-					LegacyJournalReplay.replay(decoded.authored.rig.puppet, rawJournal, cpIdx + 1, checkCancelled)
+					decoded.authored.rig.puppet
+				} else {
+					applyLegacyRigEdits(SceneStateMapper.toPuppetModel(lazyImport.scene, extPlan, baseConfig.runtimeTarget), rawRig)
 				}
+				pageIndexByDrawable = LegacyJournalReplay.carry(pageIndexByDrawable, rawJournal, cpIdx + 1)
+				return LegacyJournalReplay.replay(start, rawJournal, cpIdx + 1, checkCancelled = checkCancelled)
+			}
+			val puppet: PuppetModel = when {
 				decodedMaterializedRig != null -> {
 					decodedMaterializedRig.authored.rig.modifierRasterAssets.forEach { modifierTileArt.putIfAbsent(it.tile, it) }
 					if (decodedMaterializedRig.authored.rig.pageByDrawableId.isNotEmpty()) {
@@ -1038,12 +1063,9 @@ internal object LegacyProjectConverter {
 				shouldEvaluateCmo3ModifierStack -> {
 					val rawBaseCmo3Scene = applyVisibilityToScene(
 						if (rawJournal.isNotEmpty() || hasLegacyRigEdits) {
-							var basePuppet = SceneStateMapper.toPuppetModel(lazyImport.scene, extPlan, baseConfig.runtimeTarget)
-							basePuppet = applyLegacyRigEdits(basePuppet, rawRig)
-							basePuppet = LegacyJournalReplay.replay(basePuppet, rawJournal, checkCancelled = checkCancelled)
-							pageIndexByDrawable = LegacyJournalReplay.carry(pageIndexByDrawable, rawJournal)
+							val edited = editedPuppet()
 							SceneStateMapper.fromExternalPuppet(
-								puppet = basePuppet,
+								puppet = edited,
 								pageAssetIds = pageAssetIds,
 								pageIndexByDrawableId = pageIndexByDrawable,
 								pageDimensions = pageDimensions,
@@ -1103,12 +1125,7 @@ internal object LegacyProjectConverter {
 						runCatching { evaluated.modifierBuildOwner?.close() }
 					}
 				}
-				else -> {
-					var basePuppet = SceneStateMapper.toPuppetModel(lazyImport.scene, extPlan, baseConfig.runtimeTarget)
-					basePuppet = applyLegacyRigEdits(basePuppet, rawRig)
-					pageIndexByDrawable = LegacyJournalReplay.carry(pageIndexByDrawable, rawJournal)
-					LegacyJournalReplay.replay(basePuppet, rawJournal, checkCancelled = checkCancelled)
-				}
+				else -> editedPuppet()
 			}
 			val tileNameById = puppet.atlas.tiles.associate { it.id.raw to it.name }
 			val (poolWithModifiers, tileToAssetId) = RigModifierRasterAssets.ingestIntoAssetPool(
@@ -1211,6 +1228,27 @@ internal object LegacyProjectConverter {
 			assets = mergedPool,
 			scene = finalScene,
 			atlas = finalAtlas,
+		)
+	}
+
+	/** The preview of [authored], a rig without modifiers, with the modifier stack of [config] run over it. */
+	private fun underModifiers(
+		pipeline: PSD2LivePipeline,
+		authored: BuiltRig,
+		atlas: PackedAtlas,
+		source: AssetBackedSourceArt,
+		assets: AssetPool,
+		config: PipelineConfig,
+		progress: ProgressListener,
+	): RigPreviewModel {
+		pipeline.deferRuntimeBundles = true
+		return pipeline.buildPreview(
+			source = source,
+			config = config,
+			progress = progress,
+			scene = SceneStateMapper.fromRig(authored, source, assets, atlas),
+			assets = assets,
+			atlasState = AtlasState(mode = AtlasMode.AUTO, config = config.atlas.config),
 		)
 	}
 

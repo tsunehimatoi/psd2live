@@ -12,9 +12,11 @@ import io.github.psd2live.algorithms.swing.SwingMotion
 import io.github.psd2live.application.HeadlessPresentation
 import io.github.psd2live.application.WorkspaceFailure
 import io.github.psd2live.application.WorkspaceHost
+import io.github.psd2live.application.WorkspacePreviewBuilder
 import io.github.psd2live.codec.image.PngCodec
 import io.github.psd2live.codec.psd.PsdWriter
 import io.github.psd2live.core.AuthoredRig
+import io.github.psd2live.core.BuiltRig
 import io.github.psd2live.core.IrFrameRenderer
 import io.github.psd2live.core.MaterializedRigCodec
 import io.github.psd2live.core.PSD2LivePipeline
@@ -24,6 +26,7 @@ import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.core.atlas.AtlasBuildOutput
 import io.github.psd2live.core.import.Cmo3ModelImport
 import io.github.psd2live.core.modifier.BuiltinModifierPlugins
+import io.github.psd2live.core.modifier.ModifierAuthorEdits
 import io.github.psd2live.core.modifier.ModifierPluginReference
 import io.github.psd2live.core.modifier.ModifierStatus
 import io.github.psd2live.core.modifier.ModifierTarget
@@ -33,6 +36,7 @@ import io.github.psd2live.document.LayerCanvasRect
 import io.github.psd2live.document.PipelineConfig
 import io.github.psd2live.document.art.ChannelMask
 import io.github.psd2live.document.art.RasterImage
+import io.github.psd2live.document.art.SourceArt
 import io.github.psd2live.document.asset.AssetBackedSourceArt
 import io.github.psd2live.document.asset.EncodedPngPixelData
 import io.github.psd2live.document.atlas.AtlasMode
@@ -67,6 +71,7 @@ import io.github.psd2live.project.WorkspaceDocument
 import io.github.psd2live.project.WorkspaceRevisions
 import io.github.psd2live.project.WorkspaceStore
 import io.github.psd2live.project.config
+import io.github.psd2live.rig.model.Deformer
 import io.github.psd2live.rig.model.PuppetModel
 import io.github.psd2live.scenario.Characters
 import io.github.psd2live.targets.cubism.Cmo3Target
@@ -514,7 +519,106 @@ class ExplicitLegacyConversionTest {
 		return repo.open(archive, LegacyMigrationPolicy.REQUIRE_EXPLICIT_CONVERSION).use { SceneStateMapper.toPuppetModel(it.history.head().snapshot.scene) }
 	}
 
+	private fun PuppetModel.controlPoints(warp: String) = (deformers.single { it.id.raw == warp } as Deformer.Warp).geometryGrid!!.cells.single().form.controlPoints
+
+	private fun generatedHead() = Characters.head(physics = false).let { head ->
+		PSD2LivePipeline().buildPreview(head.source, head.config().let { it.copy(rigEdits = it.rigEdits.copy(modifierStack = RigModifierStack().toJson())) })
+	}
+
+	/** The first corner of a warp, moved by [x] as releases up to 4.1.4 recorded a drag. */
+	private fun drag(warp: String, x: Int, values: Int = 18) =
+		"""{"op":"canvas_geometry","kind":"warp","id":"$warp","key":{},"v":2,"n":$values,"q":0,"i":[0],"d":[$x,0]}"""
+	private fun warpOver(id: String, mesh: String) = """{"op":"canvas_create_warp","id":"$id","name":"$id","meshes":["$mesh"],"rows":2,"columns":2}"""
 	private fun journal(vararg entries: String) = JsonArray(entries.map(Json::parseToJsonElement))
+
+	/** The modifiers reshape what the author edited, so they run after the edits and find what those made. */
+	@Test
+	fun handEditsAreReplayedUnderTheModifiersAndNotOverThem() = runBlocking<Unit> {
+		val mesh = generatedHead().rig.puppet.drawables.first().id.raw
+		val plain = converted(handEdited("hand-warp", journal(warpOver("Mine", mesh)))).controlPoints("Mine")
+		val both = converted(handEdited("hand-warp-modified", journal(warpOver("Mine", mesh), drag("Mine", 2)), adjusted("Mine", 7))).controlPoints("Mine")
+		assertEquals(plain[0] + 9f, both[0], 1e-3f)
+		assertEquals(plain.drop(1), both.drop(1))
+	}
+
+	/** A `rig_checkpoint` of [rig]; its objects go into [objects], by archive entry. */
+	private fun checkpoint(rig: BuiltRig, objects: MutableMap<String, ByteArray>): JsonObject {
+		val encoded = MaterializedRigCodec.encode(AuthoredRig(rig, emptyList()), "legacy-binding")
+		fun store(bytes: ByteArray) = JsonPrimitive(WorkspaceRevisions.sha256(bytes)).also { objects["${ProjectArchive.RIG_OBJECTS}/${it.content}.bin"] = bytes }
+		return buildJsonObject {
+			put("op", "rig_checkpoint")
+			putJsonObject("authored") {
+				put("header", encoded.header)
+				put("frame", store(encoded.objects.frame))
+				put("deformers", JsonArray(encoded.objects.deformers.map(::store)))
+				put("meshes", JsonArray(encoded.objects.meshes.map(::store)))
+			}
+		}
+	}
+
+	private fun adjusted(warp: String, x: Int, values: Int = 18) = ModifierAuthorEdits.append(RigModifierStack(), listOf(ModifierTarget("deformer", warp)))
+		.let { it.withOverrides(it.instances.single().id, listOf(Json.parseToJsonElement(drag(warp, x, values)).jsonObject)) }
+
+	@Test
+	fun modifiersOverACheckpointAreEvaluated() = runBlocking<Unit> {
+		val generated = generatedHead()
+		val mesh = generated.rig.puppet.drawables.first().id.raw
+		val objects = LinkedHashMap<String, ByteArray>()
+		// What precedes a checkpoint is in it: a split, which nothing converts, does not stop the project.
+		val journal = JsonArray(journal("""{"op":"art_primitive"}""") + checkpoint(generated.rig, objects) + journal(warpOver("Mine", mesh)))
+		val plain = converted(handEdited("checkpoint", journal, entries = objects)).controlPoints("Mine")
+		val modified = converted(handEdited("checkpoint-modified", journal, adjusted("Mine", 7), entries = objects)).controlPoints("Mine")
+		assertEquals(plain[0] + 7f, modified[0], 1e-3f)
+	}
+
+	@Test
+	fun modifiersOverACheckpointOfAnImportedModelAreEvaluated() = runBlocking<Unit> {
+		val base = Characters.head(physics = false)
+		val ir = RigIrCompiler.compile(PSD2LivePipeline().buildPreview(base.source, base.config()), tileArt = true)
+		val cmo3 = Cmo3.write(Cmo3Target().convert(ir, ExportOptions("head-cmo3")).model)
+		val imported = Cmo3ModelImport.read(cmo3)
+		val mesh = imported.puppet.drawables.first { it.mesh != null }.id.raw
+		val rig = BuiltRig(imported.puppet, imported.pages, emptyMap(), imported.puppet.drawables.associate { it.id.raw to it.id.raw }, 0f, 0f, 1f, 1f, emptyList())
+		val objects = LinkedHashMap<String, ByteArray>()
+		val journal = JsonArray(listOf(checkpoint(rig, objects)) + journal(warpOver("Mine", mesh)))
+		suspend fun project(name: String, stack: RigModifierStack) = converted(temp.resolve("$name.psd2live").also { archive ->
+			writeLegacyV3Archive(archive, name, base, importedCmo3Base64 = Base64.getEncoder().encodeToString(cmo3), journalChunks = listOf(journal),
+				extraRigEntries = mapOf("modifierStack" to stack.toJson()), extraZipEntries = objects)
+		}).controlPoints("Mine")
+		val plain = project("imported", RigModifierStack())
+		assertEquals(plain[0] + 7f, project("imported-modified", adjusted("Mine", 7, plain.size))[0], 1e-3f)
+	}
+
+	/** The mesh and the ID a project keeps for a layer are the ones its edits were made on, whatever today's mesher makes. */
+	@Test
+	fun aProjectKeepsItsMeshesAndTheirIds() = runBlocking<Unit> {
+		val generated = generatedHead()
+		val (mesh, layer) = generated.rig.layerIdByDrawableId.entries.first()
+		val bounds = Characters.head(physics = false).source.layers.single { it.id.raw == layer }.bounds
+		val corners = listOf(bounds.left, bounds.top, bounds.left + bounds.width, bounds.top, bounds.left, bounds.top + bounds.height).map { JsonPrimitive(it.toFloat()) }
+		val core = buildJsonObject {
+			putJsonObject("splitDrawableIds") { put(layer, "Kept") }
+			putJsonObject("meshSeeds") {
+				putJsonObject(layer) {
+					put("id", mesh)
+					put("layer_id", layer)
+					putJsonObject("mesh") {
+						put("canvas_positions", JsonArray(corners))
+						put("canvas_uvs", JsonArray(corners))
+						put("triangles", JsonArray(listOf(0, 1, 2).map(::JsonPrimitive)))
+					}
+				}
+			}
+		}
+		val edit = """{"op":"canvas_geometry","kind":"mesh","id":"Kept","key":{},"v":2,"n":6,"q":0,"i":[1],"d":[3,0]}"""
+		for (path in listOf(ProjectMigrationPath.LOSSLESS_SOLIDIFY, ProjectMigrationPath.IMPORT_PURE_IR)) {
+			val puppet = converted(handEdited("kept-${path.wire}", journal(edit), core = core), path)
+			val kept = assertNotNull(puppet.drawables.single { it.id.raw == "Kept" }.mesh)
+			assertEquals(corners.map { it.content.toFloat() }.toMutableList().also { it[2] += 3f }, kept.positions.toList())
+			assertEquals(generated.rig.puppet.drawables.size, puppet.drawables.size)
+			assertTrue(puppet.deformers.isEmpty(), "$path made deformers the project does not have: ${puppet.deformers.map { it.id.raw }}")
+		}
+	}
 
 	@Test
 	fun anEditNothingConvertsStopsTheConversionAndLeavesTheProject() = runBlocking<Unit> {
@@ -523,6 +627,61 @@ class ExplicitLegacyConversionTest {
 		val failure = assertFailsWith<IllegalStateException> { converted(archive) }
 		assertTrue("canvas_depth_split" in failure.message!!, failure.message)
 		assertTrue(before.contentEquals(Files.readAllBytes(archive)))
+	}
+
+	/**
+	 * An old project, as releases up to 4.1.4 saved it: the art its rig was generated from ([base]), the art it shows now
+	 * once a picture changed ([today]), its author's [journal], and no modifier stack unless it has a [stack].
+	 */
+	private fun oldProject(
+		name: String,
+		base: WorkspaceDocument,
+		journal: JsonArray = journal(),
+		stack: RigModifierStack? = RigModifierStack(),
+		today: SourceArt = base.source,
+		layers: JsonObject = JsonObject(emptyMap()),
+		settings: JsonObject = JsonObject(emptyMap()),
+		rig: Map<String, JsonElement> = emptyMap(),
+		objects: Map<String, ByteArray> = emptyMap(),
+		cmo3: ByteArray? = null,
+	): Path = temp.resolve("$name.psd2live").also { archive ->
+		val frozen = if (today === base.source) emptyMap() else mapOf("generation-source" to buildJsonObject { put("generationSource", buildLegacySourceJson(base)) })
+		writeLegacyV3Archive(
+			archive, name, base.copy(source = today), journalChunks = listOf(journal),
+			importedCmo3Base64 = cmo3?.let(Base64.getEncoder()::encodeToString),
+			extraRootEntries = frozen + mapOf(
+				"layers" to JsonObject(mapOf("layerOverrides" to buildLegacyLayerOverridesJson(base)) + layers),
+				"settings" to buildJsonObject { put("settings", JsonObject(base.settings + settings)) },
+			),
+			extraRigEntries = rig + listOfNotNull(stack?.let { "modifierStack" to it.toJson() }),
+			extraZipEntries = objects + base.source.layers.associate { layer ->
+				val key = WorkspaceRevisions.sha256(WorkspaceRevisions.rasterDigest(layer.raster.rgba).encodeToByteArray())
+				"assets/$key-${layer.raster.width}x${layer.raster.height}.png" to PngCodec.write(RasterImage(layer.raster.width, layer.raster.height, layer.raster.rgba))
+			},
+		)
+	}
+
+	private suspend fun opened(archive: Path, path: ProjectMigrationPath = ProjectMigrationPath.LOSSLESS_SOLIDIFY): WorkspaceDocument {
+		val repo = ProjectRepository(writeHeadCache = false)
+		assertTrue(ProjectMigrationGateway.convertLegacyArchive(archive, keepBackup = false, path = path, repository = repo).converted)
+		return repo.open(archive, LegacyMigrationPolicy.REQUIRE_EXPLICIT_CONVERSION).use { it.history.head().snapshot }
+	}
+
+	/** The rig the app shows for [document], as it opens it. */
+	private suspend fun shown(document: WorkspaceDocument): BuiltRig = WorkspacePreviewBuilder().build(document).rig
+	private fun BuiltRig.mesh(id: String) = puppet.drawables.single { it.id.raw == id }
+	private fun BuiltRig.meshOf(layer: String) = ownLayerIdByDrawableId.entries.single { it.value == layer }.key
+
+	/** A project names the meshes of some layers; the mesh of another layer must not keep a name that one of those has. */
+	@Test
+	fun aMeshMakesRoomForAnotherMeshsKeptName() = runBlocking<Unit> {
+		val head = Characters.head(physics = false)
+		val (hair, face) = generatedHead().rig.let { it.meshOf("hair") to it.meshOf("face") }
+		val core = buildJsonObject { putJsonObject("splitDrawableIds") { put("face", hair) } }
+		val rig = shown(opened(oldProject("names", head, journal("""{"op":"structure","edits":[{"action":"rename","kind":"mesh","id":"$hair","name":"Mine"}]}"""), rig = mapOf("core" to core))))
+		assertEquals("Mine", rig.mesh(hair).name)
+		assertEquals(hair, rig.meshOf("face"))
+		assertTrue(rig.meshOf("hair") !in setOf(hair, face))
 	}
 
 	@Test
