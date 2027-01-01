@@ -401,7 +401,7 @@ Expressions match Cubism `exp3`. With sine-eased fade weight `w`:
 - Multiply: `value · (1 + (v − 1) · w)`
 - Overwrite: `value · (1 − w) + v · w`
 
-Single-expression mode fades out the previous expression on switch. Update order: clips → expressions → procedural behaviors → physics. On export, the editor generates smile, sad, angry, and surprised from available parameters, plus blush, sleepy, and gloom when corresponding modules exist (0.5 s fade-in/out).
+Several expressions can play at once. They apply by priority (`p2l_set_expression_priority`) and, at equal priorities, in the order they started; `p2l_expression` plays one alone and fades out the others. Update order: clips → logic graph → expressions → procedural behaviors → physics. On export, the editor generates smile, sad, angry, and surprised from available parameters, plus blush, sleepy, and gloom when corresponding modules exist (0.5 s fade-in/out).
 
 ### `HITA`
 
