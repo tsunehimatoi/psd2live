@@ -1,12 +1,14 @@
 package io.github.psd2live.ui.views
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -28,18 +30,30 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.toSize
+import io.github.psd2live.application.WorkspacePreviewBuilder
+import io.github.psd2live.render.FrameInputBatcher
+import io.github.psd2live.scenario.Characters
 import io.github.psd2live.testing.onEdt
+import io.github.psd2live.ui.state.AppSettings
+import io.github.psd2live.ui.state.PSD2LiveState
+import io.github.psd2live.ui.state.PSD2LiveViewModel
 import io.github.psd2live.ui.theme.CompactToolTheme
 import io.github.psd2live.ui.theme.ToolColors
+import kotlinx.coroutines.runBlocking
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/** Panels dragged narrow keep every toolbar control in view, at every display scale. */
+/** Panels dragged narrow keep every toolbar control and the parameter tracks in view, at every display scale. */
 class NarrowPanelLayoutTest {
 	/** Windows display scales, and what the UI scale makes of them. */
 	private val scales = listOf(1f, 1.15f, 1.25f, 1.4375f, 1.5f, 1.75f, 2f, 2.25f)
@@ -276,6 +290,136 @@ class NarrowPanelLayoutTest {
 			searches = true
 			repeat(3) { bar.rowsAt(300) }
 			assertEquals(1, bar.rowsAt(300))
+		}
+	}
+
+	@Test fun theNameColumnGivesWayBeforeTheTrack() {
+		val column = ParameterNameColumn(width = 96.dp, min = 24.dp)
+		assertEquals(96.dp, column.widthIn(400.dp))
+		// 15dp before the name, 81dp of controls after the track and 48dp of track leave the rest to the name.
+		assertEquals(56.dp, column.widthIn(200.dp))
+		assertEquals(24.dp, column.widthIn(60.dp))
+	}
+
+	@OptIn(ExperimentalComposeUiApi::class)
+	@Test fun namesOfEveryDepthEndInOneLineAndLeaveTheTrackItsWidth() = onEdt {
+		// The last row is a repeating parameter's, whose ring button takes 13dp of the column.
+		val indents = listOf(0, 8, 16, 16 + 13)
+		for (scale in scales) for (width in listOf(420, 260, 200, 184)) {
+			val density = Density(scale)
+			val column = ParameterNameColumn(width = 96.dp, min = 40.dp)
+			val ends = mutableMapOf<Int, Float>()
+			val tracks = mutableMapOf<Int, Float>()
+			ImageComposeScene((width * scale).toInt(), 40, density = density) {
+				indents.forEachIndexed { row, indent ->
+					Row(Modifier.padding(start = (2 + indent).dp)) {
+						Spacer(Modifier.width(13.dp))
+						Box(Modifier.parameterNameWidth(column, indent = indent.dp).height(4.dp).onGloballyPositioned { ends[row] = it.boundsInRoot().right })
+						Spacer(Modifier.width(7.dp))
+						Box(Modifier.weight(1f).size(4.dp).onGloballyPositioned { tracks[row] = it.boundsInRoot().width })
+						Spacer(Modifier.width(74.dp))
+					}
+				}
+			}.use { it.render().close() }
+			val expected = with(density) { (15.dp + column.widthIn((width * scale).toInt().toDp())).toPx() }
+			for (row in indents.indices) {
+				assertTrue(abs(ends.getValue(row) - expected) <= 2f, "row $row ends at ${ends[row]}, not $expected, $width dp at $scale")
+				assertTrue(tracks.getValue(row) >= with(density) { 48.dp.toPx() } - 3f, "row $row has a track of ${tracks[row]}, $width dp at $scale")
+			}
+		}
+	}
+
+	/** A generated head, its parameters in one level of folders. */
+	private val head by lazy { runBlocking { WorkspacePreviewBuilder().build(Characters.head(false)) } }
+
+	/** Runs [block] with a view model showing the [head]. */
+	private fun withHead(block: (PSD2LiveViewModel) -> Unit) {
+		val model = head
+		onEdt { PSD2LiveViewModel().use { viewModel ->
+			viewModel.setStateForTest(viewModel.state.value.copy(analysis = model.analysis, previewModel = model))
+			block(viewModel)
+		} }
+	}
+
+	@OptIn(ExperimentalComposeUiApi::class)
+	private class Panel(width: Int, height: Int, scale: Float, viewModel: PSD2LiveViewModel, content: @Composable (PSD2LiveState) -> Unit) : AutoCloseable {
+		private var time = 0L
+		private val scene = ImageComposeScene(width, height, density = Density(scale)) {
+			CompactToolTheme(colors = ToolColors.Dark, uiScale = 1f, fontScale = 1f) {
+				val state by viewModel.state.collectAsState()
+				content(state)
+			}
+		}
+
+		fun frames(count: Int = 4) = repeat(count) {
+			// Drags are gathered up for the next frame of the window, which there is none of here.
+			FrameInputBatcher.flushAll()
+			Snapshot.sendApplyNotifications()
+			time += 16_000_000L
+			scene.render(time).close()
+		}
+
+		/** Where the items described by [text] are, whole, also where they are cut off. */
+		fun find(text: String): List<Rect> {
+			fun all(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::all)
+			return scene.semanticsOwners.flatMap { all(it.unmergedRootSemanticsNode) }
+				.filter { node -> node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().any { it.startsWith(text) } }
+				.map { Rect(it.positionInRoot, it.size.toSize()) }
+		}
+
+		/** Drags from [from] by each of [moves] in turn. */
+		fun drag(from: Offset, vararg moves: Float) {
+			fun send(type: PointerEventType, at: Offset, down: Boolean) {
+				scene.sendPointerEvent(type, at, buttons = PointerButtons(isPrimaryPressed = down),
+					button = if (type == PointerEventType.Move) null else PointerButton.Primary)
+				frames(2)
+			}
+			send(PointerEventType.Move, from - Offset(30f, 0f), false)
+			send(PointerEventType.Move, from, false)
+			send(PointerEventType.Press, from, true)
+			var at = from
+			for (move in moves) for (step in 1..10) {
+				at += Offset(move / 10, 0f)
+				send(PointerEventType.Move, at, true)
+			}
+			send(PointerEventType.Release, at, false)
+		}
+
+		override fun close() = scene.close()
+	}
+
+	@Test fun theRowsOfTheRealPanelKeepTheirTracks() = withHead { viewModel ->
+		val parameter = viewModel.state.value.previewModel!!.rig.puppet.parameters.first { it.name == "Angle Z" }
+		for (scale in listOf(1f, 1.25f, 1.5f)) for (dp in listOf(182, 230, 420)) {
+			val width = (dp * scale).toInt()
+			Panel(width, 900, scale, viewModel) { ParametersListView(it, viewModel) }.use { panel ->
+				panel.frames()
+				val name = panel.find(parameter.name + " — ").single()
+				val value = panel.find(parameter.name + " (" + parameter.id.raw + ")").single()
+				with(Density(scale)) {
+					assertTrue(value.left - name.right >= (7.dp + 48.dp).toPx() - 3f, "track between $name and $value, $dp dp at $scale")
+					assertTrue(value.right <= width - 36.dp.toPx() + 3f, "$value leaves room for the reset, $dp dp at $scale")
+					assertTrue(dp < 420 || abs(name.right - (15 + 96).dp.toPx()) <= 3f, "a wide panel shows the set width, not $name")
+				}
+			}
+		}
+	}
+
+	@Test fun draggingTheNamesAgainstTheLimitKeepsTheirSetWidth() = withHead { viewModel ->
+		val before = AppSettings.parameterNameWidth
+		try {
+			for ((moves, expected) in listOf(floatArrayOf(40f) to 150f, floatArrayOf(-10f, 60f) to 150f, floatArrayOf(-20f) to 60f)) {
+				AppSettings.parameterNameWidth = 150f
+				// 230dp leave the names 80 of their 150.
+				Panel(230, 900, 1f, viewModel) { ParametersListView(it, viewModel) }.use { panel ->
+					panel.frames()
+					val name = panel.find("Angle Z — ").single()
+					panel.drag(Offset(15f + 80f + 3.5f, name.center.y), *moves)
+				}
+				assertEquals(expected, AppSettings.parameterNameWidth, 1.5f, "moves ${moves.toList()}")
+			}
+		} finally {
+			AppSettings.parameterNameWidth = before
 		}
 	}
 }
