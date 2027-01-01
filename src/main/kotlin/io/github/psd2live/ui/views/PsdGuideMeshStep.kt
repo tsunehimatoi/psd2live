@@ -1,14 +1,10 @@
 package io.github.psd2live.ui.views
 
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -33,21 +29,17 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
@@ -55,17 +47,8 @@ import androidx.compose.ui.graphics.PointMode
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onKeyEvent
-import androidx.compose.ui.input.key.type
-import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEventType
-import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.onPointerEvent
-import androidx.compose.ui.input.pointer.pointerHoverIcon
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -102,13 +85,9 @@ import io.github.psd2live.ui.state.GuideOtherLayersMode
 import io.github.psd2live.ui.state.Keymap
 import io.github.psd2live.ui.state.PsdGuideState
 import io.github.psd2live.ui.state.ShortcutAction
-import io.github.psd2live.ui.state.ShortcutScope
-import io.github.psd2live.ui.state.buttonBindingOf
-import io.github.psd2live.ui.state.wheelBindingOf
 import io.github.psd2live.ui.theme.Corners
 import io.github.psd2live.ui.theme.LocalToolColors
 import io.github.psd2live.ui.theme.LocalToolTypography
-import io.github.psd2live.ui.theme.Motion
 import io.github.psd2live.ui.theme.Spacing
 import io.github.psd2live.ui.theme.handCursor
 import io.github.psd2live.ui.utils.rgbaImageBitmap
@@ -119,11 +98,7 @@ import io.github.psd2live.ui.views.texture.FloatingBar
 import io.github.psd2live.ui.views.texture.MenuGlide
 import io.github.psd2live.ui.views.texture.canvasChrome
 import io.github.psd2live.ui.views.texture.glideItem
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import java.awt.Cursor
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -202,33 +177,7 @@ private fun pointInTriangle2D(
     return !(hasNeg && hasPos)
 }
 
-internal data class MeshGuideViewport(
-    val canvasSize: IntSize,
-    val centerX: Float,
-    val centerY: Float,
-    val scale: Float,
-) {
-    fun toCanvas(x: Float, y: Float): Offset = Offset(
-        canvasSize.width * 0.5f + (x - centerX) * scale,
-        canvasSize.height * 0.5f + (y - centerY) * scale,
-    )
-
-    fun toImage(pos: Offset): Offset = Offset(
-        centerX + (pos.x - canvasSize.width * 0.5f) / scale,
-        centerY + (pos.y - canvasSize.height * 0.5f) / scale,
-    )
-
-    fun toCanvasRect(bounds: Bounds): Rect {
-        val topLeft = toCanvas(bounds.left, bounds.top)
-        return Rect(topLeft, Size(bounds.width * scale, bounds.height * scale))
-    }
-}
-
-private data class MeshGuideCameraTarget(
-    val centerX: Float,
-    val centerY: Float,
-    val zoom: Float,
-)
+private val MeshFraming = GuideFraming(inset = 14.dp, margin = 0.42f, maxZoom = 20f)
 
 internal fun buildMeshGuideLayers(candidate: WorkspacePsdGuide.Candidate): List<MeshGuideLayerGeometry> {
     val model = candidate.model
@@ -394,42 +343,6 @@ internal fun buildMeshGuideLayers(candidate: WorkspacePsdGuide.Candidate): List<
     }
 }
 
-private fun computeMeshBaseScale(
-    canvasSize: IntSize,
-    characterBounds: Bounds,
-    imageWidth: Int,
-    imageHeight: Int,
-    insetPx: Float,
-): Float {
-    if (canvasSize.width <= 0 || canvasSize.height <= 0 || imageWidth <= 0 || imageHeight <= 0) return 1f
-    val w = characterBounds.width.coerceAtLeast(1f)
-    val h = characterBounds.height.coerceAtLeast(1f)
-    val availW = (canvasSize.width - 2f * insetPx).coerceAtLeast(1f)
-    val availH = (canvasSize.height - 2f * insetPx).coerceAtLeast(1f)
-    return minOf(availW / w, availH / h)
-}
-
-private fun computeMeshFocusTarget(
-    canvasSize: IntSize,
-    baseScale: Float,
-    bounds: Bounds,
-    insetPx: Float,
-): MeshGuideCameraTarget {
-    val cx = (bounds.left + bounds.right) * 0.5f
-    val cy = (bounds.top + bounds.bottom) * 0.5f
-    if (canvasSize.width <= 0 || canvasSize.height <= 0 || baseScale <= 0f) {
-        return MeshGuideCameraTarget(cx, cy, 1f)
-    }
-    val margin = maxOf(bounds.width, bounds.height, 44f) * 0.42f
-    val framedW = (bounds.width + 2f * margin).coerceAtLeast(1f)
-    val framedH = (bounds.height + 2f * margin).coerceAtLeast(1f)
-    val availW = (canvasSize.width - 2f * insetPx).coerceAtLeast(1f)
-    val availH = (canvasSize.height - 2f * insetPx).coerceAtLeast(1f)
-    val targetScale = minOf(availW / framedW, availH / framedH)
-    val targetZoom = (targetScale / baseScale).coerceIn(1f, 20f)
-    return MeshGuideCameraTarget(cx, cy, targetZoom)
-}
-
 /**
  * Layers under screen [position], front-most first (matching [RigCanvasSupport.hitLayers]).
  * Prefers layers whose actual visible artwork pixels (`alpha >= 8`) are under the cursor,
@@ -437,7 +350,7 @@ private fun computeMeshFocusTarget(
  */
 internal fun hitTestMeshLayers(
     position: Offset,
-    viewport: MeshGuideViewport?,
+    viewport: GuideViewport?,
     layers: List<MeshGuideLayerGeometry>,
 ): List<MeshGuideLayerGeometry> {
     viewport ?: return emptyList()
@@ -460,11 +373,11 @@ internal fun hitTestMeshLayers(
 
 private fun hitTestMeshLayer(
     position: Offset,
-    viewport: MeshGuideViewport?,
+    viewport: GuideViewport?,
     layers: List<MeshGuideLayerGeometry>,
 ): MeshGuideLayerGeometry? = hitTestMeshLayers(position, viewport, layers).firstOrNull()
 
-private fun projectSegments(edges: FloatArray, viewport: MeshGuideViewport): List<Offset> {
+private fun projectSegments(edges: FloatArray, viewport: GuideViewport): List<Offset> {
     if (edges.size < 4) return emptyList()
     val out = ArrayList<Offset>(edges.size / 2)
     var i = 0
@@ -478,7 +391,7 @@ private fun projectSegments(edges: FloatArray, viewport: MeshGuideViewport): Lis
 
 private fun DrawScope.drawMeshVertexPoints(
     vertices: FloatArray,
-    viewport: MeshGuideViewport,
+    viewport: GuideViewport,
     tone: Color,
     radius: Float,
     alpha: Float = 1f,
@@ -811,7 +724,6 @@ private fun MeshGuideLayerListPanel(
     }
 }
 
-@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun MeshGuideCanvas(
     state: PsdGuideState,
@@ -822,16 +734,7 @@ private fun MeshGuideCanvas(
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalToolColors.current
-    val scope = rememberCoroutineScope()
     val density = LocalDensity.current.density
-    val insetPx = with(LocalDensity.current) { 14.dp.toPx() }
-    val focusRequester = remember { FocusRequester() }
-    val grabbingCursor = remember { PointerIcon(Cursor.getPredefinedCursor(Cursor.MOVE_CURSOR)) }
-
-    val analysis = source.model.analysis
-    val characterBounds = analysis.anchors.character
-    val defaultCenterX = (characterBounds.left + characterBounds.right) * 0.5f
-    val defaultCenterY = (characterBounds.top + characterBounds.bottom) * 0.5f
 
     val focusedLayer = remember(layers, state.meshFocus) {
         state.meshFocus?.let { id -> layers.firstOrNull { it.layerId == id } }
@@ -852,148 +755,27 @@ private fun MeshGuideCanvas(
     }
     val totalVertices = remember(layers) { layers.sumOf { it.vertexCount } }
 
-    var canvasSize by remember { mutableStateOf(IntSize.Zero) }
     var canvasOwnsHover by remember { mutableStateOf(false) }
+    val camera = rememberGuideCamera(source.model.analysis.anchors.character, MeshFraming, focusedLayer?.bounds)
+    val canvasFocus = remember { FocusRequester() }
 
-    val camCenterX = remember(source.model.analysis.source) { Animatable(defaultCenterX) }
-    val camCenterY = remember(source.model.analysis.source) { Animatable(defaultCenterY) }
-    val camZoom = remember(source.model.analysis.source) { Animatable(1f) }
-    var cameraAnimJob by remember { mutableStateOf<Job?>(null) }
-    var initializedSize by remember(source.model.analysis.source) { mutableStateOf(false) }
-
-    var spaceHeld by remember { mutableStateOf(false) }
-    var isPanning by remember { mutableStateOf(false) }
-    val pointerNav = remember {
-        object {
-            var panFrom: Offset? = null
-            var panButton: PointerButton? = null
-            var zoomDragAnchor: Offset? = null
-            var zoomDragLastY: Float = 0f
-            var primaryDownAt: Offset? = null
-            var primaryDragged: Boolean = false
-        }
-    }
-
-    val baseScale = remember(canvasSize, characterBounds, image.width, image.height, insetPx) {
-        computeMeshBaseScale(canvasSize, characterBounds, image.width, image.height, insetPx)
-    }
-    val currentBaseScale by rememberUpdatedState(baseScale)
-    val currentFocusedLayer by rememberUpdatedState(focusedLayer)
-    val currentDefaultCenter by rememberUpdatedState(Offset(defaultCenterX, defaultCenterY))
-    val currentInsetPx by rememberUpdatedState(insetPx)
-    val currentDensity by rememberUpdatedState(density)
-
-    fun currentViewport(): MeshGuideViewport? {
-        val sz = canvasSize
-        if (sz.width <= 0 || sz.height <= 0) return null
-        return MeshGuideViewport(
-            canvasSize = sz,
-            centerX = camCenterX.value,
-            centerY = camCenterY.value,
-            scale = (currentBaseScale * camZoom.value).coerceAtLeast(1e-4f),
-        )
-    }
-
-    fun cancelCameraAnimation() {
-        cameraAnimJob?.cancel()
-        cameraAnimJob = null
-    }
-
-    fun animateCameraTo(target: MeshGuideCameraTarget, snap: Boolean = false) {
-        cancelCameraAnimation()
-        cameraAnimJob = scope.launch {
-            if (snap) {
-                camCenterX.snapTo(target.centerX)
-                camCenterY.snapTo(target.centerY)
-                camZoom.snapTo(target.zoom)
-            } else {
-                val spec = tween<Float>(Motion.Fold, easing = FastOutSlowInEasing)
-                coroutineScope {
-                    launch { camCenterX.animateTo(target.centerX, spec) }
-                    launch { camCenterY.animateTo(target.centerY, spec) }
-                    launch { camZoom.animateTo(target.zoom, spec) }
-                }
-            }
-        }
-    }
-
-    fun frameCurrentView() {
-        val focused = currentFocusedLayer
-        if (focused != null) {
-            animateCameraTo(computeMeshFocusTarget(canvasSize, currentBaseScale, focused.bounds, currentInsetPx))
-        } else {
-            animateCameraTo(MeshGuideCameraTarget(currentDefaultCenter.x, currentDefaultCenter.y, 1f))
-        }
-    }
-
-    fun zoomAbout(anchorScreen: Offset, wheelDelta: Float) {
-        val vp = currentViewport() ?: return
-        cancelCameraAnimation()
-        val oldZoom = camZoom.value.toDouble()
-        val nextZoom = CanvasNavigation.wheelZoom(oldZoom, wheelDelta).toFloat()
-        if (nextZoom == camZoom.value) return
-        val anchorImage = vp.toImage(anchorScreen)
-        val nextScale = (currentBaseScale * nextZoom).coerceAtLeast(1e-4f)
-        val nextCenterX = anchorImage.x - (anchorScreen.x - vp.canvasSize.width * 0.5f) / nextScale
-        val nextCenterY = anchorImage.y - (anchorScreen.y - vp.canvasSize.height * 0.5f) / nextScale
-        scope.launch {
-            camZoom.snapTo(nextZoom)
-            camCenterX.snapTo(nextCenterX)
-            camCenterY.snapTo(nextCenterY)
-        }
-    }
-
-    fun panBy(deltaScreen: Offset) {
-        val vp = currentViewport() ?: return
-        cancelCameraAnimation()
-        val nextCenterX = camCenterX.value - deltaScreen.x / vp.scale
-        val nextCenterY = camCenterY.value - deltaScreen.y / vp.scale
-        scope.launch {
-            camCenterX.snapTo(nextCenterX)
-            camCenterY.snapTo(nextCenterY)
-        }
-    }
-
-    fun runNavCommand(action: ShortcutAction?): Boolean {
-        val center = Offset(canvasSize.width * 0.5f, canvasSize.height * 0.5f)
-        return when (action) {
-            ShortcutAction.ZOOM_IN -> { zoomAbout(center, -1f); true }
-            ShortcutAction.ZOOM_OUT -> { zoomAbout(center, 1f); true }
-            ShortcutAction.CANCEL -> {
-                if (state.meshFocus != null) {
-                    state.selectMeshLayer(null)
-                    true
-                } else false
-            }
-            ShortcutAction.FRAME_VIEW -> { frameCurrentView(); true }
-            ShortcutAction.RESET_CAMERA, ShortcutAction.ZOOM_RESET -> {
-                if (state.meshFocus != null) {
-                    state.selectMeshLayer(null)
-                } else {
-                    animateCameraTo(MeshGuideCameraTarget(defaultCenterX, defaultCenterY, 1f))
-                }
+    fun runNavCommand(action: ShortcutAction): Boolean = when (action) {
+        ShortcutAction.CANCEL -> {
+            if (state.meshFocus != null) {
+                state.selectMeshLayer(null)
                 true
-            }
-            else -> false
+            } else false
         }
+        ShortcutAction.FRAME_VIEW -> { camera.frame(focusedLayer?.bounds); true }
+        ShortcutAction.RESET_CAMERA -> {
+            if (state.meshFocus != null) state.selectMeshLayer(null) else camera.frame(null)
+            true
+        }
+        else -> false
     }
 
-    LaunchedEffect(focusedLayer?.layerId, canvasSize, baseScale) {
-        if (canvasSize.width <= 0 || canvasSize.height <= 0) return@LaunchedEffect
-        val firstLayout = !initializedSize
-        initializedSize = true
-        val focused = focusedLayer
-        if (focused != null) {
-            animateCameraTo(computeMeshFocusTarget(canvasSize, baseScale, focused.bounds, insetPx), snap = firstLayout)
-        } else {
-            animateCameraTo(MeshGuideCameraTarget(defaultCenterX, defaultCenterY, 1f), snap = firstLayout)
-        }
-    }
-
-    val currentLayers by rememberUpdatedState(layers)
-    val currentFocusedId by rememberUpdatedState(focusedLayer?.layerId)
-    val currentKeymap by rememberUpdatedState(keymap)
-    val currentSpace by rememberUpdatedState(spaceHeld)
+    LaunchedEffect(focusedLayer?.layerId) { camera.frame(focusedLayer?.bounds) }
+    LaunchedEffect(focusedLayer?.bounds) { camera.follow(focusedLayer?.bounds) } // Another alpha threshold changes them.
 
     val statusLayer = hoveredLayer ?: focusedLayer
     val statusText = when {
@@ -1011,154 +793,35 @@ private fun MeshGuideCanvas(
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
-                .focusRequester(focusRequester)
-                .onKeyEvent { event ->
-                    if (event.key == Key.Spacebar) {
-                        spaceHeld = event.type == KeyEventType.KeyDown
-                        return@onKeyEvent true
-                    }
-                    if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
-                    runNavCommand(currentKeymap.match(event, ShortcutScope.CANVAS))
-                }
-                .focusable()
-                .onSizeChanged { canvasSize = it }
-                .then(
-                    if (isPanning || spaceHeld) Modifier.pointerHoverIcon(grabbingCursor)
-                    else Modifier.handCursor(hoveredLayer != null),
-                )
-                .onPointerEvent(PointerEventType.Scroll) { event ->
-                    val change = event.changes.firstOrNull() ?: return@onPointerEvent
-                    if (change.isConsumed) return@onPointerEvent
-                    val notch = wheelBindingOf(change.scrollDelta, event.keyboardModifiers)
-                    if (runNavCommand(currentKeymap.mouseCommand(notch, ShortcutScope.CANVAS))) {
-                        change.consume()
-                        return@onPointerEvent
-                    }
-                    val delta = if (change.scrollDelta.y != 0f) change.scrollDelta.y else change.scrollDelta.x
-                    if (delta == 0f) return@onPointerEvent
-                    zoomAbout(change.position, delta)
-                    change.consume()
-                }
-                .onPointerEvent(PointerEventType.Press) { event ->
-                    val change = event.changes.firstOrNull() ?: return@onPointerEvent
-                    if (change.isConsumed) return@onPointerEvent
-                    focusRequester.requestFocus()
-                    val pressed = buttonBindingOf(event.button, event.keyboardModifiers)
-                    val gesture = currentKeymap.gesture(pressed)
-                    if (CanvasNavigation.pans(gesture, event.button, currentSpace)) {
-                        pointerNav.panFrom = change.position
-                        pointerNav.panButton = event.button
-                        isPanning = true
-                        if (canvasOwnsHover) {
+                .guideCanvasInput(
+                    camera = camera,
+                    keymap = keymap,
+                    overTarget = hoveredLayer != null,
+                    onHover = { at ->
+                        if (at != null) {
+                            val nextHover = hitTestMeshLayer(at, camera.viewport, layers)?.layerId
+                            canvasOwnsHover = nextHover != null
+                            state.meshHoveredLayerId = nextHover
+                        } else if (canvasOwnsHover) {
                             canvasOwnsHover = false
                             state.meshHoveredLayerId = null
                         }
-                        change.consume()
-                    } else if (gesture == ShortcutAction.ZOOM_DRAG) {
-                        pointerNav.zoomDragAnchor = change.position
-                        pointerNav.zoomDragLastY = change.position.y
-                        pointerNav.panButton = event.button
-                        isPanning = true
-                        if (canvasOwnsHover) {
-                            canvasOwnsHover = false
-                            state.meshHoveredLayerId = null
-                        }
-                        change.consume()
-                    } else if (runNavCommand(currentKeymap.mouseCommand(pressed, ShortcutScope.CANVAS))) {
-                        change.consume()
-                    } else if (event.button == PointerButton.Primary) {
-                        pointerNav.primaryDownAt = change.position
-                        pointerNav.primaryDragged = false
-                        change.consume()
-                    }
-                }
-                .onPointerEvent(PointerEventType.Move) { event ->
-                    val change = event.changes.firstOrNull() ?: return@onPointerEvent
-                    val zoomAnchor = pointerNav.zoomDragAnchor
-                    if (zoomAnchor != null) {
-                        zoomAbout(zoomAnchor, (change.position.y - pointerNav.zoomDragLastY) / (24f * currentDensity))
-                        pointerNav.zoomDragLastY = change.position.y
-                        change.consume()
-                        return@onPointerEvent
-                    }
-                    val from = pointerNav.panFrom
-                    if (from != null) {
-                        panBy(change.position - from)
-                        pointerNav.panFrom = change.position
-                        change.consume()
-                        return@onPointerEvent
-                    }
-                    val down = pointerNav.primaryDownAt
-                    if (down != null && (change.position - down).getDistance() > 4f * currentDensity) {
-                        pointerNav.primaryDragged = true
-                        pointerNav.panFrom = change.position
-                        pointerNav.panButton = PointerButton.Primary
-                        isPanning = true
-                        panBy(change.position - down)
-                        change.consume()
-                        return@onPointerEvent
-                    }
-                    if (change.pressed) {
-                        if (canvasOwnsHover) {
-                            canvasOwnsHover = false
-                            state.meshHoveredLayerId = null
-                        }
-                        return@onPointerEvent
-                    }
-                    val nextHover = hitTestMeshLayer(change.position, currentViewport(), currentLayers)?.layerId
-                    canvasOwnsHover = nextHover != null
-                    if (nextHover != state.meshHoveredLayerId) state.meshHoveredLayerId = nextHover
-                }
-                .onPointerEvent(PointerEventType.Release) { event ->
-                    val change = event.changes.firstOrNull()
-                    if (pointerNav.panButton != null && (event.button == null || event.button == pointerNav.panButton)) {
-                        pointerNav.panFrom = null
-                        pointerNav.zoomDragAnchor = null
-                        pointerNav.panButton = null
-                        pointerNav.primaryDownAt = null
-                        pointerNav.primaryDragged = false
-                        if (isPanning) isPanning = false
-                        change?.consume()
-                        return@onPointerEvent
-                    }
-                    val down = pointerNav.primaryDownAt
-                    if (down != null && event.button == PointerButton.Primary) {
-                        val dragged = pointerNav.primaryDragged
-                        pointerNav.primaryDownAt = null
-                        pointerNav.primaryDragged = false
-                        if (!dragged && change != null) {
-                            val stack = hitTestMeshLayers(change.position, currentViewport(), currentLayers)
-                            if (stack.isNotEmpty()) {
-                                val nextFocus = if (stack.size == 1 && currentFocusedId == stack[0].layerId) {
-                                    null
-                                } else {
-                                    RigCanvasSupport.nextLayer(stack.map { it.layerId }, currentFocusedId)
-                                }
-                                state.selectMeshLayer(nextFocus)
-                            } else if (currentFocusedId != null) {
-                                state.selectMeshLayer(null)
-                            }
-                        }
-                        change?.consume()
-                    }
-                }
-                .onPointerEvent(PointerEventType.Exit) {
-                    if (canvasOwnsHover) {
-                        canvasOwnsHover = false
-                        state.meshHoveredLayerId = null
-                    }
-                    if (pointerNav.panFrom == null && pointerNav.zoomDragAnchor == null) {
-                        pointerNav.primaryDownAt = null
-                        pointerNav.primaryDragged = false
-                        isPanning = false
-                    }
-                },
+                    },
+                    onClick = { at ->
+                        val stack = hitTestMeshLayers(at, camera.viewport, layers).map { it.layerId }
+                        val focusedId = focusedLayer?.layerId
+                        // A second click on the only layer there clears the focus.
+                        state.selectMeshLayer(if (stack == listOf(focusedId)) null else RigCanvasSupport.nextLayer(stack, focusedId))
+                    },
+                    onCommand = { runNavCommand(it) },
+                    focus = canvasFocus,
+                ),
         ) {
             drawGuideChecker(
                 light = colors.checkerLight,
                 dark = colors.checkerDark,
             )
-            val vp = currentViewport() ?: return@Canvas
+            val vp = camera.viewport ?: return@Canvas
             val imgTopLeft = vp.toCanvas(0f, 0f)
             val imgW = (image.width * vp.scale).roundToInt().coerceAtLeast(1)
             val imgH = (image.height * vp.scale).roundToInt().coerceAtLeast(1)
@@ -1302,7 +965,8 @@ private fun MeshGuideCanvas(
         FloatingBar(
             modifier = Modifier
                 .align(Alignment.TopStart)
-                .padding(Spacing.Margin),
+                .padding(Spacing.Margin)
+                .returnsFocusTo(canvasFocus),
         ) {
             BarChip(
                 label = tr("psdGuide.mesh.wireframes"),
@@ -1318,7 +982,7 @@ private fun MeshGuideCanvas(
             BarChip(
                 label = tr("psdGuide.mesh.fitView"),
                 selected = false,
-                onClick = { frameCurrentView() },
+                onClick = { camera.frame(focusedLayer?.bounds) },
             )
             if (focusedLayer != null) {
                 BarDivider()
@@ -1340,8 +1004,9 @@ private fun MeshGuideCanvas(
                 .canvasChrome(),
         )
 
+        val canvasWidth by remember { derivedStateOf { camera.viewport?.canvasSize?.width ?: 0 } }
         val showLegend = (focusedLayer != null || state.meshShowAllWireframes) &&
-            canvasSize.width >= (260f * density).roundToInt()
+            canvasWidth >= (260f * density).roundToInt()
         if (showLegend) {
             MeshRoleLegendCapsule(
                 modifier = Modifier

@@ -233,7 +233,7 @@ internal fun PsdGuideContentPanel(viewModel: PSD2LiveViewModel) {
                                     PsdGuideStep.MODE -> ModeGuidePreview(source)
                                     PsdGuideStep.SPLIT -> SplitGuidePreview(state, source, appState.keymap)
                                     PsdGuideStep.MESH -> MeshGuidePreview(state, source, appState.keymap)
-                                    PsdGuideStep.BINDING -> BindingGuidePreview(state, source)
+                                    PsdGuideStep.BINDING -> BindingGuidePreview(state, source, appState.keymap)
                                     PsdGuideStep.PRESET -> PresetGuidePreview(state, source)
                                     PsdGuideStep.FACE -> FaceGuidePreview(state)
                                 }
