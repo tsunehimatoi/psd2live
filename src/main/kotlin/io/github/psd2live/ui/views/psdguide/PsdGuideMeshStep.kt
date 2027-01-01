@@ -1,10 +1,9 @@
 /**
- * Mesh step UI for the PSD import guide: searchable layer list, interactive wireframe canvas,
- * and global or per-layer mesh parameter editors.
+ * Mesh step workspace entrypoints and geometry helpers: layer wireframe extraction, hit testing,
+ * split-pane preview container, and searchable layer list sidebar.
  */
 package io.github.psd2live.ui.views
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -26,13 +25,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,67 +37,42 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.PointMode
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.github.psd2live.application.WorkspacePartitionEdits
 import io.github.psd2live.application.WorkspacePsdGuide
 import io.github.psd2live.application.renderVisibleLayers
-import io.github.psd2live.core.import.Cmo3ModelImport
 import io.github.psd2live.core.LayerSpace
-import io.github.psd2live.core.MeshCoverage
-import io.github.psd2live.core.MeshResolution
 import io.github.psd2live.core.RigCanvasSupport
+import io.github.psd2live.core.import.Cmo3ModelImport
 import io.github.psd2live.core.textureLayer
 import io.github.psd2live.document.Bounds
-import io.github.psd2live.document.MeshTrace
-import io.github.psd2live.document.MeshUnits
 import io.github.psd2live.document.art.LayerRaster
 import io.github.psd2live.i18n.tr
-import io.github.psd2live.ui.components.CompactButton
-import io.github.psd2live.ui.components.CompactCheckbox
 import io.github.psd2live.ui.components.CompactIconButton
-import io.github.psd2live.ui.components.CompactNumberSpinner
 import io.github.psd2live.ui.components.CompactTextField
 import io.github.psd2live.ui.components.Divider
 import io.github.psd2live.ui.components.IconClose
 import io.github.psd2live.ui.components.IconSearch
 import io.github.psd2live.ui.components.Text
-import io.github.psd2live.ui.state.GuideOtherLayersMode
 import io.github.psd2live.ui.state.Keymap
 import io.github.psd2live.ui.state.PsdGuideState
-import io.github.psd2live.ui.state.ShortcutAction
 import io.github.psd2live.ui.theme.Corners
 import io.github.psd2live.ui.theme.LocalToolColors
 import io.github.psd2live.ui.theme.LocalToolTypography
 import io.github.psd2live.ui.theme.Spacing
 import io.github.psd2live.ui.theme.handCursor
-import io.github.psd2live.ui.utils.rgbaImageBitmap
 import io.github.psd2live.ui.utils.toImageBitmapFast
-import io.github.psd2live.ui.views.texture.BarChip
-import io.github.psd2live.ui.views.texture.BarDivider
-import io.github.psd2live.ui.views.texture.FloatingBar
 import io.github.psd2live.ui.views.texture.MenuGlide
-import io.github.psd2live.ui.views.texture.canvasChrome
 import io.github.psd2live.ui.views.texture.glideItem
-import kotlinx.coroutines.delay
-import java.util.Locale
-import kotlin.math.roundToInt
+import kotlin.math.abs
 
 /** Precomputed source-canvas wireframe geometry split by vertex/edge semantic role for one layer. */
 internal class MeshGuideLayerGeometry(
@@ -169,7 +140,7 @@ private fun pointInTriangle2D(
     x1: Float, y1: Float,
     x2: Float, y2: Float,
 ): Boolean {
-    if (kotlin.math.abs((x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0)) < 1e-8f) return false
+    if (abs((x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0)) < 1e-8f) return false
     val c0 = (x1 - x0) * (py - y0) - (y1 - y0) * (px - x0)
     val c1 = (x2 - x1) * (py - y1) - (y2 - y1) * (px - x1)
     val c2 = (x0 - x2) * (py - y2) - (y0 - y2) * (px - x2)
@@ -177,8 +148,6 @@ private fun pointInTriangle2D(
     val hasPos = (c0 > 1e-4f) || (c1 > 1e-4f) || (c2 > 1e-4f)
     return !(hasNeg && hasPos)
 }
-
-private val MeshFraming = GuideFraming(inset = 14.dp, margin = 0.42f, maxZoom = 20f)
 
 internal fun buildMeshGuideLayers(candidate: WorkspacePsdGuide.Candidate): List<MeshGuideLayerGeometry> {
     val model = candidate.model
@@ -372,57 +341,17 @@ internal fun hitTestMeshLayers(
     return chosen
 }
 
-private fun hitTestMeshLayer(
+internal fun hitTestMeshLayer(
     position: Offset,
     viewport: GuideViewport?,
     layers: List<MeshGuideLayerGeometry>,
 ): MeshGuideLayerGeometry? = hitTestMeshLayers(position, viewport, layers).firstOrNull()
-
-private fun projectSegments(edges: FloatArray, viewport: GuideViewport): List<Offset> {
-    if (edges.size < 4) return emptyList()
-    val out = ArrayList<Offset>(edges.size / 2)
-    var i = 0
-    while (i + 3 < edges.size) {
-        out.add(viewport.toCanvas(edges[i], edges[i + 1]))
-        out.add(viewport.toCanvas(edges[i + 2], edges[i + 3]))
-        i += 4
-    }
-    return out
-}
-
-private fun DrawScope.drawMeshVertexPoints(
-    vertices: FloatArray,
-    viewport: GuideViewport,
-    tone: Color,
-    radius: Float,
-    alpha: Float = 1f,
-    withHalo: Boolean = true,
-) {
-    if (vertices.size < 2) return
-    val count = vertices.size / 2
-    val pts = ArrayList<Offset>(count)
-    var i = 0
-    while (i + 1 < vertices.size) {
-        pts.add(viewport.toCanvas(vertices[i], vertices[i + 1]))
-        i += 2
-    }
-    if (withHalo) {
-        drawPoints(pts, PointMode.Points, MeshLook.Halo.copy(alpha = MeshLook.Halo.alpha * alpha), strokeWidth = (radius + MeshLook.HALO_RIM) * 2f, cap = StrokeCap.Round)
-    }
-    drawPoints(pts, PointMode.Points, tone.copy(alpha = tone.alpha * alpha), strokeWidth = radius * 2f, cap = StrokeCap.Round)
-}
-
-private fun DrawScope.drawMutedWires(segments: List<Offset>, tone: Color, width: Float, alpha: Float) {
-    if (segments.isEmpty()) return
-    drawPoints(segments, PointMode.Lines, tone.copy(alpha = tone.alpha * alpha), width)
-}
 
 /**
  * Left + Center workspace for the Mesh step:
  * - Left module: searchable layer list with real rendered layer thumbnails and hover-to-highlight sync.
  * - Center module: interactive full-canvas wireframe preview with click-to-focus, hover highlight, and pan/zoom.
  */
-@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 internal fun MeshGuidePreview(
     state: PsdGuideState,
@@ -720,710 +649,6 @@ private fun MeshGuideLayerListPanel(
                         modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(5.dp),
                     )
                 }
-            }
-        }
-    }
-}
-
-@Composable
-private fun MeshGuideCanvas(
-    state: PsdGuideState,
-    source: WorkspacePsdGuide.Candidate,
-    image: ImageBitmap,
-    layers: List<MeshGuideLayerGeometry>,
-    keymap: Keymap,
-    modifier: Modifier = Modifier,
-) {
-    val colors = LocalToolColors.current
-    val density = LocalDensity.current.density
-
-    val focusedLayer = remember(layers, state.meshFocus) {
-        state.meshFocus?.let { id -> layers.firstOrNull { it.layerId == id } }
-    }
-    val focusedLayerBitmap = remember(focusedLayer?.raster) {
-        val r = focusedLayer?.raster ?: return@remember null
-        if (r.width <= 0 || r.height <= 0) null else rgbaImageBitmap(r.width, r.height, r.rgba)
-    }
-    val hoveredLayerId = state.meshHoveredLayerId
-    val hoveredLayer = remember(hoveredLayerId, layers) {
-        hoveredLayerId?.let { id -> layers.firstOrNull { it.layerId == id } }
-    }
-    val hoveredLayerBitmap = remember(hoveredLayer?.raster, focusedLayer?.layerId) {
-        val hl = hoveredLayer ?: return@remember null
-        if (hl.layerId == focusedLayer?.layerId) return@remember null
-        val r = hl.raster
-        if (r.width <= 0 || r.height <= 0) null else rgbaImageBitmap(r.width, r.height, r.rgba)
-    }
-    val totalVertices = remember(layers) { layers.sumOf { it.vertexCount } }
-
-    var canvasOwnsHover by remember { mutableStateOf(false) }
-    val camera = rememberGuideCamera(source.model.analysis.anchors.character, MeshFraming, focusedLayer?.bounds)
-    val canvasFocus = remember { FocusRequester() }
-
-    fun runNavCommand(action: ShortcutAction): Boolean = when (action) {
-        ShortcutAction.CANCEL -> {
-            if (state.meshFocus != null) {
-                state.selectMeshLayer(null)
-                true
-            } else false
-        }
-        ShortcutAction.FRAME_VIEW -> { camera.frame(focusedLayer?.bounds); true }
-        ShortcutAction.RESET_CAMERA -> {
-            if (state.meshFocus != null) state.selectMeshLayer(null) else camera.frame(null)
-            true
-        }
-        else -> false
-    }
-
-    LaunchedEffect(focusedLayer?.layerId) { camera.frame(focusedLayer?.bounds) }
-    LaunchedEffect(focusedLayer?.bounds) { camera.follow(focusedLayer?.bounds) } // Another alpha threshold changes them.
-
-    val statusLayer = hoveredLayer ?: focusedLayer
-    val statusText = when {
-        statusLayer != null -> tr(
-            "psdGuide.mesh.status.layerDetail",
-            statusLayer.name,
-            statusLayer.boundaryVertexCount,
-            statusLayer.interiorVertexCount,
-            statusLayer.triangleCount,
-        )
-        else -> tr("psdGuide.mesh.status.clickHint", layers.size, totalVertices)
-    }
-
-    GuideCanvasFrame(modifier) {
-        Canvas(
-            modifier = Modifier
-                .fillMaxSize()
-                .guideCanvasInput(
-                    camera = camera,
-                    keymap = keymap,
-                    overTarget = hoveredLayer != null,
-                    onHover = { at ->
-                        if (at != null) {
-                            val nextHover = hitTestMeshLayer(at, camera.viewport, layers)?.layerId
-                            canvasOwnsHover = nextHover != null
-                            state.meshHoveredLayerId = nextHover
-                        } else if (canvasOwnsHover) {
-                            canvasOwnsHover = false
-                            state.meshHoveredLayerId = null
-                        }
-                    },
-                    onClick = { at ->
-                        val stack = hitTestMeshLayers(at, camera.viewport, layers).map { it.layerId }
-                        val focusedId = focusedLayer?.layerId
-                        // A second click on the only layer there clears the focus.
-                        state.selectMeshLayer(if (stack == listOf(focusedId)) null else RigCanvasSupport.nextLayer(stack, focusedId))
-                    },
-                    onCommand = { runNavCommand(it) },
-                    focus = canvasFocus,
-                ),
-        ) {
-            drawGuideChecker(
-                light = colors.checkerLight,
-                dark = colors.checkerDark,
-            )
-            val vp = camera.viewport ?: return@Canvas
-            val imgTopLeft = vp.toCanvas(0f, 0f)
-            val imgW = (image.width * vp.scale).roundToInt().coerceAtLeast(1)
-            val imgH = (image.height * vp.scale).roundToInt().coerceAtLeast(1)
-
-            clipRect {
-                val focused = focusedLayer
-                val filterQuality = if (vp.scale >= 2f) FilterQuality.None else FilterQuality.Low
-                if (focused == null) {
-                    drawImage(
-                        image = image,
-                        dstOffset = IntOffset(imgTopLeft.x.roundToInt(), imgTopLeft.y.roundToInt()),
-                        dstSize = IntSize(imgW, imgH),
-                        filterQuality = filterQuality,
-                    )
-                } else {
-                    when (state.meshOtherLayersMode) {
-                        GuideOtherLayersMode.SHOW -> {
-                            drawImage(
-                                image = image,
-                                dstOffset = IntOffset(imgTopLeft.x.roundToInt(), imgTopLeft.y.roundToInt()),
-                                dstSize = IntSize(imgW, imgH),
-                                filterQuality = filterQuality,
-                            )
-                        }
-                        GuideOtherLayersMode.DIM -> {
-                            drawImage(
-                                image = image,
-                                dstOffset = IntOffset(imgTopLeft.x.roundToInt(), imgTopLeft.y.roundToInt()),
-                                dstSize = IntSize(imgW, imgH),
-                                alpha = GUIDE_DIMMED_ALPHA,
-                                filterQuality = filterQuality,
-                            )
-                            val bmp = focusedLayerBitmap
-                            if (bmp != null) {
-                                val layerTL = vp.toCanvas(focused.rasterLeft, focused.rasterTop)
-                                val layerW = (focused.rasterWidth * vp.scale).roundToInt().coerceAtLeast(1)
-                                val layerH = (focused.rasterHeight * vp.scale).roundToInt().coerceAtLeast(1)
-                                drawImage(
-                                    image = bmp,
-                                    dstOffset = IntOffset(layerTL.x.roundToInt(), layerTL.y.roundToInt()),
-                                    dstSize = IntSize(layerW, layerH),
-                                    filterQuality = filterQuality,
-                                )
-                            }
-                        }
-                        GuideOtherLayersMode.HIDE -> {
-                            val bmp = focusedLayerBitmap
-                            if (bmp != null) {
-                                val layerTL = vp.toCanvas(focused.rasterLeft, focused.rasterTop)
-                                val layerW = (focused.rasterWidth * vp.scale).roundToInt().coerceAtLeast(1)
-                                val layerH = (focused.rasterHeight * vp.scale).roundToInt().coerceAtLeast(1)
-                                drawImage(
-                                    image = bmp,
-                                    dstOffset = IntOffset(layerTL.x.roundToInt(), layerTL.y.roundToInt()),
-                                    dstSize = IntSize(layerW, layerH),
-                                    filterQuality = filterQuality,
-                                )
-                            }
-                        }
-                    }
-                }
-
-                if (focused == null) {
-                    if (state.meshShowAllWireframes) {
-                        val drawOverviewVertices = state.meshShowVertices && totalVertices <= 5000
-                        layers.forEach { layer ->
-                            if (!layer.visible) return@forEach
-                            val isHovered = layer.layerId == hoveredLayerId
-                            drawMutedWires(projectSegments(layer.fillEdges, vp), MeshLook.FillEdge, width = 0.75f, alpha = if (isHovered) 0.45f else 0.16f)
-                            drawMeshWires(
-                                projectSegments(layer.edgeBandEdges, vp),
-                                MeshLook.EdgeBandEdge,
-                                width = if (isHovered) 1.5f else 0.95f,
-                                alpha = if (isHovered) 0.92f else 0.46f,
-                            )
-                            drawMeshWires(
-                                projectSegments(layer.boundaryEdges, vp),
-                                if (isHovered) colors.accent else if (layer.overridden) colors.highlight else MeshLook.BoundaryEdge,
-                                width = if (isHovered) 2.0f else 1.05f,
-                                alpha = if (isHovered) 0.98f else 0.52f,
-                            )
-                            drawMeshWires(projectSegments(layer.structureEdges, vp), MeshLook.StructureEdge, width = if (isHovered) 1.9f else 1.25f, alpha = if (isHovered) 0.98f else 0.70f)
-                            if (drawOverviewVertices || (isHovered && state.meshShowVertices && layer.vertexCount <= 4000)) {
-                                drawMeshVertexPoints(layer.fillVertices, vp, MeshLook.FillVertex, radius = 1.4f, alpha = if (isHovered) 0.45f else 0.25f, withHalo = false)
-                                drawMeshVertexPoints(layer.boundaryVertices, vp, MeshLook.BoundaryVertex, radius = if (isHovered) 2.4f else 1.6f)
-                                drawMeshVertexPoints(layer.structureVertices, vp, MeshLook.StructureVertex, radius = if (isHovered) 2.8f else 2.0f)
-                            }
-                        }
-                    } else if (hoveredLayer != null) {
-                        // Selection-first overview: hovering on canvas or in the left layer list highlights the layer's full mesh backbone.
-                        drawMutedWires(projectSegments(hoveredLayer.fillEdges, vp), MeshLook.FillEdge, width = 0.8f, alpha = 0.30f)
-                        drawMeshWires(projectSegments(hoveredLayer.edgeBandEdges, vp), MeshLook.EdgeBandEdge, width = 1.4f, alpha = 0.88f)
-                        drawMeshWires(projectSegments(hoveredLayer.boundaryEdges, vp), MeshLook.BoundaryEdge, width = 1.9f, alpha = 0.96f)
-                        drawMeshWires(projectSegments(hoveredLayer.structureEdges, vp), MeshLook.StructureEdge, width = 1.75f, alpha = 0.94f)
-                        if (state.meshShowVertices && hoveredLayer.vertexCount <= 4000) {
-                            drawMeshVertexPoints(hoveredLayer.boundaryVertices, vp, MeshLook.BoundaryVertex, radius = 2.2f, alpha = 0.92f)
-                            drawMeshVertexPoints(hoveredLayer.structureVertices, vp, MeshLook.StructureVertex, radius = 2.7f)
-                        }
-                    }
-                } else {
-                    if (state.meshShowAllWireframes && state.meshOtherLayersMode != GuideOtherLayersMode.HIDE) {
-                        layers.forEach { other ->
-                            if (!other.visible || other.layerId == focused.layerId) return@forEach
-                            drawMeshWires(projectSegments(other.boundaryEdges, vp), MeshLook.Structure, width = 0.85f, alpha = 0.20f)
-                        }
-                    }
-                    // Selected layer: muted ordinary fill lines/points, crisp multi-layer edge bands & outer contour, and bright green structure lines & vertices.
-                    drawMutedWires(projectSegments(focused.fillEdges, vp), MeshLook.FillEdge, width = 0.85f, alpha = 0.34f)
-                    drawMeshWires(projectSegments(focused.edgeBandEdges, vp), MeshLook.EdgeBandEdge, width = 1.35f, alpha = 0.85f)
-                    drawMeshWires(projectSegments(focused.boundaryEdges, vp), MeshLook.BoundaryEdge, width = 1.60f, alpha = 0.92f)
-                    drawMeshWires(projectSegments(focused.structureEdges, vp), MeshLook.StructureEdge, width = 1.95f, alpha = 0.98f)
-                    if (state.meshShowVertices && focused.vertexCount <= 4000) {
-                        drawMeshVertexPoints(focused.fillVertices, vp, MeshLook.FillVertex, radius = 1.6f, alpha = 0.40f, withHalo = false)
-                        drawMeshVertexPoints(focused.boundaryVertices, vp, MeshLook.BoundaryVertex, radius = 2.3f, alpha = 0.92f)
-                        drawMeshVertexPoints(focused.structureVertices, vp, MeshLook.StructureVertex, radius = 2.9f)
-                    }
-                    // Hovering another layer (from the left list or canvas) highlights it softly on top so switching targets is instant and clear.
-                    if (hoveredLayer != null && hoveredLayer.layerId != focused.layerId) {
-                        if (state.meshOtherLayersMode != GuideOtherLayersMode.SHOW) {
-                            hoveredLayerBitmap?.let { hBmp ->
-                                val hTL = vp.toCanvas(hoveredLayer.rasterLeft, hoveredLayer.rasterTop)
-                                val hW = (hoveredLayer.rasterWidth * vp.scale).roundToInt().coerceAtLeast(1)
-                                val hH = (hoveredLayer.rasterHeight * vp.scale).roundToInt().coerceAtLeast(1)
-                                drawImage(
-                                    image = hBmp,
-                                    dstOffset = IntOffset(hTL.x.roundToInt(), hTL.y.roundToInt()),
-                                    dstSize = IntSize(hW, hH),
-                                    alpha = GUIDE_HOVERED_ALPHA,
-                                    filterQuality = filterQuality,
-                                )
-                            }
-                        }
-                        drawMeshWires(projectSegments(hoveredLayer.edgeBandEdges, vp), MeshLook.EdgeBandEdge, width = 1.25f, alpha = 0.78f)
-                        drawMeshWires(projectSegments(hoveredLayer.boundaryEdges, vp), colors.accent, width = 1.8f, alpha = 0.94f)
-                        drawMeshWires(projectSegments(hoveredLayer.structureEdges, vp), MeshLook.StructureEdge, width = 1.5f, alpha = 0.82f)
-                    }
-                }
-            }
-        }
-
-        FloatingBar(
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .padding(Spacing.Margin)
-                .returnsFocusTo(canvasFocus),
-        ) {
-            BarChip(
-                label = tr("psdGuide.mesh.wireframes"),
-                selected = state.meshShowAllWireframes,
-                onClick = { state.meshShowAllWireframes = !state.meshShowAllWireframes },
-            )
-            BarChip(
-                label = tr("psdGuide.mesh.vertices"),
-                selected = state.meshShowVertices,
-                onClick = { state.meshShowVertices = !state.meshShowVertices },
-            )
-            BarDivider()
-            BarChip(
-                label = tr("psdGuide.mesh.fitView"),
-                selected = false,
-                onClick = { camera.frame(focusedLayer?.bounds) },
-            )
-            if (focusedLayer != null) {
-                BarDivider()
-                GuideOtherLayersChips(state.meshOtherLayersMode) { state.meshOtherLayersMode = it }
-                BarDivider()
-                BarChip(
-                    label = tr("psdGuide.mesh.allLayers"),
-                    selected = false,
-                    onClick = { state.selectMeshLayer(null) },
-                )
-            }
-        }
-
-        GuideStatusCapsule(
-            text = statusText,
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .padding(Spacing.Margin)
-                .canvasChrome(),
-        )
-
-        val canvasWidth by remember { derivedStateOf { camera.viewport?.canvasSize?.width ?: 0 } }
-        val showLegend = (focusedLayer != null || state.meshShowAllWireframes) &&
-            canvasWidth >= (260f * density).roundToInt()
-        if (showLegend) {
-            MeshRoleLegendCapsule(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(Spacing.Margin)
-                    .canvasChrome(),
-            )
-        }
-    }
-}
-
-@Composable
-private fun MeshRoleLegendCapsule(modifier: Modifier = Modifier) {
-    val colors = LocalToolColors.current
-    val typography = LocalToolTypography.current
-    val shape = RoundedCornerShape(Corners.Control)
-    Row(
-        modifier = modifier
-            .clip(shape)
-            .background(colors.panelElevated.copy(alpha = 0.92f), shape)
-            .border(1.dp, colors.border, shape)
-            .padding(horizontal = 8.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        MeshRoleLegendItem(MeshLook.BoundaryVertex, tr("psdGuide.mesh.legend.boundary"), typography, colors.textPrimary)
-        MeshRoleLegendItem(MeshLook.StructureVertex, tr("psdGuide.mesh.legend.structure"), typography, colors.textPrimary)
-    }
-}
-
-@Composable
-private fun MeshRoleLegendItem(
-    swatch: Color,
-    label: String,
-    typography: io.github.psd2live.ui.theme.ToolTypography,
-    textColor: Color,
-) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Box(
-            Modifier
-                .size(7.dp)
-                .clip(RoundedCornerShape(2.dp))
-                .background(swatch),
-        )
-        Text(
-            text = label,
-            style = typography.captionSmall,
-            color = textColor,
-            maxLines = 1,
-        )
-    }
-}
-
-/**
- * Right-hand parameter tuning module for the Mesh step:
- * dedicated exclusively to Global or Focused-layer mesh controls (layer selection lives in the left module).
- */
-@Composable
-internal fun MeshGuideControls(
-    state: PsdGuideState,
-    source: WorkspacePsdGuide.Candidate,
-) {
-    val guide = state.guide ?: return
-    val colors = LocalToolColors.current
-    val typography = LocalToolTypography.current
-    val layers = remember(source) { buildMeshGuideLayers(source) }
-    val focusedLayer = remember(layers, state.meshFocus) {
-        state.meshFocus?.let { id -> layers.firstOrNull { it.layerId == id } }
-    }
-    val enabled = !state.busy
-    var showHints by remember { mutableStateOf(false) }
-
-    Column(
-        modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        GuideNote(tr("psdGuide.step.mesh.desc"))
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(Spacing.Gap),
-        ) {
-            if (focusedLayer != null) {
-                GuideLayerThumbnail(
-                    raster = focusedLayer.raster,
-                    selected = true,
-                    hovered = false,
-                    size = 20.dp,
-                )
-            }
-            Text(
-                text = focusedLayer?.name ?: tr("psdGuide.mesh.scope.global"),
-                style = typography.caption.copy(fontWeight = FontWeight.SemiBold),
-                color = colors.textPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            if (focusedLayer != null) {
-                CompactButton(
-                    text = tr("psdGuide.mesh.scope.global"),
-                    onClick = { state.selectMeshLayer(null) },
-                    enabled = enabled,
-                    height = 22.dp,
-                )
-            }
-            MeshPanelInfoToggle(
-                showHints = showHints,
-                onToggle = { showHints = !showHints },
-            )
-            CompactButton(
-                text = tr("psdGuide.mesh.resetAll"),
-                onClick = state::resetAllMesh,
-                enabled = enabled && state.hasCustomMeshSettings,
-                height = 22.dp,
-            )
-        }
-
-        if (focusedLayer == null) {
-            GlobalMeshGuideEditor(
-                state = state,
-                guide = guide,
-                source = source,
-                layers = layers,
-                showHints = showHints,
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-            )
-        } else {
-            SelectedLayerMeshGuideForm(
-                state = state,
-                guide = guide,
-                source = source,
-                layer = focusedLayer,
-                showHints = showHints,
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-            )
-        }
-    }
-}
-
-@Composable
-private fun GlobalMeshGuideEditor(
-    state: PsdGuideState,
-    guide: WorkspacePsdGuide,
-    source: WorkspacePsdGuide.Candidate,
-    layers: List<MeshGuideLayerGeometry>,
-    showHints: Boolean,
-    modifier: Modifier = Modifier,
-) {
-    val colors = LocalToolColors.current
-    val typography = LocalToolTypography.current
-    val applied = remember(source) { guide.globalMeshSettings(source) }
-    var draft by remember(applied) { mutableStateOf(applied) }
-    var dragging by remember { mutableStateOf(false) }
-
-    LaunchedEffect(draft, dragging, state.busy) {
-        if (state.busy || draft == applied) return@LaunchedEffect
-        delay(if (dragging) 200L else 80L)
-        state.applyGlobalMesh(draft)
-    }
-
-    val scroll = rememberScrollState()
-    val totalVertices = remember(layers) { layers.sumOf { it.vertexCount } }
-    val totalTriangles = remember(layers) { layers.sumOf { it.triangleCount } }
-    val artSource = source.model.analysis.source
-
-    Column(
-        modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Text(
-                text = tr("psdGuide.mesh.status.total", layers.size, totalVertices, totalTriangles),
-                style = typography.captionSmall,
-                color = colors.textMuted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            if (state.meshOverrideCount > 0) {
-                GuideBadge(
-                    text = tr("psdGuide.mesh.overrideCount", state.meshOverrideCount),
-                    color = colors.highlight,
-                    background = colors.highlight.copy(alpha = 0.14f),
-                )
-            }
-        }
-
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .verticalScroll(scroll)
-                    .padding(end = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                MeshSettingsFields(
-                    settings = draft.mesh,
-                    onChange = { draft = draft.copy(mesh = it) },
-                    enabled = !state.saving,
-                    showHints = showHints,
-                    onGestureStart = { dragging = true },
-                    onGestureEnd = { dragging = false },
-                    advancedExtra = {
-                        MeshFormRow(label = tr("settings.alphaThreshold")) {
-                            CompactNumberSpinner(
-                                value = draft.alphaThreshold.toDouble(),
-                                onValueChange = { draft = draft.copy(alphaThreshold = it.toInt().coerceIn(0, 255)) },
-                                min = 0.0,
-                                max = 255.0,
-                                step = 1.0,
-                                decimals = 0,
-                                unit = tr("settings.unit.byte"),
-                                enabled = !state.saving,
-                                modifier = Modifier.weight(1f),
-                                height = 22.dp,
-                            )
-                        }
-                        if (showHints) {
-                            Text(
-                                tr("mesh.settings.alphaThresholdHint"),
-                                style = typography.caption.copy(fontSize = 9.sp),
-                                color = colors.textMuted,
-                            )
-                        }
-                        CompactCheckbox(
-                            checked = draft.alphaCoverage,
-                            onCheckedChange = { draft = draft.copy(alphaCoverage = it) },
-                            label = tr("mesh.settings.alphaCoverage"),
-                            enabled = !state.saving,
-                        )
-                        if (showHints) {
-                            Text(
-                                tr("mesh.settings.alphaCoverageHint"),
-                                style = typography.caption.copy(fontSize = 9.sp),
-                                color = colors.textMuted,
-                            )
-                        }
-                        Text(
-                            tr("mesh.settings.unitsGroup"),
-                            style = typography.caption.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Bold),
-                            color = colors.textMuted,
-                        )
-                        CompactCheckbox(
-                            checked = draft.units == MeshUnits.DOCUMENT,
-                            onCheckedChange = { draft = draft.copy(units = if (it) MeshUnits.DOCUMENT else MeshUnits.PIXELS) },
-                            label = tr("mesh.settings.unitsDocument"),
-                            enabled = !state.saving,
-                        )
-                        if (showHints || draft.units == MeshUnits.DOCUMENT) {
-                            val scale = MeshResolution.unitScale(draft.units, artSource.widthPx, artSource.heightPx)
-                            Text(
-                                if (showHints) tr("mesh.settings.unitsHint", MeshResolution.REFERENCE_SIDE.toString())
-                                else tr("mesh.settings.unitsScale", String.format(Locale.ROOT, "%.2f", scale)),
-                                style = typography.caption.copy(fontSize = 9.sp),
-                                color = colors.textMuted,
-                            )
-                        }
-                        CompactCheckbox(
-                            checked = draft.trace == MeshTrace.TEXTURE,
-                            onCheckedChange = { draft = draft.copy(trace = if (it) MeshTrace.TEXTURE else MeshTrace.CANVAS) },
-                            label = tr("mesh.settings.traceTexture"),
-                            enabled = !state.saving,
-                        )
-                        if (showHints) {
-                            Text(
-                                tr("mesh.settings.traceHint", MeshResolution.MAX_DETAIL.toInt().toString()),
-                                style = typography.caption.copy(fontSize = 9.sp),
-                                color = colors.textMuted,
-                            )
-                        }
-                    },
-                )
-            }
-            if (scroll.canScrollForward || scroll.canScrollBackward) {
-                VerticalScrollbar(
-                    adapter = rememberScrollbarAdapter(scroll),
-                    modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(6.dp),
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun SelectedLayerMeshGuideForm(
-    state: PsdGuideState,
-    guide: WorkspacePsdGuide,
-    source: WorkspacePsdGuide.Candidate,
-    layer: MeshGuideLayerGeometry,
-    showHints: Boolean,
-    modifier: Modifier = Modifier,
-) {
-    val colors = LocalToolColors.current
-    val typography = LocalToolTypography.current
-    val layerId = layer.layerId
-    val global = remember(source) { guide.globalMeshSettings(source) }
-    val applied = remember(source, layerId) { guide.layerMeshSettings(source, layerId) }
-    var draft by remember(layerId, applied) { mutableStateOf(applied) }
-    var dragging by remember { mutableStateOf(false) }
-
-    LaunchedEffect(layerId, draft, dragging, state.busy) {
-        if (state.busy || draft == applied) return@LaunchedEffect
-        delay(if (dragging) 200L else 80L)
-        state.applyLayerMesh(layerId, draft)
-    }
-
-    val scroll = rememberScrollState()
-    val uncovered = remember(source, layerId) { MeshCoverage.uncovered(source.model, layerId) }
-
-    Column(
-        modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(5.dp),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Text(
-                text = tr(
-                    "psdGuide.mesh.status.layerDetail",
-                    layer.name,
-                    layer.boundaryVertexCount,
-                    layer.interiorVertexCount,
-                    layer.triangleCount,
-                ),
-                style = typography.caption.copy(fontSize = 9.sp),
-                color = colors.textMuted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            if (layer.overridden) {
-                CompactButton(
-                    text = tr("psdGuide.mesh.resetLayer"),
-                    onClick = { state.resetLayerMesh(layerId) },
-                    enabled = !state.busy && !state.saving,
-                    height = 20.dp,
-                )
-            }
-        }
-        if (uncovered != null && uncovered >= 0.005f) {
-            Text(
-                text = tr("mesh.settings.uncovered", String.format(Locale.ROOT, "%.0f", uncovered * 100f)),
-                style = typography.caption.copy(fontSize = 9.sp),
-                color = colors.warning,
-            )
-        }
-
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .verticalScroll(scroll)
-                    .padding(end = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                MeshSettingsFields(
-                    settings = draft,
-                    onChange = { draft = it },
-                    enabled = !state.saving,
-                    showHints = showHints,
-                    onGestureStart = { dragging = true },
-                    onGestureEnd = { dragging = false },
-                    advancedExtra = {
-                        MeshFormRow(label = tr("settings.alphaThreshold")) {
-                            CompactNumberSpinner(
-                                value = (draft.alphaThreshold ?: global.alphaThreshold).toDouble(),
-                                onValueChange = { draft = draft.copy(alphaThreshold = it.toInt().coerceIn(0, 255)) },
-                                min = 0.0,
-                                max = 255.0,
-                                step = 1.0,
-                                decimals = 0,
-                                unit = tr("settings.unit.byte"),
-                                enabled = !state.saving,
-                                modifier = Modifier.weight(1f),
-                                height = 22.dp,
-                            )
-                        }
-                        if (showHints) {
-                            Text(
-                                tr("mesh.settings.alphaThresholdHint"),
-                                style = typography.caption.copy(fontSize = 9.sp),
-                                color = colors.textMuted,
-                            )
-                        }
-                        CompactCheckbox(
-                            checked = draft.alphaCoverage ?: global.alphaCoverage,
-                            onCheckedChange = { draft = draft.copy(alphaCoverage = it) },
-                            label = tr("mesh.settings.alphaCoverage"),
-                            enabled = !state.saving,
-                        )
-                        if (showHints) {
-                            Text(
-                                tr("mesh.settings.alphaCoverageHint"),
-                                style = typography.caption.copy(fontSize = 9.sp),
-                                color = colors.textMuted,
-                            )
-                        }
-                    },
-                )
-            }
-            if (scroll.canScrollForward || scroll.canScrollBackward) {
-                VerticalScrollbar(
-                    adapter = rememberScrollbarAdapter(scroll),
-                    modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(6.dp),
-                )
             }
         }
     }

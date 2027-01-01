@@ -406,6 +406,23 @@ class SingleStateArchitectureContractTest {
 			}
 		}
 
+		val splitPhaseEFiles = SourceScanCache.productKotlinFiles.filter { file ->
+			val r = rel(file)
+			r.startsWith("ui/views/psdguide/PsdGuideBinding") ||
+				r.startsWith("ui/views/psdguide/PsdGuideMesh") ||
+				r.startsWith("ui/views/workspace/DockWorkspace") ||
+				r.startsWith("ui/views/hierarchy/HistoryTree") ||
+				r.startsWith("ui/components/DrawOrderRuler") ||
+				r.startsWith("project/WorkspaceStore") ||
+				r.startsWith("application/atlas/WorkspaceTextureEdits") ||
+				r.startsWith("core/modifier/source/RigStaticSource")
+		}
+		assertTrue(splitPhaseEFiles.size >= 26, "Decomposed Phase E UI, store, atlas, and static source modules must stay split into cohesive modules")
+		for (file in splitPhaseEFiles) {
+			val lines = Files.readAllLines(file).size
+			if (lines >= 900) exceeded += "${rel(file)} has $lines lines (limit < 900)"
+		}
+
 		for (dirRel in listOf("ui/views/texture", "core/atlas")) {
 			val prefix = "$dirRel/"
 			val files = SourceScanCache.productKotlinFiles.filter { rel(it).startsWith(prefix) }
@@ -416,6 +433,42 @@ class SingleStateArchitectureContractTest {
 			}
 		}
 		assertEquals(emptyList(), exceeded, "Refactored modules must remain split within their strict DoD Gate 1/6 line budgets")
+	}
+
+	@Test
+	fun allMainKotlinFilesStayBelowGlobalLineCeiling() {
+		val globalCeilingExclusive = 1800
+		val exceeded = ArrayList<String>()
+		val roots = listOf(
+			SourceScanCache.repoRoot.resolve("src/main"),
+			SourceScanCache.repoRoot.resolve("modules"),
+		).filter { Files.isDirectory(it) }
+		var scannedCount = 0
+		for (root in roots) {
+			val isModulesRoot = root.fileName.toString() == "modules"
+			Files.walk(root).use { stream ->
+				stream.filter { Files.isRegularFile(it) && it.extension == "kt" }
+					.sorted()
+					.forEach { file ->
+						val repoRel = SourceScanCache.repoRoot.relativize(file).toString().replace('\\', '/')
+						if (repoRel.contains("/build/") || repoRel.contains("/.gradle/") || repoRel.contains("/target/")) {
+							return@forEach
+						}
+						if (isModulesRoot && !repoRel.contains("/src/main/")) return@forEach
+						scannedCount++
+						val lines = Files.readAllLines(file).size
+						if (lines >= globalCeilingExclusive) {
+							exceeded += "$repoRel has $lines lines (global ceiling < $globalCeilingExclusive)"
+						}
+					}
+			}
+		}
+		assertTrue(scannedCount >= 1000, "Expected to scan all main Kotlin files across root and modules (found $scannedCount)")
+		assertEquals(
+			emptyList(),
+			exceeded,
+			"No main Kotlin source file in src/main or modules/**/src/main may reach or exceed $globalCeilingExclusive lines",
+		)
 	}
 
 	@Test

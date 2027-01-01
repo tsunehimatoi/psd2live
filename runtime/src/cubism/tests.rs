@@ -475,74 +475,104 @@ fn unified_abi_loads_and_evaluates_cubism_moc3_and_bundles_with_full_capabilitie
     }
 }
 
+struct WasmDescWriter {
+    out: Vec<u8>,
+}
+
+impl WasmDescWriter {
+    fn new() -> Self {
+        Self { out: Vec::new() }
+    }
+
+    fn push_u8(&mut self, v: u8) {
+        self.out.push(v);
+    }
+
+    fn push_u16(&mut self, v: u16) {
+        self.out.extend_from_slice(&v.to_le_bytes());
+    }
+
+    fn push_i32(&mut self, v: i32) {
+        self.out.extend_from_slice(&v.to_le_bytes());
+    }
+
+    fn push_u32(&mut self, v: u32) {
+        self.out.extend_from_slice(&v.to_le_bytes());
+    }
+
+    fn push_f32(&mut self, v: f32) {
+        self.out.extend_from_slice(&v.to_le_bytes());
+    }
+
+    fn push_str(&mut self, s: &str) {
+        self.push_u32(s.len() as u32);
+        self.out.extend_from_slice(s.as_bytes());
+    }
+
+    fn finish(self) -> Vec<u8> {
+        self.out
+    }
+}
+
 fn build_wasm_descriptor() -> Vec<u8> {
-    let mut out = Vec::new();
-    let push_u8 = |out: &mut Vec<u8>, v: u8| out.push(v);
-    let push_u16 = |out: &mut Vec<u8>, v: u16| out.extend_from_slice(&v.to_le_bytes());
-    let push_i32 = |out: &mut Vec<u8>, v: i32| out.extend_from_slice(&v.to_le_bytes());
-    let push_u32 = |out: &mut Vec<u8>, v: u32| out.extend_from_slice(&v.to_le_bytes());
-    let push_f32 = |out: &mut Vec<u8>, v: f32| out.extend_from_slice(&v.to_le_bytes());
-    let push_str = |out: &mut Vec<u8>, s: &str| {
-        push_u32(out, s.len() as u32);
-        out.extend_from_slice(s.as_bytes());
-    };
+    let mut w = WasmDescWriter::new();
 
     // Canvas: 200x400, origin (100, 200), ppu 100
     for v in [200.0f32, 400.0, 100.0, 200.0, 100.0] {
-        push_f32(&mut out, v);
+        w.push_f32(v);
     }
     // 1 parameter: ParamAngleX [-30, 30, 0]
-    push_u32(&mut out, 1);
-    push_str(&mut out, "ParamAngleX");
-    push_i32(&mut out, 0);
-    push_f32(&mut out, -30.0);
-    push_f32(&mut out, 30.0);
-    push_f32(&mut out, 0.0);
-    push_i32(&mut out, 0);
+    w.push_u32(1);
+    w.push_str("ParamAngleX");
+    w.push_i32(0);
+    w.push_f32(-30.0);
+    w.push_f32(30.0);
+    w.push_f32(0.0);
+    w.push_i32(0);
 
     // 2 parts: PartArmA, PartArmB (both default opacity 1.0 in moc, switched by pose3.json)
-    push_u32(&mut out, 2);
+    w.push_u32(2);
     for pid in ["PartArmA", "PartArmB"] {
-        push_str(&mut out, pid);
-        push_f32(&mut out, 1.0);
-        push_i32(&mut out, -1);
-        push_i32(&mut out, -1);
+        w.push_str(pid);
+        w.push_f32(1.0);
+        w.push_i32(-1);
+        w.push_i32(-1);
     }
 
     // 2 drawables: MeshArmA (parent part 0), MeshArmB (parent part 1)
-    push_u32(&mut out, 2);
+    w.push_u32(2);
     for (m, did) in ["MeshArmA", "MeshArmB"].iter().enumerate() {
-        push_str(&mut out, did);
-        push_u8(&mut out, 4); // double-sided
-        push_u8(&mut out, 1); // visible
-        push_i32(&mut out, 0); // texture 0
-        push_i32(&mut out, (m as i32 + 1) * 100);
-        push_f32(&mut out, 1.0);
-        push_i32(&mut out, m as i32); // parent part
-        push_i32(&mut out, 0); // Normal blend
+        w.push_str(did);
+        w.push_u8(4); // double-sided
+        w.push_u8(1); // visible
+        w.push_i32(0); // texture 0
+        w.push_i32((m as i32 + 1) * 100);
+        w.push_f32(1.0);
+        w.push_i32(m as i32); // parent part
+        w.push_i32(0); // Normal blend
         for c in [1.0f32, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0] {
-            push_f32(&mut out, c);
+            w.push_f32(c);
         }
-        push_u32(&mut out, 0); // 0 masks
-        push_u32(&mut out, 3); // 3 vertices
+        w.push_u32(0); // 0 masks
+        w.push_u32(3); // 3 vertices
         for uv in [0.0f32, 0.0, 1.0, 0.0, 0.0, 1.0] {
-            push_f32(&mut out, uv);
+            w.push_f32(uv);
         }
-        push_u32(&mut out, 3); // 3 indices
+        w.push_u32(3); // 3 indices
         for idx in [0u16, 1, 2] {
-            push_u16(&mut out, idx);
+            w.push_u16(idx);
         }
     }
     // Initial positions flat (2 * 3 * 2 = 12 floats)
     for pos in [0.0f32, 0.0, 0.5, 0.0, 0.0, 0.5, 0.0, 0.0, 0.5, 0.0, 0.0, 0.5] {
-        push_f32(&mut out, pos);
+        w.push_f32(pos);
     }
     // 0 offscreens
-    push_u32(&mut out, 0);
+    w.push_u32(0);
     // render orders for 2 units
-    push_i32(&mut out, 0);
-    push_i32(&mut out, 1);
-    out
+    w.push_i32(0);
+    w.push_i32(1);
+    w.finish()
 }
 
 #[test]
@@ -658,54 +688,45 @@ fn loader_normalizes_clip_expression_hit_area_ids_blend_fallbacks_and_dynamic_hi
 
     // 2. Build descriptor where MeshArmB starts invisible at frame 0 (init_dyn_flags[1] = 0, opacity = 0)
     //    and verify that once activated dynamically, p2l_hit_test hits it and returns logical HitArea Name!
-    let mut desc = Vec::new();
-    let push_u8 = |out: &mut Vec<u8>, v: u8| out.push(v);
-    let push_u16 = |out: &mut Vec<u8>, v: u16| out.extend_from_slice(&v.to_le_bytes());
-    let push_i32 = |out: &mut Vec<u8>, v: i32| out.extend_from_slice(&v.to_le_bytes());
-    let push_u32 = |out: &mut Vec<u8>, v: u32| out.extend_from_slice(&v.to_le_bytes());
-    let push_f32 = |out: &mut Vec<u8>, v: f32| out.extend_from_slice(&v.to_le_bytes());
-    let push_str = |out: &mut Vec<u8>, s: &str| {
-        push_u32(out, s.len() as u32);
-        out.extend_from_slice(s.as_bytes());
-    };
+    let mut w = WasmDescWriter::new();
     for v in [200.0f32, 400.0, 100.0, 200.0, 100.0] {
-        push_f32(&mut desc, v);
+        w.push_f32(v);
     }
-    push_u32(&mut desc, 1);
-    push_str(&mut desc, "ParamAngleX");
-    push_i32(&mut desc, 0);
-    push_f32(&mut desc, -30.0);
-    push_f32(&mut desc, 30.0);
-    push_f32(&mut desc, 0.0);
-    push_i32(&mut desc, 0);
+    w.push_u32(1);
+    w.push_str("ParamAngleX");
+    w.push_i32(0);
+    w.push_f32(-30.0);
+    w.push_f32(30.0);
+    w.push_f32(0.0);
+    w.push_i32(0);
 
-    push_u32(&mut desc, 1);
-    push_str(&mut desc, "PartRoot");
-    push_f32(&mut desc, 1.0);
-    push_i32(&mut desc, -1);
-    push_i32(&mut desc, -1);
+    w.push_u32(1);
+    w.push_str("PartRoot");
+    w.push_f32(1.0);
+    w.push_i32(-1);
+    w.push_i32(-1);
 
-    push_u32(&mut desc, 2);
+    w.push_u32(2);
     for (m, (did, init_vis, init_op)) in [("ArtMeshBase", 1u8, 1.0f32), ("ArtMeshHiddenProp", 0u8, 0.0f32)].iter().enumerate() {
-        push_str(&mut desc, did);
-        push_u8(&mut desc, 4 | if m == 1 { CSM_BLEND_ADDITIVE } else { 0 });
-        push_u8(&mut desc, *init_vis);
-        push_i32(&mut desc, 0);
-        push_i32(&mut desc, (m as i32 + 1) * 100);
-        push_f32(&mut desc, *init_op);
-        push_i32(&mut desc, 0);
-        push_i32(&mut desc, 0); // packed == 0 -> m==1 must decode CSM_BLEND_ADDITIVE (1)!
+        w.push_str(did);
+        w.push_u8(4 | if m == 1 { CSM_BLEND_ADDITIVE } else { 0 });
+        w.push_u8(*init_vis);
+        w.push_i32(0);
+        w.push_i32((m as i32 + 1) * 100);
+        w.push_f32(*init_op);
+        w.push_i32(0);
+        w.push_i32(0); // packed == 0 -> m==1 must decode CSM_BLEND_ADDITIVE (1)!
         for c in [1.0f32, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0] {
-            push_f32(&mut desc, c);
+            w.push_f32(c);
         }
-        push_u32(&mut desc, 0);
-        push_u32(&mut desc, 3);
+        w.push_u32(0);
+        w.push_u32(3);
         for uv in [0.0f32, 0.0, 1.0, 0.0, 0.0, 1.0] {
-            push_f32(&mut desc, uv);
+            w.push_f32(uv);
         }
-        push_u32(&mut desc, 3);
+        w.push_u32(3);
         for idx in [0u16, 1, 2] {
-            push_u16(&mut desc, idx);
+            w.push_u16(idx);
         }
     }
     // Mesh 0 covers [0..0.5, 0..0.5] -> canvas x in [100..150], y in [150..200]
@@ -714,11 +735,12 @@ fn loader_normalizes_clip_expression_hit_area_ids_blend_fallbacks_and_dynamic_hi
         0.0f32, 0.0, 0.5, 0.0, 0.0, 0.5,
         -0.5, 0.0, 0.0, 0.0, -0.5, -0.5,
     ] {
-        push_f32(&mut desc, pos);
+        w.push_f32(pos);
     }
-    push_u32(&mut desc, 0);
-    push_i32(&mut desc, 0);
-    push_i32(&mut desc, 1);
+    w.push_u32(0);
+    w.push_i32(0);
+    w.push_i32(1);
+    let desc = w.finish();
 
     let manifest = br#"{
         "Version": 3,
@@ -884,67 +906,59 @@ fn prepare_inputs_passes_finite_repeating_parameters_directly_and_defaults_non_f
     // Build a minimal WASM descriptor with 2 parameters:
     //   0: ParamRepeat [-30, 30], default 5, repeat = 1
     //   1: ParamPlain  [0, 1],    default 0.5, repeat = 0
-    let mut desc = Vec::new();
-    let push_u8 = |out: &mut Vec<u8>, v: u8| out.push(v);
-    let push_u16 = |out: &mut Vec<u8>, v: u16| out.extend_from_slice(&v.to_le_bytes());
-    let push_i32 = |out: &mut Vec<u8>, v: i32| out.extend_from_slice(&v.to_le_bytes());
-    let push_u32 = |out: &mut Vec<u8>, v: u32| out.extend_from_slice(&v.to_le_bytes());
-    let push_f32 = |out: &mut Vec<u8>, v: f32| out.extend_from_slice(&v.to_le_bytes());
-    let push_str = |out: &mut Vec<u8>, s: &str| {
-        push_u32(out, s.len() as u32);
-        out.extend_from_slice(s.as_bytes());
-    };
+    let mut w = WasmDescWriter::new();
 
     for v in [200.0f32, 200.0, 100.0, 100.0, 100.0] {
-        push_f32(&mut desc, v);
+        w.push_f32(v);
     }
-    push_u32(&mut desc, 2);
-    push_str(&mut desc, "ParamRepeat");
-    push_i32(&mut desc, 0);
-    push_f32(&mut desc, -30.0);
-    push_f32(&mut desc, 30.0);
-    push_f32(&mut desc, 5.0);
-    push_i32(&mut desc, 1); // repeat = true
+    w.push_u32(2);
+    w.push_str("ParamRepeat");
+    w.push_i32(0);
+    w.push_f32(-30.0);
+    w.push_f32(30.0);
+    w.push_f32(5.0);
+    w.push_i32(1); // repeat = true
 
-    push_str(&mut desc, "ParamPlain");
-    push_i32(&mut desc, 0);
-    push_f32(&mut desc, 0.0);
-    push_f32(&mut desc, 1.0);
-    push_f32(&mut desc, 0.5);
-    push_i32(&mut desc, 0); // repeat = false
+    w.push_str("ParamPlain");
+    w.push_i32(0);
+    w.push_f32(0.0);
+    w.push_f32(1.0);
+    w.push_f32(0.5);
+    w.push_i32(0); // repeat = false
 
-    push_u32(&mut desc, 1);
-    push_str(&mut desc, "PartRoot");
-    push_f32(&mut desc, 1.0);
-    push_i32(&mut desc, -1);
-    push_i32(&mut desc, -1);
+    w.push_u32(1);
+    w.push_str("PartRoot");
+    w.push_f32(1.0);
+    w.push_i32(-1);
+    w.push_i32(-1);
 
-    push_u32(&mut desc, 1);
-    push_str(&mut desc, "Mesh0");
-    push_u8(&mut desc, 4);
-    push_u8(&mut desc, 1);
-    push_i32(&mut desc, 0);
-    push_i32(&mut desc, 500);
-    push_f32(&mut desc, 1.0);
-    push_i32(&mut desc, 0);
-    push_i32(&mut desc, 0);
+    w.push_u32(1);
+    w.push_str("Mesh0");
+    w.push_u8(4);
+    w.push_u8(1);
+    w.push_i32(0);
+    w.push_i32(500);
+    w.push_f32(1.0);
+    w.push_i32(0);
+    w.push_i32(0);
     for c in [1.0f32, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0] {
-        push_f32(&mut desc, c);
+        w.push_f32(c);
     }
-    push_u32(&mut desc, 0);
-    push_u32(&mut desc, 3);
+    w.push_u32(0);
+    w.push_u32(3);
     for uv in [0.0f32, 0.0, 1.0, 0.0, 0.0, 1.0] {
-        push_f32(&mut desc, uv);
+        w.push_f32(uv);
     }
-    push_u32(&mut desc, 3);
+    w.push_u32(3);
     for idx in [0u16, 1, 2] {
-        push_u16(&mut desc, idx);
+        w.push_u16(idx);
     }
     for pos in [0.0f32, 0.0, 0.5, 0.0, 0.0, 0.5] {
-        push_f32(&mut desc, pos);
+        w.push_f32(pos);
     }
-    push_u32(&mut desc, 0);
-    push_i32(&mut desc, 0);
+    w.push_u32(0);
+    w.push_i32(0);
+    let desc = w.finish();
 
     let moc = synthetic_moc3();
     unsafe {
