@@ -141,7 +141,11 @@ internal fun ModelPresetsSection(
 		PresetFolderRow(
 			title = tr("settings.group.rigging"),
 			summary = if (state.meshOnly) tr("export.disabled")
-			else "头: ${"%.2f".format(state.headStrength)} · 身: ${"%.2f".format(state.bodyStrength)}$mouthSummary",
+			else tr(
+				"inspector.riggingStrengthSummary",
+				"%.2f".format(state.headStrength),
+				"%.2f".format(state.bodyStrength),
+			) + mouthSummary,
 			expanded = state.strengthSubExpanded,
 			enabled = !isBusy && !state.meshOnly,
 		) { viewModel.setStrengthSubExpanded(!state.strengthSubExpanded) }

@@ -1,13 +1,29 @@
 package io.github.psd2live.testing
 
+import io.github.psd2live.i18n.AppLanguage
+import io.github.psd2live.i18n.I18n
 import java.util.Properties
 
 /** The message bundles under `i18n/`, the base (English) one first. */
 val MESSAGE_BUNDLES = listOf("Messages", "Messages_zh_CN", "Messages_ja", "Messages_ko")
 
-/** One message bundle as its file holds it, without the fallback to the base bundle the app's lookup has. */
+fun bundleLanguage(name: String): AppLanguage = when (name) {
+	"Messages" -> AppLanguage.ENGLISH
+	"Messages_zh_CN" -> AppLanguage.CHINESE
+	"Messages_ja" -> AppLanguage.JAPANESE
+	"Messages_ko" -> AppLanguage.KOREAN
+	else -> error("Unknown message bundle name: $name")
+}
+
+/**
+ * Full merged message bundle (`term.*` + `common` + `tags` + `Messages`) for the locale identified by [name],
+ * without falling back to another locale.
+ */
 fun messageBundle(name: String = "Messages"): Properties = Properties().also { props ->
-	MemoryPreferencesFactory::class.java.getResourceAsStream("/i18n/$name.properties")!!.reader(Charsets.UTF_8).use(props::load)
+	val language = bundleLanguage(name)
+	for ((k, v) in I18n.loadMergedEntries(language)) {
+		props.setProperty(k, v)
+	}
 }
 
 /**

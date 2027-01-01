@@ -248,7 +248,7 @@ internal fun TextureEnhancePage(
 
 			when (ui.stage) {
 				TextureEnhanceStage.CONFIGURE -> {
-					CompactButton(tr("action.close"), onClick = { viewModel.dismissTextureEnhance() })
+					CompactButton(tr("common.close"), onClick = { viewModel.dismissTextureEnhance() })
 					CompactButton(
 						text = tr("enhance.action.start", effectivePlan.actionableItems.size),
 						onClick = { controller.startEnhance() },

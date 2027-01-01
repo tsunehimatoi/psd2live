@@ -128,7 +128,7 @@ PSD2Live mostly uses Live2D's common terms; a few are named differently in the i
 ## Name comparison
 | Cubism | PSD2Live | Description |
 |---|---|---|
-| ArtMesh | Art mesh / layer | A PSD layer becomes an art mesh with a mesh on import |
+| ArtMesh | ArtMesh / layer | A PSD layer becomes an ArtMesh with a mesh on import |
 | Warp Deformer | Mesh deformer / Warp | Deforms children with a grid of control points |
 | Rotation Deformer | Rotation deformer / Rotation | Rotates children around an origin |
 | Parameter | Parameter | A value that drives deformation and variants |
@@ -136,7 +136,7 @@ PSD2Live mostly uses Live2D's common terms; a few are named differently in the i
 | Form | Keyform | The shape recorded at a key; interpolated between keys |
 | Blend shape | Blend shape key | Shown as a square dot in the Parameter panel; adds a shape difference on top of the base shape |
 | Glue | Glue | Points shared by two meshes |
-| Parts / Deformer palette | Hierarchy | The parent-child structure of deformers and art meshes |
+| Parts / Deformer palette | Hierarchy | The parent-child structure of deformers and ArtMeshes |
 | Model project (.cmo3) | Project (.psd2live) | `.cmo3` is only an import/export format |
 {tutorial=LIVE2D_BRIDGE}
 ## Concepts that come with automatic generation
@@ -412,8 +412,8 @@ Guides are horizontal or vertical reference lines dragged out of the rulers, for
 | Remove | Drag the guide back onto its ruler, or choose **Clear all guides** in **Canvas aids…** of the display rail; **Restore cleared guides** in the same menu brings the last cleared set back |
 | Lock | Turn on **Lock guides** in **Canvas aids…** ({key:LOCK_GUIDES}); locked guides are dashed and can be neither added nor dragged |
 | Snap | With **Snap to grid and guides** on ({key:TOGGLE_SNAP}), a point you drag lines up with a guide it comes near |
-The guides' colour is picked among the theme colours in **Canvas aids…**, so they stay visible in any theme.
-*> Unlike Cubism, locking and colour are switched in the display rail's settings menu rather than a guide dialog; with snapping and the grid on, a dragged guide also snaps to the grid lines.
+The guides' color is picked among the theme colors in **Canvas aids…**, so they stay visible in any theme.
+*> Unlike Cubism, locking and color are switched in the display rail's settings menu rather than a guide dialog; with snapping and the grid on, a dragged guide also snaps to the grid lines.
 
 @@ solo | Solo function
 Solo shows only the selected layer and temporarily hides the others, which makes it easy to check parts covered by hair or clothing.
@@ -434,14 +434,14 @@ In **Canvas aids…** of the display rail:
 |---|---|
 | Spacing | Canvas pixels between major grid lines (2–1024) |
 | Divisions | Smaller cells within each cell; 1 draws major lines only |
-| Opacity, colour | How strong the lines are and their colour, picked among the theme colours |
+| Opacity, color | How strong the lines are and their color, picked among the theme colors |
 Zoomed out, divisions that would crowd together are hidden and the major lines spread out as needed, so the grid never turns into a wash.
 ## Snapping
 With **Snap to grid and guides** on ({key:TOGGLE_SNAP}), a mesh or deformer point you drag lands on a grid line once it comes within about 6 pixels of one. The point you grabbed is what snaps, not the pointer, so the point itself sits on the line, and the rest of the selection moves by the same amount. Clicks and picking use the pointer as it is. It snaps to the grid lines visible at the current zoom. Paint and the deform brushes do not snap, so strokes are not pulled onto the lines.
 
 @@ snapshot | Snapshot Function
 @@ onion-skin | Onion Skin
-The onion skin lays the shape at neighbouring keys or frames translucently over the current view: while shaping you see the keys either side, while animating the path through the neighbouring frames. It shows on edit canvases only, is not written to the project and is never exported.
+The onion skin lays the shape at neighboring keys or frames translucently over the current view: while shaping you see the keys either side, while animating the path through the neighboring frames. It shows on edit canvases only, is not written to the project and is never exported.
 ## Showing the onion skin
 Click **Onion skin** at the right end of the animation panel's toolbar ({key:TOGGLE_ONION_SKIN}). It acts on the current edit canvas; while the current canvas is a preview canvas, on the first edit canvas. What it shows depends on the moment:
 | State | Shapes laid over |
@@ -450,7 +450,7 @@ Click **Onion skin** at the right end of the animation panel's toolbar ({key:TOG
 | No motion is open | The keys around the current value of the parameter last set in the parameters panel: the selected object's keys on it when it has any, else the whole model's |
 The onion skin button's tooltip says which of the two it is showing.
 ## Settings
-Click the arrow beside the onion skin to set how many before and after (0–5), the frame step, the opacity, and a colour each for before and after. Layers farther from the current pose are fainter.
+Click the arrow beside the onion skin to set how many before and after (0–5), the frame step, the opacity, and a color each for before and after. Layers farther from the current pose are fainter.
 *> The onion skin follows the canvas's display filters (selected only, layer visibility); it is not shown while a parameter snapshot is previewed on hover or in Paint mode.
 
 @@ multiview | Multiview
@@ -509,7 +509,7 @@ When editing a mesh deformer (Warp), sometimes you need to refine point by point
 1. Select a mesh deformer and enter Deform mode.
 2. On the mode bar choose **Vertices** ({key:PICK_OPTION_1}) or **Bezier** ({key:PICK_OPTION_2}).
 3. At the vertex level you drag each control point directly; at the Bezier level you drag only the cyan anchors and amber handles, the whole grid bends smoothly along the curve, and the fine grid fades and cannot be edited.
-When the target is not a mesh deformer, the mode bar shows no levels, and an art mesh's vertices are edited by point, edge and face as usual.
+When the target is not a mesh deformer, the mode bar shows no levels, and an ArtMesh's vertices are edited by point, edge and face as usual.
 ## Related settings
 **Bezier Division** (1–16) in the Inspector and Tool Details panels sets the segments of the Bezier level, and **Reset Bezier Control Points** returns the handles to their default positions.
 {tutorial=DEFORM_MODE}
@@ -547,7 +547,7 @@ The **Inspector** shows and edits the properties of the selected object; its con
 ## Main properties
 | Object | Properties |
 |---|---|
-| Art mesh | Name, clipping mask, draw order, opacity, multiply color, screen color, blend mode, culling, user data, vertex info |
+| ArtMesh | Name, clipping mask, draw order, opacity, multiply color, screen color, blend mode, culling, user data, vertex info |
 | Mesh deformer | Bezier division, edit level settings, deformer conversion method |
 | Rotation deformer, deform path | Their own dedicated fields (such as the path's curve, width, hardness and closed state) |
 Draw order has three entry points: the value in the Inspector, **Draw order…** in the hierarchy tree's right-click menu, and the draw-order ruler beside the hierarchy tree. They change the same property, so use whichever is handy.
@@ -555,7 +555,7 @@ Draw order has three entry points: the value in the Inspector, **Draw order…**
 *> When you modify a keyform produced by the generator, "Generated overrides" in the Inspector lists the items that cannot be merged cleanly with regeneration.
 
 @@ partspalatte | Parts palette
-Looking for the Parts palette: the hierarchy of objects is in the **Hierarchy** tree, and the recognition and variants of PSD layers are in the **Layers** panel (see [[layers-palette]]). The hierarchy tree arranges art meshes directly by the deformers' parent-child relationships, and parts are written out when you export a `.cmo3`.
+Looking for the Parts palette: the hierarchy of objects is in the **Hierarchy** tree, and the recognition and variants of PSD layers are in the **Layers** panel (see [[layers-palette]]). The hierarchy tree arranges ArtMeshes directly by the deformers' parent-child relationships, and parts are written out when you export a `.cmo3`.
 ## Hierarchy tree
 - The root node "Model Hierarchy" shows the number of deformers and layers.
 - The top bar can search deformers and layers, expand or collapse everything, and sort by model order, height, horizontal position, draw order or name.
@@ -567,7 +567,7 @@ Looking for the Parts palette: the hierarchy of objects is in the **Hierarchy** 
 {tutorial=HIERARCHY}
 
 @@ deformerpalatte | Deformer palette
-The parent-child structure of deformers is also edited in the **Hierarchy** tree; deformers and art meshes are in the same tree, so you can see at a glance who follows whom.
+The parent-child structure of deformers is also edited in the **Hierarchy** tree; deformers and ArtMeshes are in the same tree, so you can see at a glance who follows whom.
 ## Creating and adjusting deformers
 1. In the hierarchy tree select the layer or deformer to wrap in a deformer.
 2. Right-click and choose add parent mesh, child mesh or parent rotation deformer.
@@ -909,16 +909,16 @@ You can paint anywhere on the canvas. On apply, it is clipped to the layer's mes
 
 @@ parts-folder | Part
 @@ parts | About Parts
-Parts group art meshes and deformers, for organizing objects, showing or hiding them as a whole and grouping on export. In PSD2Live you normally do not create parts yourself: the generator builds "Head", "Back Hair", "Face", "Front Hair", "Head Accessories", "Extra", "Body" and other parts automatically from the recognized parts, layers are put into them by tag, and unrecognized layers go into "Body".
+Parts group ArtMeshes and deformers, for organizing objects, showing or hiding them as a whole and grouping on export. In PSD2Live you normally do not create parts yourself: the generator builds "Head", "Back Hair", "Face", "Front Hair", "Head Accessories", "Extra", "Body" and other parts automatically from the recognized parts, layers are put into them by tag, and unrecognized layers go into "Body".
 ## Where to see parts
-The **Hierarchy** tree shows the parent-child relationships of deformers and art meshes, which decide how deformation is inherited; it is not a parts tree. To see which part an art mesh belongs to, select it and look at the **Part** drop-down in the **Inspector**; for changing the assignment see [[edit-parts]].
+The **Hierarchy** tree shows the parent-child relationships of deformers and ArtMeshes, which decide how deformation is inherited; it is not a parts tree. To see which part an ArtMesh belongs to, select it and look at the **Part** drop-down in the **Inspector**; for changing the assignment see [[edit-parts]].
 {tutorial=HIERARCHY}
 *> A model imported from a CMO3 keeps its original part structure. When exporting moc3, **Export hidden parts** in the export window decides whether hidden parts are written.
 
 @@ edit-parts | Editing Parts
-Parts are built by the generator; when adjustment is needed, you can change which part an art mesh belongs to, or specify which part a deformer goes into when you create it.
-## Change the part an art mesh belongs to
-1. Select the art mesh on the canvas or in the hierarchy tree.
+Parts are built by the generator; when adjustment is needed, you can change which part an ArtMesh belongs to, or specify which part a deformer goes into when you create it.
+## Change the part an ArtMesh belongs to
+1. Select the ArtMesh on the canvas or in the hierarchy tree.
 2. In the **Part** drop-down of the **Inspector**, choose the target part, or **(None)** to move it to the top level.
 The change is recorded as one history step and can be undone.
 ## Specify the part when creating a deformer
@@ -985,10 +985,10 @@ Replacing IDs works as [[convert-id]] does: every reference follows.
 @@ offscreen-drawing | Offscreen drawing
 @@ draw-order | Draw order
 @@ draworder | About Draw Order
-Draw order decides which art mesh covers which: the larger the value, the further to the front, in the range 0–1000 with a default of 500. It is independent of the deformers' parent-child relationships, so adjusting occlusion does not affect deformation inheritance.
+Draw order decides which ArtMesh covers which: the larger the value, the further to the front, in the range 0–1000 with a default of 500. It is independent of the deformers' parent-child relationships, so adjusting occlusion does not affect deformation inheritance.
 ## Changing the draw order
 - Type it in the **Draw Order** field of the **Inspector**.
-- In the hierarchy tree, right-click an art mesh → **Draw order…** and enter a value, or **Reset to Default**.
+- In the hierarchy tree, right-click an ArtMesh → **Draw order…** and enter a value, or **Reset to Default**.
 - On the draw-order ruler beside the hierarchy tree, zoom with the wheel, drag to reorder, and double-click to enter a value.
 To see the front-to-back relationships at a glance, set the hierarchy tree's **Sort** to **Draw order (front to back)**.
 {tutorial=INSPECTOR}
@@ -997,7 +997,7 @@ To see the front-to-back relationships at a glance, set the hierarchy tree's **S
 @@ drawing-order-group | Draw order group
 @@ artmesh | ArtMesh
 @@ concept-of-artmesh | About ArtMeshes
-An ArtMesh maps a texture onto a mesh of vertices and triangles, and moving the vertices deforms the image. Each PSD layer becomes an ArtMesh on import, also called an art mesh in PSD2Live; the mesh is generated automatically at import from the layer's transparency.
+An ArtMesh maps a texture onto a mesh of vertices and triangles, and moving the vertices deforms the image. Each PSD layer becomes an ArtMesh on import, also called an ArtMesh in PSD2Live; the mesh is generated automatically at import from the layer's transparency.
 ## What a mesh consists of
 - Vertices: the points that move when deforming.
 - Edges and triangles: connect the vertices and decide how the image stretches with them.
@@ -1026,7 +1026,7 @@ When the mesh does not cover some visible pixels, the panel shows the proportion
 @@ mesh-edit-manual | Edit Mesh manually
 Where the automatic mesh is not right in a few places, change the topology directly in **Edit** mode: subdivide, connect, merge, duplicate, delete and mesh points (adding points, drawing lines). Even when the mesh already has keyforms you can modify it — the vertex references of the UVs, keyforms, blend shapes and glue are updated along with it, and every operation goes straight into the history.
 ## Entering Edit mode
-1. Select one or more art meshes.
+1. Select one or more ArtMeshes.
 2. In the mode menu choose **Edit** ({key:MODE_EDIT}); the mesh is forced to display.
 3. On the mode bar choose point / edge / face ({key:PICK_OPTION_1}–{key:PICK_OPTION_3}), which decides the elements the select tool picks.
 {tutorial=EDIT_MODE}
@@ -1037,11 +1037,11 @@ Where the automatic mesh is not right in a few places, change the topology direc
 | Connect / merge | Creates connections between the selected points, or merges the selected vertices into one point |
 | Duplicate | Duplicates the selected vertices and the faces they fully cover; the new copy becomes the selection |
 | Delete ({key:DELETE_SELECTION}) | Deletes the selection and tries to fill the gap; refused when no valid topology can result |
-| Mesh points · Points ({key:TOOL_MESH_POINT}) | Click on open canvas to add a vertex (inside a triangle, on an edge or outside the mesh), drag on open canvas to add points along the stroke at **Point spacing**, drag a vertex to move it; {kbd:Shift}+click connects from the selected vertex, {kbd:Alt}+click deletes a vertex or edge; **Mirror across centre** repeats it on the other side. The mesh tidies its own connections around new points, so they are not promised an edge between them |
+| Mesh points · Points ({key:TOOL_MESH_POINT}) | Click on open canvas to add a vertex (inside a triangle, on an edge or outside the mesh), drag on open canvas to add points along the stroke at **Point spacing**, drag a vertex to move it; {kbd:Shift}+click connects from the selected vertex, {kbd:Alt}+click deletes a vertex or edge; **Mirror across center** repeats it on the other side. The mesh tidies its own connections around new points, so they are not promised an edge between them |
 | Mesh points · Line ({key:TOOL_KNIFE}) | Click a polyline point by point; each point is joined to the last by an edge, so the mesh can fold along it (an eyelid, a mouth line, a crease). Snaps near points or edges (hold {kbd:Shift} to turn this off temporarily); {key:FINISH_PATH} finishes and {key:CANCEL} cancels |
 | Delete edges | {key:DELETE_SELECTION} in edge mode or the topology menu: an inner edge becomes the other diagonal of its quad, an outline edge removes its triangle; refused when it would break the mesh |
 | Re-triangulate | Topology menu: around the selected vertices (the whole mesh with none selected) turns slivers into more even triangles, leaving vertices and texture in place |
-When several art meshes are selected, clicking a vertex of one mesh makes it the primary mesh; a mesh-points line and edge and face selection act only on the primary mesh.
+When several ArtMeshes are selected, clicking a vertex of one mesh makes it the primary mesh; a mesh-points line and edge and face selection act only on the primary mesh.
 !> Deleting outline points changes the boundary, so check under several parameter poses after changing it. Do everyday shape pulling in Deform mode, and use Edit mode only to change topology.
 
 To join a detached tip, select an outline vertex on the tip, then {kbd:Shift}+click a facing outline vertex on another island in the same ArtMesh. **Connect** adds two triangles across the gap when there is room. **Merge** collapses the selected vertices into one. Both operations carry the existing keyforms and vertex weights onto the edited mesh.
@@ -1064,7 +1064,7 @@ A clipping mask is a containment relationship that makes an ArtMesh show only wi
 - **Hierarchy view switcher**: Use the **Hierarchy View** button in the toolbar to switch between **Native Tree** (Glues and depth splits shown in a separate drawer below), **Hybrid Tree** (inline relation badges and right-side link curves), and **Compact Grouped** (smart grouping by masks, depth splits, and Glues without changing the underlying rig).
 ## Setting in the Inspector
 1. Select the ArtMesh to be masked.
-2. In **Clip ID** in the **Inspector** specify the mask: type the ID directly (separate several with commas), click the list button **Select clipping mask from list**, or click the crosshair button **Quick link mask from canvas** and then click the mask art mesh on the canvas.
+2. In **Clip ID** in the **Inspector** specify the mask: type the ID directly (separate several with commas), click the list button **Select clipping mask from list**, or click the crosshair button **Quick link mask from canvas** and then click the mask ArtMesh on the canvas.
 One ArtMesh can be limited by several masks at once. For the opposite effect, see [[reversed-mask]].
 {tutorial=INSPECTOR}
 
@@ -1094,7 +1094,7 @@ A layer already on the canvas that has not been generated yet, or an imported im
 ## Showing by keyform
 References of different angles, such as front, side and looking up, can be stacked in one place and each shown only at its keyforms; one reference can show at several:
 1. Right-click the reference; **Pin to Keyform** at the bottom of the menu lists the parameters the model has keyforms on, in the parameter panel's shapes - a track with keyform dots for a single parameter, a 2D pad for a pair.
-2. Click a keyform dot to put a point there (filled), click it again to take it away; with several points the reference shows at any of them and hides at other poses. The grey marker is the current pose.
+2. Click a keyform dot to put a point there (filled), click it again to take it away; with several points the reference shows at any of them and hides at other poses. The gray marker is the current pose.
 3. **Unpin** clears every point, showing the reference at any pose.
 *> The **Pin to Keyform** submenu of the canvas context menu is the same panel. Pins only decide when the editor shows a reference; they are not exported.
 
@@ -1446,7 +1446,7 @@ The **Keyform** submenu of the Deform mode canvas right-click menu copies the sh
 | Paste keyform | {key:KEYFORM_PASTE} | Writes the copied shape onto the current key as moves (a mesh's from its rest, a Warp's or rotation deformer's from its default-key shape); onto the same object, or one of its kind with the same triangles (a Warp: rows and columns) under the same parent |
 | Reset to the default-key shape | {key:KEYFORM_RESET} | Puts the current key back to the shape at the parameters' defaults |
 | Reset to the mesh rest shape | — | Meshes only: puts the current key back to the undeformed mesh |
-| Interpolate from neighbouring keys of (parameter) | {key:KEYFORM_INTERPOLATE} | Remakes the current key from the keys on either side along that parameter; with several such parameters the menu lists each (blend shape parameters excepted) |
+| Interpolate from neighboring keys of (parameter) | {key:KEYFORM_INTERPOLATE} | Remakes the current key from the keys on either side along that parameter; with several such parameters the menu lists each (blend shape parameters excepted) |
 - With points selected, paste, reset and interpolate change only those points, and the menu rows show how many; a Warp at the Bezier level and a rotation deformer are always handled whole.
 - When the object binds no parameter or the parameters are between its keys, the menu says so and the shape rows are off.
 - A shape edit on keyforms a generator owns is recorded as a generated override; see [[generated-overrides]].
@@ -1839,20 +1839,20 @@ The curve view draws a track as a curve of the value over time, used to tune eas
 | Inverse stepped | Jumps to the next key's value immediately and holds it |
 *> The handle time is limited to within its segment (consistent with `AreBeziersRestricted` in `motion3.json`), so the curve shape does not change after export.
 @@ marker | Marker Function
-Markers are named, coloured times on the timeline, to line keys up with a beat, a line of dialogue or another motion.
+Markers are named, colored times on the timeline, to line keys up with a beat, a line of dialogue or another motion.
 ## Use
 | Action | How |
 |---|---|
 | Add | The marker button on the toolbar or {key:MOTION_ADD_MARKER} adds one at the playhead (on a whole frame while **Snap to Frames** is on) |
 | Move | Drag its flag on the ruler |
-| Edit | Click its flag: the playhead jumps there and its label, time, colour and **Delete Marker** open |
+| Edit | Click its flag: the playhead jumps there and its label, time, color and **Delete Marker** open |
 | Jump | {key:MOTION_PREV_MARKER} / {key:MOTION_NEXT_MARKER} go to the previous / next marker |
 Markers are kept per motion and saved with the project; they take no history step and never export: they are not `motion3.json` events (for user data see [[userdata]]).
 @@ locus-of-tracks | Track Trajectory
 The trajectory draws, on the preview canvas, the path the selected object takes through the motion: a dot for every frame and a ring at the playhead's frame, to check that a movement's arc is smooth.
 ## Use
 1. Open the motion in the animation editor and turn on **Trajectory** on its toolbar.
-2. Select one or more layers (the centre of their meshes is followed) or a deformer (a rotation deformer's pivot, a warp deformer's middle).
+2. Select one or more layers (the center of their meshes is followed) or a deformer (a rotation deformer's pivot, a warp deformer's middle).
 3. Look at the preview canvas; the path follows as you change keys or move the playhead.
 The path follows the motion's keys, frozen tracks held at their value, without physics or mouse tracking.
 @@ template-making-and-management | Animation Templates
@@ -1901,7 +1901,7 @@ All motions are written into `Motions` in `model3.json`; `Groups` gets `EyeBlink
 A looping motion (an idle, a walk, a spin) has to end where it starts, or every cycle jumps. With **Loop** on, the timeline shows the seam and mends it.
 ## See the seam
 - A band along the foot of the ruler marks the loop, from 0 to the end; outside it the cycles before and after are drawn faintly, curves and keys, so you see at once whether the seam is smooth.
-- A track whose end differs from its start shows its value in the warning colour, and the dopesheet marks the end of its row.
+- A track whose end differs from its start shows its value in the warning color, and the dopesheet marks the end of its row.
 ## Change the loop
 Drag the grip at the end on the ruler to change the loop's length, the same as the toolbar's duration; shortening it removes the keys past the end.
 ## Close the loop
@@ -1932,7 +1932,7 @@ To put a model into an application, streaming software or a game, you export emb
 1. Choose **File → Export Live2D model…** ({key:GENERATE}).
 2. Under **Formats:** tick **moc3**, **cmo3**, **can3** (writes the motions along with cmo3) and **json** (project metadata report). With **Mesh Only** ticked, only the mesh is exported, without motions or physics.
 3. In **SDK target** choose the runtime version (from Cubism 3.0 to the latest). When the chosen version does not support features already used in the model, the window lists what will be downgraded.
-4. Adjust the **MOC3 bake options** as needed: Export hidden parts, Export hidden art meshes, Export guide image parts, Include physics3.json, Include cdi3.json, Include userdata3.json, and **Pixels / unit** (automatic by canvas width by default).
+4. Adjust the **MOC3 bake options** as needed: Export hidden parts, Export hidden ArtMeshes, Export guide image parts, Include physics3.json, Include cdi3.json, Include userdata3.json, and **Pixels / unit** (automatic by canvas width by default).
 5. Choose an **Output folder** and click **Generate & Export**.
 {tutorial=BASIC}
 ## Output files

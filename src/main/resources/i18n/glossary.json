@@ -1,0 +1,467 @@
+{
+  "version": 1,
+  "description": "Single source of truth for PSD2Live core terminology across UI, manuals, docs, and lint gates.",
+  "terms": [
+    {
+      "id": "art_mesh",
+      "en": {
+        "canonical": "ArtMesh",
+        "plural": "ArtMeshes",
+        "forbidden": ["art mesh", "art meshes", "Art Mesh", "Art Meshes"]
+      },
+      "zh": {
+        "canonical": "画元",
+        "forbidden": ["艺术网格", "绘制网格"]
+      },
+      "ja": {
+        "canonical": "アートメッシュ",
+        "forbidden": []
+      },
+      "ko": {
+        "canonical": "아트메시",
+        "forbidden": []
+      }
+    },
+    {
+      "id": "layer",
+      "en": {
+        "canonical": "Layer",
+        "plural": "Layers",
+        "forbidden": []
+      },
+      "zh": {
+        "canonical": "图层",
+        "forbidden": []
+      },
+      "ja": {
+        "canonical": "レイヤー",
+        "forbidden": []
+      },
+      "ko": {
+        "canonical": "레이어",
+        "forbidden": []
+      }
+    },
+    {
+      "id": "material",
+      "en": {
+        "canonical": "Material",
+        "plural": "Materials",
+        "forbidden": []
+      },
+      "zh": {
+        "canonical": "素材",
+        "forbidden": []
+      },
+      "ja": {
+        "canonical": "素材",
+        "forbidden": []
+      },
+      "ko": {
+        "canonical": "소재",
+        "forbidden": []
+      }
+    },
+    {
+      "id": "warp_deformer",
+      "en": {
+        "canonical": "Warp Deformer",
+        "plural": "Warp Deformers",
+        "short": "Warp",
+        "forbidden": ["Deformer Warp"]
+      },
+      "zh": {
+        "canonical": "曲面变形器",
+        "short": "曲面",
+        "forbidden": ["网格变形器", "弯曲变形器", "变形器 Warp", "创建 Warp"]
+      },
+      "ja": {
+        "canonical": "ワープデフォーマ",
+        "short": "ワープ",
+        "forbidden": ["デフォーマ Warp", "Warp作成"]
+      },
+      "ko": {
+        "canonical": "워프 디포머",
+        "short": "워프",
+        "forbidden": []
+      }
+    },
+    {
+      "id": "rotation_deformer",
+      "en": {
+        "canonical": "Rotation Deformer",
+        "plural": "Rotation Deformers",
+        "short": "Rotation",
+        "forbidden": []
+      },
+      "zh": {
+        "canonical": "旋转变形器",
+        "short": "旋转",
+        "forbidden": ["旋转变形器 Rotation"]
+      },
+      "ja": {
+        "canonical": "回転デフォーマ",
+        "short": "回転",
+        "forbidden": ["回転デフォーマ Rotation"]
+      },
+      "ko": {
+        "canonical": "회전 디포머",
+        "short": "회전",
+        "forbidden": []
+      }
+    },
+    {
+      "id": "deform_path",
+      "en": {
+        "canonical": "Deform Path",
+        "plural": "Deform Paths",
+        "forbidden": []
+      },
+      "zh": {
+        "canonical": "变形路径",
+        "forbidden": ["变形路径 Path"]
+      },
+      "ja": {
+        "canonical": "変形パス",
+        "forbidden": ["変形パス Path"]
+      },
+      "ko": {
+        "canonical": "변형 패스",
+        "forbidden": []
+      }
+    },
+    {
+      "id": "part",
+      "en": {
+        "canonical": "Part",
+        "plural": "Parts",
+        "forbidden": []
+      },
+      "zh": {
+        "canonical": "部件",
+        "forbidden": ["零件"]
+      },
+      "ja": {
+        "canonical": "パーツ",
+        "forbidden": []
+      },
+      "ko": {
+        "canonical": "파츠",
+        "forbidden": []
+      }
+    },
+    {
+      "id": "parameter",
+      "en": {
+        "canonical": "Parameter",
+        "plural": "Parameters",
+        "forbidden": []
+      },
+      "zh": {
+        "canonical": "参数",
+        "forbidden": []
+      },
+      "ja": {
+        "canonical": "パラメータ",
+        "forbidden": []
+      },
+      "ko": {
+        "canonical": "파라미터",
+        "forbidden": []
+      }
+    },
+    {
+      "id": "keyform",
+      "en": {
+        "canonical": "Keyform",
+        "plural": "Keyforms",
+        "forbidden": []
+      },
+      "zh": {
+        "canonical": "关键形",
+        "forbidden": []
+      },
+      "ja": {
+        "canonical": "キーフォーム",
+        "forbidden": []
+      },
+      "ko": {
+        "canonical": "키폼",
+        "forbidden": []
+      }
+    },
+    {
+      "id": "keyframe",
+      "en": {
+        "canonical": "Keyframe",
+        "plural": "Keyframes",
+        "forbidden": []
+      },
+      "zh": {
+        "canonical": "关键帧",
+        "forbidden": []
+      },
+      "ja": {
+        "canonical": "キーフレーム",
+        "forbidden": []
+      },
+      "ko": {
+        "canonical": "키프레임",
+        "forbidden": []
+      }
+    },
+    {
+      "id": "blend_shape",
+      "en": {
+        "canonical": "Blend Shape",
+        "plural": "Blend Shapes",
+        "forbidden": []
+      },
+      "zh": {
+        "canonical": "融合变形",
+        "forbidden": []
+      },
+      "ja": {
+        "canonical": "ブレンドシェイプ",
+        "forbidden": []
+      },
+      "ko": {
+        "canonical": "블렌드 셰이프",
+        "forbidden": []
+      }
+    },
+    {
+      "id": "texture_atlas",
+      "en": {
+        "canonical": "Texture Atlas",
+        "plural": "Texture Atlases",
+        "short": "Atlas",
+        "forbidden": []
+      },
+      "zh": {
+        "canonical": "纹理集",
+        "forbidden": ["贴图图集"]
+      },
+      "ja": {
+        "canonical": "テクスチャアトラス",
+        "short": "アトラス",
+        "forbidden": []
+      },
+      "ko": {
+        "canonical": "텍스처 아틀라스",
+        "short": "아틀라스",
+        "forbidden": []
+      }
+    },
+    {
+      "id": "glue",
+      "en": {
+        "canonical": "Glue",
+        "forbidden": []
+      },
+      "zh": {
+        "canonical": "胶水",
+        "forbidden": ["Glue 胶合", "黏合"]
+      },
+      "ja": {
+        "canonical": "グルー",
+        "forbidden": []
+      },
+      "ko": {
+        "canonical": "글루",
+        "forbidden": []
+      }
+    },
+    {
+      "id": "clipping_mask",
+      "en": {
+        "canonical": "Clipping Mask",
+        "plural": "Clipping Masks",
+        "forbidden": []
+      },
+      "zh": {
+        "canonical": "剪贴蒙版",
+        "forbidden": ["裁切蒙版", "裁剪蒙版"]
+      },
+      "ja": {
+        "canonical": "クリッピングマスク",
+        "forbidden": []
+      },
+      "ko": {
+        "canonical": "클리핑 마스크",
+        "forbidden": []
+      }
+    },
+    {
+      "id": "clipping_id",
+      "en": {
+        "canonical": "Clipping ID",
+        "forbidden": ["Clip ID"]
+      },
+      "zh": {
+        "canonical": "剪切 ID",
+        "forbidden": ["剪贴ID"]
+      },
+      "ja": {
+        "canonical": "クリッピング ID",
+        "forbidden": []
+      },
+      "ko": {
+        "canonical": "클리핑 ID",
+        "forbidden": []
+      }
+    },
+    {
+      "id": "inverted_mask",
+      "en": {
+        "canonical": "Inverted Mask",
+        "forbidden": ["Reversed mask", "Reversed Mask"]
+      },
+      "zh": {
+        "canonical": "反转蒙版",
+        "forbidden": ["反选蒙版"]
+      },
+      "ja": {
+        "canonical": "反転マスク",
+        "forbidden": []
+      },
+      "ko": {
+        "canonical": "반전 마스크",
+        "forbidden": []
+      }
+    },
+    {
+      "id": "hit_area",
+      "en": {
+        "canonical": "Hit Area",
+        "plural": "Hit Areas",
+        "forbidden": []
+      },
+      "zh": {
+        "canonical": "判定区域",
+        "forbidden": ["碰撞区域"]
+      },
+      "ja": {
+        "canonical": "当たり判定",
+        "forbidden": []
+      },
+      "ko": {
+        "canonical": "히트 영역",
+        "forbidden": []
+      }
+    },
+    {
+      "id": "draw_order",
+      "en": {
+        "canonical": "Draw Order",
+        "forbidden": []
+      },
+      "zh": {
+        "canonical": "绘制顺序",
+        "forbidden": ["渲染顺序", "层序", "Z序"]
+      },
+      "ja": {
+        "canonical": "描画順",
+        "forbidden": []
+      },
+      "ko": {
+        "canonical": "그리기 순서",
+        "forbidden": []
+      }
+    },
+    {
+      "id": "modifier",
+      "en": {
+        "canonical": "Modifier",
+        "plural": "Modifiers",
+        "forbidden": []
+      },
+      "zh": {
+        "canonical": "修改器",
+        "forbidden": []
+      },
+      "ja": {
+        "canonical": "モディファイア",
+        "forbidden": []
+      },
+      "ko": {
+        "canonical": "모디파이어",
+        "forbidden": []
+      }
+    },
+    {
+      "id": "preset",
+      "en": {
+        "canonical": "Preset",
+        "plural": "Presets",
+        "forbidden": []
+      },
+      "zh": {
+        "canonical": "预设",
+        "forbidden": ["预置"]
+      },
+      "ja": {
+        "canonical": "プリセット",
+        "forbidden": []
+      },
+      "ko": {
+        "canonical": "프리셋",
+        "forbidden": []
+      }
+    },
+    {
+      "id": "vertex",
+      "en": {
+        "canonical": "Vertex",
+        "plural": "Vertices",
+        "forbidden": []
+      },
+      "zh": {
+        "canonical": "顶点",
+        "forbidden": ["全选控制点", "反选当前选区"]
+      },
+      "ja": {
+        "canonical": "頂点",
+        "forbidden": []
+      },
+      "ko": {
+        "canonical": "정점",
+        "forbidden": []
+      }
+    }
+  ],
+  "styleRules": {
+    "en": {
+      "forbiddenWholeWords": [
+        "colour", "colours", "coloured", "colouring",
+        "centre", "centres", "centred",
+        "organise", "organised", "organising", "organisation",
+        "recognise", "recognised", "recognising",
+        "neighbour", "neighbours", "neighbouring",
+        "grey", "behaviour", "behaviours", "modelling"
+      ]
+    },
+    "zh": {
+      "forbiddenSubstrings": [
+        "全选控制点",
+        "反选当前选区",
+        "骨骼 Skeleton",
+        "动作 (Motions)",
+        "Glue 胶合",
+        "黏合"
+      ]
+    },
+    "ja": {
+      "forbiddenSubstrings": [
+        "ペースト",
+        "デフォーマ Warp",
+        "Warp作成"
+      ]
+    },
+    "ko": {
+      "forbiddenSubstrings": [
+        "이름 바꾸기"
+      ]
+    }
+  }
+}

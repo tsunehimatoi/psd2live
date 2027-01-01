@@ -3,18 +3,18 @@ package io.github.psd2live.i18n
 import io.github.psd2live.util.AppPreferences
 import java.text.MessageFormat
 import java.util.Locale
-import java.util.MissingResourceException
-import java.util.ResourceBundle
+import java.util.Properties
 
 enum class AppLanguage(
 	val tag: String,
 	val locale: Locale,
 	val displayNameKey: String,
+	val bundleSuffix: String,
 ) {
-	CHINESE("zh", Locale.SIMPLIFIED_CHINESE, "language.chinese"),
-	ENGLISH("en", Locale.ENGLISH, "language.english"),
-	JAPANESE("ja", Locale.JAPANESE, "language.japanese"),
-	KOREAN("ko", Locale.KOREAN, "language.korean");
+	CHINESE("zh", Locale.SIMPLIFIED_CHINESE, "language.chinese", "_zh_CN"),
+	ENGLISH("en", Locale.ENGLISH, "language.english", ""),
+	JAPANESE("ja", Locale.JAPANESE, "language.japanese", "_ja"),
+	KOREAN("ko", Locale.KOREAN, "language.korean", "_ko");
 
 	companion object {
 		fun fromTag(tag: String?): AppLanguage? {
@@ -26,49 +26,89 @@ enum class AppLanguage(
 	}
 }
 
-/** Application-wide translations shared by Swing, CLI, and pipeline diagnostics. */
+/**
+ * Application-wide translations shared by UI, CLI, and pipeline diagnostics.
+ *
+ * Composes layered domain bundles (`common`, `tags`, `Messages`) together with canonical `term.*`
+ * entries from `/i18n/glossary.json`, and expands `{term:<id>}` references before `MessageFormat`.
+ */
 object I18n {
-	private const val BUNDLE_NAME = "i18n.Messages"
+	val DOMAIN_BUNDLES: List<String> = listOf("common", "tags", "Messages")
 	private const val PREFERENCE_KEY = "language"
+	private val TERM_PLACEHOLDER = Regex("""\{term:([a-z0-9_.]+)\}""")
 	private val preferences by lazy { AppPreferences.userNodeForPackage(I18n::class.java) }
 
-	private data class State(val language: AppLanguage, val bundle: ResourceBundle)
+	private data class State(val language: AppLanguage, val entries: Map<String, String>)
 
 	@Volatile
-	private var state: State = preferredLanguage().let { State(it, loadBundle(it)) }
+	private var state: State = preferredLanguage().let { State(it, loadMergedEntries(it)) }
 
 	val currentLanguage: AppLanguage get() = state.language
 	val supportedLanguages: List<AppLanguage> get() = AppLanguage.entries
 
 	@Synchronized
 	fun setLanguage(value: AppLanguage, persist: Boolean = true) {
-		if (value != state.language) state = State(value, loadBundle(value))
+		if (value != state.language) state = State(value, loadMergedEntries(value))
 		if (persist) runCatching { preferences.put(PREFERENCE_KEY, value.tag) }
 	}
 
 	fun text(key: String, vararg arguments: Any?): String {
 		val snapshot = state
-		val pattern = try {
-			snapshot.bundle.getString(key)
-		} catch (_: MissingResourceException) {
-			return "!$key!"
-		}
+		val pattern = snapshot.entries[key] ?: return "!$key!"
 		return if (arguments.isEmpty()) pattern else MessageFormat(pattern, snapshot.language.locale).format(arguments)
 	}
 
-	fun hasKey(key: String): Boolean = state.bundle.containsKey(key)
+	fun term(id: String): String = text("term.$id")
+
+	fun hasKey(key: String): Boolean = state.entries.containsKey(key)
+
+	/** Loads one domain properties file (e.g. `common`, `tags`, `Messages`) for [language] without fallback. */
+	fun loadDomainProperties(domain: String, language: AppLanguage): Properties {
+		val path = "/i18n/$domain${language.bundleSuffix}.properties"
+		val stream = requireNotNull(I18n::class.java.getResourceAsStream(path)) {
+			"Missing i18n resource: $path"
+		}
+		return Properties().also { props ->
+			stream.reader(Charsets.UTF_8).use(props::load)
+		}
+	}
+
+	/** Loads the merged dictionary (`term.*` from glossary + all [DOMAIN_BUNDLES]) with `{term:...}` expanded. */
+	fun loadMergedEntries(language: AppLanguage): Map<String, String> {
+		val raw = LinkedHashMap<String, String>()
+		raw.putAll(I18nGlossary.termEntries(language))
+		for (domain in DOMAIN_BUNDLES) {
+			val props = loadDomainProperties(domain, language)
+			for (name in props.stringPropertyNames()) {
+				raw[name] = props.getProperty(name)
+			}
+		}
+		val expanded = LinkedHashMap<String, String>(raw.size)
+		for ((k, v) in raw) {
+			expanded[k] = expandTermReferences(v, raw)
+		}
+		return expanded
+	}
+
+	private fun expandTermReferences(value: String, dict: Map<String, String>): String {
+		if (!value.contains("{term:")) return value
+		var current = value
+		repeat(2) {
+			if (!current.contains("{term:")) return current
+			current = TERM_PLACEHOLDER.replace(current) { match ->
+				val termId = match.groupValues[1]
+				dict["term.$termId"] ?: match.value
+			}
+		}
+		return current
+	}
 
 	private fun preferredLanguage(): AppLanguage {
 		val saved = runCatching { preferences.get(PREFERENCE_KEY, null) }.getOrNull()
 		return AppLanguage.fromTag(saved) ?: AppLanguage.fromLocale(Locale.getDefault())
 	}
-
-	private fun loadBundle(language: AppLanguage): ResourceBundle =
-		ResourceBundle.getBundle(BUNDLE_NAME, language.locale, UTF8Control)
-
-	private object UTF8Control : ResourceBundle.Control() {
-		override fun getFallbackLocale(baseName: String, locale: Locale): Locale? = null
-	}
 }
 
 fun tr(key: String, vararg arguments: Any?): String = I18n.text(key, *arguments)
+
+fun term(id: String): String = I18n.term(id)

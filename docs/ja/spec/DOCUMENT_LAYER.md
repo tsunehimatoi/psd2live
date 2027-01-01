@@ -66,7 +66,7 @@ PSD2Live はプロジェクトを「意図＋ユーザーオーバーライド�
 ## 生成結果オーバーライド
 
 - **捕捉規則**：編集対象キーフォームの座標に既定値から外れたジェネレータ所有パラメータが含まれる場合、コミット時に `GeneratedOverrides.capture` が `generated_override` に書き換えます（キャンバスジオメトリ、ベジェ、回転補正、キーフォーム `set`、チャンネルキーフォームに対応）。既定値での編集は静止形状に作用するため通常ログとして記録されます。
-- **書き換え非対応の操作**：子の位置保持編集、生成グリッド点をまたぐコピー/ペースト、ジェネレータ軸上のキー追加/削除はオーバーライドとして表現できないため、記録時に `GeneratedOverrides.ownedWrites` が拒否します。
+- **書き換え非対応の操作**：子の位置保持編集、生成グリッド点をまたぐコピー/貼り付け、ジェネレータ軸上のキー追加/削除はオーバーライドとして表現できないため、記録時に `GeneratedOverrides.ownedWrites` が拒否します。
 - **パラメータの取り込み**：別オブジェクトで生成パラメータを使う場合、`GeneratedParameterAdoption` がまず現在定義でそのパラメータをログに作成し、以降ドキュメント所有としてジェネレータが流用します。
 - **問題報告**：リプレイ時に未適用となったオーバーライドは `GeneratedOverrideIssue`（`conflict` または `orphaned`、理由は `missing_keyform` / `shape_mismatch` / `superseded`）として記録され、`GeneratedOverrideQuality`（バージョン 4、ドメイン `overrides`）により構造化所見（`GENERATED_OVERRIDE_CONFLICT`、`GENERATED_OVERRIDE_ORPHANED`、`SUPERSEDED_ENTRY_SKIPPED`、`SEE_THROUGH_DROPPED`）へ変換され、インスペクタと `workspace_inspect` の `quality.overrides` に表示されます。
 

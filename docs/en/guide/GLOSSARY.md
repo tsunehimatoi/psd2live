@@ -8,18 +8,21 @@ This glossary defines the core concepts used across the PSD2Live UI, documentati
 
 | Term | Alias / Identifier | Meaning |
 | --- | --- | --- |
-| **ArtMesh** | Mesh | A 2D triangle mesh bound to a texture atlas region—the fundamental deformable drawing unit. |
-| **Warp Deformer** | Warp | A 2D lattice deformer that smoothly bends child objects such as faces, hair, and clothing. |
+| **ArtMesh** | Mesh | A 2D triangle mesh bound to a Texture Atlas region—the fundamental deformable drawing unit. |
+| **Layer** | Layer | A source artwork layer from PSD or the canvas carrying semantic tags, visibility, and paint pixels; generates its ArtMesh. |
+| **Warp Deformer** | Warp | A 2D lattice deformer with Bezier controls that smoothly bends child objects such as faces, hair, and clothing. |
 | **Rotation Deformer** | Rotation | A rigid pivot-based deformer controlling translation, rotation, and scale for joints (head, torso, limbs). |
+| **Deform Path** | Path | A curve-based deformer that bends an ArtMesh along control handles, suited to strands and ribbons. |
 | **Part** | Part | A logical hierarchy folder that groups objects and controls group opacity without deforming geometry. |
 | **Parameter / Axis** | Parameter | A numeric channel driving rig deformation (e.g., `ParamAngleX`, `ParamEyeLOpen`) with min, default, and max bounds. |
 | **Keyform** | Keyform | A saved deformed shape of a rig object at a specific parameter value (or parameter combination). **Distinct from timeline Keyframes.** |
 | **Keyframe** | Keyframe | A parameter value sample at a specific timestamp on an animation timeline (Motion Clip). |
 | **Blend Shape** | Blend Shape | An additive delta parameter channel layered on top of base deformation without combinatorial keyform explosion. |
+| **Texture Atlas** | Atlas | Packed texture pages holding rasterized ArtMesh image regions for rendering and export. |
 | **Glue** | Glue | A weighted boundary bond between two ArtMeshes that prevents seams or gaps when bending or opening mouths. |
 | **Draw Order** | Draw Order | An integer depth ordering for ArtMeshes (higher draws in front); can vary with parameters. |
-| **Clipping / Inverted Mask** | Clipping Mask | Restricts an ArtMesh to render inside (or outside, when inverted) one or more mask meshes (e.g., iris clipped to sclera). |
-| **Hit Area** | Hit Area | A mesh region exposed to host apps (games, VTuber trackers) for pointer hit-testing. |
+| **Clipping Mask / Clipping ID / Inverted Mask** | Clipping Mask | Restricts an ArtMesh to render inside (or outside, when inverted) one or more mask ArtMeshes referenced by Clipping ID (e.g., iris clipped to sclera). |
+| **Hit Area** | Hit Area | An ArtMesh region exposed to host apps (games, VTuber trackers) for pointer hit-testing. |
 
 ---
 

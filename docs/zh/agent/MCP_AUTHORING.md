@@ -81,7 +81,7 @@ MCP 端点将「**工具暴露形态（Shape）**」与「**能力范围（Scope
 ### 3.3 原子批量与试运行
 
 - **`workspace_apply_edits`**：在单个 `state` 上按顺序执行 `1–128` 项标记为 `batchable: true` 的文档操作。成员 `request` 只填业务字段（不重复 `state`/`project_id`/`request_id`）。后项基于前项候选模型求值，全部成功才通过 CAS 提交**一个**历史节点；任一项失败或取消整批不生效。结果返回 `changed`（新建/变更对象的 `kind:id` 句柄）。
-- **`workspace_preview_edits`**：只读后台试运行 `1–128` 项几何作者操作，执行与正式提交相同的候选重建与几何安全检查，返回 `dry_run: true`、`revision`、`candidate_revision`、`would_change`、`would_commit`、`changed` 与 `diagnostics`，不发布任何状态或历史。创建 Warp / Rotation / Glue 时须显式指定 `id` 以便复现候选修订。
+- **`workspace_preview_edits`**：只读后台试运行 `1–128` 项几何作者操作，执行与正式提交相同的候选重建与几何安全检查，返回 `dry_run: true`、`revision`、`candidate_revision`、`would_change`、`would_commit`、`changed` 与 `diagnostics`，不发布任何状态或历史。创建曲面变形器 / Rotation / Glue 时须显式指定 `id` 以便复现候选修订。
 - **`workspace_preview_regeneration`**：只读后台试运行会触发再生成的文档操作（`settings_update`、`layer_classify`、`source_split_*`、`rig_update_generation`、`modifier_*` 等；资源图层操作除外），返回预计写入的固化点 `checkpoints`（含合并问题 `issues`）、增删对象句柄 `added`/`removed`，显式修改器栈工程另返回 `modifiers` 候选报告。
 
 ### 3.4 几何安全检查与生成复制件规则

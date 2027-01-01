@@ -159,11 +159,11 @@ enum class ShortcutAction(
     PICK_OPTION_5(ShortcutCategory.CANVAS_TOOLS, "shortcut.pickOption"),
 
     // Canvas editing
-    SELECT_ALL(ShortcutCategory.CANVAS_EDIT, "shortcut.selectAll"),
-    INVERT_SELECTION(ShortcutCategory.CANVAS_EDIT, "help.shortcuts.invertSelection"),
+    SELECT_ALL(ShortcutCategory.CANVAS_EDIT, "common.selectAll"),
+    INVERT_SELECTION(ShortcutCategory.CANVAS_EDIT, "common.invertSelection"),
     SELECTION_STYLE_BOX(ShortcutCategory.CANVAS_EDIT, "shortcut.selectionBox"),
     SELECTION_STYLE_LASSO(ShortcutCategory.CANVAS_EDIT, "shortcut.selectionLasso"),
-    SELECT_LINKED(ShortcutCategory.CANVAS_EDIT, "shortcut.selectLinked"),
+    SELECT_LINKED(ShortcutCategory.CANVAS_EDIT, "common.selectLinked"),
     MIRROR_KEYFORM(ShortcutCategory.CANVAS_EDIT, "shortcut.mirrorKeyform"),
     // Deform's keyform tools.
     KEYFORM_COPY(ShortcutCategory.CANVAS_EDIT, "shortcut.keyformCopy"),

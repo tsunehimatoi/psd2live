@@ -592,13 +592,13 @@ private fun createAction(id: String, labelKey: String, icon: OptionIcon, kind: C
     }, icon, place = OptionPlace.MENU)
 
 private fun MutableList<ToolOption>.addSelectionActions(objectMode: Boolean, mesh: Boolean = false) {
-    add(SectionOption("selection", "editor.selectionMode", OptionPlace.MENU, submenu = true, icon = OptionIcon.SELECTION))
-    add(ActionOption("selection.all", "shortcut.selectAll", { it.editable }, { it.selectAll(invert = false) }, OptionIcon.SELECT_ALL,
+    add(SectionOption("selection", "common.selection", OptionPlace.MENU, submenu = true, icon = OptionIcon.SELECTION))
+    add(ActionOption("selection.all", "common.selectAll", { it.editable }, { it.selectAll(invert = false) }, OptionIcon.SELECT_ALL,
         place = OptionPlace.MENU))
-    add(ActionOption("selection.invert", "help.shortcuts.invertSelection", { it.editable }, { it.selectAll(invert = true) }, OptionIcon.INVERT,
+    add(ActionOption("selection.invert", "common.invertSelection", { it.editable }, { it.selectAll(invert = true) }, OptionIcon.INVERT,
         place = OptionPlace.MENU))
     if (!objectMode) {
-        add(ActionOption("selection.linked", "shortcut.selectLinked", { it.editable && it.vertices.isNotEmpty() }, { it.selectLinked() },
+        add(ActionOption("selection.linked", "common.selectLinked", { it.editable && it.vertices.isNotEmpty() }, { it.selectLinked() },
             OptionIcon.LINKED, place = OptionPlace.MENU))
     }
     if (mesh) {
@@ -607,7 +607,7 @@ private fun MutableList<ToolOption>.addSelectionActions(objectMode: Boolean, mes
         add(ActionOption("selection.inner", "editor.selectInner", { it.editable }, { it.selectOutline(inner = true) }, OptionIcon.SELECTION,
             place = OptionPlace.MENU))
     }
-    add(ActionOption("selection.none", "editor.deselect",
+    add(ActionOption("selection.none", "common.deselect",
         { if (objectMode) it.objects.isNotEmpty() else it.vertices.isNotEmpty() },
         { e ->
             if (objectMode) e.objects = emptySet()
@@ -1041,7 +1041,7 @@ private fun MutableList<ToolOption>.addPaint(editor: CanvasEditor) {
     // The selection's commands folded into one submenu so the Paint context menu stays compact.
     add(SectionOption("paint.selection", "editor.paintSelect.section", OptionPlace.MENU, submenu = true, icon = OptionIcon.SELECTION, alwaysFolds = true))
     val session: (CanvasEditor) -> Boolean = { it.paintSession != null }
-    add(ActionOption("paint.selectAll", "shortcut.selectAll", session, { it.selectAllPaint() }, OptionIcon.SELECT_ALL, place = OptionPlace.MENU))
+    add(ActionOption("paint.selectAll", "common.selectAll", session, { it.selectAllPaint() }, OptionIcon.SELECT_ALL, place = OptionPlace.MENU))
     add(ActionOption("paint.deselect", "editor.paintSelect.deselect", { it.paintHasSelection }, { it.deselectPaint() }, OptionIcon.DESELECT,
         place = OptionPlace.MENU))
     add(ActionOption("paint.invert", "editor.paintSelect.invert", { it.paintHasSelection }, { it.invertPaintSelection() }, OptionIcon.INVERT,
