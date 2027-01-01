@@ -1,3 +1,4 @@
+/** Facade coordinating native `p2lrt`, clean-room Cubism Host, and legacy Cubism SDK preview sessions. */
 package io.github.psd2live.core
 
 import io.github.psd2live.rig.model.ParameterId

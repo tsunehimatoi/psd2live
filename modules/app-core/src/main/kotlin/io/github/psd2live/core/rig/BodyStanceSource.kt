@@ -1,3 +1,4 @@
+/** Builds standing-motion stance measurements from pipeline analysis or skeleton geometry. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

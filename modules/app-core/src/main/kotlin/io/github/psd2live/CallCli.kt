@@ -1,3 +1,4 @@
+/** CLI target discovery, Streamable HTTP MCP client, and `p2l call` command runner. */
 package io.github.psd2live
 
 import io.github.psd2live.agent.AgentMcpCredentials

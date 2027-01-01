@@ -1,3 +1,4 @@
+/** Shared zlib and raw DEFLATE inflate/deflate wrappers for raster and container codecs. */
 package io.github.psd2live.codec.binary
 
 import java.io.ByteArrayOutputStream

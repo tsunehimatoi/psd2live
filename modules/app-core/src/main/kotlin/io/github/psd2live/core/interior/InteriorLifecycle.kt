@@ -1,3 +1,4 @@
+/** Tracks parameter references and handles interior effect removal and export hygiene. */
 package io.github.psd2live.core.interior
 
 import io.github.psd2live.document.*

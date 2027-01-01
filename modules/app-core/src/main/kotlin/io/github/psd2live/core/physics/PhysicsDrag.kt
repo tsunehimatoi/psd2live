@@ -1,3 +1,4 @@
+/** Cubism-style target-point drag controller mapping pointer motion to parameter offsets. */
 package io.github.psd2live.core
 
 import kotlin.math.abs

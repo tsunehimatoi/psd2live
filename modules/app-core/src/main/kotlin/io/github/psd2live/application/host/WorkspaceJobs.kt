@@ -1,3 +1,4 @@
+/** Coroutine-backed workspace job runner, completion guards, progress context, and snapshot types. */
 package io.github.psd2live.application
 
 import kotlinx.coroutines.*

@@ -1,8 +1,8 @@
+/** Pure-Kotlin uncompressed BMP reader/writer (16/24/32-bit BI_RGB and BI_BITFIELDS) via BITMAPV4HEADER. */
 package io.github.psd2live.codec.image
 
 import okio.Buffer
 import io.github.psd2live.codec.FileKind
-import io.github.psd2live.codec.image.RasterCodec
 import io.github.psd2live.document.art.RasterImage
 
 /**

@@ -1,3 +1,4 @@
+/** Catalog availability projection for adding modifiers to selected targets. */
 package io.github.psd2live.core.modifier
 
 /** A cheap catalog projection; insertion still performs the authoritative dependency and write validation. */

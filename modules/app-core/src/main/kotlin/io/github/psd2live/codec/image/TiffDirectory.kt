@@ -1,3 +1,4 @@
+/** TIFF header and first IFD parser storing numeric tag arrays and raw UNDEFINED byte fields. */
 // TIFF header + IFD parsing, modelled on TwelveMonkeys imageio-metadata TIFFReader (BSD-3-Clause,
 // Copyright (c) 2009 Harald Kuhr) but reimplemented over a ByteArray.  See CREDITS.md.
 

@@ -1,3 +1,4 @@
+/** Evaluates unified deformer/bone transform worlds, skinning deltas, and mesh deform influences. */
 package io.github.psd2live.rig.eval
 
 import io.github.psd2live.format.eval.BoneSkinEntry
@@ -15,20 +16,12 @@ import io.github.psd2live.rig.model.InfluenceBlendMode
 import io.github.psd2live.rig.model.InfluenceSource
 import io.github.psd2live.rig.model.KeyableTarget
 import io.github.psd2live.rig.model.KeyformGrid
-import io.github.psd2live.rig.model.MeshDeltaForm
 import io.github.psd2live.rig.model.ParameterId
 import io.github.psd2live.rig.model.RotationPivotForm
 import io.github.psd2live.rig.model.WeightedCell
 import io.github.psd2live.rig.model.cellsByLinearIndex
 import io.github.psd2live.rig.model.gridCorners
 import io.github.psd2live.rig.model.rotationFormAt
-import io.github.psd2live.rig.model.scalarAt
-import kotlin.math.abs
-import kotlin.math.atan2
-import kotlin.math.cos
-import kotlin.math.hypot
-import kotlin.math.sin
-import kotlin.math.sqrt
 
 /**
  * Per-bone skinning delta transform `S = T_posed * T_bind^-1` in pre-Y-flip canvas space,

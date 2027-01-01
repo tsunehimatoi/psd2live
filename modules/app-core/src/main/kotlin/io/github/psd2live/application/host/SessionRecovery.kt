@@ -1,3 +1,4 @@
+/** Tracks per-instance and legacy session markers for recovering unsaved edits after abnormal exits. */
 package io.github.psd2live.application
 
 import kotlinx.serialization.json.*

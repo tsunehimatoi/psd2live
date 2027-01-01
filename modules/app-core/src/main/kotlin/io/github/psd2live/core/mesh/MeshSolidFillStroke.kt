@@ -1,3 +1,4 @@
+/** Extracts silhouettes, fits smooth closed cubic Bezier paths, and renders anti-aliased fills and strokes. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.art.SourceLayer
@@ -69,8 +70,8 @@ object MeshSolidFillStroke {
         )
         val layerArea = space.layerArea()
         val cropRegion = when {
-            dirty != null && !layerArea.isEmpty -> layerArea.union(dirty!!)
-            dirty != null -> dirty!!
+            dirty != null && !layerArea.isEmpty -> layerArea.union(dirty)
+            dirty != null -> dirty
             else -> layerArea
         }
         return space.crop(image, cropRegion.takeUnless { it.isEmpty }, checkpoint)

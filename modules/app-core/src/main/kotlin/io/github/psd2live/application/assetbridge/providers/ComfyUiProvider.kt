@@ -1,3 +1,7 @@
+/**
+ * Native ComfyUI provider using JDK HTTP and WebSocket for workflow submission and progress tracking.
+ * Supports API-format workflow placeholder injection and automatic LoadImage fallback.
+ */
 package io.github.psd2live.application.assetbridge.providers
 
 import io.github.psd2live.application.assetbridge.AlphaHandlingMode
@@ -26,7 +30,6 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
-import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put

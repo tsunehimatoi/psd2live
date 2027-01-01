@@ -1,3 +1,6 @@
+/**
+ * Physics command runner coordinating file I/O, intent resolution, and CAS commits.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.RigPreviewModel

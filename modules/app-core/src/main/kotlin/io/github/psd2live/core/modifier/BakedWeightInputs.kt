@@ -1,3 +1,4 @@
+/** Serialized painted weight snapshots used to replay baked simulation inputs safely after remeshing. */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.algorithms.simulation.RigSimEdit

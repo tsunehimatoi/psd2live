@@ -1,3 +1,4 @@
+/** Format-agnostic source-art interfaces and value types for layers, groups, bounds, and blends. */
 package io.github.psd2live.document.art
 
 import kotlin.jvm.JvmInline

@@ -1,3 +1,6 @@
+/**
+ * Command schemas and registration for world lighting and cast/form shadow authoring.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.project.MutationAuthor

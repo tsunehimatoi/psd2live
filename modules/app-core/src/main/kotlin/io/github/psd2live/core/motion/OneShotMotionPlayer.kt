@@ -1,3 +1,4 @@
+/** Selects and advances one-shot motion clips over an explicit elapsed clock. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

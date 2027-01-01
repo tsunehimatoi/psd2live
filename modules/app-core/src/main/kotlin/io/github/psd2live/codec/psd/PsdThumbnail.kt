@@ -1,3 +1,4 @@
+/** Streaming reader for PSD/PSB thumbnails via embedded JPEG resources or subsampled composites. */
 package io.github.psd2live.codec.psd
 
 import io.github.psd2live.codec.image.JpegReader

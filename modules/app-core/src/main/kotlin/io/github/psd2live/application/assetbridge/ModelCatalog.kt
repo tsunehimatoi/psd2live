@@ -1,3 +1,4 @@
+/** Unified Provider -> Model -> Alpha/Matting descriptor catalog for Asset Bridge providers. */
 package io.github.psd2live.application.assetbridge
 
 import io.github.psd2live.application.assetbridge.providers.BuiltInNcnnProvider

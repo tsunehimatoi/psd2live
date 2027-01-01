@@ -1,3 +1,4 @@
+/** Restores direct source face topology, UVs, and brow forms for raw-PSD CLI exports. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

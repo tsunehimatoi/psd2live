@@ -1,3 +1,4 @@
+/** Direct Immediate-Mode mutations over SceneState for meshes, deformers, and keyform rebinding. */
 package io.github.psd2live.core.scene
 
 import io.github.psd2live.core.AdaptiveMeshGenerator

@@ -1,3 +1,4 @@
+/** Thin wrappers delegating workspace operation schema checks to modifier schema validators. */
 package io.github.psd2live.application
 
 import kotlinx.serialization.json.*

@@ -1,3 +1,4 @@
+/** JSON result schemas for geometry safety diagnostics and dry-run previews. */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.GeometrySafetyReason

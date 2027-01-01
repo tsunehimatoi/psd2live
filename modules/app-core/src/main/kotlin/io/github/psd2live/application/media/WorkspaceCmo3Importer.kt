@@ -1,3 +1,4 @@
+/** Imports authored `.cmo3` models into lazy `AssetPool`-backed workspace documents and commits them via the runtime. */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.RigPreviewModel

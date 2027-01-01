@@ -1,3 +1,4 @@
+/** Loads project archive or PSD inputs into a prepared [RigPreviewModel] for CLI/tool export workflows. */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.PSD2LivePipeline

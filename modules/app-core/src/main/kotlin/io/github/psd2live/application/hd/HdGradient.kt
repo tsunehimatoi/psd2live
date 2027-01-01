@@ -1,3 +1,4 @@
+/** Measures ramp banding, gradient erasure, and high-resolution consistency. */
 package io.github.psd2live.application
 
 

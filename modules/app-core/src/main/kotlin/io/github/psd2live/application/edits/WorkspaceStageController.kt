@@ -1,3 +1,4 @@
+/** Neutral companion stage window catalog, descriptors, and controller interface. */
 package io.github.psd2live.application
 
 /** Functional grouping for dock modules that can be popped out into a companion stage window. */

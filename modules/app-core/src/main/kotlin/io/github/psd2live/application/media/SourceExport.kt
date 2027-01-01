@@ -1,3 +1,4 @@
+/** Application-level source export entry points selecting the appropriate rig build preset. */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.*

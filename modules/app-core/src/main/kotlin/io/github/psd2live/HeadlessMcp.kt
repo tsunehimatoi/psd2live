@@ -1,3 +1,4 @@
+/** Headless `p2l mcp` server runner hosting Streamable HTTP MCP over an isolated workspace. */
 package io.github.psd2live
 
 import io.github.psd2live.agent.AgentCapabilityScope

@@ -1,3 +1,4 @@
+/** Three-layer version governance, capability validation, format detection, and v3 archive contracts. */
 package io.github.psd2live.project
 
 import io.github.psd2live.AppVersion

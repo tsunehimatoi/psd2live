@@ -1,3 +1,4 @@
+/** Serialization and deserialization between physics3.json, IR physics groups, and editable settings. */
 package io.github.psd2live.core
 
 import io.github.psd2live.algorithms.physics.*

@@ -1,3 +1,4 @@
+/** Coordinates unified hollow-aware atlas solving, caching, and page baking across AUTO and MANUAL modes. */
 package io.github.psd2live.core.atlas
 
 import io.github.psd2live.document.asset.AssetPool

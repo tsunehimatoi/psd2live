@@ -1,3 +1,4 @@
+/** Builds skeleton idle and one-shot motion tracks by expanding poses onto bone parameter curves. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

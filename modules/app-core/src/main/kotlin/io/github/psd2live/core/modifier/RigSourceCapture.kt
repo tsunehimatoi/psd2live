@@ -1,3 +1,4 @@
+/** Converts captured source artwork layers into the neutral ModifierSourceInputs plugin contract. */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.core.ClassifiedLayer

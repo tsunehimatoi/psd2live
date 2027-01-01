@@ -1,3 +1,4 @@
+/** Durable workspace identity, saved baseline tracking, and lifecycle coordination across edits. */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.PipelineConfig

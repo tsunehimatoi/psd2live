@@ -1,3 +1,4 @@
+/** Application-layer port interfaces, DTOs, and the composed [WorkspaceBackend] contract. */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.*

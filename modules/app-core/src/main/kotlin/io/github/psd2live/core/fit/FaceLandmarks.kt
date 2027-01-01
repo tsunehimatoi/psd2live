@@ -1,3 +1,4 @@
+/** Extracts anatomical face, eye, brow, mouth, ear, and hair landmarks from classified layers. */
 package io.github.psd2live.core.fit
 
 import io.github.psd2live.core.ClassifiedLayer

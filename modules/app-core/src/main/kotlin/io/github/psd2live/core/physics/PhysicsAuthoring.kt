@@ -1,3 +1,4 @@
+/** Pure overlay mutations for authoring, ordering, fitting, and importing physics groups. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

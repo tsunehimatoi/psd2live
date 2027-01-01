@@ -1,3 +1,4 @@
+/** JSON schemas for simulation edits, bakes, checks, and physics result types. */
 package io.github.psd2live.application
 
 import io.github.psd2live.algorithms.physics.*

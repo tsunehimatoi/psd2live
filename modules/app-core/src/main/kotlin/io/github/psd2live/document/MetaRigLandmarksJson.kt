@@ -1,3 +1,4 @@
+/** Deterministic JSON codec and mesh-ID forwarding for solidified MetaRigLandmarks. */
 package io.github.psd2live.document
 
 import io.github.psd2live.format.model.EyeLandmark

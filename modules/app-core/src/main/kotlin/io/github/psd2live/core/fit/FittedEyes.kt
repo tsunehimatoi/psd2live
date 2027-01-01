@@ -1,3 +1,4 @@
+/** Bundles fitted eye results, per-side rigs, and motion options for the fitted eye base. */
 package io.github.psd2live.core.fit
 
 import io.github.psd2live.algorithms.binding.EyeRig

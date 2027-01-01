@@ -1,3 +1,4 @@
+/** UI-independent workspace snapshot, mutation, task, and rendered view contracts. */
 package io.github.psd2live.project
 
 import io.github.psd2live.document.*

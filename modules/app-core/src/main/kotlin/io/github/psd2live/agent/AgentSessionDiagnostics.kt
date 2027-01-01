@@ -1,3 +1,4 @@
+/** Tracks MCP HTTP session lifecycle events with serialized ordering and close reasons. */
 package io.github.psd2live.agent
 
 enum class AgentSessionEventKind { INITIALIZED, INITIALIZED_REPEATED, DELETE_REQUESTED, CLOSED }

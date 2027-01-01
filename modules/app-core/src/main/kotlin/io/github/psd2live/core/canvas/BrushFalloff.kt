@@ -1,3 +1,4 @@
+/** Deform brush falloff weight curves matching Blender's eight proportional-editing profiles. */
 package io.github.psd2live.core
 
 import kotlin.math.sqrt

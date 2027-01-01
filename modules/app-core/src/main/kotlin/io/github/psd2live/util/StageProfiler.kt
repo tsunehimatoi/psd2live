@@ -1,3 +1,4 @@
+/** Optional thread-safe profiling hook invoked by lower layers without depending on core. */
 package io.github.psd2live.util
 
 /**

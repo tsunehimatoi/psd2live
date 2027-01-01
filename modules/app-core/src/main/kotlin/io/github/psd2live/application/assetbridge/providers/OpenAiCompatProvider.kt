@@ -1,3 +1,7 @@
+/**
+ * OpenAI Images (`/v1/images/edits`) and compatible relay aggregator provider.
+ * Supports transparent PNG output, configurable input fidelity, and chat-completions image fallback.
+ */
 package io.github.psd2live.application.assetbridge.providers
 
 import io.github.psd2live.application.assetbridge.AlphaHandlingMode

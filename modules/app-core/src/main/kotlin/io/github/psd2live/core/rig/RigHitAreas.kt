@@ -1,3 +1,7 @@
+/**
+ * Manages [RigHitArea] validation, mesh replacement, IR export, presets,
+ * and triangle-level hit testing matching the runtime.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

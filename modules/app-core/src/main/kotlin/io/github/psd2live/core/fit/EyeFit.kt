@@ -1,3 +1,4 @@
+/** Re-exports eye fitting types and adapts layer source capture to the binding fitting kernel. */
 package io.github.psd2live.core.fit
 
 import io.github.psd2live.core.ClassifiedLayer

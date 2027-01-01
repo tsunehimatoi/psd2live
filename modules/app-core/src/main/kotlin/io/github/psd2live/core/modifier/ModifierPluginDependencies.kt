@@ -1,3 +1,4 @@
+/** Dependency and conflict resolver for installed modifier plugin packages. */
 package io.github.psd2live.core.modifier
 
 data class ModifierPluginResolution(val dependencies: List<ModifierPluginReference>, val issues: List<String>) {

@@ -1,3 +1,4 @@
+/** Analyzes iris highlights and pupil geometry to paint or fit upscaled iris vectors. */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.RigPreviewModel

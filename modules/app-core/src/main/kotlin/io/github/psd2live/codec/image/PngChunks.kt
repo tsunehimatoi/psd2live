@@ -1,3 +1,4 @@
+/** PNG signature matching, chunk framing with CRC-32 verification, and IDAT zlib helpers. */
 package io.github.psd2live.codec.image
 
 import okio.Buffer

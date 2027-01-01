@@ -1,3 +1,4 @@
+/** Lossless binary-float JSON codec storing long float32 arrays as byte planes for compact compression. */
 package io.github.psd2live.project
 
 import kotlinx.serialization.json.*

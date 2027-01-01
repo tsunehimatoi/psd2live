@@ -1,3 +1,4 @@
+/** ArtMesh-first UV island extractor with shared-region deduplication and empty/solid-color collapsing. */
 package io.github.psd2live.core.atlas
 
 import io.github.psd2live.document.art.LayerRaster

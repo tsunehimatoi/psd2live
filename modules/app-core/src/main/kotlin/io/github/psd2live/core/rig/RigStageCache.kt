@@ -1,3 +1,4 @@
+/** Content-keyed LRU cache for pure rig builder stage outputs with per-kind hit and miss counters. */
 package io.github.psd2live.core
 
 import java.util.concurrent.ConcurrentHashMap

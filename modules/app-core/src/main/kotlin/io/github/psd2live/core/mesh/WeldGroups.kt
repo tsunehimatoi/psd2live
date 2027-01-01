@@ -1,3 +1,4 @@
+/** Connected components of glued mesh vertices treated as single editable points. */
 package io.github.psd2live.core
 
 import io.github.psd2live.rig.model.Glue

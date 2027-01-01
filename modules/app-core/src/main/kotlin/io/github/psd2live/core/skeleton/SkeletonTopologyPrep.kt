@@ -1,3 +1,4 @@
+/** Welds overlapping split limb parts with rest-pose glues across skeleton joints. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

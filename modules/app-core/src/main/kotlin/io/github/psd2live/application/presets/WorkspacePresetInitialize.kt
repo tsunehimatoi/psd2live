@@ -1,3 +1,4 @@
+/** Applies initial preset selection to an empty source modifier stack after artwork import. */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.modifier.RigModifierStack

@@ -1,3 +1,4 @@
+/** Captures source observations and transition contexts for fitted eye modifiers. */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.document.*

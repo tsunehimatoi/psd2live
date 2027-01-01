@@ -1,3 +1,4 @@
+/** Inserts vertices sequentially onto mesh edges or triangles while composing original-vertex weights. */
 package io.github.psd2live.core
 
 import io.github.psd2live.rig.edit.MeshTopologyEdit

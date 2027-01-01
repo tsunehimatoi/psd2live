@@ -1,3 +1,4 @@
+/** Compiles reset, interpolate, paste, and multi_key keyform authoring commands into set operations. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

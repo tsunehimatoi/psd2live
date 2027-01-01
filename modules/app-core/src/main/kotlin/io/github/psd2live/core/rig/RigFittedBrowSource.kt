@@ -1,3 +1,7 @@
+/**
+ * Captures source brow measurements and eye-fit metadata from a [RigBuilder.RigContext]
+ * into [BrowFittedInputs] before constructing brow keyforms.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

@@ -1,3 +1,4 @@
+/** Identity-keyed byte-budgeted LRU cache for portable mesh geometry encodings. */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.core.RigBuildProfile

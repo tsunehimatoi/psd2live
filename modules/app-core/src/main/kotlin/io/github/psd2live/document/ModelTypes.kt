@@ -1,3 +1,4 @@
+/** Core document model enums, mesh settings, pipeline configuration, and layer overrides. */
 package io.github.psd2live.document
 
 import io.github.psd2live.algorithms.binding.MouthCurve as AlgoMouthCurve

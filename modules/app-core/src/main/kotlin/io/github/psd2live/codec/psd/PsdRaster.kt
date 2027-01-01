@@ -1,3 +1,4 @@
+/** Pure-Kotlin decoder for PSD layer and composite channel data into straight-alpha RGBA8888 rasters. */
 // Ported from TwelveMonkeys imageio-psd (BSD-3-Clause, Copyright (c) 2013-2020 Harald Kuhr).
 // The channel decompression (PackBits RLE, ZIP, ZIP-with-prediction) and the per-depth/per-mode
 // sample assembly follow PSDImageReader, PSDUtil, and HorizontalDeDifferencingStream.  See CREDITS.md.

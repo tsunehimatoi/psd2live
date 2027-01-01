@@ -1,3 +1,4 @@
+/** Immediate-Mode depth slice split operating directly on `(AssetPool, SceneState, AtlasState)`. */
 package io.github.psd2live.application
 
 import io.github.psd2live.algorithms.simulation.glueKey
@@ -30,7 +31,6 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
 import kotlin.math.roundToInt
 
-/** Immediate-Mode depth slice split operating directly on `(AssetPool, SceneState, AtlasState)`. */
 object WorkspaceDepthSplitEdits {
     val supported = setOf("source_split_depth")
 

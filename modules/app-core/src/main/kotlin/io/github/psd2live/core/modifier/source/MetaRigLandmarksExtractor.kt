@@ -1,3 +1,4 @@
+/** Extracts, anchors, and synchronizes MetaRigLandmarks with live RigIR geometry. */
 package io.github.psd2live.core.modifier.source
 
 import io.github.psd2live.core.ClassifiedLayer

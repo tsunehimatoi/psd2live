@@ -1,3 +1,4 @@
+/** CLI subcommand for checking, downloading, installing, and removing an optional FFmpeg binary. */
 package io.github.psd2live
 
 import io.github.psd2live.application.assetbridge.AssetBridgeConfigStore

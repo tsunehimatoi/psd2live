@@ -1,3 +1,7 @@
+/**
+ * Validates evaluated rig geometry at neutral and extreme head-angle poses,
+ * plus directional warp lattice symmetry and rotation scale invariants.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

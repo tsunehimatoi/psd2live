@@ -1,3 +1,4 @@
+/** Data model and JSON codec for identity child warp deformer edits. */
 package io.github.psd2live.document
 
 import kotlinx.serialization.json.*

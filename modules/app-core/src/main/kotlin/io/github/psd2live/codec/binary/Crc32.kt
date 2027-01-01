@@ -1,3 +1,4 @@
+/** Pure-Kotlin IEEE 802.3 CRC-32 checksum calculator shared by PNG and ZIP codecs. */
 package io.github.psd2live.codec.binary
 
 /**

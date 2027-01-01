@@ -1,3 +1,4 @@
+/** Bundled in-process modifier definition for splitting disconnected mesh islands. */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.algorithms.binding.MeshSplitAlgorithm

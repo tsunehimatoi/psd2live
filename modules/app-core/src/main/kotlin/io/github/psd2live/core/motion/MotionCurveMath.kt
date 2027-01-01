@@ -1,3 +1,4 @@
+/** Cubic Hermite spline utilities for building, sampling, differentiating, and clamping motion curves. */
 package io.github.psd2live.core
 
 import io.github.psd2live.algorithms.motion.*

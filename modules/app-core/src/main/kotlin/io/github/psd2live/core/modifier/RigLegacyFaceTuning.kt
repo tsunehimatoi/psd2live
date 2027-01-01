@@ -1,3 +1,6 @@
+/**
+ * Converts document-level [RigTuning] settings into the binding algorithm's [LegacyFaceTuning].
+ */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.algorithms.binding.LegacyFaceTuning

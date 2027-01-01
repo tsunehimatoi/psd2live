@@ -1,3 +1,4 @@
+/** Measures exact pixel-square triangle coverage over painted source rasters using memory-bounded horizontal strips. */
 package io.github.psd2live.core
 
 import io.github.psd2live.rig.model.DrawableMesh

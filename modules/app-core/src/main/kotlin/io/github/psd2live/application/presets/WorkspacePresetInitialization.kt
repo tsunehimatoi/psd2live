@@ -1,3 +1,4 @@
+/** Plans and initializes explicit modifier stacks, physics, motions, and simulations from presets. */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.recipe.of

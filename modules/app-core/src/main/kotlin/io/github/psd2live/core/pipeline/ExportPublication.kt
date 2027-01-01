@@ -1,3 +1,4 @@
+/** Atomically commits staged export files and loss reports with rollback on failure. */
 package io.github.psd2live.core
 
 import java.nio.file.Files

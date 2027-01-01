@@ -1,3 +1,4 @@
+/** Verifies that a warp edit preserves nested child drawable world positions within tolerance. */
 package io.github.psd2live.core
 
 import io.github.psd2live.rig.model.RigDeformationEvaluator

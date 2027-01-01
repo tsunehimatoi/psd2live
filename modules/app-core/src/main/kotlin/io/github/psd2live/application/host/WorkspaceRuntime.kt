@@ -1,3 +1,4 @@
+/** Authoritative document, model, and history runtime with CAS commits and isolated draft preparation. */
 package io.github.psd2live.application
 
 import io.github.psd2live.history.HistoryBranch

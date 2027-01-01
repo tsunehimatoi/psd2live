@@ -1,3 +1,4 @@
+/** Keyable form channel definitions, typed channel values, and per-channel grid container. */
 package io.github.psd2live.rig.model
 
 enum class ChannelValueKind {

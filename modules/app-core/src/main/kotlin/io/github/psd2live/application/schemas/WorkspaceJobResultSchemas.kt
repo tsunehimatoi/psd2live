@@ -1,3 +1,4 @@
+/** Result and snapshot JSON schemas for background workspace jobs. */
 package io.github.psd2live.application
 
 import kotlinx.serialization.json.*

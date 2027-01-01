@@ -1,3 +1,4 @@
+/** Core extension helpers bridging pipeline analysis, puppet cost measurement, and turn-style recipe settings. */
 package io.github.psd2live.core.recipe
 
 import io.github.psd2live.core.PipelineAnalysis

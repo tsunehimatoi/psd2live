@@ -1,3 +1,7 @@
+/**
+ * Zero-allocation motion clip playback hook and Cubism-compatible pendulum physics hook
+ * compiled for EvaluationGraph.
+ */
 package io.github.psd2live.rig.live
 
 import io.github.psd2live.format.model.Clip
@@ -6,7 +10,6 @@ import io.github.psd2live.format.model.Physics
 import io.github.psd2live.format.model.PhysicsGroup
 import io.github.psd2live.format.model.PhysicsSource
 import kotlin.math.abs
-import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt

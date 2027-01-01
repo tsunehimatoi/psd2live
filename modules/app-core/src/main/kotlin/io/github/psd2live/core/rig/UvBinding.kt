@@ -1,3 +1,4 @@
+/** Maps layer texture coordinates between canvas, raster, offset, and atlas page UV spaces. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.art.LayerBounds

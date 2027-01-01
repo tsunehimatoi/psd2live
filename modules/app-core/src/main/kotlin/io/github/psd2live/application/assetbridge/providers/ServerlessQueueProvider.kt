@@ -1,3 +1,4 @@
+/** Async JSON queue image-bridge provider for hosted serverless GPU platforms (e.g., fal.ai, Replicate). */
 package io.github.psd2live.application.assetbridge.providers
 
 import io.github.psd2live.application.assetbridge.AlphaHandlingMode
@@ -23,7 +24,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put

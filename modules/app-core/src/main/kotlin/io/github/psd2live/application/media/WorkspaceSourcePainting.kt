@@ -1,3 +1,4 @@
+/** Implements source-layer color sampling, raster paint gestures, and transform/fill operations. */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.WorkspaceSourceArt

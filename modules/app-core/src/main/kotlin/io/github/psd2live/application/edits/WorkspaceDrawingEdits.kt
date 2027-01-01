@@ -1,3 +1,7 @@
+/**
+ * Vector part drawing, shared drawing kit updates, and SVG splitting for workspace materials,
+ * keeping referencing layers aligned when a part is redrawn.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.LayerTags
@@ -14,18 +18,12 @@ import io.github.psd2live.document.asset.ImageAsset
 import io.github.psd2live.document.displayedRect
 import io.github.psd2live.project.DrawingKit
 import io.github.psd2live.project.WorkspaceDocument
-import io.github.psd2live.project.config
 import kotlinx.serialization.json.*
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import io.github.psd2live.application.atlas.WorkspaceTextureEdit
 import io.github.psd2live.application.atlas.WorkspaceTextureEdits
 
-/**
- * Drawing parts as vectors on the canvas ([WorkspaceVectorDrawing]): a drawing is a vector material whose view box is
- * its place, rendered at a texture density, and the drawing kit its parts share. Redrawing a part carries the layers
- * showing it along, so a part can be drawn, placed, looked at and drawn again.
- */
 object WorkspaceDrawingEdits {
     const val DRAW = "material_draw"
     const val KIT = "layout_set_drawing_kit"

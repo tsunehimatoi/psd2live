@@ -1,3 +1,4 @@
+/** Registers bundled in-process shadow world, cast, and form modifier definitions. */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.algorithms.shadow.CastShadowAlgorithm

@@ -1,3 +1,7 @@
+/**
+ * Container for split-part drawables, deform paths, glues, and ownership metadata
+ * skinned alongside the base rig for deferred journal replay.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

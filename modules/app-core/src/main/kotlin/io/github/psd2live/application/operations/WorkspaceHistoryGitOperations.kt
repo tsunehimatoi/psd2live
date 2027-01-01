@@ -1,16 +1,14 @@
+/** Git-compatible history operations, semantic diff/cherry-pick helpers, schemas, and v3 packfile/GC storage hooks. */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.settings.HistoryCompactionSettings
 import io.github.psd2live.document.settings.HistoryCompactionStatus
 import io.github.psd2live.document.RigEditOverlay
-import io.github.psd2live.document.settings.WorkspaceSettingsCodec
 import io.github.psd2live.history.HistoryBranch
-import io.github.psd2live.history.HistoryDiffResult
 import io.github.psd2live.history.HistoryLogEntry
 import io.github.psd2live.history.HistoryReflogEntry
 import io.github.psd2live.history.HistoryRefsState
 import io.github.psd2live.history.HistoryTag
-import io.github.psd2live.project.MutationAuthor
 import io.github.psd2live.project.ProjectFormatDetector
 import io.github.psd2live.project.ProjectFormatV3
 import io.github.psd2live.project.ProjectReflogEntry
@@ -27,7 +25,6 @@ import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.int
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
@@ -1017,7 +1014,7 @@ fun registerHistoryGitOperations(
 					put("project_id", requireNotNull(snap.projectId))
 					put("state", snap.state)
 					put("history_node_id", history.headNodeId)
-					put("revision", headNode?.revisionId ?: snap.revisionId ?: history.headNodeId)
+					put("revision", headNode?.revisionId ?: snap.revisionId)
 					put("applied", false)
 					put("previous_node_id", history.headNodeId)
 					put("steps_applied", 0)
@@ -1070,7 +1067,7 @@ fun registerHistoryGitOperations(
 					put("project_id", requireNotNull(snap.projectId))
 					put("state", snap.state)
 					put("history_node_id", history.headNodeId)
-					put("revision", headNode?.revisionId ?: snap.revisionId ?: history.headNodeId)
+					put("revision", headNode?.revisionId ?: snap.revisionId)
 					put("applied", false)
 					put("previous_node_id", history.headNodeId)
 					put("steps_applied", 0)

@@ -1,3 +1,7 @@
+/**
+ * Plans Cubism-style mesh duplication by copying one ArtMesh's topology and
+ * triangle layout onto target meshes while rebinding each target's own UVs.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

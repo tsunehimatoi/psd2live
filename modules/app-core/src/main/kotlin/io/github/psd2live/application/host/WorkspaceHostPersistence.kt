@@ -1,3 +1,4 @@
+/** Persistence, recovery checkpoints, project open/save/repack/purge, and embedded plugin trust for [WorkspaceHost]. */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.RigPreviewModel

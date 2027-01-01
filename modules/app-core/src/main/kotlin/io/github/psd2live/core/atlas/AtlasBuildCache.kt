@@ -1,3 +1,4 @@
+/** Provides input-signature fingerprinting and resident caches for atlas builds, pages, and layer stats. */
 package io.github.psd2live.core.atlas
 
 import io.github.psd2live.core.AtlasPage

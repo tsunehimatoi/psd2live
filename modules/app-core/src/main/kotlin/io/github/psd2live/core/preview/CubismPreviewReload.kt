@@ -1,3 +1,4 @@
+/** Fingerprinting, reload planning, texture decoding, and in-memory bundle encoding for live preview. */
 package io.github.psd2live.core
 
 import kotlinx.serialization.json.JsonArray

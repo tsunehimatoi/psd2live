@@ -1,3 +1,4 @@
+/** Launches detached Windows daemon processes via Win32 `CreateProcessW` with job-object breakaway support. */
 package io.github.psd2live
 
 import java.lang.foreign.Arena

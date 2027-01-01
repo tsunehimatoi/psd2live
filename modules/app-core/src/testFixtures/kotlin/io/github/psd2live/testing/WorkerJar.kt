@@ -1,3 +1,6 @@
+/**
+ * Test helper that packages a compiled JDK-only worker class into an executable JAR for isolated JVM tests.
+ */
 package io.github.psd2live.testing
 
 import java.nio.file.Files

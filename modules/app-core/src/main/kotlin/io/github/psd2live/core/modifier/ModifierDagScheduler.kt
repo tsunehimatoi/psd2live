@@ -1,3 +1,4 @@
+/** Conservative DAG wave scheduler and deterministic 3-way merge for modifier stacks. */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.format.model.Bone
@@ -80,19 +81,19 @@ object ModifierDagScheduler {
             val definition = definitions[index]
             val enabled = instance.enabled && definition != null
             val selectedProviders = if (enabled) {
-                runCatching { definition!!.providers(instance) }.getOrDefault(emptyMap())
+                runCatching { definition.providers(instance) }.getOrDefault(emptyMap())
             } else emptyMap()
             val motionInputs = if (enabled) {
-                runCatching { definition!!.motionInputs(instance) }.getOrDefault(emptySet())
+                runCatching { definition.motionInputs(instance) }.getOrDefault(emptySet())
             } else emptySet()
             val motionOutputs = if (enabled) {
-                runCatching { definition!!.motionOutputs(instance) }.getOrDefault(emptySet())
+                runCatching { definition.motionOutputs(instance) }.getOrDefault(emptySet())
             } else emptySet()
             val overrideProviders = stack.overrides[instance.id].orEmpty().flatMapTo(HashSet()) { cmd ->
                 cmd["providers"]?.jsonArray.orEmpty().mapNotNull { it.jsonPrimitive.contentOrNull }
             }
             val declaredParameters = if (enabled) {
-                runCatching { definition!!.parameters(instance).mapTo(HashSet()) { it.id } }.getOrDefault(emptySet())
+                runCatching { definition.parameters(instance).mapTo(HashSet()) { it.id } }.getOrDefault(emptySet())
             } else emptySet()
             val writes = definition?.dagWrites ?: definition?.changeWrites
             val reads = definition?.dagReads ?: definition?.cacheReads

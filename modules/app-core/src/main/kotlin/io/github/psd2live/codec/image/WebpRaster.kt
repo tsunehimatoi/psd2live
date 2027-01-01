@@ -1,3 +1,4 @@
+/** 2D RGBA8888 pixel buffer with sub-region child views replacing AWT WritableRaster in VP8L decoding. */
 // Replaces java.awt.image.WritableRaster in the ported VP8L decoder (TwelveMonkeys imageio-webp,
 // BSD-3-Clause).  A plain RGBA8888 byte buffer with (x, y) access and child views; see CREDITS.md.
 

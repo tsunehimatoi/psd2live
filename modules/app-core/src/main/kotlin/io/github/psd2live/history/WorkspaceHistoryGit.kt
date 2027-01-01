@@ -1,3 +1,4 @@
+/** Git-style ref, branch, tag, reflog, diff, squash, GC, and cherry-pick models for history trees. */
 package io.github.psd2live.history
 
 import java.time.Instant

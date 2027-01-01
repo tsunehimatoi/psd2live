@@ -1,3 +1,4 @@
+/** Loads and indexes the built-in multi-language manual, tutorial tree, and MCP operation links. */
 package io.github.psd2live.help
 
 import io.github.psd2live.i18n.AppLanguage

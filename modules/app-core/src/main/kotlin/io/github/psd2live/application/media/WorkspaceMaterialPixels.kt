@@ -1,3 +1,7 @@
+/**
+ * Single-channel immediate-mode pixel edits (paint, adjust, set pixels, replace image)
+ * on material assets in [io.github.psd2live.project.WorkspaceDocument.assets].
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.LayerImageReplace

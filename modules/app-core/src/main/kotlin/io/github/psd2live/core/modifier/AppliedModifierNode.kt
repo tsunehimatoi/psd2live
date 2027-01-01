@@ -1,3 +1,4 @@
+/** Materialized modifier node storing upstream contracts and editable physics or motion records. */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.algorithms.motion.*

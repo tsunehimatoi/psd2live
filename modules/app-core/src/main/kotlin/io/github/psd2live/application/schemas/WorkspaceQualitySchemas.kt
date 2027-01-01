@@ -1,3 +1,4 @@
+/** JSON schemas for observation quality reports exposed via workspace_inspect. */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.GeneratedOverrideIssueKind

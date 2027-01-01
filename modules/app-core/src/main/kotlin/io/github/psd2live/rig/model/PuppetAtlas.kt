@@ -1,3 +1,4 @@
+/** Texture atlas page, tile, lineage revision, and composition settings for a puppet model. */
 package io.github.psd2live.rig.model
 
 data class AtlasPage(

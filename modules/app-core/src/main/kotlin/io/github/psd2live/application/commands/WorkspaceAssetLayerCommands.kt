@@ -1,3 +1,4 @@
+/** Asset-backed layer addition, placement editing, guard validation, and command execution. */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.*

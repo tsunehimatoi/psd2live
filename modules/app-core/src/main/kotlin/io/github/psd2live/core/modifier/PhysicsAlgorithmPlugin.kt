@@ -1,3 +1,4 @@
+/** Bundled in-process pendulum physics algorithm modifier entrypoint. */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.algorithms.physics.PendulumAlgorithm

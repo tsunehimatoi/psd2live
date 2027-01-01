@@ -1,3 +1,7 @@
+/**
+ * Google Gemini / Nano Banana API provider supporting both Interactions and GenerateContent modes.
+ * Supports custom base URLs, `x-goog-api-key` or Bearer auth, and optional HTTP proxies.
+ */
 package io.github.psd2live.application.assetbridge.providers
 
 import io.github.psd2live.application.assetbridge.AlphaHandlingMode
@@ -22,7 +26,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import java.net.URI

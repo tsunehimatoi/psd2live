@@ -1,3 +1,4 @@
+/** Weak-memoized SHA-256 digest helper for immutable RGBA raster byte arrays. */
 package io.github.psd2live.document
 
 import java.security.MessageDigest

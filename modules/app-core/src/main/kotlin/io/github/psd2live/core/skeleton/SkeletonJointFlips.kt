@@ -1,3 +1,4 @@
+/** Incremental Delaunay edge-flip refinement for quads adjacent to newly split joint faces. */
 package io.github.psd2live.core
 
 import io.github.psd2live.rig.edit.MeshElement.Edge

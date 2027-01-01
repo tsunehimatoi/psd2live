@@ -1,3 +1,4 @@
+/** Atomic document batch execution, `$alias`/`$steps` reference resolution, and preview/apply operation registration. */
 package io.github.psd2live.application
 
 import kotlinx.serialization.json.*

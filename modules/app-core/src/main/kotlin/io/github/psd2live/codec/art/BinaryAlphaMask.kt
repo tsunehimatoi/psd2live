@@ -1,3 +1,4 @@
+/** Mutable bit-packed binary coverage mask tracking dirty bounds for contour tracing and mesh sampling. */
 package io.github.psd2live.codec.art
 
 import io.github.psd2live.document.art.LayerBounds

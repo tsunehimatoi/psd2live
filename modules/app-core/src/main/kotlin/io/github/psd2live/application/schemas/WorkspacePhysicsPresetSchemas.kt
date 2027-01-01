@@ -1,3 +1,4 @@
+/** JSON schemas and operation registration for applying physics presets. */
 package io.github.psd2live.application
 
 import io.github.psd2live.algorithms.physics.RigPhysicsEdit

@@ -1,3 +1,4 @@
+/** Builds parallel contour offset rows and triangle strips around interleaved station loops. */
 package io.github.psd2live.core.mesh
 
 import io.github.psd2live.document.MeshEdgeMode

@@ -1,3 +1,4 @@
+/** Manages immutable SHA-256-addressed original PSD/CMO3 source files owned by a workspace. */
 package io.github.psd2live.project
 
 import kotlinx.serialization.json.*

@@ -1,3 +1,4 @@
+/** Samples and blends mesh keyform grids and blend-shape contributions from multilinear corners. */
 package io.github.psd2live.rig.eval
 
 import io.github.psd2live.format.eval.OffsetSum

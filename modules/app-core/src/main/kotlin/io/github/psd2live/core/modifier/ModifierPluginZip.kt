@@ -1,3 +1,4 @@
+/** Exports modifier plugin packages to ZIP archives with a portable dependency lock stored in the ZIP comment. */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.core.applyTo

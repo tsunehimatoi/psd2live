@@ -1,3 +1,4 @@
+/** Progress sink coroutine context element and helper for launching background workspace operation jobs. */
 package io.github.psd2live.application
 
 import kotlinx.coroutines.currentCoroutineContext

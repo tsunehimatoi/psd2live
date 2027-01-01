@@ -1,3 +1,4 @@
+/** Generates and refreshes see-through feature copies and bang windows over brows and eyes. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

@@ -1,15 +1,10 @@
+/** Replayable canvas edit reducer covering geometry, mesh topology, deformers, and glue. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*
 import kotlinx.serialization.json.*
-import io.github.psd2live.rig.edit.MergeTarget
 import io.github.psd2live.rig.edit.MeshMeshingOps
-import io.github.psd2live.rig.edit.MeshRefinementOps
 import io.github.psd2live.rig.edit.MeshElement
-import io.github.psd2live.rig.edit.MeshTopology
-import io.github.psd2live.rig.edit.MeshTopologyEdit
-import io.github.psd2live.rig.edit.MeshTopologyOps
-import io.github.psd2live.rig.edit.VertexSource
 import io.github.psd2live.rig.edit.withDeformerPart
 import io.github.psd2live.rig.edit.withMeshTopologyEdit
 import io.github.psd2live.rig.eval.warpApply
@@ -614,8 +609,8 @@ object CanvasEdits {
                     whole -> emptyList()
                     else -> prior.filterNot(::touched)
                 }
-                val seedsA = if (whole) drawableA.mesh!!.let { outlineVertices(it.indices, it.vertexCount) } else hitsA
-                val seedsB = if (whole) drawableB.mesh!!.let { outlineVertices(it.indices, it.vertexCount) } else hitsB
+                val seedsA = if (whole) drawableA.mesh.let { outlineVertices(it.indices, it.vertexCount) } else hitsA
+                val seedsB = if (whole) drawableB.mesh.let { outlineVertices(it.indices, it.vertexCount) } else hitsB
                 val welded = weldGlueSeam(
                     model, meshA, meshB, seedsA, seedsB, parameters, distance,
                     occupiedA = kept.mapTo(HashSet()) { it.indexA },

@@ -1,3 +1,4 @@
+/** JSON codec and atomic merge helper for per-layer eye part structural overrides. */
 package io.github.psd2live.document.settings
 import io.github.psd2live.algorithms.binding.EyePoint
 import io.github.psd2live.algorithms.binding.EyeRegion

@@ -1,3 +1,4 @@
+/** Publishes workspace operations as MCP tools across shapes, scopes, and request envelopes. */
 package io.github.psd2live.agent
 
 import io.github.psd2live.application.*

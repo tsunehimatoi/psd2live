@@ -1,3 +1,6 @@
+/**
+ * Shared Kotlin source file cache and single-pass comment stripper used by architecture and hygiene contract tests.
+ */
 package io.github.psd2live.testing
 
 import java.nio.file.Files

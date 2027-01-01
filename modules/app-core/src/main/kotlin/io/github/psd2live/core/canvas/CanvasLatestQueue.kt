@@ -1,3 +1,4 @@
+/** Bounded per-view latest-value queue that replaces stale work without starving other views. */
 package io.github.psd2live.core
 
 /** Bounded by view count: replace stale work within a view without starving other views. */

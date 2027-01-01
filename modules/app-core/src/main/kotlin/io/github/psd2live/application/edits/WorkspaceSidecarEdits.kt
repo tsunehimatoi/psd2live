@@ -1,3 +1,4 @@
+/** Pure candidate edits for model expression and pose sidecar data shared by UI, CLI, and batches. */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.*

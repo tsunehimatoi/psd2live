@@ -1,3 +1,4 @@
+/** Part grouping mode and compositing settings (blend, mask, opacity, color). */
 package io.github.psd2live.rig.model
 
 sealed interface PartGroupMode {

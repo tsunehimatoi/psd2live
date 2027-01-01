@@ -1,3 +1,4 @@
+/** Pure candidate edits and patch codec for skeleton and motion commands. */
 package io.github.psd2live.application
 
 

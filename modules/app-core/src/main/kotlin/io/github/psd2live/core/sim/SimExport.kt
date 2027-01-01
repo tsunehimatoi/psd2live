@@ -1,3 +1,4 @@
+/** Exports enabled simulations, capsules, and wall colliders into runtime IR format. */
 package io.github.psd2live.core.sim
 
 import io.github.psd2live.algorithms.simulation.*

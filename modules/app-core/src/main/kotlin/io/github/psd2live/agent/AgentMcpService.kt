@@ -1,3 +1,4 @@
+/** Ktor Streamable HTTP MCP server, runtime discovery file, auth, and resources. */
 package io.github.psd2live.agent
 
 import io.github.psd2live.application.WorkspaceBackend

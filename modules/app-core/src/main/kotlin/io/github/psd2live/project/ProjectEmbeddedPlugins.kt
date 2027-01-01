@@ -1,3 +1,4 @@
+/** Models, embedding policy, and index codec for lightweight plugins bundled inside v3 project archives. */
 package io.github.psd2live.project
 
 import kotlinx.serialization.json.Json

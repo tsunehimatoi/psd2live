@@ -1,3 +1,4 @@
+/** Neutral GPU resource, executor, and renderer port interfaces bridging `application`/`render` into `core`. */
 package io.github.psd2live.core
 
 import io.github.psd2live.format.eval.P2lRuntime

@@ -1,3 +1,4 @@
+/** Fast direct decoder for non-interlaced 8-bit RGBA/RGB PNGs into RGBA byte buffers with optional streaming digest. */
 package io.github.psd2live.project
 
 import java.nio.ByteBuffer

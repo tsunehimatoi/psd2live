@@ -1,3 +1,4 @@
+/** Linear interpolation and exact equality contracts for geometry and channel keyforms. */
 package io.github.psd2live.rig.model
 
 interface FormInterpolator<TForm> {

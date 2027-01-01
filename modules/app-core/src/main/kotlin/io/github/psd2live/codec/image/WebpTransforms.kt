@@ -1,3 +1,4 @@
+/** Inverse VP8L image transforms: predictor, cross-color, subtract-green, and color-indexing. */
 // Ported from TwelveMonkeys imageio-webp lossless transforms (BSD-3-Clause, Copyright (c) 2022 Harald
 // Kuhr, Simon Kammermeier): PredictorTransform / ColorTransform / SubtractGreenTransform /
 // ColorIndexingTransform and their mode constants; see CREDITS.md.

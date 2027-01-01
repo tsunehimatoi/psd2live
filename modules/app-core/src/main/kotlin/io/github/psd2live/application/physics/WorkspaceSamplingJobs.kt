@@ -1,3 +1,4 @@
+/** Background job launcher for detached simulation and physics sampling queries. */
 package io.github.psd2live.application
 
 import kotlinx.coroutines.currentCoroutineContext

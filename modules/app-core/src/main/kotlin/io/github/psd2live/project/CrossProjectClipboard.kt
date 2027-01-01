@@ -1,3 +1,4 @@
+/** Cross-process persistent clipboard store under `~/.psd2live/clipboard/` for rig objects, keyforms, and motion keys. */
 package io.github.psd2live.project
 
 import kotlinx.serialization.json.Json

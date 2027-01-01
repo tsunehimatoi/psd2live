@@ -1,3 +1,4 @@
+/** Authored opacity curve stops for closed-mouth visibility independent of fitted geometry keys. */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.algorithms.binding.MouthRig
@@ -6,7 +7,6 @@ import io.github.psd2live.algorithms.binding.MouthFittedInputs
 import kotlinx.serialization.json.*
 import io.github.psd2live.rig.model.EPS_SPAN
 import io.github.psd2live.rig.model.scalarAt
-import io.github.psd2live.rig.model.*
 import io.github.psd2live.rig.model.*
 
 /** Authored opacity stops, independent of the fitted mouth's geometry keys. */

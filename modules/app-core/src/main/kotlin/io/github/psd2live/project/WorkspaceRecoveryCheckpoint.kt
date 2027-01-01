@@ -1,3 +1,4 @@
+/** Data contract for a durable recovery checkpoint paired with a history HEAD revision. */
 package io.github.psd2live.project
 
 import kotlinx.serialization.json.JsonObject

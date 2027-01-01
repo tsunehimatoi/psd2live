@@ -1,3 +1,4 @@
+/** Host API/protocol contracts, environment checks, SDK staging, and minimal plugin examples. */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.algorithm.worker.AlgorithmWorker

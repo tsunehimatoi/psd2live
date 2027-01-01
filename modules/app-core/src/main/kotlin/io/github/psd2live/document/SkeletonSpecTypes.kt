@@ -1,3 +1,4 @@
+/** Supporting skeleton types for IK settings, targets, bone attachments, and spatial weight maps. */
 package io.github.psd2live.document
 
 import io.github.psd2live.format.model.Floats

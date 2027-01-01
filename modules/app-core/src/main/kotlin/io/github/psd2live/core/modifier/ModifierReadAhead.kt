@@ -1,3 +1,4 @@
+/** Speculatively evaluates an independent successor modifier on the common pool without altering stack order. */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.format.model.RigIR

@@ -1,3 +1,4 @@
+/** Applies explicit draw-order overrides to a [BuiltRig]'s drawables and surface slices. */
 package io.github.psd2live.core
 
 import io.github.psd2live.rig.model.*

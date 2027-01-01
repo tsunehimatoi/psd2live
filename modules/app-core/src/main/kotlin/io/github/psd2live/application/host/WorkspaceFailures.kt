@@ -1,3 +1,4 @@
+/** Workspace exception hierarchy, machine-readable failure classification, and schema path lookup. */
 package io.github.psd2live.application
 
 import kotlinx.coroutines.CancellationException

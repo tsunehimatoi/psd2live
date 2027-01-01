@@ -1,8 +1,8 @@
+/** Pure-Kotlin PNG codec supporting all color types, bit depths, tRNS, Adam7 interlace, and RGBA8 encoding. */
 package io.github.psd2live.codec.image
 
 import okio.Buffer
 import io.github.psd2live.codec.FileKind
-import io.github.psd2live.codec.image.RasterCodec
 import io.github.psd2live.document.art.RasterImage
 
 /**

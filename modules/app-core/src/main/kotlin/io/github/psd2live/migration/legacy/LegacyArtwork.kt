@@ -1,3 +1,4 @@
+/** Reconciles generation-time and current artwork layers and padding for legacy project migration. */
 package io.github.psd2live.migration.legacy
 
 import io.github.psd2live.core.BuiltRig

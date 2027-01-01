@@ -1,3 +1,4 @@
+/** Defines the immutable rig modifier stack, capability tracking, and target/parameter retargeting. */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.format.model.Channel

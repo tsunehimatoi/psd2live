@@ -1,3 +1,4 @@
+/** Headless CLI entry point and argument dispatcher for `psd2live-headless` without UI dependencies. */
 package io.github.psd2live
 
 import io.github.psd2live.application.run

@@ -1,3 +1,4 @@
+/** FIFO async persistence coordinator with snapshot coalescing, receipts, and destination failure tracking. */
 package io.github.psd2live.application
 
 import kotlinx.coroutines.*

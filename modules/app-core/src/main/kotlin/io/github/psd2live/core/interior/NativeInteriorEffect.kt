@@ -1,3 +1,4 @@
+/** Validates, applies, and authors native blend-shape interior effects onto puppet models. */
 package io.github.psd2live.core.interior
 
 import io.github.psd2live.document.*

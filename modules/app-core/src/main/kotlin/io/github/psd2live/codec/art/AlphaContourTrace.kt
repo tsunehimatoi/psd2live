@@ -1,3 +1,4 @@
+/** Bit-packed alpha mask and deterministic pixel-corner lattice contour tracer with shoelace area calculation. */
 package io.github.psd2live.codec.art
 
 import io.github.psd2live.document.art.LayerBounds

@@ -1,3 +1,7 @@
+/**
+ * Ordered queue of pending authored pose gestures that tracks commit lineage
+ * and serializes pose commits against the runtime state.
+ */
 package io.github.psd2live.application
 
 import kotlinx.coroutines.sync.Mutex

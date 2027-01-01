@@ -1,3 +1,4 @@
+/** Draft preparation and commit commands for generation settings, classification, and mesh overrides. */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.*

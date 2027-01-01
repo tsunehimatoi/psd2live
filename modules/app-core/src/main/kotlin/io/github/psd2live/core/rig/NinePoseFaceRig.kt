@@ -1,3 +1,7 @@
+/**
+ * Nine-pose (AngleX x AngleY) face deformation model computing low-frequency
+ * surface roll and per-feature perspective corrections.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

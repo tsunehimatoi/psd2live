@@ -1,3 +1,4 @@
+/** Neutral vertex weight painting, smoothing, gradient, and surface lookup utilities. */
 package io.github.psd2live.core
 
 import io.github.psd2live.rig.eval.DrawableSpaceMapping

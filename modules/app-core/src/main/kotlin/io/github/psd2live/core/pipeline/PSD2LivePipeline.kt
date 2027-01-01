@@ -1,3 +1,4 @@
+/** Core preview, scene-to-atlas, and multi-format export pipeline for PSD2Live. */
 package io.github.psd2live.core
 
 import io.github.psd2live.AppVersion

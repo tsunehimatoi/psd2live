@@ -1,3 +1,4 @@
+/** Helpers for inserting and coalescing manual author-adjustment modifier stages. */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.format.model.Canvas

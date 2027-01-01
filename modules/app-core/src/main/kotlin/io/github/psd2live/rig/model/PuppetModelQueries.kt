@@ -1,3 +1,4 @@
+/** Extension queries for atlas tile bindings, part/deformer subtrees, and mask flattening on PuppetModel. */
 package io.github.psd2live.rig.model
 
 fun PuppetModel.atlasBindingForTile(tileId: AtlasTileId): DrawableLayerBinding? = atlas.bindingForTile(tileId)

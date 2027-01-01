@@ -1,3 +1,4 @@
+/** Imports PSDs, layout manifests, and generated artworks into isolated new workspace projects. */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.*

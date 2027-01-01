@@ -1,3 +1,4 @@
+/** Dynamic parameter derivation for bundled binding algorithms run across the plugin worker boundary. */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.algorithms.binding.ArmSwingAlgorithm

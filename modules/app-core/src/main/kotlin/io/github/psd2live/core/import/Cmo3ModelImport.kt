@@ -1,3 +1,4 @@
+/** Imports CMO3 models into lazy `(AssetPool, SceneState, AtlasState)` workspaces and rasterized layers. */
 package io.github.psd2live.core.import
 
 import io.github.psd2live.algorithms.physics.PhysicsInput
@@ -405,7 +406,7 @@ object Cmo3ModelImport {
                 val mesh = drawables[idx].mesh
                 mesh != null && mesh.positions.isNotEmpty() && mesh.indices.size >= 3
             }
-            val pageRgba = if (needsPixels) decodeAtlasPageRgba(pageEntry!!) else null
+            val pageRgba = if (needsPixels) decodeAtlasPageRgba(pageEntry) else null
             val pageWidth = pageEntry?.width ?: 0
             val pageHeight = pageEntry?.height ?: 0
             for (index in drawableIndices) {
@@ -484,7 +485,7 @@ object Cmo3ModelImport {
                 raster.sampleModelTranslateY == 0 &&
                 rawIntData.size == w * h
             val pixels = if (directArgb) {
-                rawIntData!!
+                rawIntData
             } else {
                 IntArray(w * h).also { img.getRGB(0, 0, w, h, it, 0, w) }
             }

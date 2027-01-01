@@ -1,3 +1,4 @@
+/** Unified `p2lrt`-backed preview session driving both native `.p2lrt` and clean-room Cubism Host backends. */
 package io.github.psd2live.core
 
 import io.github.psd2live.format.eval.P2lRuntime

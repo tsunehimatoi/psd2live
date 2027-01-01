@@ -1,3 +1,7 @@
+/**
+ * Deterministic, topologically sorted, zero-allocation frame evaluation pipeline
+ * covering motion, physics, parameter links/constraints, deformers, meshes, and render order.
+ */
 package io.github.psd2live.rig.live
 
 import io.github.psd2live.format.eval.probeInheritedAngleRadians

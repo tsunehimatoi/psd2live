@@ -1,3 +1,4 @@
+/** Isolated local store for candidate and adopted development plugin artifacts. */
 package io.github.psd2live.core.modifier
 
 import kotlinx.serialization.Serializable

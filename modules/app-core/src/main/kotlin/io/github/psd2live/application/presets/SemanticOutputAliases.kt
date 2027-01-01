@@ -1,3 +1,4 @@
+/** Generates concise, order-independent output aliases for newly created built-in modifiers and swings. */
 package io.github.psd2live.application
 
 import io.github.psd2live.algorithms.swing.RigSwingEdit

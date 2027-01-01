@@ -1,3 +1,4 @@
+/** Pure-Kotlin CCITT fax decoder (Modified Huffman RLE, Group 3 T.4, Group 4 T.6) for TIFF strips. */
 // CCITT fax decoder, ported from TwelveMonkeys imageio-tiff CCITTFaxDecoderStream (BSD-3-Clause,
 // Copyright (c) 2012 Harald Kuhr, Oliver Schmidtmer).  The Huffman code tables, the 1D/2D row
 // decoders, and the changing-element bookkeeping follow that class; the stream plumbing is replaced

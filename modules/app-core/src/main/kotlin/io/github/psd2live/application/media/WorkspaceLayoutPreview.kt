@@ -1,3 +1,4 @@
+/** Render-only preview projection that temporarily parents pending layout layers without mutating the editable model. */
 package io.github.psd2live.application
 
 import io.github.psd2live.algorithms.binding.BindingFrames

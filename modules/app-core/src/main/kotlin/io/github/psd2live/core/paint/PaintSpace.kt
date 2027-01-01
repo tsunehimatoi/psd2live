@@ -1,3 +1,6 @@
+/**
+ * Coordinate space mapping, cropping, and resampling between a layer's pixel grid and the paint canvas.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.LayerCanvasRect

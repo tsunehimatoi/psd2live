@@ -1,3 +1,7 @@
+/**
+ * Resolves, validates, and merges module and chain pendulum physics groups into RigIR
+ * while preserving compatible shared standard outputs and reporting reused contributions.
+ */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.core.Physics3Json

@@ -1,3 +1,6 @@
+/**
+ * Shared registration and frame-sampling helpers for background motion-baking operations.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.algorithms.motion.MotionClip

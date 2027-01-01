@@ -1,3 +1,4 @@
+/** Content-addressed Merkle tree encoder, decoder, diff, and reachability walker for Project Format v3. */
 package io.github.psd2live.project
 
 import io.github.psd2live.document.RigModifierJson

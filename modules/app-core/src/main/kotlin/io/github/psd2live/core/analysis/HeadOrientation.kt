@@ -1,3 +1,4 @@
+/** Defines head-aligned coordinate transforms and estimates authored head roll from facial baselines. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

@@ -1,3 +1,4 @@
+/** Resamples vertex- and boundary-edge-indexed overlay, collider, and modifier data across mesh topology changes. */
 package io.github.psd2live.core
 
 import io.github.psd2live.algorithms.simulation.*

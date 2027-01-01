@@ -1,3 +1,6 @@
+/**
+ * Skeletal bone, deform influence, intensity modulator, and surface slice models for rig deformation.
+ */
 package io.github.psd2live.rig.model
 
 /**

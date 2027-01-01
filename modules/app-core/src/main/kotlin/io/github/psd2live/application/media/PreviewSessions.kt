@@ -1,3 +1,4 @@
+/** Parameter preview pose storage, normalization, migration, and editing helpers. */
 package io.github.psd2live.application
 
 import io.github.psd2live.rig.model.Parameter

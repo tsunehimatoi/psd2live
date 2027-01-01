@@ -1,3 +1,4 @@
+/** Infers per-layer part roles from multilingual names, folder paths, blending modes, and layout. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

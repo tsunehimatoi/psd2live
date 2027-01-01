@@ -1,3 +1,4 @@
+/** Renders solid fills and boundary strokes for a single mesh onto its source layer raster. */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.*
@@ -5,7 +6,6 @@ import io.github.psd2live.core.*
 import io.github.psd2live.project.*
 import kotlinx.serialization.json.*
 import io.github.psd2live.rig.model.Drawable
-import io.github.psd2live.document.settings.WorkspaceSettingsCodec
 
 /**
  * Fills a single mesh with a solid color and/or strokes its boundary edges directly onto its source layer raster,

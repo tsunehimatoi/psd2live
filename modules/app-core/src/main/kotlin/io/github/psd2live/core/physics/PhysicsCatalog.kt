@@ -1,3 +1,4 @@
+/** Resolves all generated, modifier-owned, and user physics groups in evaluation order with diagnostics. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

@@ -1,3 +1,4 @@
+/** Defines the document generator dependency graph, execution order, and output reuse cache. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

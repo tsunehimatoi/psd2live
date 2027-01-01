@@ -1,3 +1,4 @@
+/** Encodes and decodes materialized authored rigs as split RigIR objects and JSON metadata headers. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

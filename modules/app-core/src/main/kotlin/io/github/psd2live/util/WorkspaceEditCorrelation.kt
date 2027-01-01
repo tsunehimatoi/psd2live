@@ -1,3 +1,4 @@
+/** Defines process-local correlation and publication observation records for workspace edits and builds. */
 package io.github.psd2live.util
 
 /** Process-only observation identities. Never serialize these into documents, history or cache keys. */

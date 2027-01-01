@@ -1,3 +1,4 @@
+/** Standalone Gradle/Kotlin plugin project scaffold generator. */
 package io.github.psd2live.core.modifier
 
 import kotlinx.serialization.encodeToString

@@ -1,3 +1,7 @@
+/**
+ * Legacy and modular source-binding specifications and modifier definition adapters.
+ * Maps binding types to parameters, tuning fields, prerequisites, worker plugins, and author contexts.
+ */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.document.*

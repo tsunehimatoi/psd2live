@@ -1,3 +1,6 @@
+/**
+ * Mesh refinement operations including edge subdivision, face point insertion, knife cutting, and cavity ear-clipping fill.
+ */
 package io.github.psd2live.rig.edit
 
 import io.github.psd2live.rig.model.DrawableMesh

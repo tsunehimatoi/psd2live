@@ -1,3 +1,4 @@
+/** Schemas and operation registration for plugin scaffolding, building, exporting, and code swap. */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.modifier.*

@@ -1,3 +1,4 @@
+/** Read-only dependency and blocker planner for applying modifier stack ranges. */
 package io.github.psd2live.core.modifier
 
 import kotlinx.serialization.json.*

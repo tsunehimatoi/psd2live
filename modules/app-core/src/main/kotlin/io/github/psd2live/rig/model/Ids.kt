@@ -1,3 +1,4 @@
+/** Strongly typed inline value-class identifiers for rig model entities. */
 package io.github.psd2live.rig.model
 
 import kotlin.jvm.JvmInline

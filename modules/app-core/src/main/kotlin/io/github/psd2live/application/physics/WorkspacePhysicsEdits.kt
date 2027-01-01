@@ -1,3 +1,4 @@
+/** Pure physics document edit, fitting, and import candidate preparation with cancellable work hooks. */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.*

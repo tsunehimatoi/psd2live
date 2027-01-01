@@ -1,3 +1,4 @@
+/** Carries the source static head angle between transient RAW bindings during eye/brow transitions. */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.format.compile.RigIrBinary

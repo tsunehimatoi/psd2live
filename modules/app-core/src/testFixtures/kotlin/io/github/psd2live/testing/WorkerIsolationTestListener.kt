@@ -1,3 +1,6 @@
+/**
+ * JUnit Jupiter extension that isolates shared Gradle-injected test cache directories per worker JVM fork.
+ */
 package io.github.psd2live.testing
 
 import org.junit.jupiter.api.extension.BeforeAllCallback

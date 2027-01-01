@@ -1,3 +1,4 @@
+/** Adopts generator-created parameters into the journal when user edits reference them. */
 package io.github.psd2live.core
 
 import kotlinx.serialization.json.*

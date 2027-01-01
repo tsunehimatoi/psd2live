@@ -1,18 +1,13 @@
+/**
+ * Command schemas and registration for PSD import, artwork creation, and source layer splitting.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.*
-import io.github.psd2live.document.WorkspaceSourceArt
-import io.github.psd2live.document.WorkspaceSourceLayer
-import io.github.psd2live.project.WorkspaceDocument
 
 import io.github.psd2live.core.*
 import kotlinx.serialization.json.*
 import io.github.psd2live.document.art.*
-import java.awt.geom.Path2D
-import java.nio.file.Files
-import java.nio.file.Path
-import java.util.UUID
-import javax.imageio.ImageIO
 
 fun registerSourceCommands(catalog: WorkspaceCommands, workspace: WorkspaceSourcePort) {
     val text = buildJsonObject { put("type", "string") }

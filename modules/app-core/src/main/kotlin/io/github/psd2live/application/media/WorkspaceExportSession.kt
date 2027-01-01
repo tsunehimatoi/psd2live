@@ -1,3 +1,4 @@
+/** Staged, cancellable export sessions for models, targets, and PSDs with atomic publish-and-backup semantics. */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.*

@@ -1,3 +1,4 @@
+/** Image and SVG layer import command decoding rasters off-thread and committing as one transaction. */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.*
@@ -8,7 +9,6 @@ import kotlinx.serialization.json.*
 import io.github.psd2live.document.art.ChannelMask
 import io.github.psd2live.document.art.LayerBlend
 import io.github.psd2live.document.art.LayerId
-import io.github.psd2live.document.art.SourceLayer
 import io.github.psd2live.document.art.SourceLayerKind
 import java.nio.file.Files
 import java.nio.file.Path

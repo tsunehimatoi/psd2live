@@ -1,3 +1,4 @@
+/** Schemas and operation registration for interactive physics pendulum audition sessions. */
 package io.github.psd2live.application
 
 import kotlinx.serialization.json.*

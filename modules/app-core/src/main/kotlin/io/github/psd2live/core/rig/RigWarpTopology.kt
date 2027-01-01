@@ -1,3 +1,4 @@
+/** Prepares, fingerprints, and replays warp deformer lattice topology changes. */
 package io.github.psd2live.core
 
 import kotlinx.serialization.json.*

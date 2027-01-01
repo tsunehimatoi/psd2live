@@ -1,3 +1,4 @@
+/** Persists and validates bundled and user-defined model preset JSON entries in preferences. */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.RigPreviewModel

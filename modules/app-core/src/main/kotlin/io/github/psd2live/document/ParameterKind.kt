@@ -1,3 +1,4 @@
+/** Cubism parameter kinds and validated per-keyform channel edit payloads. */
 package io.github.psd2live.document
 
 /**

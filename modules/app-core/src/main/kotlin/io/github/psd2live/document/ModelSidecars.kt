@@ -1,6 +1,6 @@
+/** Expression and pose sidecar data models, validation, and JSON serialization. */
 package io.github.psd2live.document
 
-import io.github.psd2live.i18n.tr
 import kotlinx.serialization.json.*
 
 enum class ExpressionBlend(val exp3: String) { ADD("Add"), MULTIPLY("Multiply"), OVERWRITE("Overwrite") }

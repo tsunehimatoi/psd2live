@@ -1,3 +1,4 @@
+/** Computes local-to-canvas coordinate scale metrics for drawable deformation math. */
 package io.github.psd2live.rig.eval
 
 import io.github.psd2live.rig.model.meshGridDefaultDeltas

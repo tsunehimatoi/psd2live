@@ -1,3 +1,7 @@
+/**
+ * Switches a reference between background image, foreground image, and in-stack
+ * reference layer modes while preserving its material, transform, and pins.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.RigPreviewModel

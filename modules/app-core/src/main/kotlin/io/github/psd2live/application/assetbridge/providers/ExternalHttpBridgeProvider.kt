@@ -1,3 +1,7 @@
+/**
+ * Lightweight external HTTP bridge adapter (`GET /health` and `POST /process`).
+ * Enforces loopback restrictions when a local auth token is configured unless `allowRemote=true`.
+ */
 package io.github.psd2live.application.assetbridge.providers
 
 import io.github.psd2live.application.assetbridge.AlphaHandlingMode

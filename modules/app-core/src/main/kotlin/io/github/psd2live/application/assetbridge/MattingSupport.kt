@@ -1,3 +1,4 @@
+/** Alpha preservation and external matting method definitions for asset enhancement. */
 package io.github.psd2live.application.assetbridge
 
 import kotlinx.serialization.json.JsonObject

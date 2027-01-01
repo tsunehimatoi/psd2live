@@ -1,3 +1,6 @@
+/**
+ * Manual mesh topology operations including point insertion, constrained edge flipping, deletion, and retriangulation.
+ */
 package io.github.psd2live.rig.edit
 
 import io.github.psd2live.rig.model.DrawableMesh

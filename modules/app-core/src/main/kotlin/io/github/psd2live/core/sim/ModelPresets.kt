@@ -1,3 +1,4 @@
+/** Model presets for hair, clothing, and automatic vertex-group weights shared by GUI and MCP. */
 package io.github.psd2live.core.sim
 
 import io.github.psd2live.algorithms.simulation.*

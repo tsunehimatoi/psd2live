@@ -1,3 +1,4 @@
+/** Warp and rotation deformer transform wrappers delegating math kernels to `:format-eval`. */
 package io.github.psd2live.rig.eval
 
 import io.github.psd2live.format.eval.DEFORM_PI_F

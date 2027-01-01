@@ -1,3 +1,7 @@
+/**
+ * Cuts a reference image sheet into a keyform grid and places each cell as a
+ * pinned reference layer matching the ordering of parameter pad sheets.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.*

@@ -1,11 +1,9 @@
+/** Proposes a humanoid skeleton from semantic layer tags, mesh medial lines, and anatomical proportions. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonPrimitive
 import io.github.psd2live.rig.model.RigDeformationEvaluator
 import io.github.psd2live.rig.model.PuppetModel
-import java.util.PriorityQueue
 import kotlin.math.abs
 import kotlin.math.acos
 import kotlin.math.exp
@@ -317,7 +315,7 @@ object SkeletonAutoBuilder {
 			val armPoints = tree.trunkVertices
 			// A bent arm has its elbow at the fold's outer corner; a straight one where the proportions say - and always where
 			// an elbow can be: the upper arm and the rest in human proportion, the elbow bending the way it does.
-			val proportional = line.at(UPPER_ARM / total.toDouble())
+			val proportional = line.at(UPPER_ARM / total)
 			val drawn = foldCorner(armPoints, sx, sy, tip.first, tip.second) ?: line.at(line.jointNear(0.28, 0.62, UPPER_ARM / total))
 			val e = if (Anatomy.hinge(sx to sy, drawn, tip, 0.3f, 0.6f)) drawn else proportional
 			val wristShare = FOREARM / (FOREARM + HAND)

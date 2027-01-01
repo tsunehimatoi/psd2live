@@ -1,3 +1,4 @@
+/** Imports flat transparent raster files as source layers and enforces layer size and density budgets. */
 package io.github.psd2live.core.import
 import io.github.psd2live.document.LayerCanvasRect
 import io.github.psd2live.document.WorkspaceSourceLayer

@@ -1,3 +1,4 @@
+/** Formats a RigModifierResult into a JSON observation report for inspection and tooling. */
 package io.github.psd2live.core.modifier
 
 import kotlinx.serialization.json.*

@@ -1,3 +1,4 @@
+/** Registers cataloged workspace operations and progress bridges on an MCP server. */
 package io.github.psd2live.agent
 
 import io.modelcontextprotocol.kotlin.sdk.server.Server

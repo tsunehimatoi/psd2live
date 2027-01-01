@@ -1,9 +1,9 @@
+/** Partitions source layer pixels by connected triangle islands of the active mesh. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*
 import io.github.psd2live.algorithms.binding.MeshSplitTopology
 import io.github.psd2live.document.WorkspaceSourceLayer
-import io.github.psd2live.document.art.LayerBounds
 import io.github.psd2live.document.art.LayerId
 import io.github.psd2live.document.art.LayerRaster
 import io.github.psd2live.document.art.SourceLayer

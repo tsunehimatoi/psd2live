@@ -1,3 +1,4 @@
+/** Presentation adapter contract, workspace facts, imported source DTO, and project step enum for [WorkspaceHost]. */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.CubismRuntimeBundle

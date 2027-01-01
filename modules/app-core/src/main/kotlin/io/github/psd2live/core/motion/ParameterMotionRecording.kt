@@ -1,3 +1,4 @@
+/** Records time-stamped parameter changes into an editable linear-keyed MotionClip. */
 package io.github.psd2live.core
 
 import io.github.psd2live.algorithms.motion.*

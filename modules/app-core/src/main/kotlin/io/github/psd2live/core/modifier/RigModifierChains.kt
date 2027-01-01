@@ -1,3 +1,7 @@
+/**
+ * Maps physics hair and outfit chain families to stable modifier-owned deformer and parameter IDs.
+ * Normalizes temporary native ordinals and projects chain ownership onto target sub-models.
+ */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.core.RigModelIdRemap

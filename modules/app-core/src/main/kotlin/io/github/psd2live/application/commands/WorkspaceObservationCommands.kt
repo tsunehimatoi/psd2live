@@ -1,5 +1,5 @@
+/** Read-only observation command registration and synthetic Cubism motion builder for visual checks. */
 package io.github.psd2live.application
-
 
 import io.github.psd2live.core.CubismJson
 import io.github.psd2live.core.CubismRuntimeAsset

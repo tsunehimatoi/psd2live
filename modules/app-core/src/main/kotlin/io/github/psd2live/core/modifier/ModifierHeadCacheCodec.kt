@@ -1,3 +1,4 @@
+/** Non-authoritative binary cache codec and fast-path restorer for modifier-stack HEAD previews. */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.core.*
@@ -8,7 +9,6 @@ import io.github.psd2live.format.compile.RigIrObjects
 import io.github.psd2live.format.model.RigIR
 import io.github.psd2live.rig.model.RigIrMapper
 import io.github.psd2live.targets.cubism.moc3.format.Moc3
-import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.*
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream

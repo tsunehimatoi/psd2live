@@ -1,3 +1,4 @@
+/** Request/result schemas and registration for expression, pose, and motion-event sidecar operations. */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.*

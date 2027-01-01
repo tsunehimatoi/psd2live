@@ -1,3 +1,4 @@
+/** Loader and digest resolver for bundled algorithm plugin packages shipped with the application. */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.core.RigBuildProfile

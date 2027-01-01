@@ -1,3 +1,4 @@
+/** Multi-dimensional keyform grid representation and legacy form data containers. */
 package io.github.psd2live.rig.model
 
 class KeyformAxis(

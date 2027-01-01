@@ -1,3 +1,4 @@
+/** High-performance raster painting engine for layer textures (brush strokes, blur, gradient, fill, shapes). */
 package io.github.psd2live.core
 
 import java.awt.AlphaComposite

@@ -1,3 +1,4 @@
+/** Multilinear sampling helpers for geometry and channel keyform grids. */
 package io.github.psd2live.rig.model
 
 import io.github.psd2live.format.eval.EPS_KEY as IR_EPS_KEY

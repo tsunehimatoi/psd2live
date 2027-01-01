@@ -1,3 +1,4 @@
+/** Open-time migration gateway isolating legacy `.psd2live` conversion from core evaluation. */
 package io.github.psd2live.migration
 
 import io.github.psd2live.core.RigPreviewModel

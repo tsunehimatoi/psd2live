@@ -1,3 +1,4 @@
+/** Read-only offline reader for legacy v1, v2, and pre-refactor v3 `.psd2live` archives. */
 package io.github.psd2live.migration.legacy
 
 import io.github.psd2live.codec.image.PngCodec

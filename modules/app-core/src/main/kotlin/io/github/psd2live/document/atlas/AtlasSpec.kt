@@ -1,3 +1,4 @@
+/** Authoritative texture atlas mode, packing configuration, island placements, and layout state. */
 package io.github.psd2live.document.atlas
 
 import io.github.psd2live.document.asset.AssetId

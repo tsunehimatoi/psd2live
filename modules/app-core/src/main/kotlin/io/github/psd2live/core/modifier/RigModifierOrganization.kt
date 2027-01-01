@@ -1,3 +1,7 @@
+/**
+ * Folder-tree organization model, default category assignment, validation, and move operations
+ * for arranging modifier stack instances in the UI panel.
+ */
 package io.github.psd2live.core.modifier
 
 import kotlinx.serialization.Serializable

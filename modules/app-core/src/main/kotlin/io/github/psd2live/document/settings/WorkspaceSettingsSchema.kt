@@ -1,3 +1,4 @@
+/** Declarative scalar and complex setting schema registry for PipelineConfig JSON serialization. */
 package io.github.psd2live.document.settings
 import kotlinx.serialization.json.*
 import io.github.psd2live.document.LEGACY_DRAW_ORDER_STEP

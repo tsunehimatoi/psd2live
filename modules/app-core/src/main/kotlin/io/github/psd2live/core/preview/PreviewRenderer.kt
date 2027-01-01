@@ -1,3 +1,4 @@
+/** Software AWT layer flattener and cached source-art compositor for preview thumbnails and generation inputs. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.Bounds

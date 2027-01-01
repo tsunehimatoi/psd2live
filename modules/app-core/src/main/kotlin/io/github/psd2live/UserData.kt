@@ -1,3 +1,4 @@
+/** Clears user-level workspace store, `~/.psd2live` folders, and preference nodes safely across live locks. */
 package io.github.psd2live
 
 import io.github.psd2live.project.WorkspaceStore

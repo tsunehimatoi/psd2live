@@ -1,3 +1,4 @@
+/** Single-source-of-truth terminology registry loaded from /i18n/glossary.json. */
 package io.github.psd2live.i18n
 
 import kotlinx.serialization.Serializable

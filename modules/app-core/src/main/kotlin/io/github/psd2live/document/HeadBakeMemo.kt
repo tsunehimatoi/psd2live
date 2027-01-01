@@ -1,3 +1,4 @@
+/** Serialized skeleton bake DTO and memo hooks shared between project cache and SkeletonRig. */
 package io.github.psd2live.document
 
 import io.github.psd2live.format.model.RigIR

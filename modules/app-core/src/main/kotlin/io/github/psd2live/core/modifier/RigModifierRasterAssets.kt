@@ -1,3 +1,4 @@
+/** Attaches modifier-generated raster assets and packs them into the AssetPool and AtlasEngine. */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.document.*

@@ -1,3 +1,6 @@
+/**
+ * Raster selection mask model with shape, lasso, magic-wand, quick-selection, feather, grow, and outline operations.
+ */
 package io.github.psd2live.core
 
 import java.awt.Rectangle

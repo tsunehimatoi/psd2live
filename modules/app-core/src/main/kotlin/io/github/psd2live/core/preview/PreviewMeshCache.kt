@@ -1,3 +1,4 @@
+/** Per-pipeline bounded LRU cache of content-addressed adaptive meshes with parallel prefetch. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*
@@ -38,7 +39,12 @@ class PreviewMeshCache(capacity: Int = 1024) {
             var owned: CompletableFuture<AdaptiveMeshGenerator.Result?>? = null
             val waiting = synchronized(lock) {
                 if (entries.containsKey(key)) return entries[key]?.detached()
-                pending[key] ?: run { owned = CompletableFuture(); pending[key] = owned!!; null }
+                pending[key] ?: run {
+                    val created = CompletableFuture<AdaptiveMeshGenerator.Result?>()
+                    owned = created
+                    pending[key] = created
+                    null
+                }
             }
             if (waiting != null) {
                 try {

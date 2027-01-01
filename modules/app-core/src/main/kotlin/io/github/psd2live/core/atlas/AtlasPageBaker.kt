@@ -1,3 +1,4 @@
+/** Decoupled parallel dirty-page baker with polygon-masked blitting, exact orthogonal copies, and lazy PNG encoding. */
 package io.github.psd2live.core.atlas
 
 import io.github.psd2live.codec.image.PngCodec

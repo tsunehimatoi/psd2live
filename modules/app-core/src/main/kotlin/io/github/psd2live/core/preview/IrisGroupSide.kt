@@ -1,3 +1,4 @@
+/** Infers left/right side for single-island iris layers from enclosing eye folder names. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

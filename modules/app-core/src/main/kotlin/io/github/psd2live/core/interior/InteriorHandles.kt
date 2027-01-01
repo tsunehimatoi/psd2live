@@ -1,3 +1,4 @@
+/** Pure raster-space geometry for interior effect handles, guide edits, polyline hits, and canvas mapping. */
 package io.github.psd2live.core.interior
 
 import io.github.psd2live.document.interior.*

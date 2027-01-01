@@ -1,3 +1,4 @@
+/** CLI subcommand for inspecting and explicitly converting legacy project archives to single-source v3. */
 package io.github.psd2live
 
 import io.github.psd2live.migration.ProjectMigrationGateway

@@ -1,3 +1,4 @@
+/** Evaluates additive blend-shape weights, limits, and deltas for drawables, deformers, and parts. */
 package io.github.psd2live.rig.eval
 
 import io.github.psd2live.format.eval.evalBlendBracket

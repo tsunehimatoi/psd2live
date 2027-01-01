@@ -1,3 +1,4 @@
+/** Quality gate inspecting raster structure and validating vector upscale fidelity. */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.art.LayerRaster

@@ -1,3 +1,6 @@
+/**
+ * Catalog lookup helpers for swing edits from both legacy overlay entries and modifier stack instances.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

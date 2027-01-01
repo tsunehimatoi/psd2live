@@ -1,3 +1,6 @@
+/**
+ * Single-operation simulation command runner sharing candidate evaluation and CAS completion reporting.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.RigPreviewModel

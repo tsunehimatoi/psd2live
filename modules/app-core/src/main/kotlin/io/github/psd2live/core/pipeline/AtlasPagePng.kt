@@ -1,3 +1,4 @@
+/** Canonical and parallel strip-based lossless PNG encodings for atlas pages. */
 package io.github.psd2live.core
 
 import io.github.psd2live.i18n.tr
@@ -66,7 +67,7 @@ object AtlasPagePng {
 			val start = index * STRIP_ROWS; val end = minOf(height, start + STRIP_ROWS)
 			val clean = reuse != null && reuse.width == width && reuse.height == height && dirtyRows != null &&
 				dirtyRows.nextSetBit(start).let { it < 0 || it >= end }
-			if (clean) result[index] = reuse!!.strips[index]
+			if (clean) result[index] = reuse.strips[index]
 			!clean
 		}.toArray()
 		if (Thread.currentThread().isInterrupted) throw InterruptedException()

@@ -1,3 +1,7 @@
+/**
+ * Registry, evaluation cache, and ordered/DAG-parallel evaluator for rig modifier stacks.
+ * Supports dependency validation, failure isolation, override replay, and prefix/node application.
+ */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.algorithm.worker.AlgorithmResultValidation

@@ -1,3 +1,4 @@
+/** Filters out legacy per-vertex edits whose target meshes changed vertex count during regeneration. */
 package io.github.psd2live.migration.legacy
 
 import io.github.psd2live.core.applyKeyformCopy

@@ -1,3 +1,4 @@
+/** Computes mesh-framed bounds, centroids, and default mesh settings shared by rig generation and binding capture. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

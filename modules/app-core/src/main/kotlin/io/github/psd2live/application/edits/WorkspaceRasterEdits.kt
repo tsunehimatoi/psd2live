@@ -1,3 +1,4 @@
+/** Immediate-mode raster paint commits directly into the authoritative `AssetPool` and mesh rebuilds. */
 package io.github.psd2live.application
 
 import io.github.psd2live.application.asset.AssetReferenceGraph
@@ -6,13 +7,11 @@ import io.github.psd2live.core.LayerSpace
 import io.github.psd2live.core.PSD2LivePipeline
 import io.github.psd2live.core.PaintPixels
 import io.github.psd2live.core.PaintSpace
-import io.github.psd2live.core.ProgressListener
 import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.core.defaultMeshSettings
 import io.github.psd2live.core.paint.AssetPaintEngine
 import io.github.psd2live.core.scene.SceneMutations
 import io.github.psd2live.document.LayerCanvasRect
-import io.github.psd2live.document.settings.WorkspaceSettingsCodec
 import io.github.psd2live.document.WorkspaceSourceArt
 import io.github.psd2live.document.storedCanvasRect
 import io.github.psd2live.document.art.LayerRaster
@@ -21,7 +20,6 @@ import io.github.psd2live.document.asset.AssetOrigin
 import io.github.psd2live.document.asset.DirectRasterPixelData
 import io.github.psd2live.project.WorkspaceDocument
 import io.github.psd2live.project.config
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.jsonPrimitive

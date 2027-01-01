@@ -1,3 +1,4 @@
+/** CPU implementation of [DeformationEvaluator] delegating to [preparePose] and [applyCpuDeform]. */
 package io.github.psd2live.rig.eval
 
 import io.github.psd2live.rig.model.ParameterId

@@ -1,3 +1,4 @@
+/** Derives live bidirectional asset reference counts and deletion blockers from WorkspaceDocument. */
 package io.github.psd2live.application.asset
 
 import io.github.psd2live.core.RigPreviewModel

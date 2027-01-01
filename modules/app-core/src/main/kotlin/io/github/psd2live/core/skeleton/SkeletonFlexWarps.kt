@@ -1,3 +1,4 @@
+/** Lowers flexible bone chains to nested per-joint warp deformers for meshes carried whole. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*
@@ -15,10 +16,8 @@ import io.github.psd2live.rig.model.PuppetModel
 import io.github.psd2live.rig.model.WarpForm
 import io.github.psd2live.rig.model.WarpLatticeForm
 import kotlin.math.abs
-import kotlin.math.atan2
 import kotlin.math.ceil
 import kotlin.math.hypot
-import kotlin.math.sqrt
 
 /**
  * A flexible chain lowered to a chain of nested warps, one per joint, for the meshes it carries whole.

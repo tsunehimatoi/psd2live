@@ -1,3 +1,4 @@
+/** Headless canvas deform stroke session supporting brush, smooth, inflate, and glue welding. */
 package io.github.psd2live.core
 import io.github.psd2live.document.ParameterKind
 

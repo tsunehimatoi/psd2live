@@ -1,3 +1,4 @@
+/** Bakes available skeleton rig poses and leg IK offsets as blend-shape bindings on deformers. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

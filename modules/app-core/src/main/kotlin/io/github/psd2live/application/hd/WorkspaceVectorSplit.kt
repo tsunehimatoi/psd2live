@@ -1,3 +1,4 @@
+/** Inspects and splits composite SVG drawings into independent sub-SVGs with shared canvas coordinates. */
 package io.github.psd2live.application
 
 import io.github.psd2live.application.WorkspaceVectorDrawing.descendants
@@ -7,7 +8,6 @@ import io.github.psd2live.document.art.LayerRaster
 import org.w3c.dom.Document
 import org.w3c.dom.Element
 import javax.xml.parsers.DocumentBuilderFactory
-import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.roundToInt

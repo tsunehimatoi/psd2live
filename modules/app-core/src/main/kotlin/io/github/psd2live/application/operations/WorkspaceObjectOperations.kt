@@ -1,6 +1,8 @@
+/**
+ * Object copy/paste, mesh duplication, search/replace rename, and ID conversion operation schemas and registration.
+ */
 package io.github.psd2live.application
 
-import io.github.psd2live.core.RigMeshDuplication
 import kotlinx.serialization.json.*
 
 /** Request and result contracts of the object edits ([WorkspaceObjectEdits]). */

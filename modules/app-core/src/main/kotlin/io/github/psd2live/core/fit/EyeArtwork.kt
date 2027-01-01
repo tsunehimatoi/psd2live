@@ -1,3 +1,4 @@
+/** Re-exports eye artwork types and adapts eyelash source capture to the fitting kernel. */
 package io.github.psd2live.core.fit
 
 import io.github.psd2live.core.ClassifiedLayer

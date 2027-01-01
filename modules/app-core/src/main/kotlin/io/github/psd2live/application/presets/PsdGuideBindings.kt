@@ -1,3 +1,4 @@
+/** Inspects PSD layer classifications for side inference, conflicts, duplicates, and missing tags. */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.*

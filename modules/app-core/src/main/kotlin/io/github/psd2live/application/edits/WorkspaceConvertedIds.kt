@@ -1,3 +1,6 @@
+/**
+ * Remaps parameter IDs in auxiliary workspace data across journal ID conversions.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.RigIdConversion

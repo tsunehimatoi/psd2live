@@ -1,3 +1,4 @@
+/** Shared plugin management service, schemas, and operation registration for GUI and MCP. */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.modifier.*

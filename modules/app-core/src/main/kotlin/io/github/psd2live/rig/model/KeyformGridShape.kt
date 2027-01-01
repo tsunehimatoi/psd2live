@@ -1,3 +1,4 @@
+/** Density checks, axis lookup, and axis-collapse helpers for keyform grids and channel grids. */
 package io.github.psd2live.rig.model
 
 import kotlin.math.abs

@@ -1,3 +1,4 @@
+/** Classifies source layers, infers brow/eyelid sides and part roles, and computes rig anchors. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

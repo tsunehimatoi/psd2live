@@ -1,3 +1,4 @@
+/** Immutable editing helpers for rig parameters, groups, links, keys, and bezier control keys. */
 package io.github.psd2live.rig.edit
 
 import io.github.psd2live.document.ParameterKind

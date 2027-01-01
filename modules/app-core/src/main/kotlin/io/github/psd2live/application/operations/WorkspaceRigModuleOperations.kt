@@ -1,3 +1,4 @@
+/** Operation registration, catalog builder, and schemas for rig areas, bases, and modules. */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.recipe.of

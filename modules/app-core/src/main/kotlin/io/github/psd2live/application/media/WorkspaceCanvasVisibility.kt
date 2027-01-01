@@ -1,3 +1,4 @@
+/** Per-canvas view visibility state, codec, and auxiliary-CAS commands decoupled from document/export visibility. */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.RigPreviewModel

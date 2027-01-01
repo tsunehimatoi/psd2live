@@ -1,3 +1,4 @@
+/** Deform brush tip shapes, falloff profiles, and connected-surface weight evaluation. */
 package io.github.psd2live.core
 
 import java.util.PriorityQueue

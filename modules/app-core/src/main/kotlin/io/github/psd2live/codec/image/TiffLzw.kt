@@ -1,3 +1,4 @@
+/** Pure-Kotlin TIFF LZW decoder supporting both spec bit order and legacy libTiff bit-reversed streams. */
 // Ported from TwelveMonkeys imageio-tiff LZWDecoder (BSD-3-Clause, Copyright (c) 2012 Harald Kuhr).
 // TIFF LZW (compression 5), including the old libTiff bit-reversed variant; see CREDITS.md.
 

@@ -1,3 +1,4 @@
+/** UI-thread dispatch router shared between AWT/Swing EDT and custom hosts such as GLFW. */
 package io.github.psd2live.util
 
 import javax.swing.SwingUtilities

@@ -1,3 +1,4 @@
+/** Splits a foreground part and Lab colour-matched base layer from a before/after image pair ("peeling"). */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.StableIds

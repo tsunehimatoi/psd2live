@@ -1,3 +1,6 @@
+/**
+ * Channel and geometry keyform capture, evaluation, and axis unbinding edits on [PuppetModel].
+ */
 package io.github.psd2live.rig.edit
 
 import io.github.psd2live.rig.model.*

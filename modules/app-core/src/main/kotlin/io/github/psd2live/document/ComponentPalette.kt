@@ -1,3 +1,4 @@
+/** Deterministic color palette for identifying components across hierarchy, canvas, and tables. */
 package io.github.psd2live.document
 
 import java.awt.Color

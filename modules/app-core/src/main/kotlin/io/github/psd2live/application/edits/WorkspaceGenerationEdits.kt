@@ -1,3 +1,4 @@
+/** Explicit semantic generation over the complete editable workspace, preserving existing mesh topology. */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.*
@@ -6,7 +7,6 @@ import io.github.psd2live.core.modifier.*
 import io.github.psd2live.project.*
 import kotlinx.serialization.json.*
 
-/** Explicit semantic generation over the complete editable workspace, preserving existing mesh topology. */
 object WorkspaceGenerationEdits {
     const val GENERATE = "rig_generate"
 

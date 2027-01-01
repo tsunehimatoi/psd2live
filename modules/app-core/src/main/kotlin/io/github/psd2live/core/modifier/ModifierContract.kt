@@ -1,3 +1,4 @@
+/** Three-tier modifier contract taxonomy, dependency analysis, and repair diagnostics. */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.algorithms.physics.RigPhysicsEdit

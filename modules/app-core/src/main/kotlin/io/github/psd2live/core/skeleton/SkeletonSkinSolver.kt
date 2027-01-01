@@ -1,3 +1,6 @@
+/**
+ * Solves per-mesh skeleton skinning, corrective keyforms, and additive pose blend shapes.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

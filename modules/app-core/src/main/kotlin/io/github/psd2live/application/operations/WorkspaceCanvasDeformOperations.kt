@@ -1,3 +1,4 @@
+/** Defines schemas and registers the atomic canvas deform stroke workspace operation. */
 package io.github.psd2live.application
 
 import kotlinx.serialization.json.*

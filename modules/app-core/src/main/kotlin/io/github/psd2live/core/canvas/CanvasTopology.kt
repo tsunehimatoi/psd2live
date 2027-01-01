@@ -1,3 +1,4 @@
+/** Pure mesh topology operation builder shared by the reducer and canvas editor. */
 package io.github.psd2live.core
 
 import io.github.psd2live.rig.edit.MergeTarget

@@ -1,3 +1,4 @@
+/** Provides a read projection over manual and modifier-generated simulations and staleness checks. */
 package io.github.psd2live.core.sim
 
 import io.github.psd2live.algorithms.simulation.*

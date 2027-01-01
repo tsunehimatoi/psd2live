@@ -1,3 +1,6 @@
+/**
+ * Optional non-authoritative `cache/head/` store for seeding expensive head-revision caches on open.
+ */
 package io.github.psd2live.project
 
 import io.github.psd2live.document.SkeletonBakeMemo

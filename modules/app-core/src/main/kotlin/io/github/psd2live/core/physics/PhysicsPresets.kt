@@ -1,3 +1,4 @@
+/** Reusable named input and pendulum physics presets with JSON serialization. */
 package io.github.psd2live.core
 
 import io.github.psd2live.algorithms.physics.*

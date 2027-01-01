@@ -1,10 +1,10 @@
+/** Operations for sampling, reconciling, naming, exporting, and serializing motion clips and curves. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*
 import io.github.psd2live.algorithms.motion.*
 import kotlinx.serialization.json.*
 import io.github.psd2live.rig.model.ParameterId
-import kotlin.math.abs
 import io.github.psd2live.document.settings.MotionPresetSettings
 
 object MotionClips {
@@ -187,7 +187,6 @@ object MotionClips {
 		}
 	}
 
-	/** A clip id unused by [clips]. */
 	/**
 	 * An unused motion ID. [reserved] are IDs to skip as well - a deleted motion's, which its timeline aids still
 	 * hold for an undo to find, so a new motion does not inherit them.

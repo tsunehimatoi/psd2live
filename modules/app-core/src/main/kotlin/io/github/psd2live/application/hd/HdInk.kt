@@ -1,3 +1,4 @@
+/** Recalibrates low-resolution SVG ink colors, position, and opacity against source art. */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.SemanticTag

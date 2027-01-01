@@ -1,3 +1,4 @@
+/** TIFF tag IDs, field type codes, and enumerated codec constants used by TiffReader. */
 // Constant values from TwelveMonkeys imageio-tiff TIFF / TIFFBaseline / TIFFExtension (BSD-3-Clause,
 // Copyright (c) 2009-2013 Harald Kuhr).  See CREDITS.md.
 

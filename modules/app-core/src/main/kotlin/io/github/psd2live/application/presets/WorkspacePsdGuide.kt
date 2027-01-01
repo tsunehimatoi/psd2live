@@ -1,3 +1,4 @@
+/** Candidate workspace builder for the PSD import guide before publishing. */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.*

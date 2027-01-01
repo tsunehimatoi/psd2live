@@ -1,6 +1,6 @@
+/** Binary mask island labeling, distance transform, and contour roughness metrics. */
 package io.github.psd2live.application
 
-import io.github.psd2live.document.art.LayerRaster
 import kotlin.math.*
 
 /** Measurements only. Island labels and boundaries are never used to create or split artwork. */

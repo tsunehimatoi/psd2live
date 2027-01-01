@@ -1,3 +1,7 @@
+/**
+ * Builds and paints deformer warp lattices, rotation-deformer needles, and deform paths
+ * in parent-composed space for both Java2D and GPU canvas guides.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

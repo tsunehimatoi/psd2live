@@ -1,3 +1,4 @@
+/** Provides scenario assertions verifying exported moc3 deformation and opacity match the editor rig. */
 package io.github.psd2live.scenario
 
 import io.github.psd2live.rig.model.PuppetModel

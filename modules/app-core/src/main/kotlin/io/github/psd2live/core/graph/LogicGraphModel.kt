@@ -1,3 +1,4 @@
+/** Data model, socket metadata, script codegen/import, and auto-layout for the visual Logic Graph. */
 package io.github.psd2live.core.graph
 
 import io.github.psd2live.document.RigLogicGraphEdit
@@ -435,7 +436,6 @@ object LogicGraphModel {
 						is GraphOpIR.Div -> Quad("div", op.a, op.b, op.dst)
 						is GraphOpIR.Min -> Quad("min", op.a, op.b, op.dst)
 						is GraphOpIR.Max -> Quad("max", op.a, op.b, op.dst)
-						else -> error("unreachable")
 					}
 					val defs = LinkedHashMap<String, Float>()
 					bindArg(a, id, "a", defs)
@@ -451,7 +451,6 @@ object LogicGraphModel {
 						is GraphOpIR.Sin -> Triple("sin", op.a, op.dst)
 						is GraphOpIR.Cos -> Triple("cos", op.a, op.dst)
 						is GraphOpIR.Sqrt -> Triple("sqrt", op.a, op.dst)
-						else -> error("unreachable")
 					}
 					val defs = LinkedHashMap<String, Float>()
 					bindArg(a, id, "a", defs)
@@ -492,7 +491,6 @@ object LogicGraphModel {
 						is GraphOpIR.Le -> Quad("le", op.a, op.b, op.dst)
 						is GraphOpIR.Gt -> Quad("gt", op.a, op.b, op.dst)
 						is GraphOpIR.Ge -> Quad("ge", op.a, op.b, op.dst)
-						else -> error("unreachable")
 					}
 					val defs = LinkedHashMap<String, Float>()
 					bindArg(a, id, "a", defs)
@@ -505,7 +503,6 @@ object LogicGraphModel {
 					val (opName, a, b, dst) = when (op) {
 						is GraphOpIR.And -> Quad("and", op.a, op.b, op.dst)
 						is GraphOpIR.Or -> Quad("or", op.a, op.b, op.dst)
-						else -> error("unreachable")
 					}
 					val defs = LinkedHashMap<String, Float>()
 					bindArg(a, id, "a", defs)

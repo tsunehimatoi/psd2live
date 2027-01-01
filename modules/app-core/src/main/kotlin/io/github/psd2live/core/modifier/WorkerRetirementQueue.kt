@@ -1,3 +1,4 @@
+/** Asynchronous queue for retiring plugin worker processes outside locks. */
 package io.github.psd2live.core.modifier
 
 import java.nio.file.Path

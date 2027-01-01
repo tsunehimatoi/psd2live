@@ -1,3 +1,4 @@
+/** Resolves explicit modifier editing stages for geometry edit transactions. */
 package io.github.psd2live.core
 
 import io.github.psd2live.rig.model.RigIrMapper

@@ -1,3 +1,4 @@
+/** Snaps parameter pose values to their nearest existing keyform stops within evaluator tolerance. */
 package io.github.psd2live.core
 
 import io.github.psd2live.rig.model.EPS_KEY

@@ -1,3 +1,7 @@
+/**
+ * Neutral document edits, schemas, and MCP registration for unified deformation primitives:
+ * DeformInfluence, SurfaceSlice, native Bone, and cross-layer Weight Binding painting.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.*
@@ -6,14 +10,6 @@ import io.github.psd2live.rig.edit.MeshTopology
 import io.github.psd2live.rig.model.*
 import kotlinx.serialization.json.*
 
-/**
- * Neutral document edits and MCP operations for the unified deformation primitives:
- * - Multi-source [DeformInfluence] (`influence_put`, `influence_delete`)
- * - Shared [SurfaceSlice] (`surface_slice_put`, `surface_slice_delete`)
- * - Native [Bone] (`bone_put`, `bone_delete`)
- * - Unified Weight Binding painting (`weight_binding_paint`), supporting single-layer and
- *   Cross-Layer Sync (Seam Sync) spatial weight strokes across overlapping meshes in one atomic commit.
- */
 object WorkspaceDeformPrimitiveEdits {
     const val OP_INFLUENCE_PUT = "influence_put"
     const val OP_INFLUENCE_DELETE = "influence_delete"
@@ -166,7 +162,7 @@ object WorkspaceDeformPrimitiveEdits {
             }
             put("weights", weights)
             if (vertexIndices != null && vertexIndices.isNotEmpty()) put("vertex_indices", vertexIndices)
-            val meshPositions = drawable.mesh!!.positions
+            val meshPositions = drawable.mesh.positions
             val fullNorm = io.github.psd2live.core.modifier.RigSimulationWeights.normalizedRestPositions(meshPositions)
             if ((vertexIndices == null || vertexIndices.isEmpty()) && fullNorm.size == weights.size * 2) {
                 putJsonArray(MeshSpatialResampler.REST_POSITIONS_KEY) { fullNorm.forEach { add(MeshSpatialResampler.round4(it)) } }

@@ -1,3 +1,7 @@
+/**
+ * Alibaba Cloud DashScope provider for Wanx async image editing/super-resolution
+ * and Qwen-Image multimodal editing and RGBA layer decomposition.
+ */
 package io.github.psd2live.application.assetbridge.providers
 
 import io.github.psd2live.application.assetbridge.AlphaHandlingMode

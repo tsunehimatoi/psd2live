@@ -1,3 +1,4 @@
+/** Maps multilingual layer names, folders, and alpha bounds to semantic tags and sides. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

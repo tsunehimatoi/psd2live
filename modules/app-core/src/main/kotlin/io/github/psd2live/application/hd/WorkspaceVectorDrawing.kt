@@ -1,3 +1,4 @@
+/** Parses, normalizes, resolves styles/tokens, tapers paths, and renders canvas SVG vector drawings. */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.import.LayerSizeBudget

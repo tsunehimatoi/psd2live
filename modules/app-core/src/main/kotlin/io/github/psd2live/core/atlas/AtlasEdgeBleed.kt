@@ -1,3 +1,4 @@
+/** Extrudes opaque edge RGB into transparent border pixels via multi-source BFS frontiers. */
 package io.github.psd2live.core.atlas
 
 import kotlin.math.max

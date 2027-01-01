@@ -1,3 +1,4 @@
+/** WebP RIFF/VP8X container scanner and VP8L bitstream header parser. */
 // WebP RIFF container + VP8L header parsing, from TwelveMonkeys imageio-webp WebPImageReader.readHeader
 // (BSD-3-Clause, Copyright (c) 2020 Harald Kuhr) reimplemented over a ByteArray; see CREDITS.md.
 

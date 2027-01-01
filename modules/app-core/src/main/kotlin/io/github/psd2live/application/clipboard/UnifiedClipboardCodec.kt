@@ -1,3 +1,4 @@
+/** Portable JSON and PNG codec for serializing unified clipboard snapshots across projects. */
 package io.github.psd2live.application.clipboard
 
 import io.github.psd2live.codec.image.PngCodec
@@ -11,11 +12,9 @@ import io.github.psd2live.document.scene.SceneState
 import io.github.psd2live.document.scene.SceneStateCodec
 import io.github.psd2live.project.AssetPoolCodec
 import io.github.psd2live.project.CrossProjectClipboard
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.addJsonObject
-import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull

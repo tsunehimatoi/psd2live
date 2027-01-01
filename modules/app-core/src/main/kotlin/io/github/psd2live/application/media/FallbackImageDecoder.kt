@@ -1,3 +1,4 @@
+/** ServiceLoader interface for optional fallback raster image decoders outside built-in codecs. */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.art.LayerRaster

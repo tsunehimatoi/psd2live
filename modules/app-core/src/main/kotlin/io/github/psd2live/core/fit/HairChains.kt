@@ -1,3 +1,4 @@
+/** Defines hair, clothing, and creature secondary-motion chain kinds and delegates chain planning. */
 package io.github.psd2live.core.fit
 
 import io.github.psd2live.document.Bounds

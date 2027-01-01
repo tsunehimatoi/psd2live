@@ -1,3 +1,4 @@
+/** Extension helper for simplifying an exact [AlphaContour] while preserving its hole classification. */
 package io.github.psd2live.codec.art
 
 /** Simplifies one exact lattice ring, preserving the hole classification of the original trace. */

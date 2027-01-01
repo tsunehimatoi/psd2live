@@ -1,3 +1,4 @@
+/** Sealed physics panel intents and resolver turning them into workspace document operations. */
 package io.github.psd2live.application
 
 import io.github.psd2live.algorithms.physics.*

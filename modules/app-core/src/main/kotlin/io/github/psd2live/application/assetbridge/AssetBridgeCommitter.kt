@@ -1,3 +1,6 @@
+/**
+ * Compiles and commits approved asset bridge enhancements as atomic workspace edit batches.
+ */
 package io.github.psd2live.application.assetbridge
 
 import io.github.psd2live.application.WorkspaceDocumentOperation

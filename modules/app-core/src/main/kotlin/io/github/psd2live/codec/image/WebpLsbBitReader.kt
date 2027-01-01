@@ -1,3 +1,4 @@
+/** Least-significant-bit-first bit reader over a ByteArray for VP8L bitstreams. */
 // Reimplements TwelveMonkeys imageio-webp LSBBitReader (BSD-3-Clause, Copyright (c) 2020 Harald Kuhr,
 // Simon Kammermeier) over a ByteArray instead of an ImageInputStream; see CREDITS.md.
 

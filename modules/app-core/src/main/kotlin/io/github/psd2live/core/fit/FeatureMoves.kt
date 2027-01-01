@@ -1,6 +1,6 @@
+/** Handle-space manipulation and rig-space queries for fitted eye, mouth, and brow rigs. */
 package io.github.psd2live.core.fit
 
-import io.github.psd2live.document.settings.FeatureHandles
 import io.github.psd2live.algorithms.binding.FeatureInterpolation
 import io.github.psd2live.algorithms.binding.moved as moveEyeHandles
 

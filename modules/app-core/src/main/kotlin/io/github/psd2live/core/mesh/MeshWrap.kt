@@ -1,3 +1,4 @@
+/** Computes morphological closing of binary alpha masks via exact Euclidean distance transforms for wrap topology. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

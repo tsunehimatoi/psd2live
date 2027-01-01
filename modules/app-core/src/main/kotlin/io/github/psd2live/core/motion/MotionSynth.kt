@@ -1,3 +1,4 @@
+/** Synthesizes anatomy-aware body gesture and idle motion curves from a character skeleton. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

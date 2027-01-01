@@ -1,3 +1,4 @@
+/** Renders read-only painter's-order prefixes of an SVG drawing in full-drawing coordinates. */
 package io.github.psd2live.application
 
 import io.github.psd2live.application.WorkspaceVectorDrawing.descendants

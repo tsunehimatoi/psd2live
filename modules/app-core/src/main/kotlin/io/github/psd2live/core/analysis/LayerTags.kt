@@ -1,3 +1,4 @@
+/** Manages the semantic tag vocabulary, user tags, and differential layer variants. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

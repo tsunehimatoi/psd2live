@@ -1,3 +1,4 @@
+/** Materializes canvas warp, rotation, glue, and topology requests against the candidate PuppetModel. */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.SkeletonRig

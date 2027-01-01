@@ -1,3 +1,4 @@
+/** Multi-mirror downloader, verifier, and offline ZIP installer for permissive NCNN-Vulkan runtimes. */
 package io.github.psd2live.application.assetbridge
 
 import kotlinx.coroutines.CancellationException

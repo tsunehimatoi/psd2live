@@ -1,3 +1,4 @@
+/** Converts coordinates between canvas, layer-unit, and raster spaces for a single source layer. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

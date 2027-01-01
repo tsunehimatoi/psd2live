@@ -1,3 +1,4 @@
+/** Flexible bone chains: smooth curve centerlines, straightening, fitting, and mesh vertex binding. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

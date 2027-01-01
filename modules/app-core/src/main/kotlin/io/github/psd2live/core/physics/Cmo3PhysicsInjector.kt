@@ -1,3 +1,4 @@
+/** Injects editable Cubism physics settings into a CMO3 model source graph. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

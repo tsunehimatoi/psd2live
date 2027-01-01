@@ -1,3 +1,4 @@
+/** Replays legacy `authoringJournal` commands onto a rig model during migration. */
 package io.github.psd2live.migration.legacy
 
 import io.github.psd2live.core.AuthoredRig

@@ -1,3 +1,4 @@
+/** Pure screen-space projection, segment distance, and box-selection hit-testing helpers. */
 package io.github.psd2live.rig.eval
 
 import kotlin.math.max

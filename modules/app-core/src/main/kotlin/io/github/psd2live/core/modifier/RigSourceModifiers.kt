@@ -1,3 +1,6 @@
+/**
+ * Immutable source inputs and definitions for rig binding modifiers (scaffold, parts, and legacy bindings).
+ */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.document.*

@@ -1,3 +1,4 @@
+/** Core-only helper that previews recomputes and solidifies legacy documents onto the modern base foundation. */
 package io.github.psd2live.migration.legacy
 
 import io.github.psd2live.core.PhysicsCatalog

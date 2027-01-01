@@ -1,3 +1,4 @@
+/** Deterministic JSON codec for [AtlasState] layout configuration, overrides, and packed plans. */
 package io.github.psd2live.project
 
 import io.github.psd2live.document.asset.AssetId

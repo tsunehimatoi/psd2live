@@ -1,3 +1,4 @@
+/** Geometry helpers for triangle hit-testing, barycentric interpolation, and UV opacity centrality scoring. */
 package io.github.psd2live.rig.eval
 
 import io.github.psd2live.rig.model.DrawableId

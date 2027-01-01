@@ -1,3 +1,4 @@
+/** 2D vertex-spokes ARAP solver with RCM envelope Cholesky factorization and flip-avoiding line search. */
 package io.github.psd2live.core
 
 import kotlin.math.abs
@@ -308,7 +309,7 @@ class SkeletonArap(private val rest: FloatArray, private val triangles: IntArray
                 nextX[v] = x[v]
                 nextY[v] = y[v]
             }
-			if (factor != null) envelope!!.solve(factor, bx, by, nextX, nextY, sx, sy)
+			if (factor != null) envelope.solve(factor, bx, by, nextX, nextY, sx, sy)
 			else { global(nextX, bx, penalty); global(nextY, by, penalty) }
 			val step = safeStep(x, y, nextX, nextY, folding)
 			var change = 0.0

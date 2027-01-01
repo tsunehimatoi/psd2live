@@ -1,3 +1,4 @@
+/** Evaluates static longitudinal-arch interior surface deformation with area-safety clamping. */
 package io.github.psd2live.core.interior
 
 import io.github.psd2live.document.interior.*

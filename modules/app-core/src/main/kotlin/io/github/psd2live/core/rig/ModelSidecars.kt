@@ -1,3 +1,7 @@
+/**
+ * Manages model sidecar data (expressions, poses, and ID-rename propagation)
+ * when rig parameters or parts are created, edited, or deleted.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

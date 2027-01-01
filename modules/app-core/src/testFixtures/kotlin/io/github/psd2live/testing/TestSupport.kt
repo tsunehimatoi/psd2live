@@ -1,3 +1,6 @@
+/**
+ * Common test synchronization helpers: synchronous AWT EDT execution ([onEdt]) and fail-fast state polling ([awaitState]).
+ */
 package io.github.psd2live.testing
 
 import kotlinx.coroutines.delay

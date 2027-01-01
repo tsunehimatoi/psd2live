@@ -1,3 +1,4 @@
+/** Thread-safe single-group physics audition session for interactive panel and agent preview. */
 package io.github.psd2live.core
 
 import io.github.psd2live.algorithms.physics.*

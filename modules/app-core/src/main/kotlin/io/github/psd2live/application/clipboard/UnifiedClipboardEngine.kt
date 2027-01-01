@@ -1,3 +1,4 @@
+/** Immediate-mode Copy/Cut/Paste engine for in-project and cross-project scene and asset subgraphs. */
 package io.github.psd2live.application.clipboard
 
 import io.github.psd2live.application.asset.AssetReferenceGraph

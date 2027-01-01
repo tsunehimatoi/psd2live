@@ -1,3 +1,4 @@
+/** JSON schemas for interactive swing preview draft, result, and control requests. */
 package io.github.psd2live.application
 
 import io.github.psd2live.algorithms.swing.*

@@ -1,3 +1,4 @@
+/** Replays verified baked simulation worker outputs across unchanged disconnected limb geometry. */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.algorithms.simulation.RigSimEdit

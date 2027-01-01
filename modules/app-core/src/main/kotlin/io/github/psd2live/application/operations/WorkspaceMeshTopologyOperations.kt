@@ -1,3 +1,6 @@
+/**
+ * Mesh topology query operation and helper delegation for rest vertices, triangles, and outline edges.
+ */
 package io.github.psd2live.application
 
 import kotlinx.serialization.json.*

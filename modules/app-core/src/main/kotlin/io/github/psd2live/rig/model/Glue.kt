@@ -1,3 +1,4 @@
+/** Glue binding model linking paired vertices between two drawable meshes. */
 package io.github.psd2live.rig.model
 
 class GluePair(

@@ -1,3 +1,4 @@
+/** Defines conservative cache invalidation policies for workspace modifier rebuilds. */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.PipelineConfig

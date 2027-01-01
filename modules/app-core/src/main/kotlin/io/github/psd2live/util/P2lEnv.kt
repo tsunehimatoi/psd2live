@@ -1,3 +1,4 @@
+/** Environment/system-property lookup helpers (p2l with psd2live fallback) and project extension checks. */
 package io.github.psd2live.util
 
 import java.nio.file.Path

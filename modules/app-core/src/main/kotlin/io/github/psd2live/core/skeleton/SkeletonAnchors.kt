@@ -1,3 +1,4 @@
+/** Resolves parent attachment deformers and availability checks for root limb bones. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

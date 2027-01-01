@@ -1,3 +1,4 @@
+/** Shared file-kind, version, codec, and format-registry contracts for binary and raster formats. */
 package io.github.psd2live.codec
 
 import io.github.psd2live.codec.image.BmpCodec

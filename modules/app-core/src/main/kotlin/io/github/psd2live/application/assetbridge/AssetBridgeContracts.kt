@@ -1,3 +1,6 @@
+/**
+ * Core contracts, models, constants, secret redaction, and image IO helpers for the asset bridge.
+ */
 package io.github.psd2live.application.assetbridge
 
 import io.github.psd2live.codec.FormatRegistry

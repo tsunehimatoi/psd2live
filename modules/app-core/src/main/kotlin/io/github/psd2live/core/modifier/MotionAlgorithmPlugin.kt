@@ -1,3 +1,4 @@
+/** Registers the bundled standalone motion algorithm as a modifier definition. */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.algorithms.motion.MotionAlgorithm

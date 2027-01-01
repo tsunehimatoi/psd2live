@@ -1,3 +1,4 @@
+/** Applies RigWarpEdit operations by inserting parent-aligned or locally fitted warp deformers. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

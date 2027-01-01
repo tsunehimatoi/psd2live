@@ -1,3 +1,4 @@
+/** Builds a synthetic multi-layer portrait `WorkspaceDocument` fixture for shadow and rendering tests. */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.PipelineConfig

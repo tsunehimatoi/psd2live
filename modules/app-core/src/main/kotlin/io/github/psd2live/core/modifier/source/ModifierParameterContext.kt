@@ -1,3 +1,4 @@
+/** Host-side builder for localized modifier parameter group and name overrides. */
 package io.github.psd2live.core.modifier.source
 
 import io.github.psd2live.core.modifier.ModifierParameterGroups

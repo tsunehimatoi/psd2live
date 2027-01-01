@@ -1,3 +1,4 @@
+/** Applies parameter and object keyframe add/move/delete/set edits across keyform grids and blend shapes. */
 package io.github.psd2live.core
 import io.github.psd2live.document.ParameterKind
 
@@ -8,7 +9,6 @@ import io.github.psd2live.rig.edit.withCollapsedChannels
 import io.github.psd2live.rig.edit.withParameterKeys
 import io.github.psd2live.rig.model.EPS_KEY
 import io.github.psd2live.rig.model.EPS_SPAN
-import io.github.psd2live.rig.model.*
 import io.github.psd2live.rig.model.*
 import kotlin.math.abs
 

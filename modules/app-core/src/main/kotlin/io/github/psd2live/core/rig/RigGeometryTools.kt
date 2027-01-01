@@ -1,3 +1,7 @@
+/**
+ * Evaluates, samples, and transforms parent-local warp, rotation, and mesh geometry
+ * with UV affine recovery and blend-shape offset helpers.
+ */
 package io.github.psd2live.core
 
 import kotlinx.serialization.json.*

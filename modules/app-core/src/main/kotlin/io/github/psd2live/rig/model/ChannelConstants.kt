@@ -1,3 +1,6 @@
+/**
+ * Lookup helpers for extracting typed constant values from compacted FormChannel maps.
+ */
 package io.github.psd2live.rig.model
 
 fun Map<FormChannel, ChannelValue>.scalarOr(channel: FormChannel, fallback: Float): Float =

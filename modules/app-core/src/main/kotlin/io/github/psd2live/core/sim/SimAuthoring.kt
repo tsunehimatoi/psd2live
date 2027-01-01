@@ -1,7 +1,7 @@
+/** Simulation overlay editing, validation, reporting, rebaking, and physics override merging. */
 package io.github.psd2live.core.sim
 
 import io.github.psd2live.algorithms.simulation.*
-import io.github.psd2live.algorithms.physics.PhysicsSourceType
 import io.github.psd2live.core.PrimitiveSkins
 import io.github.psd2live.document.RigEditOverlay
 import kotlinx.serialization.json.*

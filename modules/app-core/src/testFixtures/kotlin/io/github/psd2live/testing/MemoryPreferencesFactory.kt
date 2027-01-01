@@ -1,3 +1,7 @@
+/**
+ * Process-local in-memory [PreferencesFactory] for test JVMs to prevent settings leakage across parallel forks
+ * and into the user's platform preference store.
+ */
 package io.github.psd2live.testing
 
 import java.util.prefs.AbstractPreferences

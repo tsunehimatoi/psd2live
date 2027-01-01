@@ -1,3 +1,4 @@
+/** Source artwork creation and binary polygon layer partitioning helpers. */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.*

@@ -1,3 +1,4 @@
+/** Canonical JSON and content-addressed raster codec for persisting and decoding [AssetPool]. */
 package io.github.psd2live.project
 
 import io.github.psd2live.document.LayerCanvasRect

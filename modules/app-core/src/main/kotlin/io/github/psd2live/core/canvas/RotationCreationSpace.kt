@@ -1,3 +1,4 @@
+/** Re-expresses child geometry in a newly created rotation pivot's local space. */
 package io.github.psd2live.core
 
 import io.github.psd2live.rig.eval.DeformerWorld

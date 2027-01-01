@@ -1,3 +1,4 @@
+/** Interactive preview sandbox commands, telemetry snapshots, and per-view native controller. */
 package io.github.psd2live.core
 
 import io.github.psd2live.format.eval.P2lRuntime

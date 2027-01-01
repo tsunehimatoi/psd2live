@@ -1,3 +1,4 @@
+/** Helpers that clamp/wrap composed preview poses and apply pointer tracking in-place or on dense arrays. */
 package io.github.psd2live.core
 
 import io.github.psd2live.rig.model.Parameter

@@ -1,3 +1,4 @@
+/** Structural geometry commit gate checking finite, valid, non-inverted candidate keyforms. */
 package io.github.psd2live.core
 
 import kotlinx.serialization.json.*

@@ -1,3 +1,4 @@
+/** Data types, enums, error codes, and exception definitions for the plugin dev workflow. */
 package io.github.psd2live.core.modifier
 
 import kotlinx.serialization.Serializable

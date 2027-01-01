@@ -1,3 +1,4 @@
+/** Scans a PuppetModel for RuntimeFeatures in use that are unsupported by a target RuntimeTarget. */
 package io.github.psd2live.rig.model
 
 import io.github.psd2live.document.ParameterKind

@@ -1,3 +1,4 @@
+/** Converts soft/feathered source alpha into a binary mask for mesh contour tracing. */
 package io.github.psd2live.core
 
 import io.github.psd2live.codec.art.BinaryAlphaMask

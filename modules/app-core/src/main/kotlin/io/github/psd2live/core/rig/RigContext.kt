@@ -1,3 +1,4 @@
+/** Holds shared rig frames, fitted features, scaffold data, and stage caching for a rig build. */
 package io.github.psd2live.core
 
 import io.github.psd2live.core.RigBuilder.Identity
@@ -14,8 +15,6 @@ import io.github.psd2live.algorithms.binding.ScaffoldBody
 import io.github.psd2live.algorithms.binding.ScaffoldHead
 import io.github.psd2live.core.fit.handles
 import io.github.psd2live.core.fit.moved
-import io.github.psd2live.rig.model.scalarAt
-import io.github.psd2live.rig.model.colorAt
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.document.art.isEffectivelyVisible
 import io.github.psd2live.rig.model.BlendShapeBinding

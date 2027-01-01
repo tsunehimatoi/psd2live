@@ -1,3 +1,4 @@
+/** Renders model/layer/context previews, motion frames, GIF/APNG exports, and sandboxed captures. */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.RigInformationOverlay

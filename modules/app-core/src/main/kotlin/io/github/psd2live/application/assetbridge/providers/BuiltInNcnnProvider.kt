@@ -1,3 +1,7 @@
+/**
+ * Local NCNN-Vulkan super-resolution provider supporting Real-ESRGAN, Real-CUGAN, and waifu2x.
+ * Handles automatic tile-size fallback on VRAM allocation failures and process cleanup on cancel.
+ */
 package io.github.psd2live.application.assetbridge.providers
 
 import io.github.psd2live.application.assetbridge.AlphaHandlingMode

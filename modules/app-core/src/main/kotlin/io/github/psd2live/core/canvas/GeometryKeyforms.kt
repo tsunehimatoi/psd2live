@@ -1,3 +1,4 @@
+/** Queries geometry keyform axes and binds missing parameter axes before sculpting. */
 package io.github.psd2live.core
 import io.github.psd2live.document.ParameterKind
 

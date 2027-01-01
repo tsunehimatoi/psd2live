@@ -1,3 +1,4 @@
+/** Defers legacy parameter move/link edits targeting generator-owned parameters until after generation. */
 package io.github.psd2live.migration.legacy
 
 import io.github.psd2live.core.RigIdConversion

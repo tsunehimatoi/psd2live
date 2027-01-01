@@ -1,3 +1,4 @@
+/** Content-addressed store for serialized rig IR objects across memory, folders, and lazy sources. */
 package io.github.psd2live.document
 
 import kotlinx.serialization.json.JsonObject

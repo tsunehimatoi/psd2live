@@ -1,3 +1,4 @@
+/** Tracks explicitly adopted temp archive directories and safely reclaims orphans from dead processes. */
 package io.github.psd2live.project
 
 import kotlinx.serialization.json.*

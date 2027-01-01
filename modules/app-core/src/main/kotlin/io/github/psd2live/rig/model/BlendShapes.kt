@@ -1,3 +1,6 @@
+/**
+ * Blend shape binding and weight-limit data models for parameterized rig forms.
+ */
 package io.github.psd2live.rig.model
 
 data class BlendWeightLimitPoint(

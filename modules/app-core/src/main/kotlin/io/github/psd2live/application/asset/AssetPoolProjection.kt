@@ -1,3 +1,4 @@
+/** Projects live modifier-derived textures into the read-only Generated folder of AssetPool. */
 package io.github.psd2live.application.asset
 
 import io.github.psd2live.core.RigPreviewModel

@@ -1,3 +1,4 @@
+/** Schemas and operations for UI-parity project opening, embedded plugin trust, and clipboard actions. */
 package io.github.psd2live.application
 
 import io.github.psd2live.project.MutationAuthor

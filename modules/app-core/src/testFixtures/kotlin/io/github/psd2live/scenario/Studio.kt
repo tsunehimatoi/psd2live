@@ -1,3 +1,7 @@
+/**
+ * Scenario test harness driving a workspace through document commands, history checkouts, save/reopen, and exports,
+ * with per-edit replay, quality, and undo/redo [Oracles].
+ */
 package io.github.psd2live.scenario
 
 import io.github.psd2live.document.*

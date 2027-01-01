@@ -1,3 +1,4 @@
+/** Adapts transient raw PSD preview results into their public CLI export layout. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

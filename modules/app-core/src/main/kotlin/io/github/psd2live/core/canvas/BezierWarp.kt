@@ -1,3 +1,4 @@
+/** Bicubic Bezier deformer patch state, lattice evaluator, and Cubism Level-2 Bezier extension exporter. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

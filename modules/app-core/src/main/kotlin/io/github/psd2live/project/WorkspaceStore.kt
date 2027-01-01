@@ -1,3 +1,7 @@
+/**
+ * Disk repository for workspace history, snapshots, rasters, assets, views, tasks, and recovery state.
+ * Supports lazy loading from Project Format v3 archives and crash-safe WAL recovery.
+ */
 package io.github.psd2live.project
 
 import io.github.psd2live.document.*

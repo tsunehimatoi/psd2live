@@ -1,3 +1,6 @@
+/**
+ * Tiled pixel patch undo/redo storage and isolated raster painting session management.
+ */
 package io.github.psd2live.core
 
 import java.awt.AlphaComposite

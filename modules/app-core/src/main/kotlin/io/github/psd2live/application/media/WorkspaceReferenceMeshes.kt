@@ -1,3 +1,7 @@
+/**
+ * Manages ArtMesh materialization for reference layers and groups them into
+ * the dedicated sketch/guide-image part ([WorkspaceReferenceMeshes.PART_ID]).
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.LayerClassificationOverride

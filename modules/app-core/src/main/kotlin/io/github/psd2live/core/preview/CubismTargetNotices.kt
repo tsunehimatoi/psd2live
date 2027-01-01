@@ -1,3 +1,4 @@
+/** Adapters mapping rig RuntimeTarget and PuppetModel to Cubism target versions and feature-strip notices. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.RuntimeFeature

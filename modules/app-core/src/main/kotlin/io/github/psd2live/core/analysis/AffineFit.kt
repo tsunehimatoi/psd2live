@@ -1,3 +1,4 @@
+/** Least-squares 2D affine transform fitter preferring pure translation or axis-aligned scaling. */
 package io.github.psd2live.core
 
 import kotlin.math.abs

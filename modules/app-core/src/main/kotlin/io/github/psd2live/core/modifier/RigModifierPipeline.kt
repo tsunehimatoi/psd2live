@@ -1,3 +1,7 @@
+/**
+ * Preview and export pipeline boundary for documents using explicit rig modifier stacks.
+ * Builds the ordinary base input, evaluates the stack, repacks generated tile art, and updates source mappings.
+ */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.document.*

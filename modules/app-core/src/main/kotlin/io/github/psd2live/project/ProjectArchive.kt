@@ -1,3 +1,4 @@
+/** Portable ZIP project archive writer, verifier, and extractor with manifest integrity checks and digest caching. */
 package io.github.psd2live.project
 
 import kotlinx.serialization.json.*

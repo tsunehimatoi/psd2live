@@ -1,3 +1,6 @@
+/**
+ * Unified same-project and cross-project copy, cut, and paste backed by CrossProjectClipboard.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.application.clipboard.ClipboardSelection

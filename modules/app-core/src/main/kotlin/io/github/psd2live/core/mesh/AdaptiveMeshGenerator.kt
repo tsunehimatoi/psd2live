@@ -1,3 +1,4 @@
+/** Generates adaptive structural PSLG ArtMeshes at working resolution with unit scaling. */
 package io.github.psd2live.core
 
 import io.github.psd2live.core.mesh.StreamlineMesher

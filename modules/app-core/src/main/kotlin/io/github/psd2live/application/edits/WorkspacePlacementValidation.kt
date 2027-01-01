@@ -1,3 +1,4 @@
+/** Validates neutral drawable geometry against texture coordinates to reject placement drift or reflection. */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.RigPreviewModel

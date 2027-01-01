@@ -1,3 +1,4 @@
+/** Pure file reader for bitmap, PSD, CMO3, SVG, and layout manifest materials into `LayerRaster` entries. */
 package io.github.psd2live.application
 
 import com.github.weisj.jsvg.parser.LoaderContext
@@ -6,7 +7,6 @@ import com.github.weisj.jsvg.view.ViewBox
 import io.github.psd2live.codec.FormatRegistry
 import io.github.psd2live.codec.image.RasterCodec
 import io.github.psd2live.codec.psd.PsdReader
-import io.github.psd2live.core.import.Cmo3ImportMode
 import io.github.psd2live.core.import.Cmo3ModelImport
 import io.github.psd2live.core.import.LayerSizeBudget
 import io.github.psd2live.document.LayerCanvasRect

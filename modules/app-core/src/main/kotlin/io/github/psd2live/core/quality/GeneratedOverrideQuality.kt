@@ -1,3 +1,4 @@
+/** Observation report and stable rule codes for generated-override, superseded-entry, and see-through diagnostics. */
 package io.github.psd2live.core.quality
 
 import io.github.psd2live.core.GeneratedOverrideIssue

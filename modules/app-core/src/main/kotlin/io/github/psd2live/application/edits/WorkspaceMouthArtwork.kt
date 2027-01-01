@@ -1,3 +1,4 @@
+/** Selects complete hidden mouth artwork when only a closed seam is visible in the source PSD. */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.*
@@ -10,7 +11,6 @@ import kotlinx.serialization.json.*
 import io.github.psd2live.document.art.isEffectivelyVisible
 import io.github.psd2live.rig.model.scalarAt
 import io.github.psd2live.rig.model.FormChannel
-import io.github.psd2live.rig.model.ParameterId
 import io.github.psd2live.rig.model.visibleDrawableIds
 import java.util.Locale
 

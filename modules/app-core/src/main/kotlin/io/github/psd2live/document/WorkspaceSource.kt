@@ -1,3 +1,4 @@
+/** Workspace source-layer geometry, affine transforms, and metadata wrappers. */
 package io.github.psd2live.document
 
 import io.github.psd2live.document.art.*

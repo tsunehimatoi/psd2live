@@ -1,3 +1,4 @@
+/** Lossless two-way mapper between PuppetModel and RigIR, preserving identity via weak caches. */
 package io.github.psd2live.rig.model
 
 import io.github.psd2live.document.ParameterKind

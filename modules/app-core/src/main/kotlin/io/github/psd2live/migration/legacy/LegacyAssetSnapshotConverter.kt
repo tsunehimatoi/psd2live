@@ -1,3 +1,4 @@
+/** One-shot converter upgrading legacy `materials` and `layerMaterials` snapshots to `assets` + `assetId`. */
 package io.github.psd2live.migration.legacy
 
 import io.github.psd2live.project.AssetPoolCodec

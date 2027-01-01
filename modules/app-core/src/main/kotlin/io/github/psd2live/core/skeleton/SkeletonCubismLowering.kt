@@ -1,3 +1,4 @@
+/** Prunes empty bone deformers and folds intermediate link-bone rotations down into their child bones for Cubism output. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

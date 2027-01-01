@@ -1,3 +1,4 @@
+/** Adapts source analysis and canonical frame identities to `depth_turn/1` inputs. */
 package io.github.psd2live.core
 
 import io.github.psd2live.core.recipe.turnStyle

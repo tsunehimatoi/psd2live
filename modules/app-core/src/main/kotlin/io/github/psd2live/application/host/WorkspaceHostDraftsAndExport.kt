@@ -1,3 +1,4 @@
+/** Export, editor draft queue, skeleton draft, legacy PSD recovery, and project install/capture helpers for [WorkspaceHost]. */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.RigPreviewModel
@@ -30,18 +31,11 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.addJsonObject
-import kotlinx.serialization.json.buildJsonArray
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
-import kotlinx.serialization.json.putJsonArray
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import javax.swing.SwingUtilities
-
-/** Export, editor draft queue, skeleton draft, legacy PSD recovery, and project install/capture helpers for [WorkspaceHost]. */
 
 /**
  * [Mutex] wrapper that tracks which coroutine currently holds the lock so [awaitDirectEditsSettled]

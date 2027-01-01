@@ -1,3 +1,4 @@
+/** Generates synthetic projects with linear revision histories and PSD sources for archive tests and benchmarks. */
 package io.github.psd2live.project
 
 import io.github.psd2live.document.*

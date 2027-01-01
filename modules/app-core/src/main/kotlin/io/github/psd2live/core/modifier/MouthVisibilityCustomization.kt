@@ -1,3 +1,4 @@
+/** Host-side closed-mouth opacity curve customization applied on top of fitted mouth outputs. */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.algorithms.binding.BindingAxes

@@ -1,3 +1,4 @@
+/** Authoritative immediate-mode scene graph data model for meshes, deformers, parts, parameters, and overlays. */
 package io.github.psd2live.document.scene
 
 import io.github.psd2live.algorithms.motion.MotionClip

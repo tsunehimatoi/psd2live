@@ -1,3 +1,4 @@
+/** Pre-compiles a RigIR into Structure-of-Arrays (SoA) runtime buffers for allocation-free evaluation. */
 package io.github.psd2live.rig.live
 
 import io.github.psd2live.format.eval.OffsetSum
@@ -5,16 +6,11 @@ import io.github.psd2live.format.model.BlendBinding
 import io.github.psd2live.format.model.Channel
 import io.github.psd2live.format.model.ChildRef
 import io.github.psd2live.format.model.Deformer
-import io.github.psd2live.format.model.Glue
 import io.github.psd2live.format.model.GroupMode
-import io.github.psd2live.format.model.LatticePoints
 import io.github.psd2live.format.model.LatticeShape
-import io.github.psd2live.format.model.Mesh
-import io.github.psd2live.format.model.MeshOffsets
 import io.github.psd2live.format.model.MeshShape
 import io.github.psd2live.format.model.Part
 import io.github.psd2live.format.model.PartShape
-import io.github.psd2live.format.model.Pivot
 import io.github.psd2live.format.model.PivotShape
 import io.github.psd2live.format.model.RenderGroup
 import io.github.psd2live.format.model.RenderMesh

@@ -1,3 +1,7 @@
+/**
+ * Rewrites parameter, group, drawable, deformer, and part ID references across
+ * a PuppetModel while preserving unchanged subobject identities.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.algorithms.binding.GeometryResidual

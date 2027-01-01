@@ -1,3 +1,4 @@
+/** Bakes skeleton skinning against the finished binding hierarchy and parent frames. */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.document.*
@@ -5,7 +6,6 @@ import io.github.psd2live.algorithms.binding.BodyStance
 import io.github.psd2live.core.*
 import io.github.psd2live.rig.model.RigIrMapper
 import kotlinx.serialization.json.*
-import io.github.psd2live.rig.model.Deformer
 import io.github.psd2live.rig.model.DeformerId
 import io.github.psd2live.rig.model.PuppetModel
 

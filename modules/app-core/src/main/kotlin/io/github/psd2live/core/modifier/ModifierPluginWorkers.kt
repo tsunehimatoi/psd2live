@@ -1,3 +1,4 @@
+/** Manages out-of-process modifier plugin worker pools, sessions, IPC framing, and incremental object caching. */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.core.RigBuildProfile
@@ -763,7 +764,7 @@ object ModifierPluginWorkers {
                 val reference = previous?.objects?.get(key)
                 val available = reference != null && (protocol == 2 || resourceFiles.contains(reference.jsonObject.getValue("sha256").jsonPrimitive.content))
                 if (prior[id(value)] !== value || !available) true
-                else { retained[key] = reference!!; false }
+                else { retained[key] = reference; false }
             }
             // Identity preserves the exact serialization, including signed zero and ordered maps.
             val changedMeshes = changes("mesh", input.meshes, previous?.meshes.orEmpty(), Mesh::id)

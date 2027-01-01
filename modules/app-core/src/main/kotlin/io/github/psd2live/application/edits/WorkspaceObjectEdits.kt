@@ -1,9 +1,8 @@
+/** Object-level edits: unified clipboard paste, mesh duplication, find/replace rename, and ID conversion. */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.*
 import io.github.psd2live.core.*
-import io.github.psd2live.core.modifier.ModifierTarget
-import io.github.psd2live.core.modifier.RigModifierStack
 import io.github.psd2live.project.PinPoint
 import io.github.psd2live.project.WorkspaceDocument
 import kotlinx.serialization.json.*

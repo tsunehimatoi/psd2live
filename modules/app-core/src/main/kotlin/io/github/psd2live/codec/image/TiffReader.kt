@@ -1,3 +1,4 @@
+/** Pure-Kotlin classic TIFF reader decoding strips/tiles to straight-alpha RGBA8888 with orientation support. */
 // TIFF decoder, ported from TwelveMonkeys imageio-tiff (BSD-3-Clause, Copyright (c) 2012 Harald
 // Kuhr).  The container/IFD parse, codecs, and pixel assembly follow TIFFReader / TIFFImageReader /
 // LZWDecoder / PackBitsDecoder / HorizontalDeDifferencingStream / CCITTFaxDecoderStream; see
@@ -7,10 +8,7 @@ package io.github.psd2live.codec.image
 
 import io.github.psd2live.codec.FileKind
 import io.github.psd2live.codec.binary.inflateZlib
-import io.github.psd2live.codec.image.JpegColorTransform
-import io.github.psd2live.codec.image.decodeJpeg
 import io.github.psd2live.document.art.RasterImage
-import io.github.psd2live.codec.image.ReadOnlyRasterCodec
 
 /**
  * Pure-Kotlin TIFF reader (desktop JVM and Android), read only.

@@ -1,3 +1,4 @@
+/** Fits open mouth geometry, lip lines, teeth, and layered mouth frames from rasterized artwork. */
 package io.github.psd2live.core.fit
 
 import io.github.psd2live.algorithms.binding.MouthThreeLayerModel

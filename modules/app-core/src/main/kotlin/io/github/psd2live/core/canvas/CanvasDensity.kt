@@ -1,3 +1,4 @@
+/** Provides canvas-resolution raster proxies and aligned rasters for dense source layers. */
 package io.github.psd2live.core
 
 import io.github.psd2live.format.compile.RasterResample

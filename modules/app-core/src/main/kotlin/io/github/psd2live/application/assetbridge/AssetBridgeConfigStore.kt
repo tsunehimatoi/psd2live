@@ -1,3 +1,6 @@
+/**
+ * Local credential and provider profile store with owner-only file permissions and secret redaction.
+ */
 package io.github.psd2live.application.assetbridge
 
 import io.github.psd2live.application.assetbridge.providers.BuiltInNcnnProvider

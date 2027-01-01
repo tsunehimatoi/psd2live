@@ -1,3 +1,7 @@
+/**
+ * Writes deterministic UTF-8 ZIP/ZIP64 archives directly to a FileChannel, supporting
+ * pre-buffered, streamed, and append-only existing entries.
+ */
 package io.github.psd2live.project
 
 import java.nio.ByteBuffer

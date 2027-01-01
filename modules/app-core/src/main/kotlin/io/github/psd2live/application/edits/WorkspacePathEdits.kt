@@ -1,3 +1,4 @@
+/** Helper functions for Deform Path inspection, point binding, displacement preview, and command construction. */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.StableIds

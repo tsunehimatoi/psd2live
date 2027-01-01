@@ -1,3 +1,4 @@
+/** Allocator reserving existing PSD layer IDs before assigning collision-free replacements. */
 package io.github.psd2live.codec.psd
 
 /** Reserves all source IDs before assigning replacements, including IDs encountered later. */

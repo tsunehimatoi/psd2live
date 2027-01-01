@@ -1,3 +1,4 @@
+/** Immediate-mode layer deletion edit and command runner returning committed layer diffs. */
 package io.github.psd2live.application
 
 import io.github.psd2live.application.scene.SceneDeleteMutation

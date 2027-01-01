@@ -1,3 +1,4 @@
+/** FormatCodec interfaces for flat raster image formats (read-write and read-only). */
 package io.github.psd2live.codec.image
 
 import io.github.psd2live.codec.FormatCodec

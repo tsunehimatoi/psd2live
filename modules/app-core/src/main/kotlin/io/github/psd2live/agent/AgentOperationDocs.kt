@@ -1,3 +1,4 @@
+/** Projects workspace operation schemas into help-page documentation entries. */
 package io.github.psd2live.agent
 
 import io.github.psd2live.application.WorkspaceOperationDefinition

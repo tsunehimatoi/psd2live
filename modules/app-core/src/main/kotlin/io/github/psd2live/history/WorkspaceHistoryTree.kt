@@ -1,3 +1,4 @@
+/** Synchronized append-only workspace history tree with Git-style refs, squash, and GC. */
 package io.github.psd2live.history
 
 import java.time.Duration

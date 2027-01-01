@@ -1,3 +1,4 @@
+/** Medial-axis transform (MAT) structured ribbon mesher for slender strips and bottleneck hinges. */
 package io.github.psd2live.core.mesh
 
 import io.github.psd2live.core.MeshWrap

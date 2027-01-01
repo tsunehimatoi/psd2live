@@ -1,3 +1,4 @@
+/** Resolves hierarchical back-to-front render plans and flattened draw orders over the render group tree. */
 package io.github.psd2live.rig.eval
 
 import io.github.psd2live.rig.model.DEFAULT_DRAW_ORDER

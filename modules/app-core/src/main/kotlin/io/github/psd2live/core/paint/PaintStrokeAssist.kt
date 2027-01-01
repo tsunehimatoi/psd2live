@@ -1,3 +1,6 @@
+/**
+ * Stroke stabilization, outline thinning, and mirror symmetry helpers for raster painting.
+ */
 package io.github.psd2live.core
 
 /**

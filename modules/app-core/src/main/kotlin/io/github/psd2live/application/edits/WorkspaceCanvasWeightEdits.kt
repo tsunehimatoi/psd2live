@@ -1,3 +1,6 @@
+/**
+ * Compiles and applies canvas glue edits and vertex-group or bone weight painting strokes.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.*

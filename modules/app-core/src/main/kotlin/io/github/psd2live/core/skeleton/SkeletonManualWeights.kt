@@ -1,3 +1,4 @@
+/** Manual bone weight painting, cleanup, transfer, and flexible-chain binding integration. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

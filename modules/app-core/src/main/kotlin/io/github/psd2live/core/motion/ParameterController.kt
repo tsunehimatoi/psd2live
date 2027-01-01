@@ -1,3 +1,4 @@
+/** Evaluates 1D/2D parameter controller pads with asymmetric negative/center/positive targets. */
 package io.github.psd2live.core
 
 import io.github.psd2live.rig.model.Parameter

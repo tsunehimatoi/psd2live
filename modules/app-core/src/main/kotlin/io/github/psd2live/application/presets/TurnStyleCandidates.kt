@@ -1,3 +1,4 @@
+/** Generates initial, random, and nearby parameter candidate batches for face depth-turn styling. */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.settings.RigModules

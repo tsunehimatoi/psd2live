@@ -1,3 +1,4 @@
+/** Process-owned selected-group physics audition sessions isolated from document history and saved poses. */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.*

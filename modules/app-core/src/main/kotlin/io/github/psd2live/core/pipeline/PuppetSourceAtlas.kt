@@ -1,3 +1,4 @@
+/** Bridges packed atlas placements into document-side PuppetAtlas and ArtSource models. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.art.RasterImage

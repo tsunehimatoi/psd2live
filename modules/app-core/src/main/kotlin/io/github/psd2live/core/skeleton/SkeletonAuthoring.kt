@@ -1,3 +1,4 @@
+/** Structural skeleton edits for duplication, mirroring, subdivision, dissolution, and mirror syncing. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

@@ -1,3 +1,4 @@
+/** Unified runtime mode constants, backend contract, and dispatcher for modifier plugins. */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.format.model.Parameter

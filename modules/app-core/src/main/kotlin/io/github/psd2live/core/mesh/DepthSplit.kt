@@ -1,3 +1,4 @@
+/** Helpers for converting depth-split front drawables into native SurfaceSlice entries. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.PipelineConfig

@@ -1,3 +1,4 @@
+/** Defines structured RigRefusal exceptions and error codes for rejected rig edits. */
 package io.github.psd2live.core
 
 /**

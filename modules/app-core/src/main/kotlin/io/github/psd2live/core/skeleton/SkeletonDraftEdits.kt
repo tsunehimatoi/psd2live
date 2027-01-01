@@ -1,3 +1,4 @@
+/** Defines pure draft edit intents and validators for reshaping an open skeleton armature. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

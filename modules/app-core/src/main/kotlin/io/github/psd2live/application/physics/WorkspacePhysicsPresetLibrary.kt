@@ -1,3 +1,4 @@
+/** Process-owned reusable physics preset library with preferences storage and CAS snapshots. */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.PhysicsPresets

@@ -1,3 +1,4 @@
+/** Registers the motion_bake_lip_sync operation that bakes PCM WAV audio and vowel cues into a motion clip. */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.AudioLipSyncBake

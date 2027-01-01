@@ -1,3 +1,4 @@
+/** Lock-free wake-up coalescer for scheduling GPU canvas render tasks without lost signals. */
 package io.github.psd2live.core
 
 import java.util.concurrent.atomic.AtomicBoolean

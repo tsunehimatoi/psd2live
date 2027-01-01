@@ -1,3 +1,4 @@
+/** Portable auxiliary workspace data (pose snapshots, history annotations, canvas guides, timeline aids) and codec. */
 package io.github.psd2live.project
 
 import kotlinx.serialization.json.*

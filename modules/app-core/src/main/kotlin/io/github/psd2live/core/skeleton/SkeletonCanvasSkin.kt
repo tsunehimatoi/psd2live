@@ -1,3 +1,4 @@
+/** Skins meshes placed under non-bone deformers by writing bone motion back into their parent-space keyforms. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

@@ -1,3 +1,6 @@
+/**
+ * Bakes authored skeletons into Cubism deformer rigs or native bone influences.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*
@@ -10,11 +13,7 @@ import io.github.psd2live.rig.model.RigIrMapper
 import io.github.psd2live.rig.eval.DeformerWorld
 import io.github.psd2live.rig.eval.RotationWorld
 import io.github.psd2live.rig.model.buildRigDeformerWorlds
-import io.github.psd2live.rig.model.colorAt
-import io.github.psd2live.rig.model.meshGridDefaultDeltas
 import io.github.psd2live.rig.model.rotationFormAt
-import io.github.psd2live.rig.model.scalarAt
-import io.github.psd2live.rig.model.warpControlPointsAt
 import io.github.psd2live.rig.model.BlendShapeBinding
 import io.github.psd2live.rig.model.Bone
 import io.github.psd2live.rig.model.BoneId
@@ -24,9 +23,6 @@ import io.github.psd2live.rig.model.DeformerId
 import io.github.psd2live.rig.model.Drawable
 import io.github.psd2live.rig.model.DrawableId
 import io.github.psd2live.rig.model.DrawableMesh
-import io.github.psd2live.rig.model.FormChannel
-import io.github.psd2live.rig.model.Glue
-import io.github.psd2live.rig.model.GluePair
 import io.github.psd2live.rig.model.InfluenceBlendMode
 import io.github.psd2live.rig.model.InfluenceSource
 import io.github.psd2live.rig.eval.buildTransformWorlds
@@ -44,7 +40,6 @@ import io.github.psd2live.rig.model.PuppetModel
 import io.github.psd2live.rig.model.RotationForm
 import io.github.psd2live.rig.model.RotationPivotForm
 import io.github.psd2live.document.RuntimeFeature
-import io.github.psd2live.rig.model.WarpForm
 import io.github.psd2live.rig.model.WarpLatticeForm
 import io.github.psd2live.rig.model.withDerivedRenderRoot
 import io.github.psd2live.i18n.tr
@@ -314,7 +309,6 @@ object SkeletonRig {
 	private fun withParent(deformer: Deformer, parent: DeformerId?): Deformer? = when (deformer) {
 		is Deformer.Warp -> deformer.copy(parent = parent)
 		is Deformer.Rotation -> deformer.copy(parent = parent)
-		else -> null
 	}
 
 	/** What the bake did to the objects the narrowed key leaves out, so a later base can take their place. */
@@ -687,8 +681,8 @@ object SkeletonRig {
 				val baseLocal = mesh.positions
 				val scratch = FloatArray(2)
 				KeyformGrid(
-					drawable.geometryGrid!!.axes,
-					drawable.geometryGrid!!.cells.map { cell ->
+					drawable.geometryGrid.axes,
+					drawable.geometryGrid.cells.map { cell ->
 						val d = cell.form.positionDeltas
 						val out = FloatArray(canvasPos.size)
 						for (v in 0 until mesh.vertexCount) {

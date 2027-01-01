@@ -1,3 +1,4 @@
+/** Deterministic rule engine for asset enhancement planning, deduplication, and 16 MP clamping. */
 package io.github.psd2live.application.assetbridge
 
 import io.github.psd2live.application.WorkspaceLayoutState

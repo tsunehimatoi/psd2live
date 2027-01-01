@@ -1,3 +1,4 @@
+/** Detects modifier plugin upgrades, rebinds candidate stacks, and validates upgraded nodes after rebuild. */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.RigPreviewModel

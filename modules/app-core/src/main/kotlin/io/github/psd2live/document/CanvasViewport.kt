@@ -1,3 +1,4 @@
+/** Viewport coordinate transforms and 2D render point helpers for canvas and Cubism rendering. */
 package io.github.psd2live.document
 
 data class CanvasViewport(

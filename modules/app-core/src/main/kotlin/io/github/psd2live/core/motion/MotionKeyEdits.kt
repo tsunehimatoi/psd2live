@@ -1,3 +1,4 @@
+/** Pure editing helpers for motion clip keyframes, selection transforms, copy/paste, and duration trimming. */
 package io.github.psd2live.core
 
 import io.github.psd2live.algorithms.motion.*

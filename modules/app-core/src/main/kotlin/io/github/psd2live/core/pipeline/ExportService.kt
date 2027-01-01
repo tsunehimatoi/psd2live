@@ -1,3 +1,4 @@
+/** Registry and orchestration service for exporting rigs through the neutral IR. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

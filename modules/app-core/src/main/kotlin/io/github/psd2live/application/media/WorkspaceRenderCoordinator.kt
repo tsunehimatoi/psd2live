@@ -1,3 +1,7 @@
+/**
+ * Coordinates retained preview frame streams, presentation token ownership,
+ * and deferred renderer model loading independently of document and UI state.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.PreviewFrame

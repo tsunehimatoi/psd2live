@@ -1,3 +1,4 @@
+/** Thread-safe identity-keyed cache that holds weak references to its keys. */
 package io.github.psd2live.util
 
 import java.lang.ref.ReferenceQueue

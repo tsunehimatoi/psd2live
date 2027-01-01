@@ -1,3 +1,4 @@
+/** Serializes fitted eye structure observations for authoring source-bound corrections. */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.RigBuilder

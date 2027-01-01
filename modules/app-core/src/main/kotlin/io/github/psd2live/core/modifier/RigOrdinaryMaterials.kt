@@ -1,3 +1,4 @@
+/** Builds the pre-edit ordinary material base from source folders and rasters without semantic bindings. */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.document.*

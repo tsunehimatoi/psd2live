@@ -1,3 +1,4 @@
+/** Immutable paged append-only list backing captured workspace history selections. */
 package io.github.psd2live.history
 
 /** Immutable append-only pages: capturing a history shares its pages, and an append copies at most one tail. */

@@ -1,19 +1,12 @@
+/** Built-in motion preset definitions, tuning knobs, content-hashed track cache, and JSON codecs. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*
 import io.github.psd2live.algorithms.motion.*
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.booleanOrNull
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.floatOrNull
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.put
 import kotlin.math.roundToInt
 import io.github.psd2live.document.settings.MotionPresetKnob
 import io.github.psd2live.document.settings.MotionPresetSettings
-import io.github.psd2live.document.PipelineConfig
-import io.github.psd2live.document.RigEditOverlay
 
 /**
  * The generated motions and what each lets the user tune.

@@ -1,3 +1,7 @@
+/**
+ * Canvas-space queries over the active reference image: color/palette sampling,
+ * Lab flood-fill outline tracing, and snapping points to drawn lines.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.LayerCanvasRect

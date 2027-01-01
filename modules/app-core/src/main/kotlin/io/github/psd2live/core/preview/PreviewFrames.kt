@@ -1,3 +1,4 @@
+/** Preview backend enum, rendered frame metadata, and per-frame camera/pose request models. */
 package io.github.psd2live.core
 
 import io.github.psd2live.rig.model.ParameterId

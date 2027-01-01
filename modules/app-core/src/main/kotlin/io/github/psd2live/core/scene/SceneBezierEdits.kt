@@ -1,3 +1,4 @@
+/** Reads, prepares, encodes, and applies immediate-mode Bezier warp lattice edits. */
 package io.github.psd2live.core.scene
 
 import io.github.psd2live.core.BezierAnchor

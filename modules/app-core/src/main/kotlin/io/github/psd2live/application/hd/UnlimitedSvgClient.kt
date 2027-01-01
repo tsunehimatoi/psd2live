@@ -1,3 +1,4 @@
+/** HTTP client for the local Unlimited-SVG vectorization service with cross-process file locking. */
 package io.github.psd2live.application
 
 import java.io.IOException

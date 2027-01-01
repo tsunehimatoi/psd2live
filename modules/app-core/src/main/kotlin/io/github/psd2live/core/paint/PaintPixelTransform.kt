@@ -1,3 +1,6 @@
+/**
+ * Affine free-transform operations for lifting, clearing, placing, and mapping raster pixels and selections.
+ */
 package io.github.psd2live.core
 
 import java.awt.Rectangle

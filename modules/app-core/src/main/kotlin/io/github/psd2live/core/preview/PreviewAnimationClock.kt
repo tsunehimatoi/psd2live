@@ -1,3 +1,4 @@
+/** Immutable preview animation clock and zero-allocation dense-array pose samplers for idle, blink, and tracking. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

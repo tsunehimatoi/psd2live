@@ -1,3 +1,4 @@
+/** Compiles the mirror authoring command by reflecting keyforms across a vertical canvas line. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

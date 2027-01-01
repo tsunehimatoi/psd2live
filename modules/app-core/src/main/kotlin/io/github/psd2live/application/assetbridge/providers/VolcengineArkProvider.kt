@@ -1,3 +1,4 @@
+/** Volcengine Ark / BytePlus Ark image-bridge provider for Seedream and SeedEdit generation endpoints. */
 package io.github.psd2live.application.assetbridge.providers
 
 import io.github.psd2live.application.assetbridge.AlphaHandlingMode

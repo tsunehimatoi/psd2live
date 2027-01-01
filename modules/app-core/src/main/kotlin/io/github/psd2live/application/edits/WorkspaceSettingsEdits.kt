@@ -1,3 +1,4 @@
+/** Merges and validates nested workspace project setting patches while preserving omitted inputs. */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.settings.WorkspaceSettingsCodec

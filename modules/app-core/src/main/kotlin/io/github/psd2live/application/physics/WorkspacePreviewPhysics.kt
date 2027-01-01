@@ -1,3 +1,4 @@
+/** Per-workspace preview physics clock wrapping PhysicsEngine with zero-boxing array fast paths. */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.*

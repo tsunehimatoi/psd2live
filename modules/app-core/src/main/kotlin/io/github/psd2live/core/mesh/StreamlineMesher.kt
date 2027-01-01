@@ -1,3 +1,6 @@
+/**
+ * Unified EDT, Hessian dark-crease, and homotopic medial-skeleton 2D ArtMesh generator.
+ */
 package io.github.psd2live.core.mesh
 
 import io.github.psd2live.core.AdaptiveMeshGenerator

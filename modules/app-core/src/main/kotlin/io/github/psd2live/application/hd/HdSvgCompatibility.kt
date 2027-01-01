@@ -1,3 +1,4 @@
+/** Normalizes model-generated SVG elements, strips filters, and resolves duplicate IDs before rendering. */
 package io.github.psd2live.application
 
 import org.w3c.dom.Element

@@ -1,3 +1,4 @@
+/** Registers the motion_bake_physics operation to bake active model physics into a motion clip. */
 package io.github.psd2live.application
 
 import io.github.psd2live.algorithms.motion.MotionClip

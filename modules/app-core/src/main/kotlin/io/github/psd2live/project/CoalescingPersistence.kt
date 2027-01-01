@@ -1,3 +1,4 @@
+/** Coalesces pending snapshot writes per destination while preserving execution order across destinations. */
 package io.github.psd2live.project
 
 /** Complete snapshots supersede pending snapshots of the same destination; unrelated writes keep their order. */

@@ -1,3 +1,6 @@
+/**
+ * High-frequency Structure-of-Arrays (SoA) parameter bus for live evaluation and UI rendering.
+ */
 package io.github.psd2live.rig.live
 
 import io.github.psd2live.format.model.RigIR

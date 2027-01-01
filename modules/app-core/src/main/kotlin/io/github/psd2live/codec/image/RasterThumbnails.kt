@@ -1,3 +1,4 @@
+/** Pure-Kotlin premultiplied area-averaged square thumbnail fitting and rectangle cropping for RasterImage. */
 package io.github.psd2live.codec.image
 
 import io.github.psd2live.document.art.LayerBounds

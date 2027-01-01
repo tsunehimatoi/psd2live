@@ -1,3 +1,4 @@
+/** Orchestrates HD vectorization, candidate measurement, preview, adoption, and revert for source layers. */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.import.LayerSizeBudget

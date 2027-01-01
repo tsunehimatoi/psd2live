@@ -1,20 +1,18 @@
+/** Authoritative operations for the asset pool, folders, placements, and references. */
 package io.github.psd2live.application
 
 import io.github.psd2live.application.asset.AssetReferenceGraph
 import io.github.psd2live.core.import.LayerSizeBudget
 import io.github.psd2live.core.LayerTags
-import io.github.psd2live.core.RigHitAreas
 import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.core.StableIds
 import io.github.psd2live.document.LayerCanvasRect
 import io.github.psd2live.document.LayerClassificationOverride
 import io.github.psd2live.document.LayerType
-import io.github.psd2live.document.PartRole
 import io.github.psd2live.document.SemanticTag
 import io.github.psd2live.document.Side
 import io.github.psd2live.document.WorkspaceSourceArt
 import io.github.psd2live.document.WorkspaceSourceLayer
-import io.github.psd2live.document.WorkspaceSourceMetadata
 import io.github.psd2live.document.art.ChannelMask
 import io.github.psd2live.document.art.LayerBlend
 import io.github.psd2live.document.art.LayerBounds
@@ -37,10 +35,8 @@ import io.github.psd2live.document.scene.SceneReferenceNode
 import io.github.psd2live.project.WorkspaceDocument
 import io.github.psd2live.project.WorkspaceRevisions
 import io.github.psd2live.project.WorkspaceSourceGroup
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull

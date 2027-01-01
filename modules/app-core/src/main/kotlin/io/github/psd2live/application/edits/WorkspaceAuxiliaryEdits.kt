@@ -1,3 +1,6 @@
+/**
+ * Auxiliary workspace data port and pure edit applier for snapshots, annotations, guides, and timeline aids.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.project.*

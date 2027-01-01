@@ -1,3 +1,4 @@
+/** Compatibility typealiases and forwarding helpers bridging rig.model callers to rig.eval and format.eval. */
 package io.github.psd2live.rig.model
 
 import io.github.psd2live.format.eval.canvasToParentSpaceFor as irCanvasToParentSpaceFor

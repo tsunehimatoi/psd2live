@@ -1,16 +1,14 @@
+/** Core geometry and raster wrappers ([InteriorMesh], [InteriorRaster]) for interior surface evaluation. */
 package io.github.psd2live.core.interior
 
 import io.github.psd2live.document.interior.*
 import io.github.psd2live.document.interior.InteriorPoint
 import io.github.psd2live.document.interior.InteriorGuide
-import io.github.psd2live.document.interior.InteriorGuidePurpose
-import io.github.psd2live.document.interior.StructureKind
 import io.github.psd2live.core.mesh.Edge
 import io.github.psd2live.core.mesh.Point
 import io.github.psd2live.core.mesh.Triangle
 import io.github.psd2live.core.mesh.cross
 import io.github.psd2live.core.mesh.triangleEdges
-import io.github.psd2live.core.mesh.structure.TextureStructure
 import kotlin.math.abs
 
 

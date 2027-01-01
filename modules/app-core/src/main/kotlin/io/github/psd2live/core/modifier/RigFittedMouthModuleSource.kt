@@ -1,3 +1,4 @@
+/** Source fitting and raw vertex measurements shared by fitted-mouth add-on modules. */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.document.*

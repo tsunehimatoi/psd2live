@@ -1,3 +1,4 @@
+/** Defines preset whole-body skeleton poses, bone turn curves, and gesture/rig pose splits. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

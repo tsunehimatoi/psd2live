@@ -1,3 +1,4 @@
+/** Lossless batched JSON encoding and segment decoding for canvas weight strokes. */
 package io.github.psd2live.core
 
 import kotlinx.serialization.json.*

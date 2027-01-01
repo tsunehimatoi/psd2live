@@ -1,3 +1,4 @@
+/** Pure-JVM WebAssembly modifier plugin runtime built on Chicory. */
 package io.github.psd2live.core.modifier
 
 import com.dylibso.chicory.runtime.ImportValues

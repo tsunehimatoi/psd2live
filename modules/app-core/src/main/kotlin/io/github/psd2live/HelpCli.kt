@@ -1,3 +1,4 @@
+/** Offline searchable CLI reference (`p2l help`) for domains, operations, and built-in guides. */
 package io.github.psd2live
 
 import io.github.psd2live.agent.AGENT_TOOL_FAMILIES

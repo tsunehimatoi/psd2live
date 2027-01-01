@@ -1,3 +1,4 @@
+/** Rig recipe model, area/base/module registry, and parameter budget helpers. */
 package io.github.psd2live.document.settings
 
 import io.github.psd2live.document.EyePartOverride

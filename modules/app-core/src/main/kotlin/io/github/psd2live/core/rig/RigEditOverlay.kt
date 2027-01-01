@@ -1,3 +1,7 @@
+/**
+ * Applies [RigEditOverlay] keyform set/copy/delete edits, mesh ID alias lookups,
+ * and grid replacement helpers onto [PuppetModel] and [BuiltRig].
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.ParameterKind

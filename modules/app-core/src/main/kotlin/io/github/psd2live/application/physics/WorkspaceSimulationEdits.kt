@@ -1,3 +1,4 @@
+/** Pure document preparation for simulation edits, bakes, and legacy simulation presets. */
 package io.github.psd2live.application
 
 import io.github.psd2live.algorithms.simulation.*

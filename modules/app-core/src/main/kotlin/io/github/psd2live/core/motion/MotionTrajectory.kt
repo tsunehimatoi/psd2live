@@ -1,3 +1,4 @@
+/** Samples world-space mesh and deformer trajectories across a motion clip. */
 package io.github.psd2live.core
 
 import io.github.psd2live.algorithms.motion.*

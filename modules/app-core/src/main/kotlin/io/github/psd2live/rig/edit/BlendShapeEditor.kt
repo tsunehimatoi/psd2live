@@ -1,3 +1,6 @@
+/**
+ * Blend shape keyframe capture, retargeting, and removal edits on [PuppetModel].
+ */
 package io.github.psd2live.rig.edit
 
 import io.github.psd2live.document.KeyformChannelsEdit

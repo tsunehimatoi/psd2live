@@ -1,3 +1,6 @@
+/**
+ * Contiguous integer slot index table compiled from RigIR parameters and parameter roles.
+ */
 package io.github.psd2live.rig.live
 
 import io.github.psd2live.format.model.Parameter

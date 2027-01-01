@@ -1,3 +1,4 @@
+/** Reader for PSD2Live layout manifests (.json or .zip) into canvas layers, groups, and materials. */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.*

@@ -1,3 +1,4 @@
+/** Two-level canonical Huffman table, code groups, and meta-code info for VP8L decoding. */
 // Ported from TwelveMonkeys imageio-webp lossless HuffmanTable / HuffmanCodeGroup / HuffmanInfo
 // (BSD-3-Clause, Copyright (c) 2022 Harald Kuhr, Simon Kammermeier).  Two-level canonical Huffman
 // decode for VP8L; see CREDITS.md.

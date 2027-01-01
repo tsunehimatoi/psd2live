@@ -1,3 +1,4 @@
+/** Resolves, serves, and inspects embedded and external-only modifier plugins for v3 projects. */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.modifier.EmbeddedPluginProvider

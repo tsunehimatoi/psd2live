@@ -1,3 +1,4 @@
+/** Lifts cross-mesh Glue seam bindings into per-mesh DeformInfluence records via symbolic linear expansion. */
 package io.github.psd2live.rig.eval
 
 import io.github.psd2live.rig.model.BlendShapeBinding

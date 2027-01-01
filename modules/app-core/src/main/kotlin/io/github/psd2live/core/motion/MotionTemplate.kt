@@ -1,3 +1,4 @@
+/** Portable motion template capture, range-remapped instantiation, and JSON serialization. */
 package io.github.psd2live.core
 
 import io.github.psd2live.algorithms.motion.*

@@ -1,3 +1,4 @@
+/** Bidirectional projection between BuiltRig/PuppetModel and atlas-decoupled SceneState. */
 package io.github.psd2live.core.scene
 
 import io.github.psd2live.core.AtlasPlacement
@@ -35,7 +36,6 @@ import io.github.psd2live.document.scene.SceneVertexGroupNode
 import io.github.psd2live.document.scene.WarpDeformerNode
 import io.github.psd2live.document.transform
 import io.github.psd2live.format.compile.RigIrBinary
-import io.github.psd2live.format.model.AdvancedIR
 import io.github.psd2live.format.model.ParameterRole
 import io.github.psd2live.rig.model.RigIrMapper
 import java.util.Base64

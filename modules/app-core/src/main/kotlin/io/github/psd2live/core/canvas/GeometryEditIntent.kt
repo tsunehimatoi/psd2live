@@ -1,3 +1,4 @@
+/** Helpers for reading and tagging geometry correction mode (delta or absolute) on commands. */
 package io.github.psd2live.core
 
 import kotlinx.serialization.json.*

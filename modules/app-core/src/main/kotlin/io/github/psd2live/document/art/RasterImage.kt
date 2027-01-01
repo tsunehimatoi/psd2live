@@ -1,3 +1,4 @@
+/** Flat decoded RGBA8888 image buffer model shared by raster codecs and renderers. */
 package io.github.psd2live.document.art
 
 /**

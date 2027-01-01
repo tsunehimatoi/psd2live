@@ -1,3 +1,4 @@
+/** ABI 1.6 runtime extension (SURF, TOCH, GRPH, COLL v2, MCOL) authoring edits, schemas, and registration. */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.RigPreviewModel

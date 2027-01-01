@@ -1,3 +1,4 @@
+/** Evaluates top-down deformer world transforms, channel cascades, and corner-based mesh deformation. */
 package io.github.psd2live.rig.eval
 
 import io.github.psd2live.format.eval.probeInheritedAngleRadians

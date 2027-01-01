@@ -1,3 +1,7 @@
+/**
+ * Launches background motion-sampling observation jobs against a captured workspace
+ * and validates that results match the originating revision.
+ */
 package io.github.psd2live.application
 
 import kotlinx.coroutines.currentCoroutineContext

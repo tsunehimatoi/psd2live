@@ -1,3 +1,4 @@
+/** Read-only texture structure analyzer extracting creases, shading steps, and chroma lines. */
 package io.github.psd2live.core.mesh.structure
 
 import io.github.psd2live.document.interior.*

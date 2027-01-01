@@ -1,3 +1,4 @@
+/** Simulation, swing, independent warp, and physics command extensions for [WorkspaceHost]. */
 package io.github.psd2live.application
 
 import io.github.psd2live.algorithms.simulation.SimBakeResult

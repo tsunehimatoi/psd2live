@@ -1,3 +1,4 @@
+/** Compact, immutable, primitive-backed Map from ParameterId to Float for zero-boxing hot paths. */
 package io.github.psd2live.rig.model
 
 import java.util.Arrays

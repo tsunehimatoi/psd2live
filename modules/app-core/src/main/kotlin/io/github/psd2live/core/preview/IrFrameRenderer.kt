@@ -1,3 +1,4 @@
+/** IR FrameRenderer combining CPU geometry evaluation, pendulum physics, and software rasterization. */
 package io.github.psd2live.core
 
 import io.github.psd2live.algorithms.physics.*

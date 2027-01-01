@@ -1,3 +1,4 @@
+/** Idempotent request executor that caches settled results and attaches request context to schemas. */
 package io.github.psd2live.application
 
 import io.github.psd2live.project.MutationAuthor

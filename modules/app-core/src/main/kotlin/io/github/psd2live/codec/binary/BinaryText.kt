@@ -1,3 +1,4 @@
+/** Text encoding and decoding helpers (US-ASCII, UTF-16BE, and legacy PSD fallback) for binary readers. */
 package io.github.psd2live.codec.binary
 
 /*

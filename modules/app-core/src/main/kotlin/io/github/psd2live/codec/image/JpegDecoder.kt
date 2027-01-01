@@ -1,3 +1,4 @@
+/** Pure-Kotlin baseline/extended/progressive Huffman JPEG decoder with libjpeg-matched upsampling and color conversion. */
 // JPEG decoder: marker/segment parsing (T.81 Annex B), the sequential and progressive Huffman scan
 // decoders (T.81 Annex F and G), chroma upsampling, and color conversion.  The upsampling filters and
 // the YCbCr->RGB fixed-point constants follow the Independent JPEG Group's jdsample.c / jdcolor.c, and

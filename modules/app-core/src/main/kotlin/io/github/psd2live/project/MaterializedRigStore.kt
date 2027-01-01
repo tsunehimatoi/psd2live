@@ -1,3 +1,4 @@
+/** Stores and retrieves materialized authored rigs keyed by revision id for preview fast paths. */
 package io.github.psd2live.project
 
 import io.github.psd2live.document.RigObjects

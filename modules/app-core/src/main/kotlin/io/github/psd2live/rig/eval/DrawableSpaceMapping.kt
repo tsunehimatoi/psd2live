@@ -1,3 +1,4 @@
+/** Maps between a drawable's local mesh space and world space at a fixed pose via forward/inverse transforms. */
 package io.github.psd2live.rig.eval
 
 import io.github.psd2live.rig.model.DrawableId

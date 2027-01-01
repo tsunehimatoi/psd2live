@@ -1,3 +1,4 @@
+/** JSON result schemas for rendered view, pose sheet, motion sample, and coverage observations. */
 package io.github.psd2live.application
 
 import kotlinx.serialization.json.*

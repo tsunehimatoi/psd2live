@@ -1,3 +1,4 @@
+/** Prepares backend-neutral per-pose deformation inputs and finishes them on the CPU. */
 package io.github.psd2live.rig.eval
 
 import io.github.psd2live.format.eval.normalizeParameterScalar
@@ -20,7 +21,6 @@ import io.github.psd2live.rig.model.ParameterId
 import io.github.psd2live.rig.model.PartId
 import io.github.psd2live.rig.model.PuppetModel
 import io.github.psd2live.rig.model.RenderGroup
-import kotlin.math.floor
 
 /**
  * Backend-neutral per-pose deform inputs for one drawable - the cheap output of [preparePose]: which

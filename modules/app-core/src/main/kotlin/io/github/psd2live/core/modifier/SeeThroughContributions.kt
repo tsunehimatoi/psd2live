@@ -1,3 +1,4 @@
+/** Identifies unchanged mesh references reused by see-through modifier copies. */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.format.model.RigIR

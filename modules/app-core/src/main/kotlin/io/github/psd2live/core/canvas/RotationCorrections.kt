@@ -1,3 +1,4 @@
+/** Captures and applies generated override corrections for rotation deformer keyforms. */
 package io.github.psd2live.core
 
 import kotlinx.serialization.json.*

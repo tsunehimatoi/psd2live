@@ -1,3 +1,4 @@
+/** Geodesic limb mesh graph and medial centerline/fork tracing for automatic skeleton building. */
 package io.github.psd2live.core
 
 import java.util.PriorityQueue

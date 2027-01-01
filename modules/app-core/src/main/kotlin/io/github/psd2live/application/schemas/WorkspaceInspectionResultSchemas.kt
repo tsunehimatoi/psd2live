@@ -1,10 +1,10 @@
+/** JSON result schemas for workspace inspection scopes and saved generation settings. */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.*
 import io.github.psd2live.algorithms.swing.*
 import io.github.psd2live.core.*
 import kotlinx.serialization.json.*
-import io.github.psd2live.document.RuntimeTarget
 import io.github.psd2live.rig.model.VertexGroupKind
 import io.github.psd2live.document.settings.RigTuning
 import io.github.psd2live.document.settings.WorkspaceSettingsCodec

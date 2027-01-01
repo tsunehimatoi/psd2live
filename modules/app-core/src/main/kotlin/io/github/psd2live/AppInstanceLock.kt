@@ -1,3 +1,4 @@
+/** OS-backed file locks for concurrent GUI instance tracking and exclusive cleanup. */
 package io.github.psd2live
 
 import java.io.IOException

@@ -1,7 +1,7 @@
+/** Resolves skeleton bone bindings, virtual deformers, and mesh mount states against a puppet model. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*
-import io.github.psd2live.algorithms.binding.ModelIdRemap
 import io.github.psd2live.core.quality.SkeletonBindingIssue
 import io.github.psd2live.core.quality.SkeletonBindingQuality
 import io.github.psd2live.rig.model.*

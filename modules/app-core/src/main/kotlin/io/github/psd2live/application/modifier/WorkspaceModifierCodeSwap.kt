@@ -1,3 +1,4 @@
+/** Plans and applies HMAC-signed live code swaps for modifier plugin instances with idempotency. */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.RigPreviewModel

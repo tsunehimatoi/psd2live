@@ -1,3 +1,4 @@
+/** Asynchronous Rust runtime (`p2lrt`) deformation session cache for software preview evaluation. */
 package io.github.psd2live.core
 
 import io.github.psd2live.format.eval.P2lRuntime

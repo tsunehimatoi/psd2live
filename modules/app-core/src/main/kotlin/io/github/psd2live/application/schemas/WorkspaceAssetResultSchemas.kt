@@ -1,3 +1,4 @@
+/** Strict JSON result schemas for staged asset preparation, inspection, and registration operations. */
 package io.github.psd2live.application
 
 import kotlinx.serialization.json.*

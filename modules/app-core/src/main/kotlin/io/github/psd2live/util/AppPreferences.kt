@@ -1,3 +1,4 @@
+/** Central user preferences access point backed by a cross-process-safe JSON file store. */
 package io.github.psd2live.util
 
 import kotlinx.serialization.json.Json

@@ -1,3 +1,4 @@
+/** Provides cached synthetic character documents and PSD fixtures for scenario integration tests. */
 package io.github.psd2live.scenario
 
 import io.github.psd2live.document.*

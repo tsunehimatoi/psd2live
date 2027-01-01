@@ -1,3 +1,4 @@
+/** Lossless compaction of constant axes and redundant interior keys in dense keyform grids. */
 package io.github.psd2live.rig.model
 
 import kotlin.math.abs

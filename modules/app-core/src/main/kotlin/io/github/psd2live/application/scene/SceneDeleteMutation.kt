@@ -1,3 +1,4 @@
+/** Unified immediate-mode true deletion across meshes, deformers, parts, layers, assets, and parameters. */
 package io.github.psd2live.application.scene
 
 import io.github.psd2live.application.asset.AssetReferenceGraph

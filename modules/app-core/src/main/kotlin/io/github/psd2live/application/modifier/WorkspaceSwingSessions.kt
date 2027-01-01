@@ -1,3 +1,4 @@
+/** Manages isolated swing audition sessions and commits validated swing drafts to the workspace. */
 package io.github.psd2live.application
 
 import io.github.psd2live.algorithms.swing.*
@@ -9,7 +10,6 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.*
 import io.github.psd2live.rig.model.Deformer
 import io.github.psd2live.rig.model.ParameterId
-import io.github.psd2live.rig.model.PuppetModel
 import io.github.psd2live.rig.model.RigIrMapper
 import java.util.UUID
 import kotlin.math.PI
@@ -117,7 +117,7 @@ class WorkspaceSwingSessions(private val runtime: WorkspaceRuntime<RigPreviewMod
                     put("state", result.capture.state); put("history_node_id", result.capture.historyHead); put("stale", false)
                 }))
                 // No suspension or gizmo construction between CAS success and retaining its public terminal result.
-                completion?.committed(committedPreview!!.report)
+                completion?.committed(committedPreview.report)
             }
         }
         if (mode != "commit") currentCoroutineContext().ensureActive()

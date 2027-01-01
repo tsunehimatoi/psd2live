@@ -1,8 +1,8 @@
+/** Registers agent-facing batch query, spatial hit-test, pre-export audit, and CPU motion-capture operations. */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.MotionClips
 import io.github.psd2live.core.RigCanvasSupport
-import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.core.quality.GeneratedOverrideQuality
 import io.github.psd2live.core.quality.RegenerationQuality
 import io.github.psd2live.core.quality.SkeletonBindingQuality

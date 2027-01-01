@@ -1,3 +1,4 @@
+/** Edits source layer tags, variants, stack order, and reference layer pins. */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.*

@@ -1,3 +1,6 @@
+/**
+ * Splits combined warp, rotation, and mesh keyform grids into separate geometry and channel tracks.
+ */
 package io.github.psd2live.rig.model
 
 fun <TForm> KeyformGrid<TForm>.asChannelTrack(valueOf: (TForm) -> ChannelValue): KeyformGrid<ChannelValue> =

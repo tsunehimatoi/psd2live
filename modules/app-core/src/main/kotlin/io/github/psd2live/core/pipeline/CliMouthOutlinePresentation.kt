@@ -1,3 +1,4 @@
+/** Applies source pose forms and draw order to generated mouth outline ribbons in CLI exports. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

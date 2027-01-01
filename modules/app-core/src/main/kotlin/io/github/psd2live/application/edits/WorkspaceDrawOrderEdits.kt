@@ -1,3 +1,4 @@
+/** The ruler, inspector and public requests resolve the same explicit layer-order override. */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.RigPreviewModel
@@ -6,7 +7,6 @@ import kotlinx.serialization.json.*
 import io.github.psd2live.rig.model.Drawable
 import kotlin.math.round
 
-/** The ruler, inspector and public requests resolve the same explicit layer-order override. */
 object WorkspaceDrawOrderEdits {
     const val OP = "layer_draw_order"
 

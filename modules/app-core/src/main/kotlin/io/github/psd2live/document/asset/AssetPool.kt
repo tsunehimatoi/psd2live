@@ -1,3 +1,4 @@
+/** Single authoritative asset pool, lazy PNG/direct raster payloads, and LRU decoded-raster cache. */
 package io.github.psd2live.document.asset
 
 import io.github.psd2live.document.LayerCanvasRect

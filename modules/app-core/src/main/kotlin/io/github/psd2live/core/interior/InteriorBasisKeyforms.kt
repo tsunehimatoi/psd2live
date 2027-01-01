@@ -1,3 +1,4 @@
+/** Bakes compact author-time basis keyform curves from an [InteriorSurface] plan for blend-shape output. */
 package io.github.psd2live.core.interior
 import io.github.psd2live.document.ParameterKind
 

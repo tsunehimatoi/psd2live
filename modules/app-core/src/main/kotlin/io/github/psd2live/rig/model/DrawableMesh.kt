@@ -1,3 +1,4 @@
+/** Drawable mesh geometry and persistent manual-meshing edge classification. */
 package io.github.psd2live.rig.model
 
 /**

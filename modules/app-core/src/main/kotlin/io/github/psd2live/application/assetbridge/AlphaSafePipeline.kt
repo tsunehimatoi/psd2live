@@ -1,3 +1,6 @@
+/**
+ * Pure-JVM Straight RGBA8 alpha-safety pipeline for bleeding, resampling, chroma keying, and alignment checks.
+ */
 package io.github.psd2live.application.assetbridge
 
 import io.github.psd2live.document.art.LayerRaster

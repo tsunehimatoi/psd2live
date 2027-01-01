@@ -1,3 +1,4 @@
+/** Bridges editable motion clip records with their exact materialized RigIR clips for round-trip updates and renames. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

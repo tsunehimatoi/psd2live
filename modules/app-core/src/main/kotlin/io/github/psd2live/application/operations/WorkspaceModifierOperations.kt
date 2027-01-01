@@ -1,3 +1,6 @@
+/**
+ * Modifier stack authoring, planning, conversion, upgrade, and inspection operation registration and queries.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.RigPreviewModel

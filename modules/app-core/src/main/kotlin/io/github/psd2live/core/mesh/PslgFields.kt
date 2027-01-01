@@ -1,3 +1,4 @@
+/** Computes alpha Hessian groove and Oklab color ridge fields and extracts pruned skeleton chains for PSLG meshing. */
 package io.github.psd2live.core.mesh
 
 import io.github.psd2live.core.MeshWrap

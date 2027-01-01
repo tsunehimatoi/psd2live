@@ -1,9 +1,9 @@
+/** Solid-matte background removal and edge unmixing utilities for generated raster assets. */
 package io.github.psd2live.application
 
 import java.awt.image.BufferedImage
 import kotlin.math.abs
 import kotlin.math.max
-import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlinx.serialization.json.*

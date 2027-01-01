@@ -1,3 +1,6 @@
+/**
+ * Evaluates deformed rig geometry (with incremental memoization), paints rigs via Java2D, and performs hit testing.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

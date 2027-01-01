@@ -1,3 +1,4 @@
+/** Read-only workspace inspection queries for objects, layers, project state, and sidecars. */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.interior.issue
@@ -148,7 +149,7 @@ fun WorkspaceQueries.inspect(a: JsonObject): JsonObject {
             val seen = mutableSetOf<String>()
             putJsonArray("inherited") {
                 while (parent != null) {
-                    val parentId = parent ?: break
+                    val parentId = parent
                     if (!seen.add(parentId)) break
                     val summary = objects[parentId] ?: break
                     val kind = summary.getValue("kind").jsonPrimitive.content

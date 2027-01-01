@@ -1,3 +1,4 @@
+/** Captures workspace reference layers pinned to keyforms into the reference_pins/1 plugin contract. */
 package io.github.psd2live.core.modifier
 
 import kotlinx.serialization.json.buildJsonArray

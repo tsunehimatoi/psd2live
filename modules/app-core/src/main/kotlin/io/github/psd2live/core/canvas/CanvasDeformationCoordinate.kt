@@ -1,3 +1,4 @@
+/** Resolves the effective parameter coordinate for deformation tools from axes and selection. */
 package io.github.psd2live.core
 import io.github.psd2live.document.ParameterKind
 

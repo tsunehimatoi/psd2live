@@ -1,3 +1,4 @@
+/** Resolves the development source checkout root from system property psd2live.sourceRoot. */
 package io.github.psd2live.util
 
 import java.nio.file.Path

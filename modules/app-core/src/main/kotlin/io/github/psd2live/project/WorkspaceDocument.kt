@@ -1,3 +1,4 @@
+/** Immutable workspace document aggregate uniting source, asset pool, scene graph, atlas state, and settings policy. */
 package io.github.psd2live.project
 
 import io.github.psd2live.document.LayerClassificationOverride

@@ -1,3 +1,7 @@
+/**
+ * Opt-in wall-time, call-count, and memory profiler for rig build stages and
+ * modifier operations.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.core.modifier.ModifierAlgorithmStages

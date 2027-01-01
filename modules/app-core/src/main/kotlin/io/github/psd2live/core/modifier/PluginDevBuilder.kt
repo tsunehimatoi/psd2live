@@ -1,3 +1,4 @@
+/** Controlled builder for `MANAGED_BUILD` and `BUILT_PACKAGE` development plugin sources. */
 package io.github.psd2live.core.modifier
 
 import kotlinx.serialization.encodeToString
@@ -47,7 +48,7 @@ object PluginDevBuilder {
             PluginDevArtifactStore.list(srcId)
         },
     ): PluginDevBuildResult {
-        val sourceCheck = sourceStore.get(sourceId)
+        sourceStore.get(sourceId)
             ?: throw PluginDevException("dev_source_missing", "Unknown dev source: $sourceId")
 
         return sourceStore.withSourceLock(sourceId) {

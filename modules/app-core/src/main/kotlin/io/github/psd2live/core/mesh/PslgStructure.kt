@@ -1,3 +1,4 @@
+/** Extracts and decimates layer silhouettes and internal feature lines into a planar straight-line graph (PSLG). */
 package io.github.psd2live.core.mesh
 
 import io.github.psd2live.codec.art.AlphaContour

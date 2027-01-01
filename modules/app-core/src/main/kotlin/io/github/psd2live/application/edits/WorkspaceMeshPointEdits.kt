@@ -1,3 +1,4 @@
+/** Immediate-mode mesh point, vertex-group, and simulation-weight edits over `SceneState` and modifier stages. */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.GeometryEditStages

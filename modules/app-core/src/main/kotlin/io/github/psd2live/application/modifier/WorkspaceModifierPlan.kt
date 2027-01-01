@@ -1,3 +1,4 @@
+/** Plans modifier insertions, dependency resolution, and preset configurations. */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.recipe.of

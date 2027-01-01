@@ -1,8 +1,8 @@
+/** Pure-Kotlin JPEG reader (SOF0/SOF1/SOF2) decoding to opaque straight-alpha RGBA8888. */
 package io.github.psd2live.codec.image
 
 import io.github.psd2live.codec.FileKind
 import io.github.psd2live.document.art.RasterImage
-import io.github.psd2live.codec.image.ReadOnlyRasterCodec
 
 /**
  * Pure-Kotlin JPEG reader (desktop JVM and Android), read only.

@@ -1,3 +1,6 @@
+/**
+ * Normalized 0..1 RGB color triple with multiply and screen identity constants.
+ */
 package io.github.psd2live.rig.model
 
 /**

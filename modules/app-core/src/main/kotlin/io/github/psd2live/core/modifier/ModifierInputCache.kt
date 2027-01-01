@@ -1,3 +1,4 @@
+/** Conservative component dependency keys and immutable patches for modifier stage caching. */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.format.model.RigIR

@@ -1,3 +1,4 @@
+/** Inspects rig warp/mesh geometry, Bezier controls, and deformation diagnostics for agent tools. */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.RigInformationOverlay

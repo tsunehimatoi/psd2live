@@ -1,3 +1,4 @@
+/** Runtime pool and isolation helpers for external-service modifier plugins and cached artifacts. */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.core.RigBuildProfile

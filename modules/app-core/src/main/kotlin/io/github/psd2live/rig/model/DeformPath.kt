@@ -1,3 +1,6 @@
+/**
+ * Deform path and barycentric control point models bound to drawable mesh vertices.
+ */
 package io.github.psd2live.rig.model
 
 data class DeformPath(

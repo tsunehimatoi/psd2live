@@ -1,3 +1,4 @@
+/** Selects and renders HD reconstruction recipes combining SVG coverage with source paint. */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.SemanticTag

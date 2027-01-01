@@ -1,3 +1,4 @@
+/** Opt-in coroutine-scoped diagnostics observer for workspace edit build and CAS publication phases. */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.RigBuildProfile

@@ -1,3 +1,4 @@
+/** Captures source layer measurements and neutral mesh topology for mouth outline generation. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

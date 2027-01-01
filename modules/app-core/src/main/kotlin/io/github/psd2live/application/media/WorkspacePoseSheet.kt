@@ -1,3 +1,7 @@
+/**
+ * Assembles multiple rendered pose views into a single labeled contact sheet PNG
+ * with shared camera bounds and common/per-tile parameter metadata.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.project.WorkspaceRenderedView

@@ -1,7 +1,9 @@
+/**
+ * Assembles Live2D rig models from analyzed PSD layers, atlas placements, and pipeline config.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.core.recipe.of
-import io.github.psd2live.core.recipe.turnStyle
 import io.github.psd2live.document.*
 import io.github.psd2live.algorithms.binding.BodyStance
 import io.github.psd2live.algorithms.binding.BrowSpringInputs
@@ -11,10 +13,6 @@ import io.github.psd2live.core.RigSourceMeasurements.framedLayers
 import io.github.psd2live.algorithms.binding.ScaffoldBody
 import io.github.psd2live.algorithms.binding.ScaffoldHead
 import io.github.psd2live.algorithms.binding.ScaffoldParts
-import io.github.psd2live.core.fit.handles
-import io.github.psd2live.core.fit.moved
-import io.github.psd2live.rig.model.scalarAt
-import io.github.psd2live.rig.model.colorAt
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.rig.model.BlendShapeBinding
 import io.github.psd2live.rig.model.ChannelGrids

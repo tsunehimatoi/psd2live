@@ -1,3 +1,4 @@
+/** Persists registered custom plugin dev sources and serializes per-source builds. */
 package io.github.psd2live.core.modifier
 
 import kotlinx.serialization.Serializable

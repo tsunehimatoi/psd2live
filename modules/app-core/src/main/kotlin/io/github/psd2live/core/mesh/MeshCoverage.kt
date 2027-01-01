@@ -1,3 +1,4 @@
+/** Measures the fraction of visible layer pixels not covered by any of the layer's meshes. */
 package io.github.psd2live.core
 
 import kotlin.math.ceil

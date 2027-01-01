@@ -1,3 +1,4 @@
+/** Built-in modifier plugin definition for the geometry bend algorithm. */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.algorithms.geometry.BendAlgorithm

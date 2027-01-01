@@ -1,3 +1,4 @@
+/** Tracks and serializes temporary content-addressed resource files for a modifier plugin worker directory. */
 package io.github.psd2live.core.modifier
 
 import java.nio.file.Files

@@ -1,3 +1,4 @@
+/** External alpha-matting post-processor merging extracted mattes onto Straight RGBA8 rasters. */
 package io.github.psd2live.application.assetbridge
 
 import io.github.psd2live.application.assetbridge.providers.ComfyUiProvider

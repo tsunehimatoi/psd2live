@@ -1,3 +1,4 @@
+/** Resolves and replaces the unified catalog of ordinary and modifier-generated motion clips in a rig overlay. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

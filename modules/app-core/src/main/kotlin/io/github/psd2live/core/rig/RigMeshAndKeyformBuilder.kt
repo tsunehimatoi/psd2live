@@ -1,15 +1,14 @@
+/**
+ * Builds per-layer drawable meshes, mouth outlines, and keyform deformation grids
+ * with stage caching for RigBuilder, including eye, brow, mouth, and iris rigs.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.core.recipe.of
-import io.github.psd2live.core.recipe.turnStyle
 import io.github.psd2live.document.settings.RigModules
 import io.github.psd2live.document.*
 import io.github.psd2live.algorithms.binding.BindingProjection
 import io.github.psd2live.algorithms.binding.MouthOutlineOwner
-import io.github.psd2live.core.fit.handles
-import io.github.psd2live.core.fit.moved
-import io.github.psd2live.rig.model.scalarAt
-import io.github.psd2live.rig.model.colorAt
 import io.github.psd2live.rig.model.BlendMode
 import io.github.psd2live.rig.model.DeformerId
 import io.github.psd2live.rig.model.Drawable

@@ -1,3 +1,4 @@
+/** Lifecycle records and observer interface for MCP tool calls and client sessions. */
 package io.github.psd2live.agent
 
 import kotlinx.serialization.json.JsonObject

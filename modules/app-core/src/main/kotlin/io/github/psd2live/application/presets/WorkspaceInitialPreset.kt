@@ -1,3 +1,4 @@
+/** Serializable initial binding preset choices shared by desktop and source commands. */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.PipelineConfig

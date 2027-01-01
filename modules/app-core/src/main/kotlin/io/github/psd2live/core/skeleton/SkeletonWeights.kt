@@ -1,3 +1,4 @@
+/** Automatic bone skinning weights and joint-band blending for skeleton limbs. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

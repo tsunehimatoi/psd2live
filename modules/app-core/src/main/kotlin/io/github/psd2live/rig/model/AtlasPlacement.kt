@@ -1,3 +1,6 @@
+/**
+ * Atlas placement models and 2D affine transform helpers between layer pixels, atlas pixels, and UVs.
+ */
 package io.github.psd2live.rig.model
 
 import kotlin.math.PI

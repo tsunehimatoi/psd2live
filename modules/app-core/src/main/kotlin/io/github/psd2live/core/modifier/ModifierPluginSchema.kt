@@ -1,3 +1,4 @@
+/** JSON Schema checker and validator for modifier plugin operation payloads. */
 package io.github.psd2live.core.modifier
 
 import kotlinx.serialization.json.*

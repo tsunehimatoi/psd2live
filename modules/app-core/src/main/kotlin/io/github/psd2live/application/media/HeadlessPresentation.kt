@@ -1,3 +1,4 @@
+/** Windowless host presentation that retains archive presentation data and tracks project metadata. */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.CubismRuntimeBundle

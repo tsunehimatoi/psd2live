@@ -1,3 +1,7 @@
+/**
+ * Compiled keyform grid headers, scalar/color/flag channel samplers, blend limits,
+ * and warp/rotation math helpers for zero-allocation live evaluation.
+ */
 package io.github.psd2live.rig.live
 
 import io.github.psd2live.format.model.BlendLimit

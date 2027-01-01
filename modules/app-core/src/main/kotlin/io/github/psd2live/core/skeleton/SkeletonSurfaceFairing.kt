@@ -1,3 +1,6 @@
+/**
+ * Taubin lambda/mu surface fairing filter for movable joint mesh vertices.
+ */
 package io.github.psd2live.core
 
 import kotlin.math.hypot

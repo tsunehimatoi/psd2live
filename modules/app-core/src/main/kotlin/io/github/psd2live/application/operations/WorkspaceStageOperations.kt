@@ -1,3 +1,4 @@
+/** Registers the `stage_*` operations for managing interactive desktop companion stage windows. */
 package io.github.psd2live.application
 
 import kotlinx.serialization.json.*

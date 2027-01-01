@@ -1,3 +1,4 @@
+/** Hit area data model, validation, JSON codec, and mesh-ID rewriting helpers. */
 package io.github.psd2live.document
 
 import kotlinx.serialization.json.*

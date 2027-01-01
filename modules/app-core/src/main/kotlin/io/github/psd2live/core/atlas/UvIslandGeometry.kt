@@ -1,3 +1,4 @@
+/** Coarse triangle-occupancy helpers for UV island overlap clustering and interior hollow cavity detection. */
 package io.github.psd2live.core.atlas
 
 import io.github.psd2live.document.scene.ArtMeshNode

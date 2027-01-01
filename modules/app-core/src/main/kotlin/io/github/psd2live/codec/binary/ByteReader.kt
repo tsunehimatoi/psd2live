@@ -1,3 +1,4 @@
+/** Endian-aware random-access and sequential reader over a [ByteArray] for binary format parsers. */
 package io.github.psd2live.codec.binary
 
 /**

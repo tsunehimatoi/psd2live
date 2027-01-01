@@ -1,3 +1,4 @@
+/** Separable cubic image resampling matching Pillow's border handling and rounding. */
 package io.github.psd2live.application
 
 import kotlin.math.*

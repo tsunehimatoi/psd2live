@@ -1,14 +1,13 @@
+/**
+ * Hierarchy drag operations expressed as ordered structure journal edits (canvas-space mesh bind,
+ * local-space deformer move) with legacy v1 parentOverride filtering for display.
+ */
 package io.github.psd2live.application
 
 import kotlinx.serialization.json.*
 import io.github.psd2live.rig.model.Deformer
 import io.github.psd2live.rig.model.PuppetModel
 
-/**
- * The hierarchy drag as one ordered structure journal edit: a mesh binds with space=canvas and keeps its place, a
- * deformer moves with space=local. Old v1 parentOverrides stay in the document
- * and keep applying while the rig is built, before any journal edit replays; new drags never write them.
- */
 object WorkspaceHierarchyEdits {
     /** Null when [childId] already hangs under [parentId]. The journal candidate validates cycles and parents. */
     fun reparent(puppet: PuppetModel, childId: String, parentId: String?): JsonObject? {

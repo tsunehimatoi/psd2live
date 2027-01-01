@@ -1,3 +1,4 @@
+/** Immutable editing helpers for rig parts, drawables, deformers, hierarchy moves, and deletions. */
 package io.github.psd2live.rig.edit
 
 import io.github.psd2live.rig.model.*

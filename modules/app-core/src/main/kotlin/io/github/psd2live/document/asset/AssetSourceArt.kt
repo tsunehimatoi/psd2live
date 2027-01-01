@@ -1,3 +1,4 @@
+/** Zero-pixel scene layer records and live AssetPool-backed SourceArt projections. */
 package io.github.psd2live.document.asset
 
 import io.github.psd2live.document.LayerCanvasRect

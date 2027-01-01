@@ -1,3 +1,4 @@
+/** Headless CLI for listing, recording, templating, and baking animation clips. */
 package io.github.psd2live
 
 import io.github.psd2live.algorithms.motion.*

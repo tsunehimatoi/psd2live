@@ -1,3 +1,4 @@
+/** Presentation token, frame lifecycle, and receipt types for tracking GPU frame completion. */
 package io.github.psd2live.util
 
 import java.util.concurrent.atomic.AtomicLong

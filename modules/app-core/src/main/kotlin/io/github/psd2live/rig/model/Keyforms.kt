@@ -1,3 +1,4 @@
+/** Parameter metadata, hierarchy nodes, label colors, and 1D keyform value containers. */
 package io.github.psd2live.rig.model
 
 import io.github.psd2live.document.ParameterKind

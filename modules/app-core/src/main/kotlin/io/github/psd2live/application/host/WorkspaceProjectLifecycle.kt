@@ -1,3 +1,4 @@
+/** Explicit archive save/open lifecycle port for workspace hosts. */
 package io.github.psd2live.application
 
 import io.github.psd2live.project.WorkspaceMutationResult

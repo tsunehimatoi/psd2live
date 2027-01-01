@@ -1,3 +1,4 @@
+/** Operations, codecs, and ID helpers for motion editor timeline aids and canvas ruler guides. */
 package io.github.psd2live.application
 
 import io.github.psd2live.project.*

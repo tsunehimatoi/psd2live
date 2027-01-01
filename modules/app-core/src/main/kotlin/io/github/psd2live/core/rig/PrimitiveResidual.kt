@@ -1,3 +1,7 @@
+/**
+ * Computes, converts across parent spaces, and replays residual geometry and
+ * channel deltas for split art primitives over regenerated base rigs.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.algorithms.binding.GeometryResidual

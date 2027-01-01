@@ -1,3 +1,4 @@
+/** Replaces a source layer's raster while preserving its canvas rectangle and bounds. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

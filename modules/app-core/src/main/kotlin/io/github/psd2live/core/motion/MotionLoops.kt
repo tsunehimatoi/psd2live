@@ -1,3 +1,4 @@
+/** Loop seam detection, loop closure, and repeating-parameter wrap/limit helpers for motion clips. */
 package io.github.psd2live.core
 
 import io.github.psd2live.algorithms.motion.*

@@ -1,3 +1,4 @@
+/** Reads optional project thumbnails and fallback source PSD streams directly from v3 archives. */
 package io.github.psd2live.project
 
 import java.io.InputStream

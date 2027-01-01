@@ -1,3 +1,4 @@
+/** Explicit one-shot converter for legacy v1/v2 and pre-refactor v3 archives into clean v3 documents. */
 package io.github.psd2live.migration.legacy
 
 import io.github.psd2live.algorithms.motion.MotionData

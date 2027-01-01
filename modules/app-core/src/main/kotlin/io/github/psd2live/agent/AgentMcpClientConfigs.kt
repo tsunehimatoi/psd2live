@@ -1,3 +1,4 @@
+/** Generates copy-pasteable MCP client configuration snippets for supported hosts. */
 package io.github.psd2live.agent
 
 import kotlinx.serialization.json.*

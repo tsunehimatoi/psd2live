@@ -1,3 +1,7 @@
+/**
+ * Captures source face-turn parameters and parent frames from a [RigBuilder.RigContext]
+ * into [FittedFaceLattices.Inputs] without sampling generated poses.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.core.recipe.of

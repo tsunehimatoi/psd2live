@@ -1,3 +1,4 @@
+/** Read-only codec specialization whose decoded model is the neutral [SourceArt] representation. */
 package io.github.psd2live.codec.art
 
 import io.github.psd2live.codec.ReadOnlyCodec

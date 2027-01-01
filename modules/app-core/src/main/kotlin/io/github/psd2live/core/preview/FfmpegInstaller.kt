@@ -1,3 +1,4 @@
+/** Discovery, downloading, archive extraction, and verification for user-supplied FFmpeg binaries. */
 package io.github.psd2live.core
 
 import kotlinx.coroutines.flow.MutableStateFlow

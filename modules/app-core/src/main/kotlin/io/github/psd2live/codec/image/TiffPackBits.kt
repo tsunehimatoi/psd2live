@@ -1,3 +1,4 @@
+/** Pure-Kotlin Apple PackBits run-length decoder for TIFF compression 32773. */
 // Ported from TwelveMonkeys common-io PackBitsDecoder (BSD-3-Clause, Copyright (c) 2008 Harald Kuhr).
 // Apple PackBits run-length decode; see CREDITS.md.
 

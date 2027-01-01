@@ -1,3 +1,4 @@
+/** Data models and JSON codecs for native interior surface effects, guides, and motion settings. */
 package io.github.psd2live.document.interior
 
 import io.github.psd2live.algorithms.physics.RigPhysicsEdit

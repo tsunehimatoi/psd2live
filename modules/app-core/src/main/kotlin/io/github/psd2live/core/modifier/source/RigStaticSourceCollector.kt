@@ -1,3 +1,4 @@
+/** Static host-side collector that captures modifier source artwork, topology, and frames without running binding stages. */
 package io.github.psd2live.core.modifier.source
 
 import io.github.psd2live.core.recipe.of

@@ -1,3 +1,4 @@
+/** Multi-curve Bezier ArtMesh splitting engine for region analysis, feathering, and remeshing. */
 package io.github.psd2live.core
 
 import io.github.psd2live.core.mesh.ConstrainedTriangulator
@@ -20,7 +21,6 @@ import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
-import kotlin.math.sqrt
 
 /** One detected region produced by cutting a source layer with [SplitCutCurve]s. */
 data class DetectedSplitRegion(

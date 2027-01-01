@@ -1,3 +1,4 @@
+/** Optional local diagnostic capture of HTTP exchanges for SVG vectorization. */
 package io.github.psd2live.application
 
 import kotlinx.serialization.json.buildJsonObject

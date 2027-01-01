@@ -1,3 +1,4 @@
+/** Registers workspace command definitions, JSON input schemas, and response serializers for the application layer. */
 package io.github.psd2live.application
 
 import io.github.psd2live.project.MutationAuthor
@@ -6,7 +7,6 @@ import io.github.psd2live.application.WorkspaceBackend
 import io.github.psd2live.project.WorkspaceCreateParameterRequest
 import io.github.psd2live.project.WorkspaceHistorySnapshot
 import io.github.psd2live.project.WorkspaceImportedPngAsset
-import io.github.psd2live.project.WorkspaceKeyformTargetRef
 import io.github.psd2live.project.WorkspaceLayerInsertion
 import io.github.psd2live.project.WorkspaceLayerSnapshot
 import io.github.psd2live.project.WorkspaceModelViewRequest
@@ -16,12 +16,9 @@ import io.github.psd2live.project.WorkspaceViewReference
 import io.github.psd2live.project.WorkspaceViewReferenceMode
 import io.github.psd2live.project.WorkspaceObjectSnapshot
 import io.github.psd2live.project.WorkspaceParameterSnapshot
-import io.github.psd2live.project.WorkspacePixelRect
-import io.github.psd2live.project.WorkspacePngImportRequest
 import io.github.psd2live.project.WorkspaceProjectSnapshot
 import io.github.psd2live.project.WorkspaceRenderedView
 import io.github.psd2live.project.WorkspaceTaskSnapshot
-import io.github.psd2live.project.WorkspaceTaskStatus
 import io.github.psd2live.project.WorkspaceUpdateParameterRequest
 import io.github.psd2live.project.WorkspaceViewBackground
 import io.github.psd2live.project.WorkspaceViewFrame

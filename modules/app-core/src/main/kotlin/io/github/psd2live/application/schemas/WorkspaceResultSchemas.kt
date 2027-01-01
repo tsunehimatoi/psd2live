@@ -1,3 +1,4 @@
+/** Core JSON schema builders, failure envelopes, and auxiliary/visibility result schemas. */
 package io.github.psd2live.application
 
 import kotlinx.serialization.json.*

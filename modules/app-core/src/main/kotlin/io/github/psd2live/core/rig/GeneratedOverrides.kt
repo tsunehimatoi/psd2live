@@ -1,3 +1,4 @@
+/** Captures and replays three-way merged user overrides on generator-owned keyforms and channels. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

@@ -1,3 +1,4 @@
+/** Registers high-level intent authoring operations (`author_axis`, `author_physics`, `author_compile`, `workspace_overview`). */
 package io.github.psd2live.application
 
 import io.github.psd2live.project.WorkspaceKeyformTargetRef

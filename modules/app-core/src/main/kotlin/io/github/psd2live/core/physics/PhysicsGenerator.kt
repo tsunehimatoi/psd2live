@@ -1,3 +1,4 @@
+/** Generates built-in hair, eye, module, skeleton, and swing physics rules. */
 package io.github.psd2live.core
 
 import io.github.psd2live.core.recipe.of

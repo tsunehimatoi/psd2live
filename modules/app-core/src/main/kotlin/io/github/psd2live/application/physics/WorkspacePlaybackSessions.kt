@@ -1,3 +1,4 @@
+/** Process-owned playback clocks, tracking pointer state, and frame sampling for preview sessions. */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.*

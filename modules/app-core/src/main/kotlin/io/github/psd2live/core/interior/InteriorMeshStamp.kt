@@ -1,3 +1,4 @@
+/** Computes a stable SHA-256 identity stamp for rest mesh topology. */
 package io.github.psd2live.core.interior
 
 import java.nio.ByteBuffer

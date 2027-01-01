@@ -1,3 +1,4 @@
+/** Rig tuning parameter definitions, units, ranges, and map conversion helpers. */
 package io.github.psd2live.document.settings
 /**
  * How far the generated rig moves each part at the parameters' full values, before the head turn and body

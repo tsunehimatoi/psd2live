@@ -1,3 +1,4 @@
+/** Pose-space joint surface cages and inner-fold contact constraints for skeleton ARAP baking. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

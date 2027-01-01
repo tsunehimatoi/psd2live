@@ -1,3 +1,4 @@
+/** Texture edit models, read-only atlas views, placement collision checks, and pure atlas mutation candidates. */
 package io.github.psd2live.application.atlas
 
 import io.github.psd2live.application.WorkspaceCapture

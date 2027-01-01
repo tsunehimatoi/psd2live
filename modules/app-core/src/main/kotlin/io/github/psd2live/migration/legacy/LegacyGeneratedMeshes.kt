@@ -1,3 +1,4 @@
+/** Applies stored `meshSeeds` and `splitDrawableIds` so legacy projects retain original mesh topology and IDs. */
 package io.github.psd2live.migration.legacy
 
 import io.github.psd2live.core.BuiltRig

@@ -1,3 +1,4 @@
+/** Compiles raster-space distance fields, boundary weights, and fold bindings for interior meshes. */
 package io.github.psd2live.core.interior
 
 import io.github.psd2live.document.interior.*

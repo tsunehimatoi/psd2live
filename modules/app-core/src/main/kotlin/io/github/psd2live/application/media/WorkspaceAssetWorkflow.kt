@@ -1,3 +1,4 @@
+/** Auxiliary PNG asset workflow: prepare references, register/reprocess/preview generated assets, and place layers. */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.PreviewRenderer

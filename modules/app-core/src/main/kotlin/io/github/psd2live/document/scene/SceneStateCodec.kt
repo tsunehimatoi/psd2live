@@ -1,3 +1,4 @@
+/** Deterministic JSON encoder and decoder for persisting SceneState graphs. */
 package io.github.psd2live.document.scene
 
 import io.github.psd2live.algorithms.motion.MotionClip

@@ -1,3 +1,4 @@
+/** JPEG marker codes (ITU-T T.81 Table B.1), block dimensions, and zig-zag natural-order table. */
 // JPEG decoder, written from ITU-T T.81 (the JPEG specification).  Section references in this package
 // cite T.81; the fixed-point IDCT, upsampling filters, color-conversion constants, and progressive
 // scan decoders follow the Independent JPEG Group's reference implementation (jidctint.c / jdsample.c

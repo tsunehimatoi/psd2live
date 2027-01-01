@@ -1,3 +1,4 @@
+/** Routes physics editing operations to materialized modifier output at its original evaluation position. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

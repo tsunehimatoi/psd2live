@@ -1,3 +1,4 @@
+/** Groups prefixed workspace operations into compact MCP family tools and merged schemas. */
 package io.github.psd2live.agent
 
 import io.github.psd2live.application.WorkspaceOperationDefinition

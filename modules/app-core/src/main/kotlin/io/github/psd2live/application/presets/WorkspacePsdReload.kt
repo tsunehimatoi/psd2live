@@ -1,3 +1,4 @@
+/** Refreshes external PSD art without replacing the project or unaffected authored geometry. */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.*
@@ -114,7 +115,6 @@ object WorkspacePsdReload {
                 } else candidate = replaced
             }
         }
-        val edited = candidate
         val pending = candidate.layout.generation.pendingLayerIds.toMutableSet()
         var layers = candidate.source.layers
         var visibility = candidate.layerVisibility

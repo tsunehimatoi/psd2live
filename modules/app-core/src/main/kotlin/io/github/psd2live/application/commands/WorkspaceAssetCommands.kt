@@ -1,8 +1,7 @@
+/** Command registration and JSON schemas for asset preparation, registration, preview, and placement. */
 package io.github.psd2live.application
 
-
 import kotlinx.serialization.json.*
-import java.util.Base64
 
 fun registerAssetCommands(catalog: WorkspaceCommands, workspace: WorkspaceAssetPort) {
     val descriptions = mapOf(

@@ -1,3 +1,4 @@
+/** Pure-Kotlin PSD reader producing SourceArt layers, groups, and optional streaming prefix reads. */
 package io.github.psd2live.codec.psd
 
 import io.github.psd2live.codec.FileKind

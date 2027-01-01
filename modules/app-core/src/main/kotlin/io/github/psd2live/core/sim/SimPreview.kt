@@ -1,3 +1,4 @@
+/** Manages asynchronous scene preparation and live stepping for simulation preview frames. */
 package io.github.psd2live.core.sim
 
 import io.github.psd2live.algorithms.simulation.*

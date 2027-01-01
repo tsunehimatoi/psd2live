@@ -1,3 +1,4 @@
+/** Seekable Zstd packfile (.p2lp), fan-out index (.p2li), byte-shuffle float codec, and ZIP entry locator for v3 archives. */
 package io.github.psd2live.project
 
 import com.github.luben.zstd.Zstd

@@ -1,3 +1,4 @@
+/** Pure-Kotlin 8-bit RGB PSD serializer with PackBits RLE compression, groups, and composite preview. */
 package io.github.psd2live.codec.psd
 
 import okio.Buffer

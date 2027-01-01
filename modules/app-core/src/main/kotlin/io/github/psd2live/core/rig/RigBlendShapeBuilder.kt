@@ -1,12 +1,13 @@
+/**
+ * Builds additive blend shapes and mood/opacity channel grids for rig modules
+ * (eyes, brows, mouth, head turn, neck, and bust).
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.core.recipe.of
 import io.github.psd2live.document.settings.RecipeSubject
-import io.github.psd2live.core.recipe.turnStyle
 import io.github.psd2live.document.settings.RigModules
 import io.github.psd2live.document.*
-import io.github.psd2live.core.fit.handles
-import io.github.psd2live.core.fit.moved
 import io.github.psd2live.rig.model.scalarAt
 import io.github.psd2live.rig.model.colorAt
 import io.github.psd2live.rig.model.BlendShapeBinding

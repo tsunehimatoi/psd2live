@@ -1,9 +1,7 @@
+/** Registers document, rig, motion, physics, simulation, and preview workspace authoring operations. */
 package io.github.psd2live.application
 
-import io.github.psd2live.application.validateOperationSchema
-
 import io.github.psd2live.project.MutationAuthor
-import io.github.psd2live.application.WorkspaceBackend
 import io.github.psd2live.project.WorkspaceMutationResult
 
 import io.github.psd2live.document.LayerType

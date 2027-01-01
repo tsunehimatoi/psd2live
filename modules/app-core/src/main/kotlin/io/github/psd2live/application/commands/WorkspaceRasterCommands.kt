@@ -1,3 +1,6 @@
+/**
+ * Raster paint command runner sharing progress observation, cancellation, and CAS commits.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.RigPreviewModel

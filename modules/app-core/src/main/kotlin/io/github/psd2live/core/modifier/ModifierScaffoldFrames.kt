@@ -1,3 +1,4 @@
+/** Resolves canonical scaffold deformer frames against the live graph, including applied providers and legacy IDs. */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.rig.model.DeformerId

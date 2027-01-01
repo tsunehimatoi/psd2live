@@ -1,3 +1,4 @@
+/** Constrained Delaunay ArtMesh generator turning PSLG silhouettes and internal lines into meshes. */
 package io.github.psd2live.core.mesh
 
 import io.github.psd2live.core.AdaptiveMeshGenerator

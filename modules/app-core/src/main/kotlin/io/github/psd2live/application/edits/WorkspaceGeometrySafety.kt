@@ -1,9 +1,9 @@
+/** Limits the geometry safety gate to the authoring families covered by its contract. */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.RigEditOverlay
 import io.github.psd2live.project.WorkspaceDocument
 
-/** Limit the gate to the authoring families covered by the geometry safety contract. */
 object WorkspaceGeometrySafety {
     val operations = setOf("rig_deform", "keyform_apply", "rig_edit_structure", "object_edit_appearance",
         "canvas_warp", "canvas_rotation", "canvas_glue", "canvas_topology", "canvas_deform_stroke", "path_deform", WorkspaceMaterialEdits.PLACE)

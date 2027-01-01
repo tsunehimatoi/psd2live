@@ -1,3 +1,4 @@
+/** Serializes saves and opens for PSD2Live v3 project archives with history, asset, and session reuse. */
 package io.github.psd2live.project
 
 import io.github.psd2live.document.RigObjects
@@ -13,7 +14,6 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.int
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -146,12 +146,12 @@ class ProjectRepository(
 					val stagingProject = stagingStore.projectRoot(capture.projectId)
 
 					val overlayStore: V3ObjectStore = if (canReuseSession) {
-						existingSession!!.createOverlayStore()
+						existingSession.createOverlayStore()
 					} else {
 						InMemoryV3ObjectStore()
 					}
 
-					val baseRefs = refs ?: (if (canReuseSession) existingSession!!.refs.copy(headNodeId = capture.history.headNodeId) else ProjectRefsState(headNodeId = capture.history.headNodeId))
+					val baseRefs = refs ?: (if (canReuseSession) existingSession.refs.copy(headNodeId = capture.history.headNodeId) else ProjectRefsState(headNodeId = capture.history.headNodeId))
 					val effectiveHistory = if (capture.persistFullHistory) {
 						capture.history
 					} else {
@@ -172,7 +172,7 @@ class ProjectRepository(
 					val requiredCaps = LinkedHashSet<String>()
 					val schemaRegistry = LinkedHashMap<String, Int>()
 					if (canReuseSession) {
-						requiredCaps.addAll(existingSession!!.manifest.requiredCapabilities)
+						requiredCaps.addAll(existingSession.manifest.requiredCapabilities)
 						schemaRegistry.putAll(existingSession.manifest.schemaRegistry)
 					}
 
@@ -181,7 +181,7 @@ class ProjectRepository(
 
 					effectiveHistory.selections.forEachIndexed { idx, selection ->
 						val snapHash = selection.node.snapshotHash
-						val existingTree = if (canReuseSession) existingSession!!.treeHashForSnapshotHash(snapHash) else null
+						val existingTree = if (canReuseSession) existingSession.treeHashForSnapshotHash(snapHash) else null
 						val treeHash = existingTree ?: treeBySnapshotHash.getOrPut(snapHash) {
 							val doc = selection.snapshot
 							val encoded = stagingStore.encodeDocumentForV3(doc, stagingProject)
@@ -275,7 +275,7 @@ class ProjectRepository(
 					var droppedExistingEntries = false
 					val rigRevisionsPrefix = "${MaterializedRigStore.FOLDER}/revisions/"
 					if (canReuseSession) {
-						if (existingSession!!.commits.any { it.id !in keptNodeIds }) droppedExistingEntries = true
+						if (existingSession.commits.any { it.id !in keptNodeIds }) droppedExistingEntries = true
 						val reachablePluginShas = pluginRefs.mapNotNull { ProjectEmbeddedPlugins.extractReferenceSha256(it) }.toSet()
 						val reachablePluginIdVers = pluginRefs.mapNotNull { ref ->
 							val id = ProjectEmbeddedPlugins.extractReferenceId(ref) ?: return@mapNotNull null
@@ -308,7 +308,7 @@ class ProjectRepository(
 
 					// Assets (reuse reachable existing session assets in-place first, then add newly staged reachable blobs)
 					if (canReuseSession) {
-						for (assetEntry in existingSession!!.listEntriesWithPrefix("assets/")) {
+						for (assetEntry in existingSession.listEntriesWithPrefix("assets/")) {
 							if (assetEntry.removePrefix("assets/") in reachableRasters) {
 								addEntry(ProjectFormatV3.ArchiveSourceEntry.ZipCopy(assetEntry, existingSession.zipFile, assetEntry, existingSession))
 							}
@@ -347,7 +347,7 @@ class ProjectRepository(
 					val existingSessionRigObjects = HashSet<String>()
 					if (canReuseSession) {
 						val prefix = "${ProjectArchive.RIG_OBJECTS}/"
-						for (rigEntry in existingSession!!.listEntriesWithPrefix(prefix)) {
+						for (rigEntry in existingSession.listEntriesWithPrefix(prefix)) {
 							val fileName = rigEntry.removePrefix(prefix)
 							if (fileName.endsWith(".bin") && '/' !in fileName) {
 								existingSessionRigObjects.add(fileName.removeSuffix(".bin"))
@@ -374,7 +374,7 @@ class ProjectRepository(
 						}
 					}
 					if (canReuseSession) {
-						for (revEntry in existingSession!!.listEntriesWithPrefix(rigRevisionsPrefix)) {
+						for (revEntry in existingSession.listEntriesWithPrefix(rigRevisionsPrefix)) {
 							val fileName = revEntry.removePrefix(rigRevisionsPrefix)
 							if ('/' !in fileName && fileName.endsWith(".json") && fileName.removeSuffix(".json") in keptRevisionIds) {
 								addEntry(ProjectFormatV3.ArchiveSourceEntry.ZipCopy(revEntry, existingSession.zipFile, revEntry, existingSession))
@@ -410,7 +410,7 @@ class ProjectRepository(
 					if (canReuseSession) {
 						val composite = overlayStore as CompositeV3ObjectStore
 						val pending = composite.pendingInputs()
-						val existingPackCount = existingSession!!.packEntryPairs.size
+						val existingPackCount = existingSession.packEntryPairs.size
 						val projectedPackCount = existingPackCount + if (pending.isNotEmpty()) 1 else 0
 						needsAutoRepack = droppedExistingEntries || projectedPackCount > ProjectFormatV3.AUTO_REPACK_MAX_PACKS
 

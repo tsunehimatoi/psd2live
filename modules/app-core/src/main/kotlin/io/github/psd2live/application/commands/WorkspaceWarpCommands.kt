@@ -1,3 +1,6 @@
+/**
+ * Independent Warp creation edits and command runner over candidate models.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.*

@@ -1,3 +1,4 @@
+/** Parsed project settings patch shared by GUI toggles and public settings_update. */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.PhysicsCatalog

@@ -1,3 +1,4 @@
+/** Registry and version-matching helpers for built-in in-process modifier plugins. */
 package io.github.psd2live.core.modifier
 
 import kotlinx.serialization.json.*

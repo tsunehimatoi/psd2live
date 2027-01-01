@@ -1,3 +1,4 @@
+/** JSON result schemas for history_list and physics_simulate operations. */
 package io.github.psd2live.application
 
 import kotlinx.serialization.json.*

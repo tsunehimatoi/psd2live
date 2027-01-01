@@ -1,3 +1,4 @@
+/** Request/result schemas and registration for Warp topology and Bezier control operations. */
 package io.github.psd2live.application
 
 import kotlinx.coroutines.currentCoroutineContext

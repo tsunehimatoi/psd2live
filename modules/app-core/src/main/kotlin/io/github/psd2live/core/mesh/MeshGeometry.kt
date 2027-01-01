@@ -1,3 +1,4 @@
+/** 2D mesh geometry primitives, loop predicates, ray queries, and spatial segment acceleration grids. */
 package io.github.psd2live.core.mesh
 
 import kotlin.math.abs

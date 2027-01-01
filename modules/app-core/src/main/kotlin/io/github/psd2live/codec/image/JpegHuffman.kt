@@ -1,3 +1,4 @@
+/** JPEG MSB-first entropy bit reader (with 0xFF00 de-stuffing), canonical Huffman table, and EXTEND helper. */
 // Baseline JPEG entropy decoding: the MSB-first bit reader with 0xFF00 byte de-stuffing (T.81 F.1.2.1)
 // and the canonical Huffman DECODE procedure (T.81 Annex F, Figures F.12 / F.16).
 

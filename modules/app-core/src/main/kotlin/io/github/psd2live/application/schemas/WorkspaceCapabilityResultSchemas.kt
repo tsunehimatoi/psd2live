@@ -1,3 +1,4 @@
+/** Recursive JSON schemas describing workspace_list_operations and workspace_get_operation results. */
 package io.github.psd2live.application
 
 import kotlinx.serialization.json.*

@@ -1,3 +1,6 @@
+/**
+ * Sealed hierarchy for warp and rotation deformers with shared render channel accessors.
+ */
 package io.github.psd2live.rig.model
 
 import io.github.psd2live.document.scene.SceneBezierControls

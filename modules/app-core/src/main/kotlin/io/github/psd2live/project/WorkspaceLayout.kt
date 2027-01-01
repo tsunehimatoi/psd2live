@@ -1,3 +1,4 @@
+/** Document layout metadata (tags, generation state, reference pins, drawing kit, HD candidates) and JSON codec. */
 package io.github.psd2live.project
 
 import io.github.psd2live.document.LayerClassificationOverride

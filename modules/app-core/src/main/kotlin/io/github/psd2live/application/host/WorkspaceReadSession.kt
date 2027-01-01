@@ -1,3 +1,4 @@
+/** Detached read-only query session over a captured workspace snapshot, model, and history tree. */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.*
@@ -135,7 +136,7 @@ class WorkspaceReadSession(
     override fun skeletonSpec(): SkeletonSpec? = read.runtime.capture?.document?.rigEdits?.skeleton
     override fun motionClips(): List<MotionClip> = read.runtime.capture?.document?.rigEdits?.let(MotionCatalog::entries).orEmpty()
     override fun resolvedMotionParameterId(standardId: String): String = standardId
-    override fun modelSidecars(): WorkspaceSidecars = capture().let { WorkspaceSidecarEdits.sidecars(it.document, it.model?.rig?.puppet) }
+    override fun modelSidecars(): WorkspaceSidecars = capture().let { WorkspaceSidecarEdits.sidecars(it.document, it.model.rig.puppet) }
     override fun projectSettings(): JsonObject {
         val document = capture().document
         return WorkspaceSettingsCodec.encode(WorkspaceSettingsCodec.decode(document.settings).copy(meshOverrides = document.meshOverrides))

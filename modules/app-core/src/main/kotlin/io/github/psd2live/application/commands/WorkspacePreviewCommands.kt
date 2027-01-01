@@ -1,3 +1,6 @@
+/**
+ * Preview pose command helpers using auxiliary CAS without mutating the document baseline.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.RigPreviewModel

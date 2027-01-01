@@ -1,3 +1,4 @@
+/** Replays legacy journal records that create whole meshes (`canvas_mesh_create`) or deformers (`object_import_deformer`). */
 package io.github.psd2live.migration.legacy
 
 import io.github.psd2live.core.BuiltRig

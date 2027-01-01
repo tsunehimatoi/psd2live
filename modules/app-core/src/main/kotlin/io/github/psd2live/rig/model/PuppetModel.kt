@@ -1,3 +1,4 @@
+/** Core puppet model graph types (parts, drawables, org tree) and basic visibility/ownership queries. */
 package io.github.psd2live.rig.model
 
 import io.github.psd2live.document.RuntimeTarget

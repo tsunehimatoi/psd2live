@@ -1,3 +1,4 @@
+/** Parser for PSD headers, color-mode data, layer records, masks, and channel offsets. */
 package io.github.psd2live.codec.psd
 
 import io.github.psd2live.document.art.LayerBlend

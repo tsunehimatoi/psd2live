@@ -1,3 +1,4 @@
+/** Localized adapter for lowering blend shapes into Cubism-compatible deformers. */
 package io.github.psd2live.core
 
 import io.github.psd2live.algorithms.binding.BlendShapeLowering

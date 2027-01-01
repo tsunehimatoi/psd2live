@@ -1,3 +1,4 @@
+/** Unified catalog resolving installed modifier plugin definitions and availability. */
 package io.github.psd2live.core.modifier
 
 /** All catalog consumers use the same installed package snapshot. */

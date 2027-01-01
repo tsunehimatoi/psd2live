@@ -1,3 +1,4 @@
+/** Document hit area edits, schemas, listing, hit-testing, and MCP operation registration. */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.RigCanvasSupport
@@ -8,10 +9,6 @@ import io.github.psd2live.project.WorkspaceDocument
 import kotlinx.serialization.json.*
 import io.github.psd2live.rig.model.ParameterId
 
-/**
- * The document's hit areas ([io.github.psd2live.document.RigEditOverlay.hitAreas]): the inspector, the hierarchy menu and the
- * public operations edit them through the same candidates.
- */
 object WorkspaceHitAreaEdits {
     const val PUT = "hit_area_put"
     const val DELETE = "hit_area_delete"

@@ -1,3 +1,6 @@
+/**
+ * Immediate-mode source layer partition edits and command execution (polygon, island, and curve splits).
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.ArtMeshSplitAnalysis

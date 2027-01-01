@@ -1,3 +1,4 @@
+/** Defines schemas and registers workspace operations for canvas glue seam editing and vertex weight painting. */
 package io.github.psd2live.application
 
 import kotlinx.serialization.json.*

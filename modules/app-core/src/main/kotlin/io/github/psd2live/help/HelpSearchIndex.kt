@@ -1,3 +1,4 @@
+/** Provides deterministic keyword search across manual pages, tutorials, and operation documentation. */
 package io.github.psd2live.help
 
 import io.github.psd2live.i18n.AppLanguage

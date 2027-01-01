@@ -1,3 +1,4 @@
+/** Durable non-scene rig edit overlay and parameter/keyform edit data types. */
 package io.github.psd2live.document
 
 import io.github.psd2live.algorithms.motion.*

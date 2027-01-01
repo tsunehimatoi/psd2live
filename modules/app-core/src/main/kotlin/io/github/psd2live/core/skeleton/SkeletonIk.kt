@@ -1,3 +1,4 @@
+/** Planar inverse kinematics (rotation, two-bone IK, CCD) shared by skeleton baking and posing. */
 package io.github.psd2live.core
 
 import kotlin.math.abs

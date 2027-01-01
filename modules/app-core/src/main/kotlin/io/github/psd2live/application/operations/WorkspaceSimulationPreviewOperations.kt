@@ -1,3 +1,4 @@
+/** Request/result schemas and registration for live simulation preview session operations. */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.Bounds

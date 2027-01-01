@@ -1,3 +1,4 @@
+/** Application-wide localization loader composing domain bundles and glossary term references. */
 package io.github.psd2live.i18n
 
 import io.github.psd2live.util.AppPreferences

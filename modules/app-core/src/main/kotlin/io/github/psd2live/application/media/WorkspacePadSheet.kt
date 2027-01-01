@@ -1,3 +1,7 @@
+/**
+ * Renders a labeled 2D parameter-pad contact sheet comparing model and reference
+ * layers across keyform combinations with JSON metadata and result schema.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.*

@@ -1,3 +1,4 @@
+/** Maps raw PSD CLI preset exports to explicit modifier aliases while preserving public IDs. */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.recipe.of

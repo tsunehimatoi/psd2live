@@ -1,3 +1,4 @@
+/** Defines the [DeformationEvaluator] contract and [DeformedGeometry] per-pose render output. */
 package io.github.psd2live.rig.eval
 
 import io.github.psd2live.rig.model.ColorRgb

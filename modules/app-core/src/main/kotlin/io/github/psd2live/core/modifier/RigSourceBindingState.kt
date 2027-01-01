@@ -1,3 +1,4 @@
+/** Indexes preceding binding modifier instances by type and area for native config assembly. */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.document.settings.RigTuning

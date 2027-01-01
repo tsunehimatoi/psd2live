@@ -1,3 +1,4 @@
+/** Converts RGBA byte buffers into ARGB BufferedImages with parallel striping for large rasters. */
 package io.github.psd2live.document
 
 import java.awt.image.BufferedImage

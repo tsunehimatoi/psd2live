@@ -1,3 +1,4 @@
+/** Derives anatomical proportions, rest elevations, and comfortable joint limits from a skeleton spec. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

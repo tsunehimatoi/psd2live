@@ -1,3 +1,4 @@
+/** Editor-only timeline aids (bookmarks, shy/frozen tracks, markers), edit rules, and JSON codec. */
 package io.github.psd2live.project
 
 import kotlinx.serialization.json.*

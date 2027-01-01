@@ -1,3 +1,6 @@
+/**
+ * Core mesh topology edit types, vertex-source remapping across [PuppetModel], graph queries, and duplicate/merge/connect ops.
+ */
 package io.github.psd2live.rig.edit
 
 import io.github.psd2live.format.eval.VertexSource as IrVertexSource

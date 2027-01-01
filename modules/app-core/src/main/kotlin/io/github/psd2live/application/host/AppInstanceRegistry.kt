@@ -1,3 +1,4 @@
+/** Cross-process registry of live PSD2Live instances under `~/.psd2live/instances/`. */
 package io.github.psd2live.application
 
 import kotlinx.coroutines.CoroutineScope

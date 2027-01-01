@@ -1,3 +1,7 @@
+/**
+ * Read-only queries over the workspace [io.github.psd2live.document.asset.AssetPool]:
+ * listing, details, reference counts, PNG/preview rendering, and PSD folder export.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.PreviewRenderer

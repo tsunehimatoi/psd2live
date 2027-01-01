@@ -1,3 +1,4 @@
+/** Excludes the working directory from Windows executable and DLL search orders during process startup. */
 package io.github.psd2live
 
 import java.lang.foreign.Arena

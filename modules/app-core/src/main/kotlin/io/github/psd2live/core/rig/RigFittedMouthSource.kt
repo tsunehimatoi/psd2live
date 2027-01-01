@@ -1,3 +1,7 @@
+/**
+ * Captures source mouth layer semantics, mask sources, and head-turn configuration
+ * into [MouthFittedInputs] without evaluating mouth poses.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

@@ -1,3 +1,4 @@
+/** Replaces a workspace modifier stack with a preset template and remaps entity IDs structurally. */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.*

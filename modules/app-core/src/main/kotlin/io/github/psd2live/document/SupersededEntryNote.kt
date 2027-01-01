@@ -1,3 +1,4 @@
+/** Diagnostic note for an authored operation skipped or dropped during rig evaluation. */
 package io.github.psd2live.document
 
 /**

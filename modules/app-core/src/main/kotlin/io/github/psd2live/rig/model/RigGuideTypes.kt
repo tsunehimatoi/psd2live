@@ -1,3 +1,4 @@
+/** Presentation models for warp lattice, rotation needle, and deform path visual guide overlays. */
 package io.github.psd2live.rig.model
 
 import io.github.psd2live.document.RenderPoint

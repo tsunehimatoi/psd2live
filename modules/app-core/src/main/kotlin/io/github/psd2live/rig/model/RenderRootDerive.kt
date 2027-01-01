@@ -1,3 +1,4 @@
+/** Derives the flattened RenderGroup tree from PuppetModel organization hierarchy and part composites. */
 package io.github.psd2live.rig.model
 
 fun PuppetModel.withDerivedRenderRoot(): PuppetModel = copy(renderRoot = deriveRenderRoot())

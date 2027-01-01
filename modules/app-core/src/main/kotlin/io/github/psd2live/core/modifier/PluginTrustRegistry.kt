@@ -1,3 +1,4 @@
+/** Offline-first SHA-256 verified plugin registry and local user trust store. */
 package io.github.psd2live.core.modifier
 
 import kotlinx.serialization.Serializable

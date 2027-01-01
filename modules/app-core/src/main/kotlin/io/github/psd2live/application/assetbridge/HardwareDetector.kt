@@ -1,3 +1,4 @@
+/** Non-blocking cross-platform GPU/CPU hardware detector for NCNN-Vulkan defaults. */
 package io.github.psd2live.application.assetbridge
 
 import kotlinx.coroutines.Dispatchers

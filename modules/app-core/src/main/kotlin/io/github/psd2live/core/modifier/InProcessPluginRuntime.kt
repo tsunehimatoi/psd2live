@@ -1,3 +1,4 @@
+/** Unified in-process thin-JAR plugin runtime with shadow-copied classloader isolation. */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.algorithm.worker.AlgorithmResultValidation
@@ -437,7 +438,7 @@ class InProcessPluginRuntime(
             if (capturedReads != null && capturedChanges != null) {
                 loaded.putCachedRead(
                     instance.id,
-                    ReadResult(algorithm, instance, context, capturedReads!!, capturedChanges!!),
+                    ReadResult(algorithm, instance, context, capturedReads, capturedChanges),
                 )
             }
             return validated

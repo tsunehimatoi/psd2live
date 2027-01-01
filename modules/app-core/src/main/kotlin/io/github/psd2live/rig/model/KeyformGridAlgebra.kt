@@ -1,3 +1,4 @@
+/** Immutable editing algebra for seeding, inserting, moving, removing, and refining keyform grid keys. */
 package io.github.psd2live.rig.model
 
 import kotlin.math.abs

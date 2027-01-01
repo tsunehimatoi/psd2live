@@ -1,3 +1,4 @@
+/** Generates demonstration and built-in motion curves and motion3 JSON exports. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

@@ -1,3 +1,6 @@
+/**
+ * Color and alpha blend mode enums for drawables and layer composites.
+ */
 package io.github.psd2live.rig.model
 
 /**

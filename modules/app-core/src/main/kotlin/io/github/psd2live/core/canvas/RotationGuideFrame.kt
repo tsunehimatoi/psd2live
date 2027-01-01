@@ -1,3 +1,4 @@
+/** Shared rigid coordinate frame for rotation guide creation, selection, and pointer inversion. */
 package io.github.psd2live.core
 
 import io.github.psd2live.rig.eval.DrawableSpaceMapping

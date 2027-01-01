@@ -1,3 +1,4 @@
+/** Document runtime-compatibility targets and version-gated authoring feature definitions. */
 package io.github.psd2live.document
 
 /**

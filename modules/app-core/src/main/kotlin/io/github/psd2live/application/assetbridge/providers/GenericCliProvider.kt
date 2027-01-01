@@ -1,3 +1,7 @@
+/**
+ * Generic local CLI image bridge adapter driven by an explicit `argv` template.
+ * Invokes `ProcessBuilder` directly without shell expansion and rejects control characters.
+ */
 package io.github.psd2live.application.assetbridge.providers
 
 import io.github.psd2live.application.assetbridge.AlphaHandlingMode

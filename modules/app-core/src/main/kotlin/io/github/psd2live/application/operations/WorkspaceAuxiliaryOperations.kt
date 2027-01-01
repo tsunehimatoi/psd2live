@@ -1,3 +1,4 @@
+/** Registers parameter snapshot and history annotation auxiliary workspace operations. */
 package io.github.psd2live.application
 
 import io.github.psd2live.project.*

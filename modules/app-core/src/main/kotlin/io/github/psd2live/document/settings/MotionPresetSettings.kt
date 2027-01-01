@@ -1,3 +1,4 @@
+/** Per-motion preset tuning knobs, enable/delete flags, and JSON serialization. */
 package io.github.psd2live.document.settings
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull

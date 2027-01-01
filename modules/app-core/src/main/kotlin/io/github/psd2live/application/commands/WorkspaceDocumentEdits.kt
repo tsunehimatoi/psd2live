@@ -1,3 +1,4 @@
+/** Pure candidate document edit dispatch across direct scene mutations and modifier-stack routing. */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.*
@@ -1043,7 +1044,6 @@ object WorkspaceDocumentEdits {
                     val id = if (text in copies) text else text.substringAfter(':', "").takeIf { it in copies }
                     if (id != null) throw WorkspaceGeneratedCopyEdit(id, copies.getValue(id))
                 }
-                else -> Unit
             }
         }
         visit(edits, false)

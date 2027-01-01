@@ -1,3 +1,4 @@
+/** Registers global physics preset library CRUD operations using an independent CAS token. */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.PhysicsPresets

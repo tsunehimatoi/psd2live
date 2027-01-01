@@ -1,3 +1,4 @@
+/** Computes mesh unit scales, contour tracing detail, and reduced alpha inputs for mesh generation. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

@@ -1,3 +1,4 @@
+/** Dilated 64-bit island cell bitmask builder, base core raster cache, and interior hollow pocket extractor. */
 package io.github.psd2live.core.atlas
 
 import io.github.psd2live.document.atlas.AtlasIslandKind

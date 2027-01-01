@@ -1,3 +1,4 @@
+/** Core workspace command registry, input/schema types, and execution hints shared across application operations. */
 package io.github.psd2live.application
 
 import io.github.psd2live.application.WorkspaceBackend

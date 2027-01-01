@@ -1,3 +1,4 @@
+/** Converts legacy rigs into modifier stacks or frozen static content while preserving atlas state. */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.recipe.of

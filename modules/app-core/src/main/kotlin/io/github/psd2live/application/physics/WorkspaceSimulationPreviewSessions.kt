@@ -1,3 +1,4 @@
+/** Manages private calibrated simulation preview sessions and returns immutable frame copies. */
 package io.github.psd2live.application
 
 import io.github.psd2live.algorithms.simulation.*

@@ -1,3 +1,7 @@
+/**
+ * Builds modifier registries and evaluators bridging built-in and worker plugins with editable models.
+ * Also applies and filters modifier override commands while preserving export-only [RigIR] sidecars.
+ */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.core.*

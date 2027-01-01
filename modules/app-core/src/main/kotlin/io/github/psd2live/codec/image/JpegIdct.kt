@@ -1,3 +1,4 @@
+/** Accurate integer ("islow") 8x8 inverse DCT matching libjpeg's fixed-point rounding. */
 // Inverse DCT for baseline JPEG: the accurate integer ("islow") variant from the Independent JPEG
 // Group's jidctint.c, a slow-but-exact 13-bit fixed-point implementation of the AAN-style separable
 // IDCT described in T.81 Annex A.3.3.  Implemented faithfully because the fixed-point rounding IS the

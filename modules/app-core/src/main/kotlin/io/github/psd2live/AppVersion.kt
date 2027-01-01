@@ -1,3 +1,4 @@
+/** Exposes the Gradle-stamped application version from classpath resources. */
 package io.github.psd2live
 
 import java.util.Properties

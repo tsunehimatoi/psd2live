@@ -1,8 +1,8 @@
+/** Applies and replays ordered rig structure and parameter-panel edits on a PuppetModel. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*
 import kotlinx.serialization.json.*
-import kotlin.math.abs
 import io.github.psd2live.rig.edit.withParameterCreated
 import io.github.psd2live.rig.edit.withParameterDeleted
 import io.github.psd2live.rig.edit.withParameterRange

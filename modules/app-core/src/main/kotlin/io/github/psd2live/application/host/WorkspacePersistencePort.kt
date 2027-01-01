@@ -1,3 +1,4 @@
+/** Recovery checkpoint persistence phase, state DTO, port interface, and status projection helper. */
 package io.github.psd2live.application
 
 import kotlinx.coroutines.flow.Flow

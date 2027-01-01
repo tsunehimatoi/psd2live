@@ -1,3 +1,4 @@
+/** Solves forward and inverse kinematics (CCD) for a baked skeleton against model parameter values. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

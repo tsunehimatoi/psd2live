@@ -1,3 +1,4 @@
+/** PNG scanline unfiltering (None, Sub, Up, Average, Paeth) and Paeth predictor. */
 package io.github.psd2live.codec.image
 
 /*

@@ -1,3 +1,6 @@
+/**
+ * Test helpers for loading merged i18n message bundles by locale and checking for missing or blank base keys.
+ */
 package io.github.psd2live.testing
 
 import io.github.psd2live.i18n.AppLanguage

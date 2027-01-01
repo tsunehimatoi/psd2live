@@ -1,3 +1,4 @@
+/** Provides default mesh generation settings and minimum atlas size calculation helpers. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

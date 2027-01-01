@@ -1,3 +1,7 @@
+/**
+ * Compiles evaluated rigs and SSOT scenes into neutral RigIR for preview and
+ * all export targets, including texture pages, physics, motions, and extensions.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

@@ -1,3 +1,4 @@
+/** Describes a project's fitted mouth rig and classifies how each mouth layer follows the lips. */
 package io.github.psd2live.core.fit
 
 import io.github.psd2live.algorithms.binding.MouthRig

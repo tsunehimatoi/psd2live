@@ -1,3 +1,4 @@
+/** JSON codecs and partial-merge helpers for workspace pipeline, rig, atlas, and history settings. */
 package io.github.psd2live.document.settings
 import kotlinx.serialization.json.*
 import io.github.psd2live.document.atlas.AtlasPackConfig

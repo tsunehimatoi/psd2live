@@ -1,3 +1,4 @@
+/** JSON-level plugin reference readers and validation/sync hooks for modifier stacks. */
 package io.github.psd2live.document
 
 import kotlinx.serialization.json.JsonArray

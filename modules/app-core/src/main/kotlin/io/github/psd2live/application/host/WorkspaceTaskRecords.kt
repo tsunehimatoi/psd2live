@@ -1,3 +1,4 @@
+/** Read-only store that validates and preserves legacy Agent task records loaded from older projects. */
 package io.github.psd2live.application
 
 import io.github.psd2live.project.WorkspaceTaskSnapshot

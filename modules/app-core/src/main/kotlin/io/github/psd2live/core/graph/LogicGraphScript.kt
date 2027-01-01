@@ -1,3 +1,4 @@
+/** Compiles and decompiles C/GLSL-style expression scripts to and from AOT [LogicGraphIR] bytecode. */
 package io.github.psd2live.core.graph
 
 import io.github.psd2live.format.model.*

@@ -1,3 +1,7 @@
+/**
+ * Applies opacity edits uniformly to reference images, pending reference quads,
+ * and authored reference meshes in a workspace document.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.RigPreviewModel

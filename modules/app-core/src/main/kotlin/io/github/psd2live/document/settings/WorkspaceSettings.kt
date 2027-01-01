@@ -1,3 +1,4 @@
+/** Configurable history compaction thresholds and evaluation status snapshots. */
 package io.github.psd2live.document.settings
 /**
  * Configurable thresholds controlling non-blocking history compaction prompts and GC retention.

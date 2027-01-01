@@ -1,3 +1,4 @@
+/** Hollow-aware 2D bitmask atlas packing kernel shared by AUTO and MANUAL placement modes. */
 package io.github.psd2live.core.atlas
 
 import io.github.psd2live.document.atlas.AtlasIslandKind

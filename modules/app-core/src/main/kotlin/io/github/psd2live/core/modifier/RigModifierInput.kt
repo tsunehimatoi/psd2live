@@ -1,3 +1,7 @@
+/**
+ * Fingerprinting and input-scoping helpers for simulation modifiers, including skin-stamp
+ * validation against unrelated bone channels before handing instances to archived workers.
+ */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.format.model.RigIR

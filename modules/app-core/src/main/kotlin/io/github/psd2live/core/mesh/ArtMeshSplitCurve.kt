@@ -1,3 +1,4 @@
+/** Defines cubic Bezier cut curves and geometry queries for ArtMesh splitting. */
 package io.github.psd2live.core
 
 import kotlinx.serialization.json.JsonArray
@@ -9,10 +10,8 @@ import kotlinx.serialization.json.float
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
-import kotlin.math.min
 
 /** How split pieces generate their resulting ArtMesh topology upon confirmation. */
 enum class SplitMeshRebuildMode(val jsonName: String) {

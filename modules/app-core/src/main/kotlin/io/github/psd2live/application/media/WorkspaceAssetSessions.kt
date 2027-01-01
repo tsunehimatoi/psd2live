@@ -1,3 +1,4 @@
+/** Asset reference preparation, PNG import, registration, and reprocessing session runner. */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.RigPreviewModel

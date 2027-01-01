@@ -1,3 +1,4 @@
+/** Frames source layer rasters for HD vectorization and aligns returned SVGs back to canvas coordinates. */
 package io.github.psd2live.application
 
 import java.awt.image.DataBufferInt

@@ -1,3 +1,4 @@
+/** Structure-aware remeshing that preserves boundary rims while rebuilding interior regions. */
 package io.github.psd2live.core.mesh.structure
 
 import io.github.psd2live.document.interior.*

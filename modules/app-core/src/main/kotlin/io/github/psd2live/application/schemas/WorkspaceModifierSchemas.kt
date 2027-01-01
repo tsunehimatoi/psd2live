@@ -1,3 +1,4 @@
+/** JSON schemas for modifier configurations, requests, stacks, plans, and catalog metadata. */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.modifier.BendAlgorithmPlugin

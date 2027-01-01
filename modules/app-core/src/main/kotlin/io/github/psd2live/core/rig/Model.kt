@@ -1,3 +1,7 @@
+/**
+ * Core data models for classified layers, rig anchors, atlas placements, pages,
+ * pipeline analysis, and preview runtime bundles.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

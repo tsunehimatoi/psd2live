@@ -1,3 +1,4 @@
+/** Builds runtime-interactive expressions, poses, and hit areas in IR form from a rig. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

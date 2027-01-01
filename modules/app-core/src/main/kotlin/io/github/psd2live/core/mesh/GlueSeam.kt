@@ -1,3 +1,4 @@
+/** Plans and applies coincident mesh glue seam welds, vertex slides, and glue weight painting. */
 package io.github.psd2live.core
 
 import io.github.psd2live.format.model.Floats

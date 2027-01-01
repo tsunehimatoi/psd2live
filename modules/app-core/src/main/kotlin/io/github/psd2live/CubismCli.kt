@@ -1,3 +1,4 @@
+/** CLI subcommand for inspecting, installing, and removing a user-provided Live2D Cubism Core library. */
 package io.github.psd2live
 
 import io.github.psd2live.core.CubismSdkInstaller

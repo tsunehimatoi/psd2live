@@ -1,3 +1,4 @@
+/** Provides a read-captured render session for layer, context, model, and pad preview views. */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.PreviewRenderer

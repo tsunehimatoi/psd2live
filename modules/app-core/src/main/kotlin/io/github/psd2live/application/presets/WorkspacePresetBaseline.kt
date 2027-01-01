@@ -1,3 +1,4 @@
+/** Configures complete pre-stack pipeline defaults for legacy and modern binding presets. */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.PipelineConfig

@@ -1,8 +1,8 @@
+/** Prepares simulation modifier nodes against their upstream stack prefix inside isolated document candidates. */
 package io.github.psd2live.application
 
 import io.github.psd2live.algorithms.simulation.*
 import io.github.psd2live.rig.model.RigIrMapper
-import io.github.psd2live.format.model.RigIR
 import io.github.psd2live.core.*
 import io.github.psd2live.core.modifier.*
 import io.github.psd2live.core.sim.*

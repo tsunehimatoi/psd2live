@@ -1,3 +1,4 @@
+/** Reference premultiplied RGBA color and alpha compositing math matching the composite shader. */
 package io.github.psd2live.rig.eval
 
 import io.github.psd2live.rig.model.AlphaBlendMode

@@ -1,3 +1,4 @@
+/** Subdivides and partitions source mesh triangles while preserving exact affine vertex source relationships. */
 package io.github.psd2live.core
 
 import io.github.psd2live.rig.edit.VertexSource

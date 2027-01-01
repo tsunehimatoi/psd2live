@@ -1,3 +1,4 @@
+/** Provides a standalone 1-D multilinear keyform blend helper. */
 package io.github.psd2live.rig.eval
 
 import io.github.psd2live.rig.model.Keyform

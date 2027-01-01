@@ -1,3 +1,4 @@
+/** Manages MCP endpoint settings, persistence, and restartable server lifecycle. */
 package io.github.psd2live.agent
 
 import io.github.psd2live.application.WorkspaceBackend

@@ -1,3 +1,6 @@
+/**
+ * Operation registry, capability/ABI inference, schema validation, and request execution envelope definitions.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.project.MutationAuthor

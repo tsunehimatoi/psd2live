@@ -1,3 +1,4 @@
+/** Places unbound raster meshes into the neutral local space of their parent deformers under layer transforms. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.LayerTransform

@@ -1,3 +1,6 @@
+/**
+ * SHA-256 content-addressed disk cache with LRU eviction for asset bridge outputs.
+ */
 package io.github.psd2live.application.assetbridge
 
 import kotlinx.serialization.Serializable

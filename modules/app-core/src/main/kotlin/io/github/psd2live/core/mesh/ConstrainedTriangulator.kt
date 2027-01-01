@@ -1,3 +1,4 @@
+/** Constrained Delaunay triangulation with Bowyer-Watson insertion, Sloan edge recovery, and midpoint refinement. */
 package io.github.psd2live.core.mesh
 
 import kotlin.math.abs

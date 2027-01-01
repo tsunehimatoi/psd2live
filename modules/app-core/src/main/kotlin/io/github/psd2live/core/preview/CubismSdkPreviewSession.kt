@@ -1,3 +1,4 @@
+/** FFM bridge and session lifecycle for the official Cubism 5-r.5 desktop runtime preview. */
 package io.github.psd2live.core
 
 import java.lang.foreign.Arena
@@ -23,7 +24,6 @@ import java.nio.file.StandardCopyOption
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
-import javax.swing.SwingUtilities
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 

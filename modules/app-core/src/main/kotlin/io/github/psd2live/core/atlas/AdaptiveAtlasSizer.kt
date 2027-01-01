@@ -1,3 +1,4 @@
+/** Selects power-of-two atlas page tiers and tightens tail pages using Cubism-aware cost bounds. */
 package io.github.psd2live.core.atlas
 
 import io.github.psd2live.document.atlas.AtlasIslandPlacement

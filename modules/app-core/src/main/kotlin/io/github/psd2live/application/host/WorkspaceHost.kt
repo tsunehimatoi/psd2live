@@ -1,3 +1,4 @@
+/** Core headless workspace host coordinating runtime state, commands, persistence, and project lifecycle. */
 package io.github.psd2live.application
 
 import io.github.psd2live.project.preview

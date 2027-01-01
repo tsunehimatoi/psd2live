@@ -1,3 +1,4 @@
+/** Analyzes integer PCM WAV audio envelopes and bakes lip-sync opening and vowel motion curves. */
 package io.github.psd2live.core
 
 import io.github.psd2live.algorithms.motion.*

@@ -1,6 +1,6 @@
+/** Registers and hosts process-owned workspace operations, jobs, capabilities, and instance queries. */
 package io.github.psd2live.application
 
-import io.github.psd2live.application.WorkspaceBackend
 import kotlinx.serialization.json.*
 import kotlinx.coroutines.currentCoroutineContext
 import io.github.psd2live.application.atlas.registerTextureOperations

@@ -1,3 +1,4 @@
+/** Observation report and stable rule codes checking whether skeleton bindings and the torso warp reach their meshes. */
 package io.github.psd2live.core.quality
 
 import io.github.psd2live.core.SkeletonCanvasSkin

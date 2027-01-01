@@ -1,3 +1,4 @@
+/** Registers read-only help discovery operations and Markdown helpers backed by `HelpCatalog` and `HelpSearchIndex`. */
 package io.github.psd2live.application
 
 import io.github.psd2live.help.HelpCatalog

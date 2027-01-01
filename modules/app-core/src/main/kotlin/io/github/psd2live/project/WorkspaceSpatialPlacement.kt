@@ -1,3 +1,6 @@
+/**
+ * Spatial placement types and resolution logic for mapping generated PNGs back to View coordinates.
+ */
 package io.github.psd2live.project
 
 import io.github.psd2live.document.*

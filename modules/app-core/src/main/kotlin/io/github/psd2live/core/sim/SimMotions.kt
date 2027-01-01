@@ -1,3 +1,4 @@
+/** Resolves and samples motion clips into per-parameter tracks for simulation training and comparison. */
 package io.github.psd2live.core.sim
 
 import io.github.psd2live.algorithms.motion.MotionClip

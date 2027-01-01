@@ -1,3 +1,4 @@
+/** Structure-guided interior mesh rebuilding, preview, and guide refresh. */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.*

@@ -1,3 +1,7 @@
+/**
+ * Releasable owner for recomputable modifier build caches and plugin worker sessions,
+ * ensuring deterministic cleanup via AutoCloseable and a Cleaner fallback.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.core.modifier.ModifierPluginStore

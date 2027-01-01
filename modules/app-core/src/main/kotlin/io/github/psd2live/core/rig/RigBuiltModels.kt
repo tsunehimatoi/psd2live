@@ -1,13 +1,11 @@
+/**
+ * Standard Live2D parameter definitions, built rig output container, and mesh geometry data types.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.core.recipe.of
-import io.github.psd2live.core.recipe.turnStyle
 import io.github.psd2live.document.settings.RigModules
 import io.github.psd2live.document.*
-import io.github.psd2live.core.fit.handles
-import io.github.psd2live.core.fit.moved
-import io.github.psd2live.rig.model.scalarAt
-import io.github.psd2live.rig.model.colorAt
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.rig.model.Deformer
 import io.github.psd2live.rig.model.DrawableMesh

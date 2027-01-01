@@ -1,3 +1,4 @@
+/** Simulates exported physics across a motion clip and bakes driven parameters into keyframes. */
 package io.github.psd2live.core
 
 import io.github.psd2live.algorithms.motion.*

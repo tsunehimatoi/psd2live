@@ -1,3 +1,4 @@
+/** History DAG, branch/tag/reflog, cherry-pick, reset, squash, and GC extensions for [WorkspaceHost]. */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.settings.HistoryCompactionSettings

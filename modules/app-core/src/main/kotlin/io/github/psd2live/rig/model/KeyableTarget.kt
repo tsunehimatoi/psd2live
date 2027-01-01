@@ -1,3 +1,4 @@
+/** Keyform owner, channel target, and track reference descriptors for rig entities. */
 package io.github.psd2live.rig.model
 
 sealed interface KeyformOwner {

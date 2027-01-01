@@ -1,3 +1,4 @@
+/** Java2D Composite matching drawable color and alpha blend modes from preview rendering. */
 package io.github.psd2live.core
 
 import io.github.psd2live.rig.model.AlphaBlendMode

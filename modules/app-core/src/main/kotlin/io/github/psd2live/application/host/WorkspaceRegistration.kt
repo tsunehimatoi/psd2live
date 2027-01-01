@@ -1,3 +1,4 @@
+/** 2D placement transforms, landmark similarity registration, frame mapping, and JSON geometry helpers. */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.Bounds

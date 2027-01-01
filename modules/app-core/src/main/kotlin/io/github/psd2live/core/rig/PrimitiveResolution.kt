@@ -1,3 +1,6 @@
+/**
+ * Inactive placeholder types for retired split-primitive layer resolution.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.LayerClassificationOverride

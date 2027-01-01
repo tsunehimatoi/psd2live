@@ -1,3 +1,4 @@
+/** VP8L multiplicative-hash color cache storing recently decoded ARGB pixels. */
 // Ported from TwelveMonkeys imageio-webp lossless ColorCache (BSD-3-Clause, Copyright (c) 2017 Harald
 // Kuhr).  VP8L hash color cache; see CREDITS.md.
 

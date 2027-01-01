@@ -1,3 +1,4 @@
+/** Dual-level bitmask pyramid for fast atlas page collision checks, clipped stamping, and hollow pocket pruning. */
 package io.github.psd2live.core.atlas
 
 import kotlin.math.max

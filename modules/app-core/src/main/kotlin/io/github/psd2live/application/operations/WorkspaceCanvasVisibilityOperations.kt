@@ -1,3 +1,4 @@
+/** Registers workspace operations for reading and editing per-canvas local layer/deformer visibility and solo state. */
 package io.github.psd2live.application
 
 import kotlinx.serialization.json.*

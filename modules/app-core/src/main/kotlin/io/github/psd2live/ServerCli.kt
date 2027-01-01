@@ -1,3 +1,4 @@
+/** Implements `p2l server <start|list|status|stop>` to manage headless and companion MCP instances. */
 package io.github.psd2live
 
 import io.github.psd2live.agent.AgentToolProfile
@@ -6,7 +7,6 @@ import io.github.psd2live.application.AppInstanceRegistry
 import io.github.psd2live.application.RunningInstanceInfo
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject

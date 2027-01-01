@@ -1,3 +1,4 @@
+/** Selects deterministic candidate rotation angles using convex hulls and rotating calipers OBB. */
 package io.github.psd2live.core.atlas
 
 import io.github.psd2live.document.atlas.AtlasIslandPlacement

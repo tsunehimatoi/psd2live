@@ -1,3 +1,6 @@
+/**
+ * Warp topology and Bezier control edits and command execution against candidate models.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.*

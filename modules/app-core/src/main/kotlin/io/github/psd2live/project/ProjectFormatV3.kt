@@ -1,3 +1,6 @@
+/**
+ * Project Format v3 STORED-ZIP container engine, lazy archive read session, and crash-safe WAL.
+ */
 package io.github.psd2live.project
 
 import io.github.psd2live.AppVersion

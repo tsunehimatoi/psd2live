@@ -1,3 +1,4 @@
+/** Deformer construction helpers for torso, head, face, feature, hair, and arm hang warps. */
 package io.github.psd2live.core
 
 import io.github.psd2live.core.RigBuilder.Identity
@@ -17,8 +18,6 @@ import io.github.psd2live.algorithms.binding.ScaffoldHead
 import io.github.psd2live.algorithms.binding.ScaffoldPairs
 import io.github.psd2live.core.fit.handles
 import io.github.psd2live.core.fit.moved
-import io.github.psd2live.rig.model.scalarAt
-import io.github.psd2live.rig.model.colorAt
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.rig.model.ChannelGrids
 import io.github.psd2live.rig.model.Deformer

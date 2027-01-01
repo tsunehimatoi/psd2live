@@ -1,3 +1,7 @@
+/**
+ * Computes deterministic canonical SHA-256 revision identities for workspace documents.
+ * Encodes settings, rig edit overlays, source art, asset pools, scene state, and atlas state.
+ */
 package io.github.psd2live.project
 
 import io.github.psd2live.algorithms.motion.MotionData

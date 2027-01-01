@@ -1,3 +1,4 @@
+/** Three-way merges regenerated rig outputs with authored edits across deformers, meshes, and trees. */
 package io.github.psd2live.core
 
 import io.github.psd2live.rig.model.RigIrMapper
@@ -8,7 +9,6 @@ import io.github.psd2live.rig.model.FormInterpolator
 import io.github.psd2live.rig.model.RotationPivotInterpolator
 import io.github.psd2live.rig.model.WarpLatticeInterpolator
 import io.github.psd2live.rig.model.withAxisCollapsedRetainingConstant
-import io.github.psd2live.rig.model.withKeyInserted
 import io.github.psd2live.rig.model.*
 import io.github.psd2live.format.model.RigIR as Ir
 

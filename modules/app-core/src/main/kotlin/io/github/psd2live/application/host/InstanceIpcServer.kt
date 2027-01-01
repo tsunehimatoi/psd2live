@@ -1,3 +1,4 @@
+/** Loopback TCP server and client for inter-instance control actions such as window focus. */
 package io.github.psd2live.application
 
 import kotlinx.serialization.json.Json

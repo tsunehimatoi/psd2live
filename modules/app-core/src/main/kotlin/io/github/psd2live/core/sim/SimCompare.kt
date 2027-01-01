@@ -1,3 +1,4 @@
+/** Compares baked simulation output against live particle simulation across model motions. */
 package io.github.psd2live.core.sim
 
 import io.github.psd2live.core.PhysicsEngine

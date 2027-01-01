@@ -1,3 +1,7 @@
+/**
+ * Implements journaled ID conversion (`convert_id`), side-table ID forwarding across
+ * [RigEditOverlay], and export-time ID conflict/format validation.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.algorithms.physics.*

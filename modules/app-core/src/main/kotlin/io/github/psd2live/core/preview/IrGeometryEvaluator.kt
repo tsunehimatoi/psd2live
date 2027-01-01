@@ -1,3 +1,4 @@
+/** IR GeometryEvaluator wrapping RigDeformationEvaluator for deformation-baking export targets. */
 package io.github.psd2live.core
 
 import io.github.psd2live.format.compile.GeometryEvaluator

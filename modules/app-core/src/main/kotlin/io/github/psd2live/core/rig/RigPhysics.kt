@@ -1,3 +1,4 @@
+/** Models physics group origins, validation issues, and catalog rows exported with a rig. */
 package io.github.psd2live.core
 
 import io.github.psd2live.algorithms.physics.*

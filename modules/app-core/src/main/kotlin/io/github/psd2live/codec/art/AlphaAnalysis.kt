@@ -1,3 +1,4 @@
+/** Alpha-mask threshold analysis producing trimmed opaque bounds, pixel counts, and boundary contours. */
 package io.github.psd2live.codec.art
 
 import io.github.psd2live.document.art.LayerBounds

@@ -1,3 +1,4 @@
+/** Read-only pure-Kotlin lossless VP8L WebP image decoder producing straight-alpha RGBA8888 rasters. */
 package io.github.psd2live.codec.image
 
 import io.github.psd2live.codec.FileKind

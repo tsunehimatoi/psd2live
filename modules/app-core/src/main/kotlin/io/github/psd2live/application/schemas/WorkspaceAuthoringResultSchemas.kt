@@ -1,3 +1,4 @@
+/** Strict JSON result schemas for authoring, path, skeleton, and motion operations. */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.*

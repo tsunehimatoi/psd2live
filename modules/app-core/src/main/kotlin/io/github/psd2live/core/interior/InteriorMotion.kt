@@ -1,9 +1,9 @@
+/** Plans and simulates staged physics-driven motion for interior mesh effects. */
 package io.github.psd2live.core.interior
 
 import io.github.psd2live.document.*
 import io.github.psd2live.document.interior.*
 import io.github.psd2live.document.interior.InteriorMotionSettings
-import io.github.psd2live.document.interior.InteriorPoint
 import io.github.psd2live.document.RigEditOverlay
 import io.github.psd2live.algorithms.physics.*
 import io.github.psd2live.core.*

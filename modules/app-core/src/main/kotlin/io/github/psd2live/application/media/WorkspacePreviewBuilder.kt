@@ -1,3 +1,7 @@
+/**
+ * Single-source preview model builder that evaluates direct scene states or
+ * modifier stacks with head-cache restoration and reference guide attachment.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.PSD2LivePipeline

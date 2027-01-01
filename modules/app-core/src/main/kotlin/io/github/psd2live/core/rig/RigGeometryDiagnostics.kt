@@ -1,3 +1,7 @@
+/**
+ * Computes numerical triangle-area diagnostics (flipped, collapsed, degenerate)
+ * and before/after deformation comparisons for parent-local geometry.
+ */
 package io.github.psd2live.core
 
 import kotlinx.serialization.json.*

@@ -1,3 +1,6 @@
+/**
+ * Canvas gizmo geometry and handle-drag solvers for editing a swing deformer's shape, fulcrum, and placement.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.algorithms.swing.*

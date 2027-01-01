@@ -1,3 +1,4 @@
+/** Applies modifier stack edit operations, override management, and commit validation. */
 package io.github.psd2live.application
 
 import io.github.psd2live.algorithms.motion.*
@@ -8,7 +9,6 @@ import io.github.psd2live.document.*
 import io.github.psd2live.project.*
 import io.github.psd2live.rig.model.RigIrMapper
 import kotlinx.serialization.json.*
-import io.github.psd2live.document.settings.WorkspaceSettingsCodec
 
 /** Pure candidates shared by GUI commands, MCP jobs and atomic document batches. */
 object WorkspaceModifierEdits {

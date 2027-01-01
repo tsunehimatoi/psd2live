@@ -1,3 +1,4 @@
+/** Refines drawable meshes across skeleton joint bands with cached vertex insertion and edge flips. */
 package io.github.psd2live.core
 
 import io.github.psd2live.rig.edit.MeshTopologyEdit

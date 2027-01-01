@@ -1,3 +1,4 @@
+/** Installs, discovers, verifies, and hot-activates user-provided Live2DCubismCore binaries. */
 package io.github.psd2live.core
 
 import io.github.psd2live.format.eval.P2lRuntime

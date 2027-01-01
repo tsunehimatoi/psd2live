@@ -1,3 +1,4 @@
+/** Scripted physics simulation and standard drag-response tracing for diagnostics and fitting. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

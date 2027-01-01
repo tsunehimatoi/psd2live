@@ -1,3 +1,4 @@
+/** Pure-Kotlin VP8L (lossless WebP) decoder handling transforms, color cache, Huffman codes, and LZ77. */
 // Ported from TwelveMonkeys imageio-webp lossless VP8LDecoder (BSD-3-Clause, Copyright (c) 2017 Harald
 // Kuhr, Simon Kammermeier).  VP8L transform chain, Huffman-code reading, and the LZ77 + literal +
 // color-cache main loop, over a ByteArray/WebpRaster instead of ImageInputStream/WritableRaster; the

@@ -1,3 +1,4 @@
+/** Pure coordinate transform between atlas/tile UVs and source canvas pixel coordinates. */
 package io.github.psd2live.core.scene
 
 import io.github.psd2live.core.LayerTexture

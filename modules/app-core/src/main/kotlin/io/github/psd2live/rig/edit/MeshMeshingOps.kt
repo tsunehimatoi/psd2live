@@ -1,3 +1,6 @@
+/**
+ * Pure operations for classifying, packing, remapping, and preserving [MeshMeshing] solid/dashed edge sets.
+ */
 package io.github.psd2live.rig.edit
 
 import io.github.psd2live.rig.model.DrawableMesh

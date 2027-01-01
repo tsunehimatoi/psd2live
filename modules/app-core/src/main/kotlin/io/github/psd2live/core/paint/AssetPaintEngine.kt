@@ -1,3 +1,6 @@
+/**
+ * Immediate-mode paint engine that writes brush dabs and pixel patches directly into the authoritative [AssetPool].
+ */
 package io.github.psd2live.core.paint
 
 import io.github.psd2live.core.BuiltRig
@@ -619,7 +622,7 @@ object AssetPaintEngine {
 				if (y < minY) minY = y
 				if (x + 1 > maxX) maxX = x + 1
 				if (y + 1 > maxY) maxY = y + 1
-				if (rotatedOrTransformed && space != null) {
+				if (rotatedOrTransformed) {
 					val fx0 = space.rasterToCanvasX(x.toFloat())
 					val fy0 = space.rasterToCanvasY(y.toFloat())
 					val fx1 = space.rasterToCanvasX((x + 1).toFloat())

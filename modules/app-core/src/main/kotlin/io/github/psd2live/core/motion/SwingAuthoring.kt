@@ -1,3 +1,6 @@
+/**
+ * Authoring operations for swing edits, parameter naming, wrapping, and baking on [RigEditOverlay].
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

@@ -1,3 +1,4 @@
+/** Materializes placed source layers and reference quads into the scene and modifier stack. */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.DocumentGenerators

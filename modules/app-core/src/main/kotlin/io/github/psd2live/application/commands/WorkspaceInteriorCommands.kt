@@ -1,3 +1,4 @@
+/** Schemas and command registration for native interior surface effects (interior_put, interior_delete). */
 package io.github.psd2live.application
 
 import io.github.psd2live.project.MutationAuthor

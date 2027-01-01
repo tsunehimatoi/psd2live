@@ -1,3 +1,6 @@
+/**
+ * Compacts constant keyform channel tracks into static fields across PuppetModel elements.
+ */
 package io.github.psd2live.rig.model
 
 private class CompactedChannels(

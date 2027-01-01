@@ -1,3 +1,4 @@
+/** No-op compatibility boundary for legacy generation updates superseded by modifier stacks. */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.*

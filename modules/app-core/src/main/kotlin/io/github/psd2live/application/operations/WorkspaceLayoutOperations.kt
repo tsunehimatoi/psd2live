@@ -1,3 +1,6 @@
+/**
+ * Layout, material library, vector drawing, reference image, and HD artwork operation schemas and registration.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.asset.AssetKind

@@ -1,3 +1,6 @@
+/**
+ * Data types describing imported artwork sources, source layers, and insertion requests.
+ */
 package io.github.psd2live.rig.model
 
 data class ArtSource(

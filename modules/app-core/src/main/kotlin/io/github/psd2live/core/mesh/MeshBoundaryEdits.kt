@@ -1,3 +1,4 @@
+/** Topology repairs across open mesh rims, including island bridging and vertex fan deletion. */
 package io.github.psd2live.core
 
 import io.github.psd2live.core.mesh.ConstrainedTriangulator

@@ -1,3 +1,4 @@
+/** Captures console output to rotating session log files and monitors EDT stalls with a watchdog thread. */
 package io.github.psd2live
 
 import java.io.OutputStream

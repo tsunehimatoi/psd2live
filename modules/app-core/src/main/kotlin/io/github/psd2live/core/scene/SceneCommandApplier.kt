@@ -1,3 +1,4 @@
+/** Compiles and applies immediate-mode scene edit commands directly onto a live PuppetModel. */
 package io.github.psd2live.core.scene
 
 import io.github.psd2live.core.CanvasEdits

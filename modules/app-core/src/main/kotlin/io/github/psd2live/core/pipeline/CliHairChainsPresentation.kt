@@ -1,3 +1,4 @@
+/** Restores direct source-coordinate sampling for hair chains in raw-PSD CLI exports. */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

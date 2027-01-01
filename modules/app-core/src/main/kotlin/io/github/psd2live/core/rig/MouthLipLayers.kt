@@ -1,3 +1,7 @@
+/**
+ * Generates and caches synthetic upper/lower lip outline layers for unadorned
+ * single-layer cavity mouths prior to rig building.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.document.*

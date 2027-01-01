@@ -1,3 +1,4 @@
+/** Adapts ClassifiedLayer observations to the binding module's eye-opening association selector. */
 package io.github.psd2live.core.fit
 
 import io.github.psd2live.algorithms.binding.EyeOpeningAssociation as SourceAssociation

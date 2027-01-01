@@ -1,3 +1,4 @@
+/** Adapts ClassifiedLayer metadata to the brow fitting kernel and re-exports brow rig types. */
 package io.github.psd2live.core.fit
 
 import io.github.psd2live.core.ClassifiedLayer

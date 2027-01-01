@@ -1,3 +1,4 @@
+/** Deform path triangle binding, Catmull-Rom curve evaluation, and rigid MLS deformation. */
 package io.github.psd2live.core
 
 import io.github.psd2live.rig.model.*

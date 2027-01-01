@@ -1,3 +1,6 @@
+/**
+ * Authored pose command runner committing pose values, IK targets, and optional timeline auto-keying.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.*
@@ -6,7 +9,6 @@ import io.github.psd2live.project.*
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.json.*
-import io.github.psd2live.rig.model.ParameterId
 import kotlin.math.abs
 import io.github.psd2live.document.settings.MotionPresetSettings
 

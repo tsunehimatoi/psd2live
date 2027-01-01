@@ -1,3 +1,6 @@
+/**
+ * Measures uncovered alpha pixel ratios and bounds for a rendered image region.
+ */
 package io.github.psd2live.application
 
 import kotlinx.serialization.json.*

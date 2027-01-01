@@ -1,3 +1,4 @@
+/** Iterative two-anchor Douglas-Peucker simplification for closed integer pixel-corner lattice rings. */
 package io.github.psd2live.codec.art
 
 /**

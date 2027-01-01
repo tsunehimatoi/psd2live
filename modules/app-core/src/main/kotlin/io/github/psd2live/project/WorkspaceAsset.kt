@@ -1,3 +1,4 @@
+/** Holds imported PNG asset RGBA bytes and generates preview metadata with alpha statistics. */
 package io.github.psd2live.project
 
 import java.io.ByteArrayOutputStream

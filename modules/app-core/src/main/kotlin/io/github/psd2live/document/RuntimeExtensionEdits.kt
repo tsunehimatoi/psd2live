@@ -1,3 +1,4 @@
+/** Runtime extension edit models and JSON codecs for colliders, dynamic surfaces, and logic graphs. */
 package io.github.psd2live.document
 
 import kotlinx.serialization.json.*

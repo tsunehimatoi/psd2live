@@ -1,3 +1,4 @@
+/** CLI subcommands (`export`, `targets`) for exporting projects or PSD files through registered targets. */
 package io.github.psd2live
 
 import io.github.psd2live.core.ExportService
@@ -85,13 +86,13 @@ Exit codes: 0 success, 1 export failure, 2 usage error."""
 		}
 		return try {
 			System.setProperty("java.awt.headless", "true")
-			val source = input!!.toAbsolutePath()
+			val source = input.toAbsolutePath()
 			val preview = runBlocking { io.github.psd2live.application.WorkspaceModelLoader.load(source) }
 			try {
 				val target = ExportService.registry(
 					preview.config,
 					SceneBezierEdits.divisionsMap(preview.rig.puppet),
-				)[targetId!!]
+				)[targetId]
 				val baseName = name ?: source.fileName.toString().substringBeforeLast('.').ifBlank { "model" }
 				val directory = output ?: source.parent.resolve("${baseName}-${target.id}")
 				val report = ExportService.export(

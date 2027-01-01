@@ -1,3 +1,4 @@
+/** Render tree node types (RenderNode, RenderDrawable, RenderGroup) used for ordered draw traversal. */
 package io.github.psd2live.rig.model
 
 sealed interface RenderNode

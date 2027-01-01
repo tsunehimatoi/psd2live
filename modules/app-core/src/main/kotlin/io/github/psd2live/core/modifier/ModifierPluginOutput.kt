@@ -1,3 +1,4 @@
+/** Applies and validates candidate-only model commands emitted by modifier plugins. */
 package io.github.psd2live.core.modifier
 
 import io.github.psd2live.core.scene.SceneCommandApplier

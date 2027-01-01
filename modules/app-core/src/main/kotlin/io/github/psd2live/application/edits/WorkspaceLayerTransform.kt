@@ -1,3 +1,4 @@
+/** Applies affine layer transforms across rest mesh geometry and source layer placement. */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.*

@@ -1,3 +1,4 @@
+/** Derives deterministic, collision-free object IDs from request payloads and prefixes. */
 package io.github.psd2live.core
 
 import io.github.psd2live.format.compile.document.ContentHash

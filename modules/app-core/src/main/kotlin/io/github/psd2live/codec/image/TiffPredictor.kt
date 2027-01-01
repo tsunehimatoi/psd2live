@@ -1,3 +1,4 @@
+/** Pure-Kotlin TIFF horizontal differencing predictor (Predictor 2) decoder for 1/2/4/8/16-bit rows. */
 // Ported from TwelveMonkeys imageio-tiff HorizontalDeDifferencingStream (BSD-3-Clause,
 // Copyright (c) 2013 Harald Kuhr).  TIFF horizontal differencing predictor (2); see CREDITS.md.
 

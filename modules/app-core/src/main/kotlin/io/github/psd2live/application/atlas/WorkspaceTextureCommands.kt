@@ -1,3 +1,4 @@
+/** Executes single texture and atlas mutations as pure candidates with validation and CAS commit. */
 package io.github.psd2live.application.atlas
 
 import io.github.psd2live.core.RigPreviewModel

@@ -1,3 +1,6 @@
+/**
+ * Provider registry and batch execution runner coordinating caching, matting, logging, and progress.
+ */
 package io.github.psd2live.application.assetbridge
 
 import io.github.psd2live.application.assetbridge.providers.BuiltInNcnnProvider
@@ -342,7 +345,7 @@ class AssetBridgeRunner(
             obj.entries
                 .filterNot { (k, _) -> AssetBridgeSecrets.isSecretKey(k) || k in NON_CACHE_KEYS }
                 .sortedBy { it.key }
-                .associate { (k, v) -> k to (if (v is JsonObject) clean(v) else v) as JsonElement },
+                .associate { (k, v) -> k to (if (v is JsonObject) clean(v) else v) },
         )
         return clean(config).toString()
     }

@@ -1,3 +1,7 @@
+/**
+ * Observation session for comparing HD candidates, history states, and sampled
+ * motion poses using a captured workspace and native motion sampler.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.*

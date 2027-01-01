@@ -1,3 +1,4 @@
+/** Rewrites JSON-RPC tools/list responses to preserve exact catalog input and output schemas. */
 package io.github.psd2live.agent
 
 import io.ktor.http.ContentType

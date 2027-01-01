@@ -1,3 +1,4 @@
+/** Fixed-pose thumbnail and multi-angle preview renderer for head-turn style exploration. */
 package io.github.psd2live.application
 
 import io.github.psd2live.document.CanvasViewport

@@ -1,3 +1,6 @@
+/**
+ * Encodes and applies canvas deformation brush strokes against candidate models.
+ */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.*

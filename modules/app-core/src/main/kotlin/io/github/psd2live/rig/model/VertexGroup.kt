@@ -1,3 +1,4 @@
+/** Vertex group kinds and per-vertex weight container (pin, stiffness, mass, damping, wind, goal, bone). */
 package io.github.psd2live.rig.model
 
 enum class VertexGroupKind(val jsonName: String) {

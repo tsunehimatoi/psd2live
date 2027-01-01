@@ -1,3 +1,4 @@
+/** Command schema for batch object rename, visibility, move, and bind edits. */
 package io.github.psd2live.application
 
 import kotlinx.serialization.json.*

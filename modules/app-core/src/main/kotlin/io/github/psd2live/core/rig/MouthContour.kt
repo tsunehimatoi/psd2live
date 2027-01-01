@@ -1,3 +1,7 @@
+/**
+ * Product mesh adapter forwarding mouth contour extraction and ribbon resampling
+ * calculations to the binding module.
+ */
 package io.github.psd2live.core
 
 import io.github.psd2live.algorithms.binding.MouthContour as Contour

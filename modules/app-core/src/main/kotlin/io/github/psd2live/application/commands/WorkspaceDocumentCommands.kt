@@ -1,3 +1,4 @@
+/** Executes isolated document edit batches, dry runs, previews, and journal commits against the workspace runtime. */
 package io.github.psd2live.application
 
 import io.github.psd2live.core.RigPreviewModel

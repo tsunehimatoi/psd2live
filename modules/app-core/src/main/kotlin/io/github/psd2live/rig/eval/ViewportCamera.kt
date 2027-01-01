@@ -1,3 +1,4 @@
+/** Defines world content bounds and the pure 2D orthographic viewport camera with fit calculation. */
 package io.github.psd2live.rig.eval
 
 
