@@ -53,9 +53,9 @@
 - **动作片段**：支持线性、受限 Bezier、阶梯与反阶梯曲线；单层播放支持余弦缓动交叉过渡，多层播放最多支持 `P2L_MAX_LAYERS`（16）层与优先级管理。
 - **程序化行为与逻辑图**：支持眨眼（`EyeBlink`、`p2l_blink_settings`，表情闭眼时自动抑制眨眼）、呼吸（`Breath`）、视线跟随（`look_at`，大角度转头时自动衰减防穿帮）与口型同步（`lip_sync` / `p2l_lip_sync_samples`）；可选逻辑图虚拟机（`GRPH`）以零堆分配执行 AOT 字节码与防跳变状态机。更新顺序为：动作片段 → 逻辑图 → 表情 → 程序化行为 → 物理 → 变形与实时模拟。
 
-## C ABI（当前版本 1.8）
+## C ABI（当前版本 1.9）
 
-头文件中 `P2L_ABI_VERSION_MAJOR = 1`、`P2L_ABI_VERSION_MINOR = 8`，宿主通过 `P2L_ABI_COMPATIBLE(p2l_abi_version())` 检查兼容性（共导出 200 个纯净 C 函数，不包含任何 Skiko、编辑器矢量叠加或桌面私有钩子）：
+头文件中 `P2L_ABI_VERSION_MAJOR = 1`、`P2L_ABI_VERSION_MINOR = 9`，宿主通过 `P2L_ABI_COMPATIBLE(p2l_abi_version())` 检查兼容性（共导出 201 个纯净 C 函数，不包含任何 Skiko、编辑器矢量叠加或桌面私有钩子）：
 
 - **基础流程（1.0）**：`p2l_rig_load` / `p2l_rig_load_ex` → 设置姿势（`p2l_parameter_values` / `p2l_set_parameter`）→ `p2l_update(dt)` 或 `p2l_evaluate` → 读取顶点/颜色/透明度/绘制顺序与贴图（`p2l_texture_png` / `p2l_texture_info`）。支持表情（`p2l_expression`）、点击测试（`p2l_hit_test`）、用户数据（`p2l_mesh_user_data`）与部件互斥姿势（`p2l_pose_show`）。
 - **ABI 1.1**：模型与实例分离（`p2l_model_load` 跨线程只读共享 + `p2l_rig_create` 独立句柄，单句柄非线程安全）、分层更新（`p2l_update_stages`）、宿主参数覆盖层（`p2l_set_parameter_override`）、部件与隔离组命令流（`p2l_render_commands` / `p2l_part_*`）及 `PGUI` / `META` 查询。
@@ -71,6 +71,7 @@
 - **ABI 1.7–1.8（原生跨平台 GPU 渲染与移动端 Host）**：
   - **ABI 1.7**：原生同设备/同队列 **Metal** 与 **Direct3D 12** GPU 渲染后端（及用于无头/无驱动环境的参考软件 GPU 后端），支持零拷贝模型预览与二进制画布/图集场景流（预编译 DXBC 与 `.metallib` 着色器）；
   - **ABI 1.8**：新增原生 **OpenGL 3.3 Core / OpenGL ES 3.0**（含标准 `p2l_gpu_target_gl_framebuffer`）、**Direct3D 11** 与 **Vulkan 1.1+** GPU 渲染后端，纯净聚焦 2D 分层网格场景，并补齐 **iOS Metal** 及 Android / iOS / HarmonyOS NEXT 的可选 Cubism Host 支持。
+- **ABI 1.9**：表情优先级（`p2l_set_expression_priority`）：无论以何种顺序启用（包括由逻辑图启用），表情均按优先级从低到高依次叠加；优先级相同时（默认均为 0），后启用的后叠加。优先级属于单个 rig 实例，可在表情播放期间修改，且不会重新开始淡入淡出。`p2l_expressions_playing` 仍按启用先后列出。
 - **安全边界**：所有函数接受空句柄；内部 panic 不跨 FFI 展开，句柄转为失效状态并由 `p2l_rig_failure` 报告原因（WASM 目标除外）。
 
 ## 渲染架构、软件渲染与多平台集成
@@ -82,7 +83,7 @@
   - **PSD2Live 内置与源码缓存**：PSD2Live 桌面版捆绑原生 `p2l_runtime`（默认含 `cubism-host`）与独立 `psd2live_desktop_host`，6 平台无头便携包仅捆绑 `p2l_runtime`（不含 `psd2live_desktop_host`）；主仓库滚动预发布标签 `runtime-prebuilt` 另提供 Windows / Linux / macOS（`x86_64` 与 `aarch64`）全 6 平台的 `p2l_runtime` 与 `psd2live_desktop_host` 预编译动态库供无 Rust 工具链的源码构建自动下载。
 - **语言与平台绑定**（详见 [`runtime/bindings/README.md`](../../../runtime/bindings/README.md)）：
   - **C/C++**：头文件与 `runtime/examples/c/render_example.c`；
-  - **.NET / Unity**：`bindings/csharp/P2lNative.cs`（自动生成全部 200 个 P/Invoke 声明）、`P2l.cs` 与软件渲染组件 `bindings/unity/P2LCharacter.cs`；
+  - **.NET / Unity**：`bindings/csharp/P2lNative.cs`（自动生成全部 201 个 P/Invoke 声明）、`P2l.cs` 与软件渲染组件 `bindings/unity/P2LCharacter.cs`；
   - **Android / iOS**：`runtime/build_android.sh` 使用 NDK 构建 `arm64-v8a` / `armeabi-v7a` / `x86_64` 的 `libp2l_runtime.so`，CI 同步构建 iOS XCFramework；
   - **Web**：导出目标 `web` 输出 `index.html`、`p2l.js`（ES 模块 `P2LPlayer`）与 `p2l_runtime.wasm`（修改运行时后经 `./gradlew :targets:web:updateWasm` 更新），WebGL 完整实现全部混合模式、遮罩、隔离组与高级模式切换；
   - **Godot 4**：`runtime/godot/` 提供 `P2LCharacter` 节点，按头文件规则经着色器与离屏视口实现全部混合模式、正反相遮罩与嵌套隔离组。

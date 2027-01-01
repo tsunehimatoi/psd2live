@@ -431,7 +431,7 @@ pub unsafe extern "C" fn p2l_expression(handle: *mut Handle, index: i32) {
     with_mut!(handle, (), |h| h.expressions.play(&h.model.rig, usize::try_from(index).ok()))
 }
 
-/// Fades expression [index] in over those playing; false when there is no such expression or it already plays.
+/// Fades expression [index] in with those playing; false when there is no such expression or it already plays.
 #[no_mangle]
 pub unsafe extern "C" fn p2l_expression_add(handle: *mut Handle, index: u32) -> bool {
     with_mut!(handle, false, |h| h.expressions.add(&h.model.rig, index as usize))
@@ -443,7 +443,14 @@ pub unsafe extern "C" fn p2l_expression_remove(handle: *mut Handle, index: u32) 
     with_mut!(handle, false, |h| h.expressions.remove(&h.model.rig, index as usize))
 }
 
-/// The expressions playing (not fading out), oldest first, into [out]; returns how many.
+/// Sets the priority of expression [index], 0 until then: a higher one applies over a lower one whichever
+/// started later, and at equal ones the later started applies later. False when there is no such expression.
+#[no_mangle]
+pub unsafe extern "C" fn p2l_set_expression_priority(handle: *mut Handle, index: u32, priority: u32) -> bool {
+    with_mut!(handle, false, |h| h.expressions.set_priority(&h.model.rig, index as usize, priority))
+}
+
+/// The expressions playing (not fading out), oldest first whatever their priorities, into [out]; returns how many.
 #[no_mangle]
 pub unsafe extern "C" fn p2l_expressions_playing(handle: *const Handle, out: *mut u32, capacity: u32) -> u32 {
     with!(handle, 0, |h| write_all(&h.expressions.active().map(|i| i as u32).collect::<Vec<_>>(), out, capacity))

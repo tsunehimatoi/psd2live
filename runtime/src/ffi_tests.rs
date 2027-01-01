@@ -509,6 +509,271 @@ fn several_expressions_play_at_once() {
     }
 }
 
+/// One parameter at 4 and expressions over it, each (fade time in and out, blend, value).
+fn faces(expressions: &[(f32, crate::expression::Blend, f32)]) -> Rig {
+    let mut r = triangle(None);
+    r.parameters[0] = parameter("A", -10.0, 10.0, 4.0);
+    r.expressions = expressions.iter().enumerate()
+        .map(|(i, &(fade, blend, v))| crate::expression::Expression {
+            id: i.to_string(), name: i.to_string(), fade_in: fade, fade_out: fade, parameters: vec![(0, blend, v)],
+        })
+        .collect();
+    r
+}
+
+/// What parameter 0 shows through expressions that start, stop, start again mid-fade and replace each other.
+unsafe fn faces_coming_and_going(handle: *mut Handle) -> Vec<f32> {
+    let mut shown = vec![];
+    let mut step = |times: usize| for _ in 0..times {
+        p2l_update(handle, 0.1);
+        shown.push(current(handle));
+    };
+    p2l_behaviors(handle, 0);
+    p2l_expression_add(handle, 2);
+    step(2);
+    p2l_expression_add(handle, 0);
+    step(1);
+    p2l_expression_add(handle, 1);
+    step(2);
+    p2l_expression_remove(handle, 2);
+    step(1);
+    p2l_expression_add(handle, 2);
+    step(2);
+    p2l_expression(handle, 1);
+    step(3);
+    p2l_expression(handle, -1);
+    step(3);
+    shown
+}
+
+#[test]
+fn expressions_of_equal_priority_apply_as_they_did_without_priorities() {
+    use crate::expression::Blend;
+    // Recorded with ABI 1.8, which had no priorities.
+    let recorded = [
+        2.535534, -1.0, -4.0355344, -3.375, -2.0, -1.2677672, -0.451903, -1.8661165, -0.14708573, 0.9375, 1.6338835, 3.0, 4.0, 4.0,
+    ];
+    let expressions = [(0.3, Blend::Add, 2.0), (0.2, Blend::Multiply, 0.5), (0.4, Blend::Overwrite, -6.0)];
+    let shown = |priority: Option<u32>| unsafe {
+        let handle = rig_on(faces(&expressions));
+        for i in 0..3 {
+            assert!(priority.is_none_or(|p| p2l_set_expression_priority(handle, i, p)));
+        }
+        let shown = faces_coming_and_going(handle);
+        p2l_rig_free(handle);
+        shown
+    };
+    let unset = shown(None);
+    assert_eq!(unset.len(), recorded.len());
+    assert!(unset.iter().zip(&recorded).all(|(a, b)| (a - b).abs() < 1e-5), "{unset:?}");
+    for priority in [0, 7, u32::MAX] {
+        assert_eq!(shown(Some(priority)), unset);
+    }
+}
+
+/// Two expressions overwriting parameter 0 with 1 and 2, without fades.
+fn rivals() -> Rig {
+    use crate::expression::Blend;
+    faces(&[(0.0, Blend::Overwrite, 1.0), (0.0, Blend::Overwrite, 2.0)])
+}
+
+#[test]
+fn the_expression_of_higher_priority_wins_whichever_started_later() {
+    for (priorities, winner) in [([1, 2], 2.0), ([2, 1], 1.0)] {
+        for started in [[0u32, 1], [1, 0]] {
+            for set_first in [true, false] {
+                let handle = rig_on(rivals());
+                let set = || (0..2).for_each(|i| assert!(unsafe { p2l_set_expression_priority(handle, i, priorities[i as usize]) }));
+                unsafe {
+                    p2l_behaviors(handle, 0);
+                    if set_first {
+                        set();
+                    }
+                    p2l_expression(handle, started[0] as i32);
+                    assert!(p2l_expression_add(handle, started[1]));
+                    if !set_first {
+                        p2l_update(handle, 0.1);
+                        assert_eq!(current(handle), [1.0, 2.0][started[1] as usize]);
+                        set();
+                    }
+                    p2l_update(handle, 0.1);
+                    assert_eq!(current(handle), winner, "{priorities:?} {started:?} {set_first}");
+                    // The priorities outlast the expressions.
+                    p2l_expression(handle, -1);
+                    p2l_update(handle, 0.1);
+                    assert_eq!(current(handle), 4.0);
+                    assert!(p2l_expression_add(handle, started[0]) && p2l_expression_add(handle, started[1]));
+                    p2l_update(handle, 0.1);
+                    assert_eq!(current(handle), winner);
+                    p2l_rig_free(handle);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn expressions_the_graph_starts_apply_by_priority_too() {
+    use crate::graph::*;
+    let mut r = rivals();
+    // Input 0 switches expression 0 by an op, input 1 expression 1 by a state.
+    let state = |id: &str, expression| SmState { id: id.into(), clip: -1, layer: 0, fade_in: 0.0, on_finish: ANY_STATE, expression };
+    r.extensions.graph = GraphProgram {
+        register_count: 2,
+        state_slots: 0,
+        inputs: vec![("a".into(), 0.0), ("b".into(), 0.0)],
+        ops: vec![
+            GraphOp::ReadInput { slot: 0, dst: 0 },
+            GraphOp::ReadInput { slot: 1, dst: 1 },
+            GraphOp::SetExpression { expr: 0, active: 0 },
+        ],
+        machines: vec![StateMachine {
+            id: "m".into(),
+            initial_state: 0,
+            states: vec![state("off", -1), state("on", 1)],
+            transitions: vec![SmTransition { from: 0, to: 1, cond_reg: 1, priority: 0, fade_time: 0.0 }],
+        }],
+    };
+    let model = Arc::new(Model::new(r));
+    for (priorities, winner) in [([1, 2], 2.0), ([2, 1], 1.0)] {
+        for started in [[0u32, 1], [1, 0]] {
+            let handle = Box::into_raw(Box::new(Handle::new(model.clone())));
+            unsafe {
+                p2l_behaviors(handle, 0);
+                for input in started {
+                    assert!(p2l_graph_set_input(handle, input, 1.0));
+                    p2l_update(handle, 0.1);
+                    assert_eq!(current(handle), [1.0, 2.0][input as usize]);
+                }
+                (0..2).for_each(|i| assert!(p2l_set_expression_priority(handle, i, priorities[i as usize])));
+                p2l_update(handle, 0.1);
+                assert_eq!(current(handle), winner, "{priorities:?} {started:?}");
+                p2l_rig_free(handle);
+            }
+        }
+    }
+}
+
+/// An expression overwriting parameter 0 with 10 that fades over a second, and one with -10 that does not.
+fn slow_and_instant() -> Rig {
+    use crate::expression::Blend;
+    faces(&[(1.0, Blend::Overwrite, 10.0), (0.0, Blend::Overwrite, -10.0)])
+}
+
+/// How far a fade in is at [x] of its time.
+fn eased(x: f32) -> f32 {
+    0.5 - 0.5 * (x * std::f32::consts::PI).cos()
+}
+
+/// The weight the expression at 10 has over the one at -10.
+fn weight_over(handle: *mut Handle) -> f32 {
+    (current(handle) + 10.0) / 20.0
+}
+
+#[test]
+fn changing_the_priority_of_a_playing_expression_keeps_its_fade() {
+    let handle = rig_on(slow_and_instant());
+    unsafe {
+        p2l_behaviors(handle, 0);
+        assert!(p2l_expression_add(handle, 0) && p2l_expression_add(handle, 1));
+        p2l_update(handle, 0.4);
+        assert_eq!(current(handle), -10.0);
+        // Moved over the other, it shows at the weight it has reached by now.
+        assert!(p2l_set_expression_priority(handle, 0, 3));
+        assert_eq!(current(handle), -10.0);
+        p2l_update(handle, 0.2);
+        assert!((weight_over(handle) - eased(0.6)).abs() < 1e-5);
+        p2l_set_expression_priority(handle, 0, 9);
+        p2l_update(handle, 0.1);
+        assert!((weight_over(handle) - eased(0.7)).abs() < 1e-5);
+        // Fading out, it moves and goes on the same way.
+        assert!(p2l_expression_remove(handle, 0));
+        p2l_update(handle, 0.2);
+        assert!((weight_over(handle) - eased(0.7) * (1.0 - eased(0.2))).abs() < 1e-5);
+        p2l_set_expression_priority(handle, 0, 0);
+        p2l_update(handle, 0.1);
+        assert_eq!(current(handle), -10.0);
+        p2l_set_expression_priority(handle, 0, 1);
+        p2l_update(handle, 0.1);
+        assert!((weight_over(handle) - eased(0.7) * (1.0 - eased(0.4))).abs() < 1e-5);
+        p2l_rig_free(handle);
+    }
+}
+
+#[test]
+fn an_expression_fading_out_stays_over_a_new_one_of_lower_priority() {
+    // By p2l_expression, which fades the others out, and by removing one and adding the other.
+    for alone in [true, false] {
+        let handle = rig_on(slow_and_instant());
+        unsafe {
+            p2l_behaviors(handle, 0);
+            assert!(p2l_set_expression_priority(handle, 0, 2) && p2l_set_expression_priority(handle, 1, 1));
+            p2l_expression(handle, 0);
+            p2l_update(handle, 1.0);
+            assert_eq!(current(handle), 10.0);
+            if alone {
+                p2l_expression(handle, 1);
+            } else {
+                assert!(p2l_expression_remove(handle, 0) && p2l_expression_add(handle, 1));
+            }
+            for passed in [0.25, 0.5, 0.75] {
+                p2l_update(handle, 0.25);
+                assert!((weight_over(handle) - (1.0 - eased(passed))).abs() < 1e-5);
+            }
+            p2l_update(handle, 0.25);
+            assert_eq!(current(handle), -10.0);
+            p2l_rig_free(handle);
+        }
+    }
+}
+
+#[test]
+fn rigs_of_one_model_have_expression_priorities_of_their_own() {
+    let model = Arc::new(Model::new(rivals()));
+    let rigs = [0; 3].map(|_| Box::into_raw(Box::new(Handle::new(model.clone()))));
+    unsafe {
+        p2l_set_expression_priority(rigs[0], 0, 1);
+        p2l_set_expression_priority(rigs[1], 1, 1);
+        for handle in rigs {
+            p2l_behaviors(handle, 0);
+            assert!(p2l_expression_add(handle, 1) && p2l_expression_add(handle, 0));
+            p2l_update(handle, 0.1);
+        }
+        // The last one has none set, so the expression started later wins there.
+        assert_eq!(rigs.map(current), [1.0, 2.0, 1.0]);
+        p2l_set_expression_priority(rigs[0], 1, 2);
+        rigs.iter().for_each(|&handle| p2l_update(handle, 0.1));
+        assert_eq!(rigs.map(current), [2.0, 2.0, 1.0]);
+        rigs.iter().for_each(|&handle| p2l_rig_free(handle));
+    }
+}
+
+#[test]
+fn priorities_leave_the_order_expressions_started_in_alone() {
+    let handle = rig_on(rivals());
+    unsafe {
+        p2l_behaviors(handle, 0);
+        let playing = |handle: *mut Handle| {
+            let mut out = [9u32; 2];
+            assert_eq!(p2l_expressions_playing(handle, out.as_mut_ptr(), 2), 2);
+            out
+        };
+        assert!(p2l_expression_add(handle, 1) && p2l_expression_add(handle, 0));
+        assert!(p2l_set_expression_priority(handle, 1, 5));
+        p2l_update(handle, 0.1);
+        assert_eq!((current(handle), playing(handle)), (2.0, [1, 0]));
+        // Back at equal priorities, the one started later wins again.
+        assert!(p2l_set_expression_priority(handle, 1, 0));
+        p2l_update(handle, 0.1);
+        assert_eq!((current(handle), playing(handle)), (1.0, [1, 0]));
+        // There is no expression 2, and no rig.
+        assert!(!p2l_set_expression_priority(handle, 2, 1));
+        assert!(!p2l_set_expression_priority(handle, u32::MAX, 1));
+        assert!(!p2l_set_expression_priority(ptr::null_mut(), 0, 1));
+        p2l_rig_free(handle);
+    }
+}
+
 #[test]
 fn the_host_sets_the_rig_opacity_and_colors_in_place_of_the_evaluated_ones() {
     let handle = rig_on(isolated());

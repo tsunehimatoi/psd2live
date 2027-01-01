@@ -20,7 +20,7 @@ namespace PSD2Live.Runtime
         // Keep a delegate given to the runtime alive (in a static field) for as long as the runtime may call it.
 
         public const uint ABI_VERSION_MAJOR = 1;
-        public const uint ABI_VERSION_MINOR = 8;
+        public const uint ABI_VERSION_MINOR = 9;
         public const uint LOG_ERROR = 0;
         public const uint LOG_WARNING = 1;
         public const uint LOAD_VERIFY_CRC = 1;
@@ -396,6 +396,9 @@ namespace PSD2Live.Runtime
         public static extern bool p2l_expression_remove(IntPtr rig, uint index);
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         public static extern uint p2l_expressions_playing(IntPtr rig, uint[] @out, uint capacity);
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        [return: MarshalAs(UnmanagedType.I1)]
+        public static extern bool p2l_set_expression_priority(IntPtr rig, uint index, uint priority);
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         public static extern uint p2l_hit_area_count(IntPtr rig);
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]

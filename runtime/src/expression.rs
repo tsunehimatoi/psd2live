@@ -1,5 +1,5 @@
 //! Expressions: a few parameters added to, multiplied into or overwriting the motion's values, faded in and
-//! out as Cubism's exp3 expressions are. Several may play at once, applied oldest first.
+//! out as Cubism's exp3 expressions are. Several may play at once, applied by priority, then oldest first.
 
 use crate::rig::Rig;
 
@@ -36,10 +36,16 @@ pub fn apply(e: &Expression, weight: f32, values: &mut [f32]) {
     }
 }
 
-/// The expressions playing, each fading in when it starts and out when it stops, applied oldest first.
+/// The expressions playing, each fading in when it starts and out when it stops, applied from the lowest
+/// priority to the highest and oldest first at equal ones.
 #[derive(Debug, Default, Clone)]
 pub struct ExpressionPlayer {
+    /// Oldest first, whatever their priorities.
     entries: Vec<Entry>,
+    /// Per expression, playing or not; those past the end have priority 0.
+    priorities: Vec<u32>,
+    /// The entries as [update] last applied them, kept for its memory.
+    order: Vec<usize>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -89,7 +95,21 @@ impl ExpressionPlayer {
         }
     }
 
-    /// Adds expression [index] over those playing; false when there is no such expression or it already plays.
+    /// Sets the priority of expression [index], 0 until then: the higher it is, the later the expression applies.
+    /// Entries already playing or fading out move with it and keep their fades. False when there is no such
+    /// expression.
+    pub fn set_priority(&mut self, rig: &Rig, index: usize, priority: u32) -> bool {
+        if index >= rig.expressions.len() {
+            return false;
+        }
+        if index >= self.priorities.len() {
+            self.priorities.resize(rig.expressions.len(), 0);
+        }
+        self.priorities[index] = priority;
+        true
+    }
+
+    /// Adds expression [index] to those playing; false when there is no such expression or it already plays.
     pub fn add(&mut self, rig: &Rig, index: usize) -> bool {
         if index >= rig.expressions.len() || self.active().any(|i| i == index) {
             return false;
@@ -153,7 +173,11 @@ impl ExpressionPlayer {
             }
         }
         self.entries.retain(|e| e.fading.is_none() || ExpressionPlayer::weight(rig, e) > 0.0);
-        for e in &self.entries {
+        let (entries, priorities) = (&self.entries, &self.priorities);
+        self.order.clear();
+        self.order.extend(0..entries.len());
+        self.order.sort_unstable_by_key(|&i| (priorities.get(entries[i].index).copied().unwrap_or(0), i));
+        for e in self.order.iter().map(|&i| &entries[i]) {
             apply(&rig.expressions[e.index], ExpressionPlayer::weight(rig, e), values);
         }
     }

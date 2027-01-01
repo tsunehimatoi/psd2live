@@ -53,9 +53,9 @@ Outputs each mesh's canvas-pixel vertices (Y-down), opacity, multiply/screen col
 - **Motion clips**: Supports linear, restricted Bezier, stepped, and inverse-stepped curves; single-layer playback with cosine crossfades, and multi-layer playback up to `P2L_MAX_LAYERS` (16) with priority management.
 - **Procedural behaviors & logic graph**: Eye blink (`EyeBlink`, `p2l_blink_settings`, automatically inhibited when expressions close eyes), breathing (`Breath`), gaze follow (`look_at`, attenuated at large head turns), and lip sync (`lip_sync` / `p2l_lip_sync_samples`); optional AOT expression graph and anti-snap state machine VM (`GRPH`) running with zero heap allocations. Update order: clips → logic graph → expressions → procedural behaviors → physics → deformation & live sim.
 
-## C ABI (Current Version 1.8)
+## C ABI (Current Version 1.9)
 
-The header defines `P2L_ABI_VERSION_MAJOR = 1` and `P2L_ABI_VERSION_MINOR = 8`; hosts check compatibility via `P2L_ABI_COMPATIBLE(p2l_abi_version())` (200 pure exported C functions total, with zero Skiko, editor overlay, or desktop-only hooks):
+The header defines `P2L_ABI_VERSION_MAJOR = 1` and `P2L_ABI_VERSION_MINOR = 9`; hosts check compatibility via `P2L_ABI_COMPATIBLE(p2l_abi_version())` (201 pure exported C functions total, with zero Skiko, editor overlay, or desktop-only hooks):
 
 - **Core flow (1.0)**: `p2l_rig_load` / `p2l_rig_load_ex` → set pose (`p2l_parameter_values` / `p2l_set_parameter`) → `p2l_update(dt)` or `p2l_evaluate` → read vertices/colors/opacity/draw order and textures (`p2l_texture_png` / `p2l_texture_info`). Supports expressions (`p2l_expression`), hit testing (`p2l_hit_test`), user data (`p2l_mesh_user_data`), and mutually exclusive poses (`p2l_pose_show`).
 - **ABI 1.1**: Model/instance split (`p2l_model_load` read-only shared across threads + `p2l_rig_create` per-instance handle; individual handles are not thread-safe), staged updates (`p2l_update_stages`), host parameter overrides (`p2l_set_parameter_override`), part and isolated-group render commands (`p2l_render_commands` / `p2l_part_*`), and `PGUI` / `META` queries.
@@ -71,6 +71,7 @@ The header defines `P2L_ABI_VERSION_MAJOR = 1` and `P2L_ABI_VERSION_MINOR = 8`; 
 - **ABI 1.7–1.8 (Native Cross-Platform GPU Rendering & Mobile Host)**:
   - **ABI 1.7**: Native same-device / same-queue **Metal** and **Direct3D 12** GPU rendering backends (plus a reference software GPU backend for headless/driverless environments), supporting zero-copy model preview and binary canvas/atlas scene streams (precompiled DXBC and `.metallib` shaders).
   - **ABI 1.8**: Adds native **OpenGL 3.3 Core / OpenGL ES 3.0** (including standard `p2l_gpu_target_gl_framebuffer`), **Direct3D 11**, and **Vulkan 1.1+** GPU rendering backends focused on pure 2D layered mesh scenes, plus **iOS Metal** and optional Cubism Host support on Android, iOS, and HarmonyOS NEXT.
+- **ABI 1.9**: Expression priorities (`p2l_set_expression_priority`): expressions apply from the lowest priority to the highest in whatever order they start, including those the logic graph starts; at equal priorities (0 by default) the one started later applies later. A priority belongs to the rig and can change while the expression plays, without restarting its fade. `p2l_expressions_playing` still lists them oldest first.
 - **Safety boundary**: All functions tolerate null handles; internal panics never unwind across FFI — instead the handle enters a failed state reported by `p2l_rig_failure` (except on WASM targets).
 
 ## Rendering Architecture, Software Rendering, and Platform Bindings
@@ -82,7 +83,7 @@ The header defines `P2L_ABI_VERSION_MAJOR = 1` and `P2L_ABI_VERSION_MINOR = 8`; 
   - **PSD2Live bundled & source cache**: PSD2Live desktop packages bundle native `p2l_runtime` (with `cubism-host`) alongside the separate `psd2live_desktop_host` library, while 6-platform headless portable packages bundle only `p2l_runtime` (never `psd2live_desktop_host`). The rolling `runtime-prebuilt` prerelease in the main repo publishes Windows, Linux, and macOS (`x86_64` & `aarch64`) shared libraries for both `p2l_runtime` and `psd2live_desktop_host` for source builds without `cargo`.
 - **Language and platform bindings** (see [`runtime/bindings/README.md`](../../../runtime/bindings/README.md)):
   - **C/C++**: Header and `runtime/examples/c/render_example.c`;
-  - **.NET / Unity**: `bindings/csharp/P2lNative.cs` (auto-generated with all 200 P/Invoke declarations), `P2l.cs`, and software-rendered `bindings/unity/P2LCharacter.cs`;
+  - **.NET / Unity**: `bindings/csharp/P2lNative.cs` (auto-generated with all 201 P/Invoke declarations), `P2l.cs`, and software-rendered `bindings/unity/P2LCharacter.cs`;
   - **Android / iOS**: `runtime/build_android.sh` builds `libp2l_runtime.so` for `arm64-v8a` / `armeabi-v7a` / `x86_64` via NDK, and CI builds the iOS XCFramework in parallel;
   - **Web**: Export target `web` emits `index.html`, `p2l.js` (ES module `P2LPlayer`), and `p2l_runtime.wasm` (rebuild via `./gradlew :targets:web:updateWasm` after runtime changes); WebGL implements all blend modes, masks, isolated groups, and advanced mode switching;
   - **Godot 4**: `runtime/godot/` provides `P2LCharacter`, implementing all blend modes, normal/inverted masks, and nested isolated groups via shaders and offscreen viewports.
