@@ -1719,6 +1719,21 @@ private val ParamRowFixedWidth = ParamRowDividerWidth + ParamRowInputWidth + Par
 private val ParamTrackMinWidth = 48.dp
 private val ParamListScrollbarWidth = 6.dp
 
+/**
+ * The narrowest parameters panel that still shows a usable track beside the shortest name column. The rows of
+ * [folderDepth] nested folders are indented as many times, and the column is that much wider for the names in them.
+ */
+internal fun parametersPanelMinWidth(folderDepth: Int): Dp =
+	ParamRowNameStart + ParamRowNameWidthRange.start + (folderDepth * ParamRowDepthIndent).dp + ParamRowFixedWidth +
+		ParamTrackMinWidth + ParamListScrollbarWidth
+
+/** How many folders deep the parameters of [puppet] go, whether or not the folders are open. */
+internal fun parameterFolderDepth(puppet: PuppetModel?): Int {
+	/** Null without a parameter below. */
+	fun depth(nodes: List<ParameterNode>): Int? = nodes.mapNotNull { if (it is ParameterNode.Group) depth(it.children)?.plus(1) else 0 }.maxOrNull()
+	return puppet?.let { depth(it.materializedParameterTree()) } ?: 0
+}
+
 private val ParamTrackInsetHorizontal = 6.dp
 private val ParamPadInsetVertical = 14.dp
 private val ParamKeyRadius = 2.8.dp

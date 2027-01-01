@@ -3,6 +3,7 @@ package io.github.psd2live.ui.views
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -39,19 +40,26 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
 import io.github.psd2live.application.WorkspacePreviewBuilder
 import io.github.psd2live.render.FrameInputBatcher
+import io.github.psd2live.rig.edit.materializedParameterTree
+import io.github.psd2live.rig.model.ParameterGroupId
+import io.github.psd2live.rig.model.ParameterNode
 import io.github.psd2live.scenario.Characters
 import io.github.psd2live.testing.onEdt
 import io.github.psd2live.ui.state.AppSettings
 import io.github.psd2live.ui.state.PSD2LiveState
 import io.github.psd2live.ui.state.PSD2LiveViewModel
+import io.github.psd2live.ui.state.WorkspacePreset
 import io.github.psd2live.ui.theme.CompactToolTheme
 import io.github.psd2live.ui.theme.ToolColors
 import kotlinx.coroutines.runBlocking
+import java.awt.GraphicsEnvironment
+import javax.swing.JWindow
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeFalse
 
 /** Panels dragged narrow keep every toolbar control and the parameter tracks in view, at every display scale. */
 class NarrowPanelLayoutTest {
@@ -421,5 +429,118 @@ class NarrowPanelLayoutTest {
 		} finally {
 			AppSettings.parameterNameWidth = before
 		}
+	}
+
+	private val gap = 4f
+	private val parametersMin = parametersPanelMinWidth(0).value
+	private fun minWidth(module: String) = if (module == "parameters") parametersMin else null
+	private fun leaf(vararg modules: String) = DockNode(id = modules.first(), modules = modules.toList())
+	private fun split(id: String, horizontal: Boolean, first: DockNode, second: DockNode, ratio: Float = .5f) =
+		DockNode(id = id, horizontal = horizontal, ratio = ratio, first = first, second = second)
+
+	/** The width of the pane holding [module] in a dock [width] wide, or null without one. */
+	private fun paneWidth(node: DockNode, module: String, width: Float): Float? {
+		val first = node.first ?: return width.takeIf { module in node.modules }
+		val second = node.second!!
+		if (!node.horizontal) return paneWidth(first, module, width) ?: paneWidth(second, module, width)
+		val left = (width - gap) * node.ratio
+		return paneWidth(first, module, left) ?: paneWidth(second, module, width - gap - left)
+	}
+
+	/** The width of the pane holding [module] after dragging [movements] in a 1004px wide workspace. */
+	private fun widthAfter(root: DockNode, module: String, vararg movements: Pair<String, Float>): Float =
+		paneWidth(resizedDividers(root, root, mapOf(*movements), 1004f, 600f, gap, ::minWidth)!!, module, 1004f)!!
+
+	private fun assertWidth(expected: Float, actual: Float) = assertTrue(abs(expected - actual) < .5f, "expected $expected, was $actual")
+
+	@Test fun theMinimumLeavesATrackAtEveryFolderDepth() {
+		for (depth in 0..6) {
+			val rows = parametersPanelMinWidth(depth) - 6.dp
+			val names = ParameterNameColumn(width = 96.dp, min = (24 + 8 * depth).dp).widthIn(rows)
+			assertEquals(48.dp, rows - 15.dp - names - 81.dp, "depth $depth")
+		}
+	}
+
+	@Test fun foldersCountWhereTheyHoldParameters() {
+		fun group(id: String, vararg children: ParameterNode) = ParameterNode.Group(ParameterGroupId(id), id, true, children.toList())
+		val puppet = head.rig.puppet
+		val parameter = ParameterNode.Param(puppet.parameters.first().id)
+		fun depthOf(vararg tree: ParameterNode) = parameterFolderDepth(puppet.copy(parameterTree = tree.toList()))
+		assertEquals(0, parameterFolderDepth(null))
+		assertEquals(2, depthOf(group("A", group("B", parameter)), parameter))
+		assertEquals(1, depthOf(group("A", parameter, group("B", group("C")))))
+	}
+
+	@Test fun theDockStopsAtTheMinimumOfTheOpenModel() {
+		assumeFalse(GraphicsEnvironment.isHeadless(), "the dock measures itself on a screen")
+		withHead { viewModel ->
+			// A window to place the dock in, never seen.
+			val window = JWindow().apply { focusableWindowState = false; setBounds(-4000, -4000, 10, 10); isVisible = true }
+			try {
+				viewModel.addWorkspace(WorkspacePreset.BLANK)
+				for (module in listOf("hierarchy", "parameters")) viewModel.setModuleVisible(module, true)
+				Panel(1280, 500, 1f, viewModel) { DockWorkspaceView(it, viewModel, Modifier.fillMaxSize(), mainWindow = window) }.use { panel ->
+					// The left end of the panel: an item inside [folders] starts 15dp and 8dp per folder from it.
+					fun left(folders: Int): Float {
+						panel.frames()
+						return panel.find("Angle Z — ").single().left - 15 - 8 * folders
+					}
+					fun drag(folders: Int, by: Float): Float {
+						panel.drag(Offset(left(folders) - 2, 250f), by)
+						return left(folders)
+					}
+					val right = 1280f
+					assertEquals(parametersPanelMinWidth(1).value, right - drag(1, 600f), 2f)
+					val model = viewModel.state.value.previewModel!!
+					val puppet = model.rig.puppet
+					val nested = listOf("X", "Y").fold(puppet.materializedParameterTree()) { tree, id ->
+						listOf(ParameterNode.Group(ParameterGroupId(id), id, true, tree))
+					}
+					viewModel.setStateForTest(viewModel.state.value.copy(
+						previewModel = model.copy(rig = model.rig.copy(puppet = puppet.copy(parameterTree = nested)))))
+					assertEquals(parametersPanelMinWidth(1).value, right - left(3), 2f, "a new minimum moves nothing by itself")
+					drag(3, -60f)
+					assertEquals(parametersPanelMinWidth(3).value, right - drag(3, 600f), 2f)
+				}
+			} finally {
+				window.dispose()
+			}
+		}
+	}
+
+	@Test fun aDividerStopsAtTheParametersPanelsMinimum() {
+		val right = split("d", true, leaf("canvas"), leaf("parameters", "layers"))
+		assertWidth(parametersMin, widthAfter(right, "parameters", "d" to 480f))
+		assertWidth(400f, widthAfter(right, "parameters", "d" to 100f))
+		val left = split("d", true, leaf("parameters"), leaf("canvas"))
+		assertWidth(parametersMin, widthAfter(left, "parameters", "d" to -480f))
+		// Also as a tab in the background, which may be the next one selected.
+		assertWidth(parametersMin, widthAfter(split("d", true, leaf("canvas"), leaf("layers", "parameters")), "parameters", "d" to 480f))
+		// Any other panel still goes down to eight gaps.
+		assertWidth(32f, widthAfter(left, "canvas", "d" to 490f))
+	}
+
+	@Test fun theMinimumHoldsInsideAColumnAndNextToAnotherDivider() {
+		val column = split("v", false, leaf("parameters"), leaf("inspector"))
+		assertWidth(parametersMin, widthAfter(split("d", true, leaf("canvas"), column), "parameters", "d" to 480f))
+		val nested = split("outer", true, leaf("hierarchy"), split("inner", true, leaf("canvas"), leaf("parameters")), ratio = .2f)
+		assertWidth(parametersMin, widthAfter(nested, "parameters", "inner" to 900f))
+		// Heights are not limited by a width.
+		val moved = resizedDividers(column, column, mapOf("v" to -290f), 1004f, 600f, gap, ::minWidth)!!
+		assertWidth(32f, (600f - gap) * moved.ratio)
+	}
+
+	@Test fun aPaneAlreadyBelowItsMinimumOnlyGrows() {
+		val narrow = split("d", true, leaf("canvas"), leaf("parameters"), ratio = .9f)
+		assertWidth(100f, widthAfter(narrow, "parameters", "d" to 40f))
+		assertWidth(120f, widthAfter(narrow, "parameters", "d" to -20f))
+	}
+
+	@Test fun dividersDraggedTogetherStayInLine() {
+		var root = split("v", false, split("top", true, leaf("canvas"), leaf("inspector"), .6f), split("bottom", true, leaf("log"), leaf("parameters"), .6f))
+		repeat(50) { root = resizedDividers(root, root, mapOf("top" to 10f, "bottom" to 10f, "v" to 1f), 1004f, 600f, gap, ::minWidth)!! }
+		assertWidth(parametersMin, paneWidth(root, "parameters", 1004f)!!)
+		assertWidth(parametersMin, paneWidth(root, "inspector", 1004f)!!)
+		assertWidth(298f + 50f, (600f - gap) * root.ratio)
 	}
 }

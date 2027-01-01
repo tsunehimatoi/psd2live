@@ -93,6 +93,8 @@ private class DockSession(initial: DockNode) {
     var titleOf: (String) -> String = ::moduleTitle
     val visibleRoot: DockNode?
         get() = hiddenModules.fold(root) { layout, module -> layout?.remove(module) }
+    /** The width a panel is not dragged below, for a panel whose controls would no longer show. */
+    var minWidthOf: (String) -> androidx.compose.ui.unit.Dp? = { null }
     val floating = mutableStateMapOf<String, WindowState>()
     val bounds = mutableMapOf<String, () -> DockHitArea?>()
     /** Screen bounds of each tab, by leaf and module, for placing a drop between tabs. */
@@ -272,6 +274,7 @@ internal fun DockWorkspaceView(
     val sessions = remember(state.projectOpenGeneration) { mutableMapOf<String, DockSession>() }
     val workspace = state.activeWorkspace
     val session = sessions.getOrPut(workspace.id) { DockSession(workspaceDockRoot(workspace)) }
+    val parametersMinWidth = rememberParametersMinWidth(state)
     // Layouts already checked for legacy canvas docking, by workspace: switching back to a workspace must not
     // decode its layout again on the UI thread.
     val repairChecked = remember(state.projectOpenGeneration) { mutableMapOf<String, String>() }
@@ -294,6 +297,7 @@ internal fun DockWorkspaceView(
     val visibleRoot = hiddenModules.fold(reconciledRoot) { layout, module -> layout?.remove(module) }
     SideEffect {
         session.hiddenModules = hiddenModules
+        session.minWidthOf = { if (it == "parameters") parametersMinWidth else null }
         session.setModuleVisible = viewModel::setModuleVisible
         session.canvases = workspace.canvases
         if (session.root != reconciledRoot) session.root = reconciledRoot
@@ -564,6 +568,8 @@ private fun FloatingDockWindow(id: String, windowState: WindowState, session: Do
                 syncDockChrome()
                 java.awt.EventQueue.invokeLater { syncDockChrome() }
             }
+            val minWidth = if (id == "parameters") (rememberParametersMinWidth(state).value * AppSettings.uiScale).roundToInt() else null
+            LaunchedEffect(window, minWidth) { if (minWidth != null) window.minimumSize = java.awt.Dimension(minWidth, 0) }
             Column(Modifier.fillMaxSize().background(dockColors.panelBackground)) {
                 DockHeader(id, session, Modifier.fillMaxWidth(), state, viewModel, floating = true, floatingWindow = window)
                 Box(Modifier.weight(1f).fillMaxWidth()) { content() }
@@ -666,7 +672,7 @@ private fun DockTree(node: DockNode, session: DockSession, modifier: Modifier, w
         // SubcomposeLayout inside DockTree previously re-subcomposed every dock leaf on every 1px splitter drag.
         Box(modifier) {
             val splitter = Modifier.panelDivider(node.horizontal, node.id in session.junctionHighlights) { movement ->
-                session.resizeDividers(mapOf(node.id to movement), window, with(density) { Spacing.Gap.toPx() })
+                session.resizeDividers(mapOf(node.id to movement), window, with(density) { Spacing.Gap.toPx() }, density)
             }
             if (node.horizontal) Row(Modifier.fillMaxSize()) {
                 DockTree(node.first, session, Modifier.weight(node.ratio).fillMaxHeight(), window, state, viewModel, content)
@@ -881,14 +887,36 @@ private fun DockTabStrip(node: DockNode, session: DockSession, window: java.awt.
     }
 }
 
-/** Keep untouched dividers at their absolute coordinates instead of scaling descendants. */
-private fun DockSession.resizeDividers(movements: Map<String, Float>, window: java.awt.Window?, gap: Float) {
+private fun DockSession.resizeDividers(movements: Map<String, Float>, window: java.awt.Window?, gap: Float,
+                                       density: androidx.compose.ui.unit.Density) {
     val visible = visibleRoot ?: return
     val bounds = workspaceBounds?.invoke() ?: return
     val scale = window?.graphicsConfiguration?.defaultTransform
     val width = bounds.width * (scale?.scaleX?.toFloat() ?: 1f)
     val height = bounds.height * (scale?.scaleY?.toFloat() ?: 1f)
+    root = resizedDividers(root, visible, movements, width, height, gap) { module ->
+        minWidthOf(module)?.let { with(density) { it.toPx() } }
+    }
+}
+
+/** The parameters panel's minimum for the folders of the open model. */
+@Composable
+private fun rememberParametersMinWidth(state: PSD2LiveState): androidx.compose.ui.unit.Dp {
+    val puppet = state.previewModel?.rig?.puppet
+    return remember(puppet) { parametersPanelMinWidth(parameterFolderDepth(puppet)) }
+}
+
+/**
+ * [root] after its dividers [movements] (by node, in pixels) in a [width] by [height] workspace showing [visible].
+ * Untouched dividers keep their absolute coordinates instead of scaling with their parents. A pane beside a moved
+ * divider keeps eight gaps, or the [minWidth] of a panel in it; one already smaller can only grow. Dividers moved
+ * together, as the handle where they meet does, stay in line: they all go as far as the tightest of them can.
+ */
+internal fun resizedDividers(root: DockNode?, visible: DockNode, movements: Map<String, Float>, width: Float, height: Float,
+                             gap: Float, minWidth: (String) -> Float?): DockNode? {
     val positions = mutableMapOf<String, Float>()
+    val together = mutableListOf<Pair<DockNode, Rect>>()
+    val movement = movements.toMutableMap()
     fun capture(node: DockNode, rect: Rect) {
         val a = node.first ?: return
         val b = node.second ?: return
@@ -896,6 +924,7 @@ private fun DockSession.resizeDividers(movements: Map<String, Float>, window: ja
         val extent = ((if (node.horizontal) rect.width else rect.height) - gap).coerceAtLeast(1f)
         val position = start + extent * node.ratio
         positions[node.id] = position
+        if (node.id in movements) together += node to rect
         if (node.horizontal) {
             capture(a, Rect(rect.left, rect.top, position, rect.bottom))
             capture(b, Rect(position + gap, rect.top, rect.right, rect.bottom))
@@ -906,26 +935,40 @@ private fun DockSession.resizeDividers(movements: Map<String, Float>, window: ja
     }
     val workspace = Rect(0f, 0f, width, height)
     capture(visible, workspace)
+    /** Where the divider of [node] goes in [rect]. */
+    fun destination(node: DockNode, rect: Rect): Float {
+        val a = node.first!!
+        val b = node.second!!
+        val start = if (node.horizontal) rect.left else rect.top
+        val extent = ((if (node.horizontal) rect.width else rect.height) - gap).coerceAtLeast(1f)
+        fun moved(child: DockNode) = positions.getValue(child.id) + (movement[child.id] ?: 0f)
+        fun minimum(leaf: DockNode) = maxOf(gap * 8f, if (node.horizontal) leaf.modules.maxOfOrNull { minWidth(it) ?: 0f } ?: 0f else 0f)
+        // How far the divider can go toward each side: every pane touching it keeps its minimum.
+        fun lowest(child: DockNode, edge: Float): Float = when {
+            child.first == null || child.second == null -> edge + minimum(child)
+            child.horizontal == node.horizontal -> lowest(child.second, moved(child) + gap)
+            else -> maxOf(lowest(child.first, edge), lowest(child.second, edge))
+        }
+        fun highest(child: DockNode, edge: Float): Float = when {
+            child.first == null || child.second == null -> edge - gap - minimum(child)
+            child.horizontal == node.horizontal -> highest(child.first, moved(child))
+            else -> minOf(highest(child.first, edge), highest(child.second, edge))
+        }
+        val current = positions.getValue(node.id)
+        val by = movement[node.id] ?: return current
+        return (current + by).coerceIn(minOf(lowest(a, start), current), maxOf(highest(b, start + extent + gap), current))
+    }
+    for (parallel in together.groupBy { it.first.horizontal }.values) if (parallel.size > 1) {
+        val by = parallel.map { (node, rect) -> destination(node, rect) - positions.getValue(node.id) }.minBy { kotlin.math.abs(it) }
+        parallel.forEach { (node, _) -> movement[node.id] = by }
+    }
     var updated = root
     fun apply(node: DockNode, rect: Rect) {
         val a = node.first ?: return
         val b = node.second ?: return
         val start = if (node.horizontal) rect.left else rect.top
         val extent = ((if (node.horizontal) rect.width else rect.height) - gap).coerceAtLeast(1f)
-        fun parallelPositions(child: DockNode): List<Float> {
-            if (child.first == null || child.second == null) return emptyList()
-            val own = if (child.horizontal == node.horizontal)
-                listOf(positions.getValue(child.id) + (movements[child.id] ?: 0f)) else emptyList()
-            return own + parallelPositions(child.first) + parallelPositions(child.second)
-        }
-        val minimum = gap * 8f
-        val lower = (parallelPositions(a).maxOrNull()?.plus(gap) ?: start) + minimum
-        val upper = (parallelPositions(b).minOrNull() ?: (start + extent + gap)) - gap - minimum
-        val desired = positions.getValue(node.id) + (movements[node.id] ?: 0f)
-        val requested = if (node.id in movements) {
-            if (lower <= upper) desired.coerceIn(lower, upper) else positions.getValue(node.id)
-        } else desired
-        val ratio = ((requested - start) / extent).coerceIn(.001f, .999f)
+        val ratio = ((destination(node, rect) - start) / extent).coerceIn(.001f, .999f)
         val position = start + ratio * extent
         updated = updated?.update(node.id) { it.copy(ratio = ratio) }
         if (node.horizontal) {
@@ -937,7 +980,7 @@ private fun DockSession.resizeDividers(movements: Map<String, Float>, window: ja
         }
     }
     apply(visible, workspace)
-    root = updated
+    return updated
 }
 
 /** Geometry uses the same gap and weight allocation as DockTree, in workspace pixels. */
@@ -1052,7 +1095,7 @@ private fun DockJunctionOverlay(root: DockNode, session: DockSession, window: ja
                                 }
                                 start = pointer
                                 io.github.psd2live.render.FrameInputBatcher.accumulateMapDelta(batchKey, deltas) { batched ->
-                                    session.resizeDividers(batched, window, gap)
+                                    session.resizeDividers(batched, window, gap, density)
                                 }
                             }
                         }
