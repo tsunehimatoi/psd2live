@@ -51,7 +51,7 @@ Use `./gradlew` on Linux/macOS and `.\gradlew.bat` on Windows (JDK 25 required).
 | MCP server, families & help | `agent/AgentMcpService.kt`, `agent/AgentToolFamilies.kt`, `agent/AgentToolCatalog.kt`, `agent/AgentOperationDocs.kt` |
 | Plugin runtime & hot reload | `core/modifier/ModifierPluginStore.kt`, `InProcessPluginRuntime.kt`, `WasmPluginRuntime.kt`, `ExternalServicePluginRuntime.kt`, `PluginDevBuilder.kt`, `WorkspaceModifierCodeSwap.kt` |
 | UI, shortcuts, help & tutorials | `ui/state/PSD2LiveViewModel.kt`, `ui/state/ShortcutRegistry.kt`, `ui/components/HelpPanel.kt`, `ui/tutorial/InteractiveTutorial.kt` |
-| 4-language UI strings & manual | `modules/app-core/src/main/resources/i18n/Messages{,_zh_CN,_ja,_ko}.properties`, `src/main/resources/manual/{index.txt,mcp.txt,{zh,en,ja,ko}/manual.md}` |
+| 4-language UI strings & manual | `modules/app-core/src/main/resources/i18n/Messages{,_zh_CN,_ja,_ko}.properties`, `modules/app-core/src/main/resources/manual/{index.txt,mcp.txt,{zh,en,ja,ko}/manual.md}` |
 
 ---
 

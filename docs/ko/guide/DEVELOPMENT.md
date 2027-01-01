@@ -24,7 +24,7 @@
 ## 2. 실행 및 명령줄(CLI)
 
 ```bash
-./gradlew run                                     # 인수 없음: GUI 실행(Windows는 run-gui.bat 직접 실행 가능)
+./gradlew run                                     # 인수 없음: GUI 실행(Windows는 tools/run-gui.bat 직접 실행 가능)
 ./gradlew run --args="--help"                     # 전체 CLI 도움말 보기
 python tools/examples/fetch.py --case tml         # 고정 예제 소재 다운로드
 ./gradlew run --args="--input examples/tml/psd-input/tml.psd --output build/example-output"

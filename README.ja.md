@@ -345,7 +345,7 @@ p2l-mcp stdio                                  # ネイティブ Stdio MCP サ�
 JDK 25 とリポジトリ同梱の Gradle Wrapper が必要です。ローカルに Rust ツールチェーンがある環境では `p2l-runtime` とデスクトップ GUI 専用の独立ホストクレート `native/desktop-host`（`psd2live_desktop_host`、ヘッドレス配布物および MIT `p2l-runtime` には非同梱）が自動ビルドされます（Windows / Linux / macOS で `cargo` がない場合は `runtime-prebuilt` から SHA-256 検証済みバイナリを自動取得し、利用できない場合は内蔵 JVM 評価器へフォールバックします）。
 
 ```bash
-# デスクトップエディター起動（Windows：.\gradlew.bat run または run-gui.bat）
+# デスクトップエディター起動（Windows：.\gradlew.bat run または tools/run-gui.bat）
 ./gradlew run
 
 # 公開サンプル取得と CLI からの生成・書き出し

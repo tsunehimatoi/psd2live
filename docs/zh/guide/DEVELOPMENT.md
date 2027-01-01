@@ -24,7 +24,7 @@
 ## 2. 运行与命令行（CLI）
 
 ```bash
-./gradlew run                                     # 不带参数：启动 GUI（Windows 也可直接运行 run-gui.bat）
+./gradlew run                                     # 不带参数：启动 GUI（Windows 也可直接运行 tools/run-gui.bat）
 ./gradlew run --args="--help"                     # 查看完整 CLI 帮助
 python tools/examples/fetch.py --case tml         # 下载固定示例素材
 ./gradlew run --args="--input examples/tml/psd-input/tml.psd --output build/example-output"

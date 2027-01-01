@@ -24,7 +24,7 @@
 ## 2. 実行とコマンドライン（CLI）
 
 ```bash
-./gradlew run                                     # 引数なし：GUI を起動（Windows は run-gui.bat も可）
+./gradlew run                                     # 引数なし：GUI を起動（Windows は tools/run-gui.bat も可）
 ./gradlew run --args="--help"                     # CLI ヘルプを表示
 python tools/examples/fetch.py --case tml         # 固定サンプル素材をダウンロード
 ./gradlew run --args="--input examples/tml/psd-input/tml.psd --output build/example-output"

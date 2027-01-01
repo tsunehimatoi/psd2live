@@ -86,4 +86,4 @@ ANDROID_NDK_HOME=/path/to/ndk ./build_android.sh
 
 ## WebAssembly 与 Godot
 
-网页播放器（`web/` / `targets/web`）与 Godot 4 节点（[`godot/README.zh.md`](../godot/README.zh.md)）随 `p2l-runtime` 一并提供。完整运行时规范请参阅：[中文](https://github.com/tsunehimatoi/psd2live/blob/master/docs/zh/spec/RUNTIME.md) · [English](https://github.com/tsunehimatoi/psd2live/blob/master/docs/en/spec/RUNTIME.md) · [한국어](https://github.com/tsunehimatoi/psd2live/blob/master/docs/ko/spec/RUNTIME.md) · [日本語](https://github.com/tsunehimatoi/psd2live/blob/master/docs/ja/spec/RUNTIME.md)。
+网页播放器（`web/` / `modules/targets/web`）与 Godot 4 节点（[`godot/README.zh.md`](../godot/README.zh.md)）随 `p2l-runtime` 一并提供。完整运行时规范请参阅：[中文](https://github.com/tsunehimatoi/psd2live/blob/master/docs/zh/spec/RUNTIME.md) · [English](https://github.com/tsunehimatoi/psd2live/blob/master/docs/en/spec/RUNTIME.md) · [한국어](https://github.com/tsunehimatoi/psd2live/blob/master/docs/ko/spec/RUNTIME.md) · [日本語](https://github.com/tsunehimatoi/psd2live/blob/master/docs/ja/spec/RUNTIME.md)。

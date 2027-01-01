@@ -24,7 +24,7 @@ This page is for running from source, using the CLI, or contributing code. Relea
 ## 2. Running & Command-Line Interface (CLI)
 
 ```bash
-./gradlew run                                     # No args: launch GUI (on Windows, run-gui.bat also works)
+./gradlew run                                     # No args: launch GUI (on Windows, tools/run-gui.bat also works)
 ./gradlew run --args="--help"                     # Show full CLI help
 python tools/examples/fetch.py --case tml         # Download pinned example asset
 ./gradlew run --args="--input examples/tml/psd-input/tml.psd --output build/example-output"

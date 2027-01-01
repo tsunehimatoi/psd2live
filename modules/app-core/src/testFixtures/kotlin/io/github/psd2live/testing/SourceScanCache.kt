@@ -101,7 +101,7 @@ object SourceScanCache {
 		return repoRoot.relativize(norm).toString().replace('\\', '/')
 	}
 
-	/** Finds [relativePath] under any product root (`app-core/src/main/kotlin/io/github/psd2live` or `src/main/kotlin/io/github/psd2live`). */
+	/** Finds [relativePath] under any product root (`modules/app-core/src/main/kotlin/io/github/psd2live` or `src/main/kotlin/io/github/psd2live`). */
 	fun resolveProductPath(relativePath: String): Path? =
 		productRoots.map { it.resolve(relativePath) }.firstOrNull { Files.exists(it) }
 

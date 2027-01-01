@@ -345,7 +345,7 @@ p2l-mcp stdio                                  # 启动原生 Stdio MCP 服务
 需要 JDK 25 与仓库自带 Gradle Wrapper；本机安装 Rust 工具链时会自动编译 `p2l-runtime` 与桌面 GUI 专用的独立原生宿主库 `native/desktop-host`（`psd2live_desktop_host`，不打包进无头发行包与 MIT `p2l-runtime`；Windows / Linux / macOS 无 `cargo` 时默认从 `runtime-prebuilt` 下载并校验 SHA-256，不可用时自动回退至内置 JVM 求值器）。
 
 ```bash
-# 启动桌面编辑器（Windows：.\gradlew.bat run 或 run-gui.bat）
+# 启动桌面编辑器（Windows：.\gradlew.bat run 或 tools/run-gui.bat）
 ./gradlew run
 
 # 拉取公开示例并从命令行生成 / 导出

@@ -1,4 +1,4 @@
-//! The `.p2lrt` rig and its reader. Version 1 is documented with the writer, `targets/runtime/.../P2lrt.kt`;
+//! The `.p2lrt` rig and its reader. Version 1 is documented with the writer, `modules/targets/runtime/.../P2lrt.kt`;
 //! version 2 (chunks, the same records) in `docs/zh/spec/P2LRT_V2.md`. Every reference is an index and parents
 //! come before children; both versions read into the same [Rig].
 

@@ -86,4 +86,4 @@ ANDROID_NDK_HOME=/path/to/ndk ./build_android.sh
 
 ## WebAssembly 및 Godot
 
-웹 플레이어(`web/` / `targets/web`)와 Godot 4 노드([`godot/README.ko.md`](../godot/README.ko.md))가 함께 제공됩니다. 런타임 명세는 각 언어 문서를 참고하세요: [中文](https://github.com/tsunehimatoi/psd2live/blob/master/docs/zh/spec/RUNTIME.md) · [English](https://github.com/tsunehimatoi/psd2live/blob/master/docs/en/spec/RUNTIME.md) · [한국어](https://github.com/tsunehimatoi/psd2live/blob/master/docs/ko/spec/RUNTIME.md) · [日本語](https://github.com/tsunehimatoi/psd2live/blob/master/docs/ja/spec/RUNTIME.md).
+웹 플레이어(`web/` / `modules/targets/web`)와 Godot 4 노드([`godot/README.ko.md`](../godot/README.ko.md))가 함께 제공됩니다. 런타임 명세는 각 언어 문서를 참고하세요: [中文](https://github.com/tsunehimatoi/psd2live/blob/master/docs/zh/spec/RUNTIME.md) · [English](https://github.com/tsunehimatoi/psd2live/blob/master/docs/en/spec/RUNTIME.md) · [한국어](https://github.com/tsunehimatoi/psd2live/blob/master/docs/ko/spec/RUNTIME.md) · [日本語](https://github.com/tsunehimatoi/psd2live/blob/master/docs/ja/spec/RUNTIME.md).

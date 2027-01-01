@@ -86,4 +86,4 @@ ANDROID_NDK_HOME=/path/to/ndk ./build_android.sh
 
 ## WebAssembly and Godot
 
-The web player (`web/` / `targets/web`) and the Godot 4 node ([`godot/README.md`](../godot/README.md)) ship with `p2l-runtime`. See the runtime specification: [中文](https://github.com/tsunehimatoi/psd2live/blob/master/docs/zh/spec/RUNTIME.md) · [English](https://github.com/tsunehimatoi/psd2live/blob/master/docs/en/spec/RUNTIME.md) · [한국어](https://github.com/tsunehimatoi/psd2live/blob/master/docs/ko/spec/RUNTIME.md) · [日本語](https://github.com/tsunehimatoi/psd2live/blob/master/docs/ja/spec/RUNTIME.md).
+The web player (`web/` / `modules/targets/web`) and the Godot 4 node ([`godot/README.md`](../godot/README.md)) ship with `p2l-runtime`. See the runtime specification: [中文](https://github.com/tsunehimatoi/psd2live/blob/master/docs/zh/spec/RUNTIME.md) · [English](https://github.com/tsunehimatoi/psd2live/blob/master/docs/en/spec/RUNTIME.md) · [한국어](https://github.com/tsunehimatoi/psd2live/blob/master/docs/ko/spec/RUNTIME.md) · [日本語](https://github.com/tsunehimatoi/psd2live/blob/master/docs/ja/spec/RUNTIME.md).

@@ -345,7 +345,7 @@ Press `F1` for built-in interactive tutorials; see [User Guide](docs/en/guide/US
 Requires JDK 25 and the repository's Gradle Wrapper; when a Rust toolchain is installed locally, both `p2l-runtime` and the desktop GUI-only `native/desktop-host` (`psd2live_desktop_host`, omitted from headless bundles and MIT `p2l-runtime`) compile automatically (without `cargo`, Gradle downloads the matching hash-verified prebuilt libraries from `runtime-prebuilt` on Windows, Linux, and macOS when available, falling back to the built-in JVM evaluator otherwise).
 
 ```bash
-# Launch desktop editor (Windows: .\gradlew.bat run or run-gui.bat)
+# Launch desktop editor (Windows: .\gradlew.bat run or tools/run-gui.bat)
 ./gradlew run
 
 # Fetch public sample and generate / export via CLI
