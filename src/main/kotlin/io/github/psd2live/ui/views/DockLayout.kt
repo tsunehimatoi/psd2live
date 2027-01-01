@@ -249,6 +249,7 @@ private fun column(ratio: Float, first: DockNode, second: DockNode) =
  * The arrangement a workspace starts from and "reset layout" restores. Each preset canvas slot
  * takes the first remaining canvas of its mode (or any remaining canvas); a slot with no canvas
  * left is dropped, and canvases beyond the slots are docked by [reconcileDockModules].
+ * A preset that shows the parameters gives them a toolbar on one row in a window of the default size.
  */
 internal fun presetDockLayout(workspace: EditorWorkspace): DockNode {
     val preset = workspace.preset
@@ -265,9 +266,10 @@ internal fun presetDockLayout(workspace: EditorWorkspace): DockNode {
             row(.72f, column(.78f, leaf(names[0]), leaf("log", "animationEditor", "logicGraph")),
                 column(.55f, leaf("mesh", "tools"), leaf("inspector", "parameters", "settings", "animation", "physics", "simulation", "interior"))))
         WorkspacePreset.RIG -> row(.20f, leaf("hierarchy", "skeleton"),
-            row(.75f, column(.76f, row(.5f, leaf(names[0]), leaf(names[1])), leaf("log", "animationEditor", "logicGraph")),
+            // The preview's bar of frame rates needs the wider half.
+            row(.68f, column(.76f, row(.46f, leaf(names[0]), leaf(names[1])), leaf("log", "animationEditor", "logicGraph")),
                 column(.45f, leaf("parameters"), leaf("inspector", "tools", "mesh", "layers", "settings", "animation", "physics", "simulation", "interior"))))
-        WorkspacePreset.ANIMATION -> row(.78f,
+        WorkspacePreset.ANIMATION -> row(.745f,
             column(.62f, row(.26f, leaf("animation", "physics", "simulation", "interior", "hierarchy", "skeleton"), leaf(names[0])),
                 leaf("animationEditor", "logicGraph", "log")),
             leaf("parameters", "settings", "layers", "tools", "mesh", "inspector"))
@@ -275,7 +277,7 @@ internal fun presetDockLayout(workspace: EditorWorkspace): DockNode {
             row(.78f, column(.80f, leaf(names[0]), leaf("log", "animationEditor", "logicGraph")),
                 column(.50f, leaf("animation", "physics", "simulation", "interior", "settings", "layers", "tools", "mesh", "inspector"), leaf("parameters"))))
         WorkspacePreset.PHYSICS -> row(.5f, column(.82f, leaf(names[0]), leaf("log", "animationEditor", "logicGraph")),
-            row(.5f, leaf("parameters", "hierarchy", "skeleton"),
+            row(.52f, leaf("parameters", "hierarchy", "skeleton"),
                 leaf("physics", "simulation", "interior", "animation", "settings", "layers", "tools", "mesh", "inspector")))
         WorkspacePreset.TEXTURE -> row(.40f, leaf("atlas", "hierarchy", "skeleton"),
             row(.64f, column(.80f, leaf(names[0]), leaf("log", "animationEditor", "logicGraph")),

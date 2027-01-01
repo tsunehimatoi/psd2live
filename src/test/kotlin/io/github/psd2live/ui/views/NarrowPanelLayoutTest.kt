@@ -50,6 +50,7 @@ import io.github.psd2live.ui.state.PSD2LiveState
 import io.github.psd2live.ui.state.PSD2LiveViewModel
 import io.github.psd2live.ui.state.WorkspacePreset
 import io.github.psd2live.ui.theme.CompactToolTheme
+import io.github.psd2live.ui.theme.Spacing
 import io.github.psd2live.ui.theme.ToolColors
 import kotlinx.coroutines.runBlocking
 import java.awt.GraphicsEnvironment
@@ -59,6 +60,7 @@ import kotlin.math.roundToInt
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import org.jetbrains.skia.Bitmap
 import org.junit.jupiter.api.Assumptions.assumeFalse
 
 /** Panels dragged narrow keep every toolbar control and the parameter tracks in view, at every display scale. */
@@ -439,12 +441,12 @@ class NarrowPanelLayoutTest {
 		DockNode(id = id, horizontal = horizontal, ratio = ratio, first = first, second = second)
 
 	/** The width of the pane holding [module] in a dock [width] wide, or null without one. */
-	private fun paneWidth(node: DockNode, module: String, width: Float): Float? {
+	private fun paneWidth(node: DockNode, module: String, width: Float, gap: Float = this.gap): Float? {
 		val first = node.first ?: return width.takeIf { module in node.modules }
 		val second = node.second!!
-		if (!node.horizontal) return paneWidth(first, module, width) ?: paneWidth(second, module, width)
+		if (!node.horizontal) return paneWidth(first, module, width, gap) ?: paneWidth(second, module, width, gap)
 		val left = (width - gap) * node.ratio
-		return paneWidth(first, module, left) ?: paneWidth(second, module, width - gap - left)
+		return paneWidth(first, module, left, gap) ?: paneWidth(second, module, width - gap - left, gap)
 	}
 
 	/** The width of the pane holding [module] after dragging [movements] in a 1004px wide workspace. */
@@ -542,5 +544,47 @@ class NarrowPanelLayoutTest {
 		assertWidth(parametersMin, paneWidth(root, "parameters", 1004f)!!)
 		assertWidth(parametersMin, paneWidth(root, "inspector", 1004f)!!)
 		assertWidth(298f + 50f, (600f - gap) * root.ratio)
+	}
+
+	@OptIn(ExperimentalComposeUiApi::class)
+	@Test fun theParametersToolbarNeedsWhatTheseTestsCount() = onEdt {
+		PSD2LiveViewModel().use { viewModel ->
+			viewModel.addWorkspace(WorkspacePreset.RIG)
+			for (scale in scales) {
+				val oneRow = oneRow(scale)
+				fun toolbarHeight(width: Int): Int = ImageComposeScene(width, 300, density = Density(scale)) {
+					CompactToolTheme(colors = ToolColors.Dark, uiScale = 1f, fontScale = 1f) {
+						val state by viewModel.state.collectAsState()
+						assertTrue(state.previewLive, "the preset shows a preview, and the toolbar its unlock button")
+						ParametersListView(state, viewModel)
+					}
+				}.use { scene ->
+					for (frame in 0L..3L) {
+						Snapshot.sendApplyNotifications()
+						scene.render(frame * 16_000_000L).close()
+					}
+					// The toolbar's background ends at its divider, left of the first control.
+					Bitmap.makeFromImage(scene.render(64_000_000L)).use { image ->
+						(1 until image.height).first { image.getColor(1, it) != image.getColor(1, 0) }
+					}
+				}
+				val row = with(Density(scale)) { 22.dp.roundToPx() + 3.dp.roundToPx() }
+				assertEquals(row, toolbarHeight(oneRow - 1) - toolbarHeight(oneRow), "one pixel less than $oneRow at $scale takes another row")
+			}
+		}
+	}
+
+	@Test fun presetsGiveTheParametersToolbarOneRow() {
+		// The dock of the default 1280 wide window, less the navigation and margins, at each display scale.
+		for (scale in listOf(1f, 1.25f, 1.5f, 1.75f, 2f)) {
+			val gap = with(Density(scale)) { 4.dp.toPx() }
+			val dock = with(Density(scale)) { (1280.dp - WorkspaceRailExpandedWidth - Spacing.Margin * 3).toPx() }
+			val shown = WorkspacePreset.entries.filter { "parameters" in presetVisibleLayout(it).first?.allModules().orEmpty() }
+			assertTrue(shown.containsAll(listOf(WorkspacePreset.EDIT, WorkspacePreset.RIG, WorkspacePreset.ANIMATION, WorkspacePreset.PHYSICS)))
+			for (preset in shown) {
+				val pane = paneWidth(presetVisibleLayout(preset).first!!, "parameters", dock, gap)!!
+				assertTrue(pane >= oneRow(scale) + 1, "$preset gives the parameters $pane of ${oneRow(scale)} px at $scale")
+			}
+		}
 	}
 }
