@@ -145,12 +145,14 @@ import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.ui.components.ArtMeshIcon
 import io.github.psd2live.ui.components.IconFolder
 import io.github.psd2live.ui.components.IconLock
+import io.github.psd2live.ui.components.IconManualEdits
 import io.github.psd2live.ui.components.IconParameterLink
 import io.github.psd2live.ui.components.IconParameterRing
 import io.github.psd2live.ui.components.IconPhysics
 import io.github.psd2live.ui.components.IconReset
 import io.github.psd2live.ui.components.IconRotationDeformer
 import io.github.psd2live.ui.components.IconSelectedOnly
+import io.github.psd2live.ui.components.IconTrash
 import io.github.psd2live.ui.components.IconWarpDeformer
 import io.github.psd2live.ui.components.InlineEditorRegions
 import io.github.psd2live.ui.components.LocalInlineEditorRegions
@@ -163,9 +165,9 @@ import io.github.psd2live.ui.selectedParameterOwner
 import io.github.psd2live.ui.utils.DesktopUtils
 import io.github.psd2live.ui.state.ShortcutAction
 import io.github.psd2live.ui.views.texture.FloatingMenu
-import io.github.psd2live.ui.views.texture.FloatingMenuDivider
-import io.github.psd2live.ui.views.texture.FloatingMenuRow
-import io.github.psd2live.ui.views.tooloptions.GlidingColumn
+import io.github.psd2live.ui.views.tooloptions.CascadingContextMenu
+import io.github.psd2live.ui.views.tooloptions.ContextMenuPopup
+import io.github.psd2live.ui.views.tooloptions.contextMenuItems
 import io.github.psd2live.ui.views.tooloptions.invokeMenuAction
 import io.github.psd2live.rig.model.ParameterId
 import io.github.psd2live.rig.model.ParameterLabelColor
@@ -1416,69 +1418,66 @@ internal fun ParameterFolderRow(
 		ParameterDragHandle(onDragPress = onDragPress, rowCoords = rowCoords)
 	}
 
-	TreeContextMenu(
+	ContextMenuPopup(
 		expanded = menuOpen,
+		press = menuOffset,
 		onDismissRequest = { onMenuOpenChange(false, null) },
-		clickOffset = menuOffset,
+		width = 220.dp,
 	) {
-		CompactMenuItem(
-			text = tr("parameters.renameFolder"),
-			onClick = { onMenuOpenChange(false, null); onStartRename() },
-		)
-		if (showParameterTools) CompactMenuItem(
-			text = tr("parameters.newChildParameter"),
-			onClick = { onMenuOpenChange(false, null); onNewChildParameter() },
-			enabled = canCreateParameter,
-		)
-		CompactMenuItem(
-			text = tr("parameters.newChildFolder"),
-			onClick = { onMenuOpenChange(false, null); onNewChildFolder() },
-		)
+		section(row.group.name)
+		action(tr("parameters.renameFolder"), icon = { IconManualEdits(Modifier.size(12.dp), it) }, onClick = { onMenuOpenChange(false, null); onStartRename() })
+		if (showParameterTools && canCreateParameter) {
+			action(tr("parameters.newChildParameter"), icon = { IconAdd(Modifier.size(12.dp), it) }, onClick = { onMenuOpenChange(false, null); onNewChildParameter() })
+		}
+		action(tr("parameters.newChildFolder"), icon = { IconFolder(Modifier.size(12.dp), it) }, onClick = { onMenuOpenChange(false, null); onNewChildFolder() })
 		if (showParameterTools) {
-		CompactMenuSection(tr("parameters.labelColor"))
-		Row(
-			modifier = Modifier
-				.fillMaxWidth()
-				.padding(horizontal = 8.dp, vertical = 4.dp),
-			horizontalArrangement = Arrangement.spacedBy(4.dp),
-			verticalAlignment = Alignment.CenterVertically,
-		) {
-			ParameterLabelSwatch(
-				fill = Color.Transparent,
-				border = colors.border,
-				selected = row.group.labelColor is ParameterLabelColor.None,
-				onClick = {
-					onLabelColor(ParameterLabelColor.None)
-					onMenuOpenChange(false, null)
-				},
-			)
-			for (kind in ParameterLabelColor.Preset.Kind.entries) {
-				val selected = (row.group.labelColor as? ParameterLabelColor.Preset)?.kind == kind
-				ParameterLabelSwatch(
-					fill = Color(kind.swatchArgb),
-					border = if (selected) colors.accent else colors.border.copy(alpha = 0.5f),
-					selected = selected,
+			divider()
+			submenu(id = "labelColor", label = tr("parameters.labelColor"), submenuWidth = 196.dp) {
+				section(tr("parameters.labelColor"))
+				row(highlight = false) {
+					Row(
+						modifier = Modifier
+							.fillMaxWidth()
+							.padding(horizontal = 8.dp, vertical = 4.dp),
+						horizontalArrangement = Arrangement.spacedBy(4.dp),
+						verticalAlignment = Alignment.CenterVertically,
+					) {
+						ParameterLabelSwatch(
+							fill = Color.Transparent,
+							border = colors.border,
+							selected = row.group.labelColor is ParameterLabelColor.None,
+							onClick = {
+								onLabelColor(ParameterLabelColor.None)
+								onMenuOpenChange(false, null)
+							},
+						)
+						for (kind in ParameterLabelColor.Preset.Kind.entries) {
+							val selected = (row.group.labelColor as? ParameterLabelColor.Preset)?.kind == kind
+							ParameterLabelSwatch(
+								fill = Color(kind.swatchArgb),
+								border = if (selected) colors.accent else colors.border.copy(alpha = 0.5f),
+								selected = selected,
+								onClick = {
+									onLabelColor(ParameterLabelColor.Preset(kind))
+									onMenuOpenChange(false, null)
+								},
+							)
+						}
+					}
+				}
+				action(
+					label = tr("parameters.labelColorCustom"),
+					selected = row.group.labelColor is ParameterLabelColor.Custom,
 					onClick = {
-						onLabelColor(ParameterLabelColor.Preset(kind))
+						customDraftArgb = labelArgb ?: 0xFFB3D4FF.toInt()
 						onMenuOpenChange(false, null)
+						customColorOpen = true
 					},
 				)
 			}
 		}
-		CompactMenuItem(
-			text = tr("parameters.labelColorCustom"),
-			onClick = {
-				customDraftArgb = labelArgb ?: 0xFFB3D4FF.toInt()
-				onMenuOpenChange(false, null)
-				customColorOpen = true
-			},
-			active = row.group.labelColor is ParameterLabelColor.Custom,
-		)
-		}
-		CompactMenuItem(
-			text = tr("parameters.deleteFolder"),
-			onClick = { onMenuOpenChange(false, null); onDelete() },
-		)
+		divider()
+		action(tr("parameters.deleteFolder"), danger = true, icon = { IconTrash(Modifier.size(12.dp), it) }, onClick = { onMenuOpenChange(false, null); onDelete() })
 	}
 
 	if (customColorOpen) {
@@ -3694,30 +3693,37 @@ private fun ParameterNameMenu(
     openDialog: (ParameterDefinitionInitialAction) -> Unit,
 ) {
     val restorePanelFocus = LocalParameterPanelFocus.current
-    val rows = mutableListOf<Triple<Boolean, Boolean, @Composable () -> Unit>>()
-    fun add(highlight: Boolean, danger: Boolean = false, content: @Composable () -> Unit) {
-        rows += Triple(highlight, danger, content)
-    }
     fun act(action: () -> Unit) = invokeMenuAction(close, restorePanelFocus, action = action)
     fun showDialog(action: ParameterDefinitionInitialAction) =
         invokeMenuAction(close, restorePanelFocus, opensDialog = true) { openDialog(action) }
-    add(enabled) { FloatingMenuRow(tr("parameters.menu.properties"), { showDialog(ParameterDefinitionInitialAction.PROPERTIES) }, enabled = enabled) }
-    add(enabled) { FloatingMenuRow(tr("parameters.menu.reset"), { act { viewModel.resetParameter(param.id) } }, enabled = enabled) }
-    add(enabled) {
-        FloatingMenuRow(tr(if (locked) "parameters.menu.unlock" else "parameters.menu.lock"),
-            { act { viewModel.toggleParameterLock(param.id, currentValue()) } }, enabled = enabled)
+
+    val items = contextMenuItems {
+        section(param.name.ifBlank { param.id.raw })
+        action(tr("parameters.menu.properties"), enabled = enabled, onClick = { showDialog(ParameterDefinitionInitialAction.PROPERTIES) })
+        action(tr("parameters.menu.reset"), enabled = enabled, icon = { IconReset(Modifier.size(12.dp), it) }, onClick = { act { viewModel.resetParameter(param.id) } })
+        action(
+            label = tr(if (locked) "parameters.menu.unlock" else "parameters.menu.lock"),
+            enabled = enabled,
+            selected = locked,
+            icon = { IconLock(locked = locked, modifier = Modifier.size(12.dp), tint = it) },
+            onClick = { act { viewModel.toggleParameterLock(param.id, currentValue()) } },
+        )
+        divider()
+        action(tr("parameters.menu.duplicate"), enabled = enabled, onClick = { showDialog(ParameterDefinitionInitialAction.COPY) })
+        action(tr("parameters.menu.copyId"), enabled = enabled, onClick = { act { DesktopUtils.copyToClipboard(param.id.raw) } })
+        if (related) {
+            action(
+                label = tr("parameters.menu.unbind"),
+                enabled = enabled,
+                hint = tr("parameters.menu.unbindHint"),
+                onClick = { act { viewModel.unbindParameterFromSelection(param.id) } },
+            )
+        }
+        divider()
+        action(tr("parameters.delete"), enabled = enabled, danger = true, icon = { IconTrash(Modifier.size(12.dp), it) }, onClick = { showDialog(ParameterDefinitionInitialAction.DELETE) })
     }
-    add(enabled) { FloatingMenuRow(tr("parameters.menu.duplicate"), { showDialog(ParameterDefinitionInitialAction.COPY) }, enabled = enabled) }
-    add(enabled) { FloatingMenuRow(tr("parameters.menu.copyId"), { act { DesktopUtils.copyToClipboard(param.id.raw) } }, enabled = enabled) }
-    if (related) add(enabled) {
-        FloatingMenuRow(tr("parameters.menu.unbind"), { act { viewModel.unbindParameterFromSelection(param.id) } },
-            enabled = enabled, hint = tr("parameters.menu.unbindHint"))
-    }
-    add(false) { FloatingMenuDivider() }
-    add(enabled, danger = true) {
-        FloatingMenuRow(tr("parameters.delete"), { showDialog(ParameterDefinitionInitialAction.DELETE) }, enabled = enabled, danger = true)
-    }
-    GlidingColumn(Modifier.width(236.dp), rows.size, { rows[it].first }, dangers = { rows[it].second }) { rows[it].third() }
+
+    CascadingContextMenu(items = items, width = 232.dp)
 }
 
 private fun ParameterNode.Group.containsParameter(ids: Set<ParameterId>): Boolean = children.any {

@@ -82,6 +82,7 @@ import io.github.psd2live.ui.components.ICON_FINE
 import io.github.psd2live.ui.components.IconFolder
 import io.github.psd2live.ui.components.IconPen
 import io.github.psd2live.ui.components.IconPsd
+import io.github.psd2live.ui.components.IconTrash
 import io.github.psd2live.ui.components.SettingsNav
 import io.github.psd2live.ui.components.SettingsPanel
 import io.github.psd2live.ui.components.brackets
@@ -109,11 +110,9 @@ import io.github.psd2live.ui.theme.handCursor
 import io.github.psd2live.ui.theme.selectOrOpen
 import io.github.psd2live.ui.views.texture.AccentButton
 import io.github.psd2live.ui.views.texture.BarTooltip
-import io.github.psd2live.ui.views.texture.FloatingMenuDivider
-import io.github.psd2live.ui.views.texture.FloatingMenuRow
 import io.github.psd2live.ui.views.texture.MenuGlide
 import io.github.psd2live.ui.views.texture.glideItem
-import io.github.psd2live.ui.views.tooloptions.GlidingColumn
+import io.github.psd2live.ui.views.tooloptions.ContextMenuPopup
 import java.io.File
 import java.time.Instant
 import java.time.ZoneId
@@ -1244,15 +1243,16 @@ private fun RecentFileMenuHost(file: RecentFile, isEditing: Boolean, enabled: Bo
 			file.kind == RecentFileKind.PSD -> tr("psdGuide.start.open")
 			else -> tr("start.action.recent.open")
 		}
-		PressMenu(menuAt != null, menuAt ?: Offset.Zero, onDismissRequest = close) {
-			GlidingColumn(Modifier.width(200.dp), 4, highlights = { i -> i == 1 || (i != 2 && enabled) }) { i ->
-				when (i) {
-					0 -> FloatingMenuRow(primaryLabel, { close(); actions.open(file) }, enabled = enabled)
-					1 -> FloatingMenuRow(tr("start.recent.reveal"), { close(); actions.reveal(file) })
-					2 -> FloatingMenuDivider()
-					else -> FloatingMenuRow(tr("start.recent.forget"), { close(); actions.forget(file) }, enabled = enabled)
-				}
-			}
+		ContextMenuPopup(
+			expanded = menuAt != null,
+			press = menuAt ?: Offset.Zero,
+			onDismissRequest = close,
+			width = 204.dp,
+		) {
+			action(primaryLabel, enabled = enabled, onClick = { close(); actions.open(file) })
+			action(tr("start.recent.reveal"), icon = { IconFolder(Modifier.size(12.dp), it) }, onClick = { close(); actions.reveal(file) })
+			divider()
+			action(tr("start.recent.forget"), enabled = enabled, danger = true, icon = { IconTrash(Modifier.size(12.dp), it) }, onClick = { close(); actions.forget(file) })
 		}
 	}
 }

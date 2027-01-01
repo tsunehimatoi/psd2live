@@ -76,9 +76,14 @@ import io.github.psd2live.ui.components.CompactTextField
 import io.github.psd2live.ui.components.GridIcon
 import io.github.psd2live.ui.components.IconAdd
 import io.github.psd2live.ui.components.IconChevron
+import io.github.psd2live.ui.components.IconManualEdits
 import io.github.psd2live.ui.components.IconPause
 import io.github.psd2live.ui.components.IconPlay
+import io.github.psd2live.ui.components.IconReset
+import io.github.psd2live.ui.components.IconTrash
 import io.github.psd2live.ui.components.TreeContextMenu
+import io.github.psd2live.ui.views.tooloptions.ContextMenuBuilder
+import io.github.psd2live.ui.views.tooloptions.ContextMenuPopup
 import io.github.psd2live.ui.state.MotionEditorState
 import io.github.psd2live.ui.state.PSD2LiveState
 import io.github.psd2live.ui.state.PSD2LiveViewModel
@@ -110,7 +115,7 @@ private data class MotionEntry(
 	val modified: Boolean,
 	val onRename: ((String) -> Unit)?,
 	val settings: @Composable () -> Unit,
-	val menu: @Composable ((() -> Unit)) -> Unit,
+	val menu: ContextMenuBuilder.(dismiss: () -> Unit) -> Unit,
 )
 
 @OptIn(ExperimentalComposeUiApi::class)
@@ -295,15 +300,18 @@ private fun builtinEntries(viewModel: PSD2LiveViewModel, state: PSD2LiveState, g
 			onRename = null,
 			settings = { PresetSettings(viewModel, name, state.rigEdits.motionPresets[name] ?: MotionPresetSettings(), edited) },
 			menu = { dismiss ->
-				CompactMenuItem(text = tr("animation.duplicateAsCustom"), onClick = { dismiss(); viewModel.createMotionClip(fromBuiltin = name) })
-				CompactMenuItem(text = tr("animation.template.saveAction"), onClick = { dismiss(); viewModel.saveClipAsTemplate(clip) })
-				CompactMenuItem(text = tr("animation.bakePhysics.menu"), enabled = edited, onClick = { dismiss(); viewModel.openBakePhysicsDialog(clip) })
-				CompactMenuItem(
-					text = tr("animation.resetDefault"),
-					enabled = edited || state.rigEdits.motionPresets[name]?.values?.isNotEmpty() == true,
-					onClick = { dismiss(); viewModel.resetMotionPreset(name) },
-				)
-				CompactMenuItem(text = tr("animation.delete"), danger = true, onClick = { dismiss(); viewModel.deleteMotionPreset(name) })
+				action(tr("animation.duplicateAsCustom"), onClick = { dismiss(); viewModel.createMotionClip(fromBuiltin = name) })
+				action(tr("animation.template.saveAction"), onClick = { dismiss(); viewModel.saveClipAsTemplate(clip) })
+				if (edited) {
+					action(tr("animation.bakePhysics.menu"), onClick = { dismiss(); viewModel.openBakePhysicsDialog(clip) })
+				}
+				val canReset = edited || state.rigEdits.motionPresets[name]?.values?.isNotEmpty() == true
+				if (canReset) {
+					divider()
+					action(tr("animation.resetDefault"), icon = { IconReset(Modifier.size(12.dp), it) }, onClick = { dismiss(); viewModel.resetMotionPreset(name) })
+				}
+				divider()
+				action(tr("animation.delete"), danger = true, icon = { IconTrash(Modifier.size(12.dp), it) }, onClick = { dismiss(); viewModel.deleteMotionPreset(name) })
 			},
 		)
 	}
@@ -322,10 +330,11 @@ private fun customEntries(viewModel: PSD2LiveViewModel, state: PSD2LiveState): L
 			onRename = { viewModel.renameMotionClip(clip.id, it) },
 			settings = { ClipSettings(viewModel, clip) },
 			menu = { dismiss ->
-				CompactMenuItem(text = tr("animation.duplicate"), onClick = { dismiss(); viewModel.duplicateMotionClip(clip.id) })
-				CompactMenuItem(text = tr("animation.template.saveAction"), onClick = { dismiss(); viewModel.saveClipAsTemplate(clip) })
-				CompactMenuItem(text = tr("animation.bakePhysics.menu"), onClick = { dismiss(); viewModel.openBakePhysicsDialog(clip) })
-				CompactMenuItem(text = tr("animation.delete"), danger = true, onClick = { dismiss(); viewModel.deleteMotionClip(clip.id) })
+				action(tr("animation.duplicate"), onClick = { dismiss(); viewModel.duplicateMotionClip(clip.id) })
+				action(tr("animation.template.saveAction"), onClick = { dismiss(); viewModel.saveClipAsTemplate(clip) })
+				action(tr("animation.bakePhysics.menu"), onClick = { dismiss(); viewModel.openBakePhysicsDialog(clip) })
+				divider()
+				action(tr("animation.delete"), danger = true, icon = { IconTrash(Modifier.size(12.dp), it) }, onClick = { dismiss(); viewModel.deleteMotionClip(clip.id) })
 			},
 		)
 	}
@@ -462,17 +471,28 @@ private fun MotionRow(
 					else IconPlay(modifier = Modifier.size(9.dp), tint = colors.accent)
 				}
 			}
-			TreeContextMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }, clickOffset = menuOffset, minWidth = 160.dp) {
-				CompactMenuItem(text = tr("animation.edit"), onClick = { menuOpen = false; viewModel.openMotionInEditor(entry.editorId) })
-				CompactMenuItem(
-					text = tr(if (playing) "animation.pause" else "animation.play"),
+			ContextMenuPopup(
+				expanded = menuOpen,
+				press = menuOffset,
+				onDismissRequest = { menuOpen = false },
+				width = 216.dp,
+			) {
+				section(entry.title)
+				action(tr("animation.edit"), icon = { IconManualEdits(Modifier.size(12.dp), it) }, onClick = {
+					menuOpen = false; viewModel.openMotionInEditor(entry.editorId)
+				})
+				action(
+					label = tr(if (playing) "animation.pause" else "animation.play"),
+					icon = { if (playing) IconPause(Modifier.size(11.dp), it) else IconPlay(Modifier.size(11.dp), it) },
 					onClick = { menuOpen = false; viewModel.toggleMotionPlayback(entry.editorId) },
 				)
 				if (entry.onRename != null) {
-					CompactMenuItem(text = tr("animation.rename"), onClick = { menuOpen = false; draftName = entry.title; renaming = true })
+					action(tr("animation.rename"), icon = { IconManualEdits(Modifier.size(12.dp), it) }, onClick = {
+						menuOpen = false; draftName = entry.title; renaming = true
+					})
 				}
-				CompactMenuDivider()
-				entry.menu { menuOpen = false }
+				divider()
+				entry.menu(this) { menuOpen = false }
 			}
 		}
 

@@ -70,7 +70,12 @@ import io.github.psd2live.ui.components.CompactTextField
 import io.github.psd2live.ui.components.IconChevron
 import io.github.psd2live.ui.components.IconClose
 import io.github.psd2live.ui.components.IconEye
+import io.github.psd2live.ui.components.IconManualEdits
+import io.github.psd2live.ui.components.IconReset
+import io.github.psd2live.ui.components.IconTrash
 import io.github.psd2live.ui.components.TreeContextMenu
+import io.github.psd2live.ui.views.tooloptions.ContextMenuBuilder
+import io.github.psd2live.ui.views.tooloptions.ContextMenuPopup
 import io.github.psd2live.ui.state.PSD2LiveState
 import io.github.psd2live.ui.state.PSD2LiveViewModel
 import io.github.psd2live.ui.state.addPoseGroup
@@ -213,7 +218,7 @@ private fun SidecarRow(
 	open: Boolean,
 	onToggle: () -> Unit,
 	onRename: ((String) -> Unit)?,
-	menu: @Composable ColumnScope.(dismiss: () -> Unit, rename: () -> Unit) -> Unit,
+	menu: ContextMenuBuilder.(dismiss: () -> Unit, rename: () -> Unit) -> Unit,
 	trailing: @Composable () -> Unit,
 	settings: @Composable ColumnScope.() -> Unit,
 ) {
@@ -279,8 +284,16 @@ private fun SidecarRow(
 				Spacer(Modifier.width(6.dp))
 				trailing()
 			}
-			TreeContextMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }, clickOffset = menuOffset, minWidth = 160.dp) {
-				menu({ menuOpen = false }, { menuOpen = false; draft = title; renaming = true })
+			val dismissMenu = { menuOpen = false }
+			val startRename = { menuOpen = false; draft = title; renaming = true }
+			ContextMenuPopup(
+				expanded = menuOpen,
+				press = menuOffset,
+				onDismissRequest = dismissMenu,
+				width = 212.dp,
+			) {
+				section(title)
+				menu(this, dismissMenu, startRename)
 			}
 		}
 		AnimatedVisibility(
@@ -319,16 +332,20 @@ private fun ExpressionRow(
 		onToggle = onToggle,
 		onRename = { viewModel.renameExpression(expression.id, it) },
 		menu = { dismiss, rename ->
-			CompactMenuItem(text = tr("expression.preview"), onClick = { dismiss(); viewModel.previewExpression(expression.id) })
-			CompactMenuItem(text = tr("expression.capture"), onClick = { dismiss(); viewModel.captureExpression(expression.id) })
-			CompactMenuItem(text = tr("animation.rename"), onClick = rename)
-			CompactMenuItem(text = tr("animation.duplicate"), onClick = { dismiss(); viewModel.duplicateExpression(expression.id) })
-			CompactMenuDivider()
-			CompactMenuItem(text = tr("expression.moveUp"), enabled = index > 0, onClick = { dismiss(); viewModel.moveExpression(expression.id, index - 1) })
-			CompactMenuItem(text = tr("expression.moveDown"), enabled = index in 0 until all.lastIndex, onClick = { dismiss(); viewModel.moveExpression(expression.id, index + 1) })
-			CompactMenuDivider()
-			CompactMenuItem(text = tr("expression.resetStandard"), enabled = !standard, onClick = { dismiss(); viewModel.resetExpressions() })
-			CompactMenuItem(text = tr("animation.delete"), danger = true, onClick = { dismiss(); viewModel.deleteExpression(expression.id) })
+			action(tr("expression.preview"), icon = { IconEye(visible = true, modifier = Modifier.size(12.dp), tint = it) }, onClick = { dismiss(); viewModel.previewExpression(expression.id) })
+			action(tr("expression.capture"), onClick = { dismiss(); viewModel.captureExpression(expression.id) })
+			action(tr("animation.rename"), icon = { IconManualEdits(Modifier.size(12.dp), it) }, onClick = rename)
+			action(tr("animation.duplicate"), onClick = { dismiss(); viewModel.duplicateExpression(expression.id) })
+			if (index > 0 || index in 0 until all.lastIndex) {
+				divider()
+				if (index > 0) action(tr("expression.moveUp"), onClick = { dismiss(); viewModel.moveExpression(expression.id, index - 1) })
+				if (index in 0 until all.lastIndex) action(tr("expression.moveDown"), onClick = { dismiss(); viewModel.moveExpression(expression.id, index + 1) })
+			}
+			divider()
+			if (!standard) {
+				action(tr("expression.resetStandard"), icon = { IconReset(Modifier.size(12.dp), it) }, onClick = { dismiss(); viewModel.resetExpressions() })
+			}
+			action(tr("animation.delete"), danger = true, icon = { IconTrash(Modifier.size(12.dp), it) }, onClick = { dismiss(); viewModel.deleteExpression(expression.id) })
 		},
 		trailing = {
 			Text(
@@ -435,7 +452,9 @@ private fun PoseGroupRow(
 		open = open,
 		onToggle = onToggle,
 		onRename = null,
-		menu = { dismiss, _ -> CompactMenuItem(text = tr("animation.delete"), danger = true, onClick = { dismiss(); viewModel.deletePoseGroup(index) }) },
+		menu = { dismiss, _ ->
+			action(tr("animation.delete"), danger = true, icon = { IconTrash(Modifier.size(12.dp), it) }, onClick = { dismiss(); viewModel.deletePoseGroup(index) })
+		},
 		trailing = {
 			Text(text = tr("pose.partCount", parts.size), style = typography.monoSmall.copy(fontSize = 9.5.sp), color = colors.textMuted, maxLines = 1)
 			Spacer(Modifier.width(4.dp))

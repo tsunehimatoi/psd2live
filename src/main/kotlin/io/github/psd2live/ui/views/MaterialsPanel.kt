@@ -65,11 +65,18 @@ import io.github.psd2live.ui.components.CompactSlider
 import io.github.psd2live.ui.components.CompactButton
 import io.github.psd2live.ui.components.CompactTextField
 import io.github.psd2live.ui.components.ModalDialogFrame
+import io.github.psd2live.ui.components.GridIcon
 import io.github.psd2live.ui.components.IconAdd
 import io.github.psd2live.ui.components.IconChevron
 import io.github.psd2live.ui.components.IconCmo3
 import io.github.psd2live.ui.components.IconFolder
+import io.github.psd2live.ui.components.IconManualEdits
 import io.github.psd2live.ui.components.IconPsd
+import io.github.psd2live.ui.components.IconSearch
+import io.github.psd2live.ui.components.IconTrash
+import io.github.psd2live.ui.components.copySheets
+import io.github.psd2live.ui.components.cutScissors
+import io.github.psd2live.ui.components.pasteBoard
 import io.github.psd2live.ui.state.PSD2LiveState
 import io.github.psd2live.ui.state.FileDropIntent
 import io.github.psd2live.ui.state.PSD2LiveViewModel
@@ -79,10 +86,12 @@ import io.github.psd2live.ui.theme.LocalToolColors
 import io.github.psd2live.ui.theme.LocalToolTypography
 import io.github.psd2live.ui.utils.NativeFilePicker
 import io.github.psd2live.ui.utils.rgbaImageBitmap
-import io.github.psd2live.ui.views.texture.FloatingMenuDivider
+import io.github.psd2live.ui.views.texture.FloatingMenuAction
 import io.github.psd2live.ui.views.texture.FloatingMenuRow
 import io.github.psd2live.ui.views.texture.FloatingMenuSection
-import io.github.psd2live.ui.views.texture.FloatingMenuSubmenuRow
+import io.github.psd2live.ui.views.tooloptions.CascadingContextMenu
+import io.github.psd2live.ui.views.tooloptions.ContextMenuBuilder
+import io.github.psd2live.ui.views.tooloptions.contextMenuItems
 import io.github.psd2live.ui.views.tooloptions.GlidingColumn
 import io.github.psd2live.ui.views.tooloptions.MenuCascade
 import io.github.psd2live.ui.views.tooloptions.MenuSecondLevel
@@ -259,33 +268,33 @@ private sealed interface MaterialEntry {
 /** The kind of file a folder was read from, by its extension: "PSD", "CMO3", or null for a plain folder. */
 private fun fileKind(folder: AssetFolder): String? = folder.origin.substringAfterLast('.', "").uppercase().takeIf { it == "PSD" || it == "CMO3" }
 
-/** A line of the material context menu. */
-internal sealed interface MenuLine {
-	data class Section(val text: String) : MenuLine
-	data object Rule : MenuLine
-	data class Action(val label: String, val run: () -> Unit, val enabled: Boolean = true, val trailing: String? = null,
-	                  val selected: Boolean = false, val danger: Boolean = false, val edits: Boolean = true) : MenuLine
-	data class Submenu(val label: String, val actions: List<Action>) : MenuLine
-}
-
 /**
- * The row that locates the layers a material is used by: one action for a single layer, otherwise a submenu naming
- * every layer, so the label's count and the rows it opens agree. A layer the source no longer has, or one deleted,
- * cannot be located, so it is left out.
+ * Adds the row locating the layers a material is used by: one action for a single layer, otherwise a submenu naming
+ * every layer, so the label's count and the rows it opens agree. Missing/deleted layers are omitted.
  */
-internal fun materialLocateLine(
+private fun ContextMenuBuilder.addMaterialLocate(
 	users: List<String>,
 	layerNames: Map<String, String>,
 	locate: (String) -> Unit,
-): MenuLine? {
+) {
 	val located = users.filter { it in layerNames }
-	return when (located.size) {
-		0 -> null
-		1 -> MenuLine.Action(tr("materials.menu.locate", 1), { locate(located.single()) }, edits = false)
-		else -> MenuLine.Submenu(tr("materials.menu.locate", located.size), located.map { id ->
-			// The layer's name is its row in the hierarchy; a nameless one at least names its id.
-			MenuLine.Action(layerNames[id]?.takeIf { it.isNotBlank() } ?: id, { locate(id) }, edits = false)
-		})
+	when (located.size) {
+		0 -> Unit
+		1 -> action(
+			label = tr("materials.menu.locate", 1),
+			onClick = { locate(located.single()) },
+			icon = { IconSearch(Modifier.size(12.dp), it) },
+		)
+		else -> submenu(
+			id = "locate",
+			label = tr("materials.menu.locate", located.size),
+			icon = { IconSearch(Modifier.size(12.dp), it) },
+		) {
+			section(tr("materials.menu.locate", located.size))
+			for (id in located) {
+				action(layerNames[id]?.takeIf { it.isNotBlank() } ?: id, onClick = { locate(id) })
+			}
+		}
 	}
 }
 
@@ -608,136 +617,201 @@ internal fun MaterialsPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
 			}
 		}
 
-		// The context menu of the entry right-clicked, opening at the press as the canvas's does.
+		// Unified cascading context menu for the clicked material/folder or background.
 		val target = menuTarget
-		val lines = run {
-			if (!menuShown) return@run emptyList<MenuLine>()
-			buildList {
-				val close = { menuShown = false }
-				fun importInto(into: String?) {
-					close()
-					val files = NativeFilePicker.chooseMaterialFiles(window)
-					if (files.isNotEmpty()) vm.importMaterials(files.map { it.toPath() }, into)
-				}
-				fun importFolderInto(into: String?) {
-					close()
-					NativeFilePicker.chooseDirectory(window, title = tr("materials.importFolder.title"))?.let { vm.importMaterials(listOf(java.nio.file.Path.of(it)), into) }
-				}
-				if (target == ROOT || menuBackground) {
+		if (menuShown) {
+			val close = { menuShown = false }
+			fun importInto(into: String?) {
+				close()
+				val files = NativeFilePicker.chooseMaterialFiles(window)
+				if (files.isNotEmpty()) vm.importMaterials(files.map { it.toPath() }, into)
+			}
+			fun importFolderInto(into: String?) {
+				close()
+				NativeFilePicker.chooseDirectory(window, title = tr("materials.importFolder.title"))?.let { vm.importMaterials(listOf(java.nio.file.Path.of(it)), into) }
+			}
+			val isBg = target == ROOT || menuBackground
+			val item = if (isBg) null else target?.let(library::asset)
+			val folder = if (isBg) null else target?.let(library::folder)
+			val readOnly = item?.isReadOnly == true || folder?.systemReadOnly == true
+
+			val topActions = if (!isBg && (item != null || folder != null) && !readOnly) {
+				val entryTarget = requireNotNull(target)
+				val pasteTargetFolder = folder?.id ?: item?.folderId
+				val affectedForDelete = materialMenuItems(library, entryTarget)
+				val usageCount = affectedForDelete.sumOf { referenceGraph?.refCount(it.id) ?: (references[it.id.raw].orEmpty().size) }
+				val deleteTooltip = if (usageCount > 0) tr("materials.menu.deleteCascade") else tr("materials.menu.delete")
+				listOf(
+					FloatingMenuAction(
+						label = tr("objectOps.cut"),
+						tooltip = shortcutTooltip(tr("objectOps.cut"), state.keymap.labelFor(ShortcutAction.CUT)),
+						enabled = editable,
+						icon = { GridIcon(Modifier.size(13.dp), it) { cutScissors() } },
+						onClick = { close(); vm.cutAssets(listOf(entryTarget)) },
+					),
+					FloatingMenuAction(
+						label = tr("objectOps.copy"),
+						tooltip = shortcutTooltip(tr("objectOps.copy"), state.keymap.labelFor(ShortcutAction.COPY)),
+						enabled = true,
+						icon = { GridIcon(Modifier.size(13.dp), it) { copySheets() } },
+						onClick = { close(); vm.copyAssets(listOf(entryTarget)) },
+					),
+					FloatingMenuAction(
+						label = tr("objectOps.paste"),
+						tooltip = shortcutTooltip(tr("objectOps.paste"), state.keymap.labelFor(ShortcutAction.PASTE)),
+						enabled = editable && vm.hasObjectClipboard(),
+						icon = { GridIcon(Modifier.size(13.dp), it) { pasteBoard() } },
+						onClick = { close(); vm.pasteAssets(pasteTargetFolder) },
+					),
+					FloatingMenuAction(
+						label = tr("materials.menu.rename"),
+						tooltip = tr("materials.menu.rename"),
+						enabled = editable,
+						icon = { IconManualEdits(Modifier.size(13.dp), it) },
+						onClick = { close(); renaming = entryTarget },
+					),
+					FloatingMenuAction(
+						label = tr("canvas.hierarchy.action.delete"),
+						tooltip = deleteTooltip,
+						enabled = editable,
+						danger = true,
+						icon = { IconTrash(Modifier.size(13.dp), it) },
+						onClick = { close(); requestDeleteEntry(entryTarget) },
+					),
+				)
+			} else emptyList()
+
+			val items = contextMenuItems {
+				if (isBg) {
 					val into = target?.takeUnless { it == ROOT }
-					add(MenuLine.Section(into?.let(library::folder)?.name ?: tr("materials.root")))
-					add(MenuLine.Action(tr("materials.folder.new"), { close(); vm.createMaterialFolder(uniqueName(library, into, tr("materials.folder.default")), into) }))
-					add(MenuLine.Action(tr("materials.import"), { importInto(into) }))
-					add(MenuLine.Action(tr("materials.importFolder"), { importFolderInto(into) }))
-					add(MenuLine.Rule)
-					add(MenuLine.Action(tr("materials.purgeUnused"), { close(); vm.purgeUnusedAssets() },
-						enabled = unusedCount > 0, danger = unusedCount > 0,
-						trailing = if (unusedCount > 0) "$unusedCount" else null))
-					add(MenuLine.Rule)
-					add(MenuLine.Action(tr("materials.view.grid"), { close(); view = MaterialView.GRID }, selected = view == MaterialView.GRID, edits = false))
-					add(MenuLine.Action(tr("materials.view.list"), { close(); view = MaterialView.LIST }, selected = view == MaterialView.LIST, edits = false))
-					add(MenuLine.Action(tr("materials.view.tree"), { close(); showTree = !showTree }, selected = showTree, edits = false))
-					return@buildList
-				}
-				val item = target?.let(library::asset); val folder = target?.let(library::folder)
-				if (item == null && folder == null) return@buildList
-				val readOnly = item?.isReadOnly == true || folder?.systemReadOnly == true
-				add(MenuLine.Section(item?.name ?: folder!!.name))
-				if (item != null && !item.isReadOnly) add(MenuLine.Action(tr("materials.menu.edit"), { close(); vm.openMaterialEditor(item.id.raw) }, edits = false))
-				if (folder != null) add(MenuLine.Action(tr("materials.menu.open"), { close(); folderId = folder.id; query = "" },
-					trailing = fileKind(folder), edits = false))
-				val items = materialMenuItems(library, requireNotNull(target))
-				add(MenuLine.Action(tr("materials.menu.place"), { close(); vm.placeMaterial(target, reference = false) }, enabled = items.isNotEmpty() && !readOnly))
-				val layer = state.selectedLayerId?.takeIf { id -> state.analysis?.source?.layers?.any { it.id.raw == id } == true }
-				if (item != null && !item.isReadOnly && layer != null) add(MenuLine.Action(tr("materials.menu.replace"), { close(); vm.replaceLayerWithMaterial(layer, item.id.raw) }))
-				// One reference, three places to show it - the hierarchy's reference menu moves it between them later.
-				val out = tr("references.notInModel")
-				if (!readOnly) add(MenuLine.Submenu(tr("materials.menu.addReference"), buildList {
-					if (item != null) add(MenuLine.Action(tr("references.mode.background"), { close(); vm.setLayoutReference(item.id.raw, under = true) }, trailing = out))
-					add(MenuLine.Action(tr("references.mode.layer"), { close(); vm.placeMaterial(target, reference = true) }, enabled = items.isNotEmpty(),
-						trailing = tr("references.inModel")))
-					if (item != null) add(MenuLine.Action(tr("references.mode.foreground"), { close(); vm.setLayoutReference(item.id.raw) }, trailing = out))
-				}))
-				if (item != null && state.canSetResolution(item)) {
-					add(MenuLine.Action(tr("materials.menu.resolution"), { close(); vm.requestSvgResolution(item.id.raw) },
-						trailing = "${item.width}×${item.height}"))
-				}
-				if (item != null && !item.isReadOnly) {
-					if (item.kind == AssetKind.VECTOR) {
-						if (state.canSetResolution(item)) {
-							add(MenuLine.Action(tr("materials.menu.enhance"), { close(); vm.requestSvgResolution(item.id.raw) },
-								trailing = tr("enhance.badge.svgRoute")))
+					section(into?.let(library::folder)?.name ?: tr("materials.root"))
+					action(tr("materials.folder.new"), enabled = editable, icon = { IconFolder(Modifier.size(12.dp), it) }, onClick = {
+						close(); vm.createMaterialFolder(uniqueName(library, into, tr("materials.folder.default")), into)
+					})
+					action(tr("materials.import"), enabled = editable, icon = { IconAdd(Modifier.size(12.dp), it) }, onClick = { importInto(into) })
+					action(tr("materials.importFolder"), enabled = editable, icon = { IconFolder(Modifier.size(12.dp), it) }, onClick = { importFolderInto(into) })
+					if (unusedCount > 0) {
+						divider()
+						action(
+							label = tr("materials.purgeUnused"),
+							enabled = editable,
+							danger = true,
+							trailing = "$unusedCount",
+							icon = { IconTrash(Modifier.size(12.dp), it) },
+							onClick = { close(); vm.purgeUnusedAssets() },
+						)
+					}
+				} else if (item != null || folder != null) {
+					val entryTarget = requireNotNull(target)
+					val affected = materialMenuItems(library, entryTarget)
+					val ids = affected.mapTo(HashSet()) { it.id.raw }
+					val users = affected.flatMap { references[it.id.raw].orEmpty() }.distinct()
+					val layerNames = state.analysis?.source?.layers?.associate { it.id.raw to it.name }.orEmpty()
+
+					section(item?.name ?: folder!!.name)
+					if (item != null && !item.isReadOnly) {
+						action(tr("materials.menu.edit"), icon = { IconManualEdits(Modifier.size(12.dp), it) }, onClick = {
+							close(); vm.openMaterialEditor(item.id.raw)
+						})
+					}
+					if (folder != null) {
+						action(tr("materials.menu.open"), trailing = fileKind(folder), icon = { IconFolder(Modifier.size(12.dp), it) }, onClick = {
+							close(); folderId = folder.id; query = ""
+						})
+					}
+					if (!readOnly && affected.isNotEmpty()) {
+						action(tr("materials.menu.place"), enabled = editable, icon = { IconAdd(Modifier.size(12.dp), it) }, onClick = {
+							close(); vm.placeMaterial(entryTarget, reference = false)
+						})
+					}
+					val layer = state.selectedLayerId?.takeIf { id -> state.analysis?.source?.layers?.any { it.id.raw == id } == true }
+					if (item != null && !item.isReadOnly && layer != null) {
+						action(tr("materials.menu.replace"), enabled = editable, onClick = { close(); vm.replaceLayerWithMaterial(layer, item.id.raw) })
+					}
+					if (!readOnly && (item != null || affected.isNotEmpty())) {
+						val out = tr("references.notInModel")
+						submenu(
+							id = "addReference",
+							label = tr("materials.menu.addReference"),
+							enabled = editable,
+							icon = { IconReferenceImage(it, 12.dp) },
+						) {
+							section(tr("materials.menu.addReference"))
+							if (item != null) action(tr("references.mode.background"), enabled = editable, trailing = out, onClick = { close(); vm.setLayoutReference(item.id.raw, under = true) })
+							if (affected.isNotEmpty()) action(tr("references.mode.layer"), enabled = editable, trailing = tr("references.inModel"), onClick = { close(); vm.placeMaterial(entryTarget, reference = true) })
+							if (item != null) action(tr("references.mode.foreground"), enabled = editable, trailing = out, onClick = { close(); vm.setLayoutReference(item.id.raw) })
 						}
-					} else {
-						add(MenuLine.Action(tr("materials.menu.enhance"), {
+					}
+					addMaterialLocate(users, layerNames) { close(); vm.selectLayer(it) }
+
+					divider()
+					if (item != null && item.kind == AssetKind.VECTOR) {
+						if (state.canSetResolution(item)) {
+							action(tr("materials.menu.resolution"), enabled = editable, trailing = "${item.width}×${item.height}", onClick = {
+								close(); vm.requestSvgResolution(item.id.raw)
+							})
+						}
+						action(tr("svg.order.title"), onClick = { close(); vm.showSvgOrder(materialId = item.id.raw) })
+						action(tr("materials.menu.splitSvg"), enabled = editable, onClick = { close(); vm.requestSvgSplit(item.id.raw) })
+					} else if (item != null && !item.isReadOnly) {
+						action(tr("materials.menu.enhance"), enabled = editable, onClick = {
 							close()
 							vm.openTextureEnhance(io.github.psd2live.application.assetbridge.EnhanceScope.Materials(setOf(item.id.raw)))
-						}))
+						})
+					} else if (folder != null && !folder.systemReadOnly && affected.isNotEmpty()) {
+						val bitmapItems = affected.filter { it.kind != AssetKind.VECTOR }
+						if (bitmapItems.isNotEmpty()) {
+							action(tr("materials.menu.enhance"), enabled = editable, onClick = {
+								close()
+								vm.openTextureEnhance(io.github.psd2live.application.assetbridge.EnhanceScope.Materials(affected.mapTo(LinkedHashSet()) { it.id.raw }))
+							})
+						} else if (affected.size == 1 && state.canSetResolution(affected.single())) {
+							action(tr("materials.menu.resolution"), enabled = editable, trailing = "${affected.single().width}×${affected.single().height}", onClick = {
+								close(); vm.requestSvgResolution(affected.single().id.raw)
+							})
+						}
 					}
-				} else if (folder != null && !folder.systemReadOnly && items.isNotEmpty()) {
-					val bitmapItems = items.filter { it.kind != AssetKind.VECTOR }
-					if (bitmapItems.isNotEmpty()) {
-						add(MenuLine.Action(tr("materials.menu.enhance"), {
-							close()
-							vm.openTextureEnhance(io.github.psd2live.application.assetbridge.EnhanceScope.Materials(items.mapTo(LinkedHashSet()) { it.id.raw }))
-						}))
-					} else if (items.size == 1 && state.canSetResolution(items.single())) {
-						add(MenuLine.Action(tr("materials.menu.enhance"), { close(); vm.requestSvgResolution(items.single().id.raw) },
-							trailing = tr("enhance.badge.svgRoute")))
+
+					if (!readOnly) {
+						divider()
+						action(tr("materials.menu.tags"), enabled = editable, onClick = { close(); tagging = entryTarget })
+						if (affected.isNotEmpty()) {
+							val allReference = affected.all { it.defaultReference }
+							action(tr("materials.menu.defaultReference"), enabled = editable, selected = allReference, onClick = {
+								close(); vm.markMaterialsReference(listOf(entryTarget), !allReference)
+							})
+						}
+						if (folder != null) {
+							submenu(id = "folderOps", label = tr("materials.menu.importHere"), enabled = editable, icon = { IconFolder(Modifier.size(12.dp), it) }) {
+								action(tr("materials.folder.new"), enabled = editable, onClick = { close(); vm.createMaterialFolder(uniqueName(library, folder.id, tr("materials.folder.default")), folder.id) })
+								action(tr("materials.menu.importHere"), enabled = editable, onClick = { importInto(folder.id) })
+								action(tr("materials.menu.importFolderHere"), enabled = editable, onClick = { importFolderInto(folder.id) })
+								if (affected.isNotEmpty()) {
+									divider()
+									action(tr("materials.menu.exportPsd"), enabled = editable, onClick = {
+										close()
+										NativeFilePicker.chooseSavePsdFile(window, folder.name)?.let { vm.exportMaterialFolder(folder.id, java.nio.file.Path.of(it)) }
+									})
+								}
+							}
+						}
+						val parent = item?.folderId ?: folder?.parentId
+						if (parent != null) {
+							action(tr("materials.menu.moveUp"), enabled = editable, onClick = {
+								close(); vm.moveMaterials(listOf(entryTarget), library.folder(parent)?.parentId)
+							})
+						}
 					}
-				}
-				if (item?.kind == AssetKind.VECTOR) {
-					add(MenuLine.Action(tr("svg.order.title"), { close(); vm.showSvgOrder(materialId = item.id.raw) }))
-					add(MenuLine.Action(tr("materials.menu.splitSvg"), { close(); vm.requestSvgSplit(item.id.raw) }))
-				}
-				val ids = items.mapTo(HashSet()) { it.id.raw }
-				val users = items.flatMap { references[it.id.raw].orEmpty() }.distinct()
-				val referenceCount = state.scene.references.count { it.assetId.raw in ids }
-				val layerNames = state.analysis?.source?.layers?.associate { it.id.raw to it.name }.orEmpty()
-				materialLocateLine(users, layerNames) { close(); vm.selectLayer(it) }?.let(::add)
-				if (!readOnly) {
-					add(MenuLine.Rule)
-					add(MenuLine.Action(tr("materials.menu.rename"), { close(); renaming = target }))
-					add(MenuLine.Action(tr("materials.menu.tags"), { close(); tagging = target }))
-					val allReference = items.isNotEmpty() && items.all { it.defaultReference }
-					add(MenuLine.Action(tr("materials.menu.defaultReference"), { close(); vm.markMaterialsReference(listOf(target), !allReference) },
-						enabled = items.isNotEmpty(), selected = allReference))
-					if (folder != null) {
-						add(MenuLine.Action(tr("materials.folder.new"), { close(); vm.createMaterialFolder(uniqueName(library, folder.id, tr("materials.folder.default")), folder.id) }))
-						add(MenuLine.Action(tr("materials.menu.importHere"), { importInto(folder.id) }))
-						add(MenuLine.Action(tr("materials.menu.importFolderHere"), { importFolderInto(folder.id) }))
-						add(MenuLine.Action(tr("materials.menu.exportPsd"), {
-							close()
-							NativeFilePicker.chooseSavePsdFile(window, folder.name)?.let { vm.exportMaterialFolder(folder.id, java.nio.file.Path.of(it)) }
-						}, enabled = items.isNotEmpty()))
-					}
-					val parent = item?.folderId ?: folder?.parentId
-					if (parent != null) add(MenuLine.Action(tr("materials.menu.moveUp"), { close(); vm.moveMaterials(listOf(target), library.folder(parent)?.parentId) }))
-					val totalUsageCount = items.sumOf { referenceGraph?.refCount(it.id) ?: (references[it.id.raw].orEmpty().size) }
-					add(MenuLine.Action(
-						label = if (totalUsageCount > 0) tr("materials.menu.deleteCascade") else tr("materials.menu.delete"),
-						run = { close(); requestDeleteEntry(target) },
-						enabled = true,
-						danger = true,
-						trailing = when {
-							users.isNotEmpty() -> tr("materials.references", users.size)
-							referenceCount > 0 -> tr("materials.menu.referenceUses", referenceCount)
-							totalUsageCount > 0 -> "$totalUsageCount"
-							else -> null
-						},
-					))
 				}
 			}
-		}.map { line ->
-			fun MenuLine.Action.available() = if (edits) copy(enabled = enabled && editable) else this
-			when (line) {
-				is MenuLine.Action -> line.available()
-				is MenuLine.Submenu -> line.copy(actions = line.actions.map { it.available() })
-				else -> line
+
+			if (topActions.isNotEmpty() || items.isNotEmpty()) {
+				PressMenu(expanded = true, press = menuAt, onDismissRequest = close) {
+					key(menuTarget, menuBackground, menuShown) {
+						CascadingContextMenu(items = items, topActions = topActions, width = 236.dp)
+					}
+				}
 			}
-		}
-		PressMenu(menuShown && lines.isNotEmpty(), menuAt, onDismissRequest = { menuShown = false }) {
-			key(menuTarget, menuBackground, menuShown) { MaterialMenuContent(lines) }
 		}
 
 		cascadeDeleteTarget?.let { (targetId, blockers) ->
@@ -771,37 +845,6 @@ internal fun MaterialsPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
 		}
 	}
 }
-
-/** The material menu uses the same cascade and gliding rows as the hierarchy and canvas. */
-@Composable
-internal fun MaterialMenuContent(lines: List<MenuLine>) {
-	var openIndex by remember { mutableStateOf<Int?>(null) }
-	val open = openIndex?.let { lines.getOrNull(it) as? MenuLine.Submenu }
-	MenuCascade {
-		GlidingColumn(Modifier.width(236.dp), lines.size,
-			highlights = { i -> lines[i] is MenuLine.Submenu || (lines[i] as? MenuLine.Action)?.enabled == true },
-			dangers = { i -> (lines[i] as? MenuLine.Action)?.danger == true },
-			onHover = { i -> if (lines[i] !is MenuLine.Submenu) openIndex = null }) { i ->
-			when (val line = lines[i]) {
-				is MenuLine.Section -> FloatingMenuSection(line.text)
-				MenuLine.Rule -> FloatingMenuDivider()
-				is MenuLine.Action -> MaterialMenuAction(line)
-				is MenuLine.Submenu -> FloatingMenuSubmenuRow(line.label, openIndex == i, { openIndex = i },
-					icon = { IconReferenceImage(it, 13.dp) })
-			}
-		}
-		MenuSecondLevel(openIndex?.toString()) {
-			val level = open ?: return@MenuSecondLevel
-			GlidingColumn(Modifier.width(236.dp), level.actions.size + 1, highlights = { i -> i > 0 && level.actions[i - 1].enabled }) { i ->
-				if (i == 0) FloatingMenuSection(level.label) else MaterialMenuAction(level.actions[i - 1])
-			}
-		}
-	}
-}
-
-@Composable
-private fun MaterialMenuAction(line: MenuLine.Action) =
-	FloatingMenuRow(line.label, line.run, enabled = line.enabled, trailing = line.trailing, selected = line.selected, danger = line.danger)
 
 private const val ROOT = "#root"
 

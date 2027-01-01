@@ -22,6 +22,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -36,9 +37,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
+import io.github.psd2live.ui.views.PressMenu
 import io.github.psd2live.ui.views.texture.FloatingMenuAction
 import io.github.psd2live.ui.views.texture.FloatingMenuActionStrip
 import io.github.psd2live.ui.views.texture.FloatingMenuDivider
+import io.github.psd2live.ui.views.texture.FloatingMenuRow
 import io.github.psd2live.ui.views.texture.FloatingMenuSection
 import io.github.psd2live.ui.views.texture.FloatingMenuSubmenuRow
 import io.github.psd2live.ui.views.texture.LocalMenuGlideHost
@@ -180,6 +183,39 @@ internal class ContextMenuBuilder {
         entries += ContextMenuItem.Row(highlight = highlight, danger = danger, content = content)
     }
 
+    /** Standard action row backed by [FloatingMenuRow] inside the unified [MenuGlide] shell. */
+    fun action(
+        label: String,
+        onClick: () -> Unit,
+        selected: Boolean = false,
+        enabled: Boolean = true,
+        hint: String? = null,
+        description: String? = null,
+        trailing: String? = null,
+        bar: Boolean = true,
+        danger: Boolean = false,
+        warning: Boolean = false,
+        icon: (@Composable (Color) -> Unit)? = null,
+        control: (@Composable () -> Unit)? = null,
+    ) {
+        entries += ContextMenuItem.Row(highlight = enabled, danger = danger) {
+            FloatingMenuRow(
+                label = label,
+                onClick = onClick,
+                selected = selected,
+                enabled = enabled,
+                hint = hint,
+                description = description,
+                trailing = trailing,
+                bar = bar,
+                danger = danger,
+                warning = warning,
+                icon = icon,
+                control = control,
+            )
+        }
+    }
+
     fun submenu(
         id: String,
         label: String,
@@ -209,18 +245,55 @@ internal class ContextMenuBuilder {
         entries += item
     }
 
-    fun build(): List<ContextMenuItem> = entries
+    /** Normalizes the list by stripping leading, trailing, and consecutive duplicate dividers. */
+    fun build(): List<ContextMenuItem> {
+        val result = ArrayList<ContextMenuItem>(entries.size)
+        for (item in entries) {
+            if (item is ContextMenuItem.Divider) {
+                if (result.isEmpty() || result.last() is ContextMenuItem.Divider) continue
+            }
+            result += item
+        }
+        while (result.isNotEmpty() && result.last() is ContextMenuItem.Divider) {
+            result.removeAt(result.lastIndex)
+        }
+        return result
+    }
 }
 
 internal fun contextMenuItems(block: ContextMenuBuilder.() -> Unit): List<ContextMenuItem> =
     ContextMenuBuilder().apply(block).build()
 
 /**
- * Unified cascading context menu shell shared across hierarchy menus (ArtMesh, Deformer, Reference).
+ * Standard right-click popup built on [PressMenu] + [CascadingContextMenu].
+ * Lazily constructs items only while [expanded] and suppresses opening when empty.
+ */
+@Composable
+internal fun ContextMenuPopup(
+    expanded: Boolean,
+    press: Offset = Offset.Zero,
+    onDismissRequest: () -> Unit,
+    topActions: List<FloatingMenuAction> = emptyList(),
+    width: Dp = 220.dp,
+    content: ContextMenuBuilder.() -> Unit,
+) {
+    if (!expanded) return
+    val items = contextMenuItems(content)
+    if (topActions.isEmpty() && items.isEmpty()) return
+    PressMenu(expanded = true, press = press, onDismissRequest = onDismissRequest) {
+        CascadingContextMenu(items = items, topActions = topActions, width = width)
+    }
+}
+
+/** Minimum number of fixed canonical quick actions required to display a top icon strip. */
+internal const val MIN_TOP_ACTION_STRIP_ITEMS = 4
+
+/**
+ * Unified cascading context menu shell shared across the entire app.
  *
- * - Runs the optional Windows-11-style top [topActions] strip and vertical [items] inside ONE [MenuGlide],
- *   so the single gliding highlight and staggered arrival motion flow seamlessly from the top icon tiles
- *   into the menu rows below (matching the canvas context menu).
+ * - Runs the optional Windows-11-style top [topActions] strip (only when at least [MIN_TOP_ACTION_STRIP_ITEMS]
+ *   canonical short-label actions are present) and vertical [items] inside ONE [MenuGlide], so the single
+ *   gliding highlight and staggered arrival motion flow seamlessly from the top icon tiles into the rows below.
  * - Aligns every [ContextMenuItem.Submenu]'s [MenuSecondLevel] popup flush with its hovered row and keeps
  *   second-level popups strictly non-focusable so hovering never steals focus or freezes the menu.
  */
@@ -230,14 +303,15 @@ internal fun CascadingContextMenu(
     topActions: List<FloatingMenuAction> = emptyList(),
     width: Dp = 248.dp,
 ) {
+    val effectiveTopActions = if (topActions.size >= MIN_TOP_ACTION_STRIP_ITEMS) topActions else emptyList()
     var openSubmenuId by remember { mutableStateOf<String?>(null) }
     val activeSubmenu = items.filterIsInstance<ContextMenuItem.Submenu>().firstOrNull { it.id == openSubmenuId }
 
     MenuCascade {
         MenuGlide(Modifier.width(width)) {
             Column(Modifier.width(width), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                if (topActions.isNotEmpty()) {
-                    FloatingMenuActionStrip(topActions, onHover = { openSubmenuId = null })
+                if (effectiveTopActions.isNotEmpty()) {
+                    FloatingMenuActionStrip(effectiveTopActions, onHover = { openSubmenuId = null })
                     FloatingMenuDivider()
                 }
                 RenderContextMenuItems(

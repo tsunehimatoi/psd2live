@@ -17,6 +17,7 @@ import io.github.psd2live.ui.components.IconCheck
 import io.github.psd2live.ui.components.IconCollapseBranch
 import io.github.psd2live.ui.components.IconContextualWarp
 import io.github.psd2live.ui.components.IconExpandBranch
+import io.github.psd2live.ui.components.IconEye
 import io.github.psd2live.ui.components.IconRotationDeformer
 import io.github.psd2live.ui.components.IconSelectionBounds
 import io.github.psd2live.ui.components.IconTrash
@@ -64,6 +65,7 @@ internal fun DeformerMenu(
 	val singleSimpleDelete = deleteRows.size == 1 && !hasChildren && chainIds.size == 1
 
 	val topActions = if (modifierOwner != null) emptyList() else buildList {
+		val visible = state.isDeformerVisible(deformer.id.raw, deformer.isVisible)
 		add(
 			FloatingMenuAction(
 				label = tr("objectOps.cut"),
@@ -89,6 +91,16 @@ internal fun DeformerMenu(
 				enabled = canPaste,
 				icon = { tint -> GridIcon(Modifier.size(13.dp), tint) { pasteBoard() } },
 				onClick = { close(); viewModel.pasteObjects(parent = self) },
+			),
+		)
+		add(
+			FloatingMenuAction(
+				label = tr(if (visible) "canvas.hierarchy.action.hide" else "canvas.hierarchy.action.show"),
+				tooltip = tr(if (visible) "canvas.hierarchy.action.hide" else "canvas.hierarchy.action.show"),
+				enabled = true,
+				active = !visible,
+				icon = { tint -> IconEye(visible, Modifier.size(13.dp), tint) },
+				onClick = { close(); viewModel.setDeformerVisibility(deformer.id.raw, !visible) },
 			),
 		)
 		if (singleSimpleDelete) {

@@ -54,8 +54,10 @@ import io.github.psd2live.ui.components.AppMenuItem
 import io.github.psd2live.ui.components.CheckerboardBackground
 import io.github.psd2live.ui.components.GridIcon
 import io.github.psd2live.ui.components.IconChevron
+import io.github.psd2live.ui.components.IconReset
 import io.github.psd2live.ui.components.copySheets
 import io.github.psd2live.ui.components.trashCan
+import io.github.psd2live.ui.views.tooloptions.ContextMenuPopup
 import io.github.psd2live.ui.state.*
 import io.github.psd2live.ui.theme.LocalToolColors
 import io.github.psd2live.ui.theme.ToolColors
@@ -715,7 +717,7 @@ private fun LogColumnHeader(
 	val cellWidths = remember { mutableStateMapOf<LogColumn, Int>() }
 	var dragging by remember { mutableStateOf<LogColumn?>(null) }
 	var dragOffset by remember { mutableStateOf(0f) }
-	var menuAt by remember { mutableStateOf<IntOffset?>(null) }
+	var menuAt by remember { mutableStateOf<Offset?>(null) }
 
 	Box(
 		modifier = Modifier
@@ -731,8 +733,7 @@ private fun LogColumnHeader(
 					while (true) {
 						val event = awaitPointerEvent()
 						if (event.type == PointerEventType.Press && event.buttons.isSecondaryPressed) {
-							val position = event.changes.first().position
-							menuAt = IntOffset(position.x.toInt(), position.y.toInt())
+							menuAt = event.changes.first().position
 						}
 					}
 				}
@@ -838,22 +839,25 @@ private fun LogColumnHeader(
 		}
 
 		menuAt?.let { position ->
-			Popup(
-				alignment = Alignment.TopStart,
-				offset = position,
+			val columnEntries = LogColumn.entries.filter { it != LogColumn.MESSAGE }.map { it to it.title() }
+			ContextMenuPopup(
+				expanded = true,
+				press = position,
 				onDismissRequest = { menuAt = null },
-				properties = PopupProperties(focusable = true),
+				width = 188.dp,
 			) {
-				AppMenuPanel(Modifier.widthIn(min = 140.dp, max = 220.dp)) {
-					for (column in LogColumn.entries.filter { it != LogColumn.MESSAGE }) {
-						AppMenuItem(
-							text = column.title(),
-							isChecked = column !in layout.hidden,
-							onClick = { change(layout.toggled(column)); commit() },
-						)
-					}
-					AppMenuItem(
-						text = tr("log.dock.column.reset"),
+				for ((column, title) in columnEntries) {
+					action(
+						label = title,
+						selected = column !in layout.hidden,
+						onClick = { change(layout.toggled(column)); commit() },
+					)
+				}
+				if (layout != LogColumnLayout()) {
+					divider()
+					action(
+						label = tr("log.dock.column.reset"),
+						icon = { IconReset(Modifier.size(12.dp), it) },
 						onClick = {
 							change(LogColumnLayout())
 							commit()

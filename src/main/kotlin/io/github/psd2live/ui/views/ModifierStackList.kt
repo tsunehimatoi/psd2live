@@ -38,10 +38,7 @@ import io.github.psd2live.ui.state.ModifierOrderRowMeta
 import io.github.psd2live.ui.state.PSD2LiveViewModel
 import io.github.psd2live.ui.theme.*
 import kotlinx.serialization.json.*
-import io.github.psd2live.ui.views.texture.FloatingMenuDivider
-import io.github.psd2live.ui.views.texture.FloatingMenuRow
-import io.github.psd2live.ui.views.texture.FloatingMenuSection
-import io.github.psd2live.ui.views.texture.MenuGlide
+import io.github.psd2live.ui.views.tooloptions.ContextMenuPopup
 import io.github.psd2live.rig.model.ParameterGroupId
 import io.github.psd2live.rig.model.ParameterNode
 
@@ -721,102 +718,108 @@ internal fun ModifierStackList(stack: RigModifierStack, reports: Map<String, Jso
                                 val stageTarget = if (isAuthorStage) "modifier:${instance.id}" else "after:${instance.id}"
                                 val canRestore = status == "missing_plugin" && upgrade != null
                                 val canUpgrade = upgrade != null && !canRestore
-                                PressMenu(expanded = true, press = menuOffset, onDismissRequest = { menu = null }) {
-                                    MenuGlide(Modifier.width(IntrinsicSize.Max).widthIn(min = 196.dp)) {
-                                        Column(Modifier.width(IntrinsicSize.Max).widthIn(min = 196.dp)) {
-                                            FloatingMenuSection(tr("modifier.menu.section.stage"))
-                                            FloatingMenuRow(
-                                                label = tr(if (isEditingStage) "modifier.stage.returnFinal" else "modifier.menu.editHere"),
-                                                onClick = {
-                                                    menu = null
-                                                    vm.changeGeometryEditStage(if (isEditingStage) "final" else stageTarget)
-                                                },
-                                                selected = isEditingStage,
-                                                bar = false,
-                                                enabled = (canSwitchStage || isEditingStage) && status == "active",
-                                                icon = { tint -> IconStageCursor(active = isEditingStage, modifier = Modifier.size(12.dp), tint = if (isEditingStage) colors.accent else tint) },
-                                            )
-                                            FloatingMenuRow(
-                                                label = tr("modifier.authorEdits.insertBelow"),
-                                                onClick = { menu = null; onInsertManualAfter(entry.orderNumber) },
-                                                enabled = enabled,
-                                                icon = { tint -> IconManualEdits(modifier = Modifier.size(12.dp), tint = tint) },
-                                            )
-                                            if (hasLegacyOverrides) {
-                                                FloatingMenuRow(
-                                                    label = tr("modifier.overrides.extract"),
-                                                    onClick = { menu = null; onExtractOverrides(instance.id) },
-                                                    enabled = enabled,
-                                                    warning = hasOrphanedOverride || hasConflictOverride,
-                                                    trailing = tr("modifier.overrides.countShort", overrideCount),
-                                                    icon = { tint -> IconManualEdits(modifier = Modifier.size(12.dp), tint = tint) },
-                                                )
-                                            }
-                                            if (!ordering) {
-                                                FloatingMenuRow(
-                                                    label = tr("modifier.menu.locateInOrder"),
-                                                    onClick = { menu = null; onLocateInOrder(instance.id) },
-                                                    enabled = enabled,
-                                                    trailing = "#${entry.orderNumber}",
-                                                    icon = { tint -> IconFlowDirection(upstream = false, modifier = Modifier.size(11.dp), tint = tint) },
-                                                )
-                                            }
-                                            FloatingMenuDivider()
-                                            if (canRestore) {
-                                                FloatingMenuRow(
-                                                    label = tr("modifier.recovery.restoreCurrent"),
-                                                    onClick = { menu = null; vm.upgradeModifier(instance.id) },
-                                                    enabled = enabled,
-                                                    warning = true,
-                                                    icon = { tint -> IconReset(modifier = Modifier.size(11.dp), tint = tint) },
-                                                )
-                                            }
-                                            if (canUpgrade) {
-                                                FloatingMenuRow(
-                                                    label = tr("modifier.upgrade.action"),
-                                                    onClick = { menu = null; vm.upgradeModifier(instance.id) },
-                                                    enabled = enabled,
-                                                    trailing = "v${upgrade.latestRef.version}",
-                                                    icon = { tint -> IconReset(modifier = Modifier.size(11.dp), tint = tint) },
-                                                )
-                                            }
-                                            FloatingMenuRow(
-                                                label = tr(if (isApplied) "modifier.apply.mergeToBase" else "modifier.apply.menu"),
-                                                onClick = { menu = null; onRequestApply(instance.id) },
-                                                enabled = enabled && (isApplied || instance.enabled),
-                                                icon = { tint -> IconCheck(modifier = Modifier.size(11.dp), tint = tint) },
-                                            )
-                                            FloatingMenuRow(
-                                                label = tr("modifier.menu.inspectFlow"),
-                                                onClick = { menu = null; onInspectContract(instance.id) },
-                                                enabled = true,
-                                                icon = { tint -> IconInfo(modifier = Modifier.size(11.dp), tint = tint) },
-                                            )
-                                            if (!isLocked) {
-                                                FloatingMenuDivider()
-                                                FloatingMenuRow(
-                                                    label = tr(if (instance.enabled) "modifier.disable" else "modifier.enable"),
-                                                    onClick = {
-                                                        menu = null
-                                                        vm.editModifier("modifier_enable", buildJsonObject {
-                                                            put("id", instance.id); put("enabled", !instance.enabled)
-                                                        })
-                                                    },
-                                                    enabled = enabled,
-                                                    icon = { tint -> IconEye(visible = !instance.enabled, modifier = Modifier.size(12.dp), tint = tint) },
-                                                )
-                                                FloatingMenuRow(
-                                                    label = tr("modifier.remove"),
-                                                    onClick = {
-                                                        menu = null
-                                                        vm.editModifier("modifier_remove", buildJsonObject { put("id", instance.id) })
-                                                    },
-                                                    enabled = enabled,
-                                                    danger = true,
-                                                    icon = { tint -> IconTrash(modifier = Modifier.size(12.dp), tint = tint) },
-                                                )
-                                            }
-                                        }
+                                val canEditHere = (canSwitchStage || isEditingStage) && status == "active"
+                                val canApply = isApplied || instance.enabled
+
+                                ContextMenuPopup(
+                                    expanded = true,
+                                    press = menuOffset,
+                                    onDismissRequest = { menu = null },
+                                    width = 236.dp,
+                                ) {
+                                    section(entry.name)
+                                    if (canEditHere) {
+                                        action(
+                                            label = tr(if (isEditingStage) "modifier.stage.returnFinal" else "modifier.menu.editHere"),
+                                            selected = isEditingStage,
+                                            bar = false,
+                                            icon = { tint -> IconStageCursor(active = isEditingStage, modifier = Modifier.size(12.dp), tint = if (isEditingStage) colors.accent else tint) },
+                                            onClick = {
+                                                menu = null
+                                                vm.changeGeometryEditStage(if (isEditingStage) "final" else stageTarget)
+                                            },
+                                        )
+                                    }
+                                    action(
+                                        label = tr("modifier.authorEdits.insertBelow"),
+                                        enabled = enabled,
+                                        icon = { tint -> IconManualEdits(modifier = Modifier.size(12.dp), tint = tint) },
+                                        onClick = { menu = null; onInsertManualAfter(entry.orderNumber) },
+                                    )
+                                    if (hasLegacyOverrides) {
+                                        action(
+                                            label = tr("modifier.overrides.extract"),
+                                            enabled = enabled,
+                                            warning = hasOrphanedOverride || hasConflictOverride,
+                                            trailing = tr("modifier.overrides.countShort", overrideCount),
+                                            icon = { tint -> IconManualEdits(modifier = Modifier.size(12.dp), tint = tint) },
+                                            onClick = { menu = null; onExtractOverrides(instance.id) },
+                                        )
+                                    }
+                                    if (!ordering) {
+                                        action(
+                                            label = tr("modifier.menu.locateInOrder"),
+                                            enabled = enabled,
+                                            trailing = "#${entry.orderNumber}",
+                                            icon = { tint -> IconFlowDirection(upstream = false, modifier = Modifier.size(11.dp), tint = tint) },
+                                            onClick = { menu = null; onLocateInOrder(instance.id) },
+                                        )
+                                    }
+                                    divider()
+                                    if (canRestore) {
+                                        action(
+                                            label = tr("modifier.recovery.restoreCurrent"),
+                                            enabled = enabled,
+                                            warning = true,
+                                            icon = { tint -> IconReset(modifier = Modifier.size(11.dp), tint = tint) },
+                                            onClick = { menu = null; vm.upgradeModifier(instance.id) },
+                                        )
+                                    }
+                                    if (canUpgrade) {
+                                        action(
+                                            label = tr("modifier.upgrade.action"),
+                                            enabled = enabled,
+                                            trailing = "v${upgrade.latestRef.version}",
+                                            icon = { tint -> IconReset(modifier = Modifier.size(11.dp), tint = tint) },
+                                            onClick = { menu = null; vm.upgradeModifier(instance.id) },
+                                        )
+                                    }
+                                    if (canApply) {
+                                        action(
+                                            label = tr(if (isApplied) "modifier.apply.mergeToBase" else "modifier.apply.menu"),
+                                            enabled = enabled,
+                                            icon = { tint -> IconCheck(modifier = Modifier.size(11.dp), tint = tint) },
+                                            onClick = { menu = null; onRequestApply(instance.id) },
+                                        )
+                                    }
+                                    action(
+                                        label = tr("modifier.menu.inspectFlow"),
+                                        icon = { tint -> IconInfo(modifier = Modifier.size(11.dp), tint = tint) },
+                                        onClick = { menu = null; onInspectContract(instance.id) },
+                                    )
+                                    if (!isLocked) {
+                                        divider()
+                                        action(
+                                            label = tr(if (instance.enabled) "modifier.disable" else "modifier.enable"),
+                                            enabled = enabled,
+                                            icon = { tint -> IconEye(visible = !instance.enabled, modifier = Modifier.size(12.dp), tint = tint) },
+                                            onClick = {
+                                                menu = null
+                                                vm.editModifier("modifier_enable", buildJsonObject {
+                                                    put("id", instance.id); put("enabled", !instance.enabled)
+                                                })
+                                            },
+                                        )
+                                        action(
+                                            label = tr("modifier.remove"),
+                                            enabled = enabled,
+                                            danger = true,
+                                            icon = { tint -> IconTrash(modifier = Modifier.size(12.dp), tint = tint) },
+                                            onClick = {
+                                                menu = null
+                                                vm.editModifier("modifier_remove", buildJsonObject { put("id", instance.id) })
+                                            },
+                                        )
                                     }
                                 }
                             }

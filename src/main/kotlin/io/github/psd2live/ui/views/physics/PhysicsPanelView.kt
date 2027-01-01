@@ -55,7 +55,12 @@ import io.github.psd2live.ui.components.CompactCheckbox
 import io.github.psd2live.ui.components.CompactMenuDivider
 import io.github.psd2live.ui.components.CompactMenuItem
 import io.github.psd2live.ui.components.IconAdd
+import io.github.psd2live.ui.components.IconManualEdits
+import io.github.psd2live.ui.components.IconReset
+import io.github.psd2live.ui.components.IconTrash
 import io.github.psd2live.ui.components.TreeContextMenu
+import io.github.psd2live.ui.views.tooloptions.ContextMenuBuilder
+import io.github.psd2live.ui.views.tooloptions.ContextMenuPopup
 import io.github.psd2live.ui.state.PSD2LiveState
 import io.github.psd2live.ui.state.PSD2LiveViewModel
 import io.github.psd2live.ui.state.previewPanelState
@@ -245,8 +250,7 @@ private fun NewPhysicsMenu(
 }
 
 /** What can be done to one group, shared by its row's right-click menu and the editor's title. */
-@Composable
-internal fun ColumnScope.PhysicsGroupMenuItems(
+internal fun ContextMenuBuilder.addPhysicsGroupMenuItems(
 	viewModel: PSD2LiveViewModel,
 	state: PSD2LiveState,
 	group: PhysicsGroup,
@@ -257,17 +261,38 @@ internal fun ColumnScope.PhysicsGroupMenuItems(
 ) {
 	val swing = if (group.origin == PhysicsOrigin.SWING) PhysicsGenerator.swingOf(group.id, state.rigEdits.swingEdits) else null
 	val reorderable = groups.filter { it.origin != PhysicsOrigin.MODIFIER }
-    val index = reorderable.indexOfFirst { it.id == group.id }
-	if (onRename != null && group.origin != PhysicsOrigin.MODIFIER) CompactMenuItem(tr("physics.rename"), { dismiss(); onRename() })
-	CompactMenuItem(tr("physics.duplicate"), { dismiss(); viewModel.createPhysicsGroup(group.setting, onSelect) }, enabled = group.origin != PhysicsOrigin.MODIFIER)
-	if (swing != null) CompactMenuItem(tr("physics.openSwing"), { dismiss(); viewModel.beginSwing(swing.targets) })
-	CompactMenuDivider()
-	CompactMenuItem(tr("physics.moveUp"), { dismiss(); viewModel.movePhysicsGroup(group.id, -1) }, enabled = index > 0)
-	CompactMenuItem(tr("physics.moveDown"), { dismiss(); viewModel.movePhysicsGroup(group.id, 1) }, enabled = index in 0 until reorderable.size - 1)
-	CompactMenuDivider()
-	CompactMenuItem(tr("physics.resetDefaults"), { dismiss(); viewModel.removePhysicsGroup(group.id) }, enabled = group.overridden)
-	CompactMenuItem(tr("physics.delete"), { dismiss(); viewModel.removePhysicsGroup(group.id) },
-		enabled = group.origin == PhysicsOrigin.CUSTOM, danger = true)
+	val index = reorderable.indexOfFirst { it.id == group.id }
+	val canRename = onRename != null && group.origin != PhysicsOrigin.MODIFIER
+	val canDuplicate = group.origin != PhysicsOrigin.MODIFIER
+	val canMoveUp = index > 0
+	val canMoveDown = index in 0 until reorderable.size - 1
+	val canDelete = group.origin == PhysicsOrigin.CUSTOM
+	if (!canRename && !canDuplicate && swing == null && !canMoveUp && !canMoveDown && !group.overridden && !canDelete) return
+
+	section(group.setting.name)
+	if (canRename) {
+		action(tr("physics.rename"), icon = { IconManualEdits(Modifier.size(12.dp), it) }, onClick = { dismiss(); onRename!!() })
+	}
+	if (canDuplicate) {
+		action(tr("physics.duplicate"), onClick = { dismiss(); viewModel.createPhysicsGroup(group.setting, onSelect) })
+	}
+	if (swing != null) {
+		action(tr("physics.openSwing"), onClick = { dismiss(); viewModel.beginSwing(swing.targets) })
+	}
+	if (canMoveUp || canMoveDown) {
+		divider()
+		if (canMoveUp) action(tr("physics.moveUp"), onClick = { dismiss(); viewModel.movePhysicsGroup(group.id, -1) })
+		if (canMoveDown) action(tr("physics.moveDown"), onClick = { dismiss(); viewModel.movePhysicsGroup(group.id, 1) })
+	}
+	if (group.overridden || canDelete) {
+		divider()
+		if (group.overridden) {
+			action(tr("physics.resetDefaults"), icon = { IconReset(Modifier.size(12.dp), it) }, onClick = { dismiss(); viewModel.removePhysicsGroup(group.id) })
+		}
+		if (canDelete) {
+			action(tr("physics.delete"), danger = true, icon = { IconTrash(Modifier.size(12.dp), it) }, onClick = { dismiss(); viewModel.removePhysicsGroup(group.id) })
+		}
+	}
 }
 
 @Composable
@@ -367,8 +392,13 @@ private fun PhysicsGroupRow(
 			}
 			OriginBadge(group.origin)
 		}
-		TreeContextMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }, clickOffset = menuOffset, minWidth = 160.dp) {
-			PhysicsGroupMenuItems(viewModel, state, group, groups, onSelect, onRename = null) { menuOpen = false }
+		ContextMenuPopup(
+			expanded = menuOpen,
+			press = menuOffset,
+			onDismissRequest = { menuOpen = false },
+			width = 212.dp,
+		) {
+			addPhysicsGroupMenuItems(viewModel, state, group, groups, onSelect, onRename = null) { menuOpen = false }
 		}
 	}
 }

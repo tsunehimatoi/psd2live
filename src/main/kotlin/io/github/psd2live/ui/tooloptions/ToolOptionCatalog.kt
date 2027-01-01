@@ -17,6 +17,7 @@ import io.github.psd2live.ui.SELECTION_TOOLS
 import io.github.psd2live.ui.SkeletonEditSubTool
 import io.github.psd2live.ui.SkeletonPoseSubTool
 import io.github.psd2live.ui.WeightPaintMode
+import io.github.psd2live.ui.state.HierarchyModifierOwnership
 import io.github.psd2live.ui.state.referenceConversion
 
 /*
@@ -312,10 +313,19 @@ internal fun toolOptions(editor: CanvasEditor): List<ToolOption> = buildList {
         else -> Unit
     }
     when (editor.hierarchyMode) {
-        EditHierarchyMode.SELECT, EditHierarchyMode.DEFORM -> {
-            addPointModes(editor)
+        EditHierarchyMode.SELECT -> {
             addRigMenuActions(editor)
+            val target = editor.selectionTarget()
+            if (target != null) {
+                add(GEOMETRY_EDIT_STAGE)
+                add(DEFORMATION_KEY_POLICY)
+                add(GEOMETRY_CORRECTION_MODE)
+                addKeyformTools(editor)
+                addKeyformMirror()
+            }
+            addSelectionActions(objectMode = true, mesh = false)
         }
+        EditHierarchyMode.DEFORM -> addPointModes(editor)
         EditHierarchyMode.EDIT -> addPointModes(editor)
         EditHierarchyMode.SIMULATE -> addSimulate(editor)
         EditHierarchyMode.SKELETON -> addSkeleton(editor)
@@ -323,8 +333,27 @@ internal fun toolOptions(editor: CanvasEditor): List<ToolOption> = buildList {
     }
 }
 
-/** The options of [toolOptions] the context menu shows. */
-internal fun menuOptions(editor: CanvasEditor): List<ToolOption> = toolOptions(editor).filter { it.place.menu }.trimSections()
+/**
+ * The options of [toolOptions] the canvas context menu shows:
+ * - Excludes all persistent tool settings ([SliderOption], [ToggleOption], [ChoiceOption]) because
+ *   those already live in the top mode bar, bottom tool options bar, or left toolbar; the canvas
+ *   right-click menu is reserved strictly for contextual commands and submenus.
+ * - Filters out [ActionOption]s whose precondition (`enabled(editor)`) is currently false.
+ * - Keeps only menu-scoped (`OptionPlace.MENU`) non-blank [NoteOption]s and drops any [SectionOption]
+ *   left empty after filtering.
+ */
+internal fun menuOptions(editor: CanvasEditor): List<ToolOption> =
+    toolOptions(editor)
+        .filter { option ->
+            if (!option.place.menu) return@filter false
+            when (option) {
+                is SliderOption, is ToggleOption, is ChoiceOption<*> -> false
+                is ActionOption -> option.enabled(editor)
+                is NoteOption -> option.place == OptionPlace.MENU && !option.text(editor).isNullOrBlank()
+                else -> true
+            }
+        }
+        .trimSections()
 
 /** The options of [toolOptions] the mode bar shows at the top. */
 internal fun topOptions(editor: CanvasEditor): List<ToolOption> = toolOptions(editor).filter { it.place.top }
@@ -463,9 +492,31 @@ private fun MutableList<ToolOption>.addGlue(editor: CanvasEditor) {
  */
 /** Unified Rig mode context-menu actions for the selected layer or deformer (layer ops + Create submenu). */
 private fun MutableList<ToolOption>.addRigMenuActions(editor: CanvasEditor) {
-    val target = editor.selectionTarget()
-    if (target?.kind == "mesh") addLayerActions(editor, editor.targetLayerId(target), target.id)
-    if (target?.kind == "mesh" || target?.kind == "warp") {
+    val target = editor.selectionTarget() ?: return
+    val ownership = editor.state.previewModel?.let { HierarchyModifierOwnership.build(it) } ?: HierarchyModifierOwnership.Empty
+    val modifierOwner = when (target.kind) {
+        "warp", "rotation" -> ownership.ownerOfDeformer(target.id)
+        "mesh" -> ownership.ownerOfMesh(target.id)
+        else -> null
+    }
+    if (modifierOwner != null) {
+        add(NoteOption("object.modifierGenerated", { tr("canvas.hierarchy.modifierGenerated", modifierOwner.displayName) }, warning = { true }, place = OptionPlace.MENU))
+        val instanceId = modifierOwner.instanceId
+        if (instanceId != null) {
+            add(ActionOption(
+                id = "object.applyModifier",
+                labelKey = "canvas.hierarchy.applyModifierAction",
+                enabled = { it.editable },
+                run = { it.viewModel.applyModifierPrefix(instanceId) },
+                icon = OptionIcon.CONFIRM,
+                labelArgs = { listOf(modifierOwner.displayName) },
+                place = OptionPlace.MENU,
+            ))
+        }
+        return
+    }
+    if (target.kind == "mesh") addLayerActions(editor, editor.targetLayerId(target), target.id)
+    if (target.kind == "mesh" || target.kind == "warp") {
         add(SectionOption("object.create", "editor.toolbar.create", OptionPlace.MENU, submenu = true, icon = OptionIcon.CREATE, alwaysFolds = true))
         if (target.kind == "mesh") {
             add(createAction("object.createWarp", "editor.createWarp", OptionIcon.WARP, CreatePlacementKind.WARP, CreateRelation.AS_PARENT))
@@ -688,7 +739,7 @@ private fun MutableList<ToolOption>.addPointModes(editor: CanvasEditor) {
         addKeyformMirror()
     }
     if (editor.tool in SELECTION_TOOLS || editor.tool == CanvasTool.TRANSFORM || (editor.tool == CanvasTool.MESH_POINT && !editor.knifing))
-        addSelectionActions(objectMode = false, mesh = mesh)
+        addSelectionActions(objectMode = editor.objectMode, mesh = mesh && !editor.objectMode)
 }
 
 /**
@@ -987,8 +1038,8 @@ private fun MutableList<ToolOption>.addPaint(editor: CanvasEditor) {
         }
         else -> Unit
     }
-    // The selection's commands, as Photoshop's Select menu has them; every tool lands through the selection.
-    add(SectionOption("paint.selection", "editor.paintSelect.section", OptionPlace.MENU))
+    // The selection's commands folded into one submenu so the Paint context menu stays compact.
+    add(SectionOption("paint.selection", "editor.paintSelect.section", OptionPlace.MENU, submenu = true, icon = OptionIcon.SELECTION, alwaysFolds = true))
     val session: (CanvasEditor) -> Boolean = { it.paintSession != null }
     add(ActionOption("paint.selectAll", "shortcut.selectAll", session, { it.selectAllPaint() }, OptionIcon.SELECT_ALL, place = OptionPlace.MENU))
     add(ActionOption("paint.deselect", "editor.paintSelect.deselect", { it.paintHasSelection }, { it.deselectPaint() }, OptionIcon.DESELECT,

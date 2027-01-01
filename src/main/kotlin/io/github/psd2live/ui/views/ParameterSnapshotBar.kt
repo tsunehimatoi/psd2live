@@ -50,12 +50,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.components.CompactIconButton
-import io.github.psd2live.ui.components.CompactMenuDivider
-import io.github.psd2live.ui.components.CompactMenuItem
 import io.github.psd2live.ui.components.CompactTextField
 import io.github.psd2live.ui.components.IconAdd
+import io.github.psd2live.ui.components.IconManualEdits
 import io.github.psd2live.ui.components.IconSnapshot
-import io.github.psd2live.ui.components.TreeContextMenu
+import io.github.psd2live.ui.components.IconTrash
+import io.github.psd2live.ui.views.tooloptions.ContextMenuPopup
 import io.github.psd2live.ui.state.PSD2LiveState
 import io.github.psd2live.ui.state.PSD2LiveViewModel
 import io.github.psd2live.project.ParameterSnapshot
@@ -226,26 +226,31 @@ private fun ParameterSnapshotChip(
 				}
 			}
 		}
-		TreeContextMenu(
+		ContextMenuPopup(
 			expanded = menuOpen,
+			press = menuOffset,
 			onDismissRequest = { menuOpen = false },
-			clickOffset = menuOffset,
-			minWidth = 160.dp,
+			width = 184.dp,
 		) {
-			CompactMenuItem(
-				text = tr("parameters.snapshotOverwrite"),
-				onClick = { menuOpen = false; onOverwrite() },
-				enabled = enabled,
-			)
-			CompactMenuItem(
-				text = tr("parameters.snapshotRename"),
+			section(snapshot.name)
+			if (enabled) {
+				action(
+					label = tr("parameters.snapshotOverwrite"),
+					icon = { IconSnapshot(Modifier.size(12.dp), it) },
+					onClick = { menuOpen = false; onOverwrite() },
+				)
+			}
+			action(
+				label = tr("parameters.snapshotRename"),
+				icon = { IconManualEdits(Modifier.size(12.dp), it) },
 				onClick = { menuOpen = false; onStartRename() },
 			)
-			CompactMenuDivider()
-			CompactMenuItem(
-				text = tr("parameters.snapshotDelete"),
-				onClick = { menuOpen = false; onDelete() },
+			divider()
+			action(
+				label = tr("parameters.snapshotDelete"),
 				danger = true,
+				icon = { IconTrash(Modifier.size(12.dp), it) },
+				onClick = { menuOpen = false; onDelete() },
 			)
 		}
 	}

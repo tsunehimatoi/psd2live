@@ -309,7 +309,6 @@ internal fun ReferenceMenu(row: ReferenceRow, state: PSD2LiveState, viewModel: P
 	val image = row.target as? ReferenceTarget.Image
 	val layer = row.target as? ReferenceTarget.Layer
 	val puppet = state.previewModel?.rig?.puppet
-	var opacity by remember(row.target, row.opacity) { mutableStateOf(row.opacity ?: 1f) }
 	val editable = !state.isBusy && !state.workspaceEditBusy && !state.editorDraftBusy
 	fun act(command: () -> Unit) = invokeMenuAction(close, onAction, action = command)
 
@@ -321,28 +320,37 @@ internal fun ReferenceMenu(row: ReferenceRow, state: PSD2LiveState, viewModel: P
 				row { ReferenceConversionMenuRow(layer.layerId, state, viewModel, close, onAction) }
 			}
 		}
-		for (mode in ReferenceMode.entries) {
-			row(highlight = editable) {
-				FloatingMenuRow(tr(mode.labelKey), { act { if (mode != row.mode) viewModel.setReferenceMode(row.target, mode) } },
-					selected = mode == row.mode, enabled = editable, trailing = tr(if (mode.inModel) "references.inModel" else "references.notInModel"))
+		submenu(
+			id = "mode",
+			label = tr("references.mode"),
+			trailing = tr(row.mode.labelKey),
+			enabled = editable,
+			submenuWidth = 216.dp,
+		) {
+			section(tr("references.mode"))
+			for (mode in ReferenceMode.entries) {
+				action(
+					label = tr(mode.labelKey),
+					selected = mode == row.mode,
+					enabled = editable,
+					trailing = tr(if (mode.inModel) "references.inModel" else "references.notInModel"),
+					onClick = { act { if (mode != row.mode) viewModel.setReferenceMode(row.target, mode) } },
+				)
 			}
 		}
-		row(highlight = editable) {
-			FloatingMenuRow(tr(if (row.visible) "references.hide" else "references.show"), { act { viewModel.setReferenceVisible(row.target, !row.visible) } },
-				enabled = editable, icon = { IconEye(row.visible, Modifier.size(12.dp), it) })
-		}
-		if (row.opacity != null) {
-			row(highlight = false) {
-				FloatingMenuSlider(tr("references.opacity"), opacity, { opacity = it; viewModel.previewReferenceOpacity(row.target, it) },
-					0f..1f, "${(opacity * 100).roundToInt()}%", enabled = editable,
-					onValueChangeFinished = { viewModel.commitReferenceOpacity(row.target, opacity) })
-			}
-		}
+		action(
+			label = tr(if (row.visible) "references.hide" else "references.show"),
+			enabled = editable,
+			icon = { IconEye(row.visible, Modifier.size(12.dp), it) },
+			onClick = { act { viewModel.setReferenceVisible(row.target, !row.visible) } },
+		)
 		if (image != null) {
-			row(highlight = editable) {
-				FloatingMenuRow(tr(if (row.locked) "references.unlock" else "references.lock"), { act { viewModel.editReference(image.id) { put("locked", !row.locked) } } },
-					enabled = editable, icon = { IconLock(row.locked, Modifier.size(12.dp), it) })
-			}
+			action(
+				label = tr(if (row.locked) "references.unlock" else "references.lock"),
+				enabled = editable,
+				icon = { IconLock(row.locked, Modifier.size(12.dp), it) },
+				onClick = { act { viewModel.editReference(image.id) { put("locked", !row.locked) } } },
+			)
 		}
 		if (puppet != null && puppet.parameters.isNotEmpty()) {
 			val points = row.target.pin(state)
@@ -356,17 +364,18 @@ internal fun ReferenceMenu(row: ReferenceRow, state: PSD2LiveState, viewModel: P
 					ReferencePinPanel(puppet, state.parameterValues, points, enabled = editable && state.analysis != null) { viewModel.toggleReferencePoint(row.target, it) }
 				}
 				if (points.isNotEmpty()) {
-					row(highlight = editable) {
-						FloatingMenuRow(tr("layers.pin.clear"), { viewModel.setReferencePin(row.target, emptyList()) }, enabled = editable)
-					}
+					action(tr("layers.pin.clear"), enabled = editable, onClick = { viewModel.setReferencePin(row.target, emptyList()) })
 				}
 			}
 		}
 		divider()
-		row(highlight = editable, danger = true) {
-			FloatingMenuRow(tr("references.remove"), { act { viewModel.removeReference(row.target) } }, enabled = editable,
-				danger = true, icon = { IconTrash(Modifier.size(12.dp), it) })
-		}
+		action(
+			label = tr("references.remove"),
+			enabled = editable,
+			danger = true,
+			icon = { IconTrash(Modifier.size(12.dp), it) },
+			onClick = { act { viewModel.removeReference(row.target) } },
+		)
 	}
 
 	CascadingContextMenu(items = items, width = 236.dp)

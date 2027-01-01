@@ -79,6 +79,8 @@ import io.github.psd2live.ui.components.AppMenuItem
 import io.github.psd2live.ui.components.AppMenuSeparator
 import io.github.psd2live.ui.components.IconClose
 import io.github.psd2live.ui.components.IconFolder
+import io.github.psd2live.ui.components.IconManualEdits
+import io.github.psd2live.ui.views.tooloptions.ContextMenuPopup
 import io.github.psd2live.ui.state.AppPage
 import io.github.psd2live.ui.state.CanvasMode
 import io.github.psd2live.ui.state.pageOfModule
@@ -684,24 +686,23 @@ private fun WorkspaceChip(
 			}
 		}
 
-		TabStripDropdown(expanded = showMenu, onDismissRequest = { showMenu = false }) {
-			WorkspaceContextMenuContent(
-				title = workspace.displayName(),
-				canClose = canClose,
-				canCloseTrailing = canCloseRight,
-				closeTrailingLabelKey = "workspace.closeRight",
-				onDismiss = { showMenu = false },
-				onRename = {
-					onSelect()
-					draft = workspace.displayName()
-					renaming = true
-				},
-				onDuplicate = onDuplicate,
-				onClose = onClose,
-				onCloseOthers = onCloseOthers,
-				onCloseTrailing = onCloseRight,
-			)
-		}
+		WorkspaceContextMenuPopup(
+			expanded = showMenu,
+			title = workspace.displayName(),
+			canClose = canClose,
+			canCloseTrailing = canCloseRight,
+			closeTrailingLabelKey = "workspace.closeRight",
+			onDismiss = { showMenu = false },
+			onRename = {
+				onSelect()
+				draft = workspace.displayName()
+				renaming = true
+			},
+			onDuplicate = onDuplicate,
+			onClose = onClose,
+			onCloseOthers = onCloseOthers,
+			onCloseTrailing = onCloseRight,
+		)
 	}
 }
 
@@ -815,7 +816,8 @@ internal fun WindowModulesMenuContent(
 }
 
 @Composable
-internal fun WorkspaceContextMenuContent(
+internal fun WorkspaceContextMenuPopup(
+	expanded: Boolean,
 	title: String,
 	canClose: Boolean,
 	canCloseTrailing: Boolean,
@@ -826,29 +828,28 @@ internal fun WorkspaceContextMenuContent(
 	onClose: () -> Unit,
 	onCloseOthers: () -> Unit,
 	onCloseTrailing: () -> Unit,
+	press: Offset = Offset.Zero,
 ) {
-	AppMenuHeader(title)
-	AppMenuItem(text = tr("workspace.rename"), onClick = {
-		onDismiss()
-		onRename()
-	})
-	AppMenuItem(text = tr("workspace.duplicate"), onClick = {
-		onDismiss()
-		onDuplicate()
-	})
-	AppMenuSeparator()
-	AppMenuItem(text = tr("workspace.close"), enabled = canClose, onClick = {
-		onDismiss()
-		onClose()
-	})
-	AppMenuItem(text = tr("workspace.closeOthers"), enabled = canClose, onClick = {
-		onDismiss()
-		onCloseOthers()
-	})
-	AppMenuItem(text = tr(closeTrailingLabelKey), enabled = canCloseTrailing, onClick = {
-		onDismiss()
-		onCloseTrailing()
-	})
+	ContextMenuPopup(
+		expanded = expanded,
+		press = press,
+		onDismissRequest = onDismiss,
+		width = 204.dp,
+	) {
+		section(title)
+		action(tr("workspace.rename"), icon = { IconManualEdits(Modifier.size(12.dp), it) }, onClick = { onDismiss(); onRename() })
+		action(tr("workspace.duplicate"), onClick = { onDismiss(); onDuplicate() })
+		if (canClose || canCloseTrailing) {
+			divider()
+			if (canClose) {
+				action(tr("workspace.close"), icon = { IconClose(Modifier.size(10.dp), it) }, onClick = { onDismiss(); onClose() })
+				action(tr("workspace.closeOthers"), onClick = { onDismiss(); onCloseOthers() })
+			}
+			if (canCloseTrailing) {
+				action(tr(closeTrailingLabelKey), onClick = { onDismiss(); onCloseTrailing() })
+			}
+		}
+	}
 }
 
 internal fun moduleTitle(id: String): String = when {

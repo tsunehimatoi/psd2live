@@ -70,7 +70,9 @@ import io.github.psd2live.ui.components.CompactSlider
 import io.github.psd2live.ui.components.IconAdd
 import io.github.psd2live.ui.components.IconClose
 import io.github.psd2live.ui.components.IconReset
+import io.github.psd2live.ui.components.IconTrash
 import io.github.psd2live.ui.components.TreeContextMenu
+import io.github.psd2live.ui.views.tooloptions.ContextMenuPopup
 import io.github.psd2live.ui.state.PSD2LiveState
 import io.github.psd2live.ui.state.PSD2LiveViewModel
 import io.github.psd2live.ui.theme.LocalToolColors
@@ -342,22 +344,40 @@ private fun SimulationRow(
 			}
 			RowBadge(tr("sim.kind.${sim.kind.jsonName}"))
 		}
-		TreeContextMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }, clickOffset = menuOffset, minWidth = 160.dp) {
-			SimulationMenuItems(viewModel, state, sim) { menuOpen = false }
+		val baking by viewModel.simulationBaking.collectAsState()
+		ContextMenuPopup(
+			expanded = menuOpen,
+			press = menuOffset,
+			onDismissRequest = { menuOpen = false },
+			width = 200.dp,
+		) {
+			val busy = state.canvasEditBusy
+			section(sim.name)
+			if (sim.enabled) {
+				action(
+					label = tr(if (sim.bake == null) "sim.bakeAction" else "sim.rebake"),
+					enabled = !busy,
+					onClick = { menuOpen = false; viewModel.bakeSimulation(sim.id) },
+				)
+			}
+			if (sim.bake != null && baking?.id != sim.id) {
+				action(
+					label = tr("sim.clearBake"),
+					enabled = !busy,
+					icon = { IconReset(Modifier.size(12.dp), it) },
+					onClick = { menuOpen = false; viewModel.clearSimulationBake(sim.id) },
+				)
+			}
+			divider()
+			action(
+				label = tr("sim.delete"),
+				enabled = !busy,
+				danger = true,
+				icon = { IconTrash(Modifier.size(12.dp), it) },
+				onClick = { menuOpen = false; viewModel.deleteSimulation(sim.id) },
+			)
 		}
 	}
-}
-
-@Composable
-private fun SimulationMenuItems(viewModel: PSD2LiveViewModel, state: PSD2LiveState, sim: RigSimEdit, dismiss: () -> Unit) {
-	val baking by viewModel.simulationBaking.collectAsState()
-	// Bakes queue in the background; only clearing the bake being made would be overtaken by it.
-	CompactMenuItem(tr(if (sim.bake == null) "sim.bakeAction" else "sim.rebake"), { dismiss(); viewModel.bakeSimulation(sim.id) },
-		enabled = !state.canvasEditBusy && sim.enabled)
-	CompactMenuItem(tr("sim.clearBake"), { dismiss(); viewModel.clearSimulationBake(sim.id) },
-		enabled = !state.canvasEditBusy && baking?.id != sim.id && sim.bake != null)
-	CompactMenuDivider()
-	CompactMenuItem(tr("sim.delete"), { dismiss(); viewModel.deleteSimulation(sim.id) }, enabled = !state.canvasEditBusy, danger = true)
 }
 
 @Composable

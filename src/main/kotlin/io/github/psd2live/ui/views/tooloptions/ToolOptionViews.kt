@@ -266,57 +266,80 @@ private fun menuEntries(editor: CanvasEditor, options: List<ToolOption>): List<M
 private fun <T> choiceLabel(editor: CanvasEditor, option: ChoiceOption<T>): String = option.label(editor, option.get(editor))
 
 /**
- * The context menu's share of the tool's options ([menuOptions]), dense enough to need no scrolling: values on one
- * line each, a choice as one row of chips, actions as rows with their icons. Only when that runs past
- * [io.github.psd2live.ui.tooloptions.MENU_ROW_BUDGET] rows do the largest groups fold into rows that open a second
- * level beside the menu ([foldedGroups]).
- * [onAction] returns focus to the canvas; an action closes the menu through [onDismiss] unless it is one taken
- * several times in a row.
+ * The canvas context menu rendered through the unified [CascadingContextMenu]:
+ * - Tool settings (sliders/toggles/choices) sit cleanly separated from action and submenu groups.
+ * - Groups exceeding [io.github.psd2live.ui.tooloptions.MENU_ROW_BUDGET] or marked `alwaysFolds`
+ *   cascade into row-aligned non-focusable [MenuSecondLevel] submenus with one shared [MenuGlide].
+ * - [onAction] returns focus to the canvas; an action closes the menu through [onDismiss] unless
+ *   [ActionOption.keepsMenu] is true.
  */
-@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 internal fun ToolOptionMenu(editor: CanvasEditor, onDismiss: () -> Unit, onAction: () -> Unit = {}) {
     val entries = menuEntries(editor, menuOptions(editor))
-    var openId by remember { mutableStateOf<String?>(null) }
-    val open = entries.filterIsInstance<MenuEntry.Level>().firstOrNull { it.id == openId }
-    MenuCascade {
-        GlidingColumn(
-            modifier = Modifier.width(236.dp),
-            count = entries.size,
-            highlights = { i -> (entries[i] as? MenuEntry.Single)?.option.let { rowHighlights(it, editor) } },
-            dangers = { i -> ((entries[i] as? MenuEntry.Single)?.option as? ActionOption)?.danger == true },
-            // A plain row closes the second level the pointer has left, the way a cascading menu does.
-            onHover = { i -> if (entries[i] is MenuEntry.Single) openId = null },
-        ) { i ->
-            when (val entry = entries[i]) {
-                is MenuEntry.Single -> MenuOption(editor, entry.option, onDismiss, onAction)
-                is MenuEntry.Level -> FloatingMenuSubmenuRow(
-                    label = entry.label,
-                    open = openId == entry.id,
-                    onOpen = { openId = entry.id },
-                    trailing = entry.trailing ?: entry.options.count { it is ActionOption }.takeIf { it > 0 }?.toString(),
-                    icon = entry.icon?.let { icon -> { tint -> OptionIconView(icon, tint) } },
-                )
+    if (entries.isEmpty()) return
+
+    fun isToolControl(entry: MenuEntry): Boolean =
+        entry is MenuEntry.Single && (entry.option is SliderOption || entry.option is ToggleOption || entry.option is ChoiceOption<*>)
+
+    val items = contextMenuItems {
+        var prevWasControl = false
+        for (entry in entries) {
+            val nowControl = isToolControl(entry)
+            if (prevWasControl && !nowControl && entry !is MenuEntry.Single) {
+                divider()
+            } else if (prevWasControl && entry is MenuEntry.Single && (entry.option is ActionOption || entry.option is SectionOption)) {
+                divider()
             }
-        }
-        MenuSecondLevel(open?.id) {
-            val level = open ?: return@MenuSecondLevel
-            val choice = level.choice
-            val rows = if (choice != null) choice.choices(editor).size else level.options.size
-            GlidingColumn(
-                modifier = Modifier.width(196.dp),
-                count = rows + 1,
-                highlights = { i -> i > 0 && (choice != null || rowHighlights(level.options[i - 1], editor)) },
-                dangers = { i -> i > 0 && choice == null && (level.options[i - 1] as? ActionOption)?.danger == true },
-            ) { i ->
-                when {
-                    i == 0 -> FloatingMenuSection(level.label)
-                    choice != null -> MenuChoiceRadio(editor, choice, i - 1)
-                    else -> MenuOption(editor, level.options[i - 1], onDismiss, onAction)
+            when (entry) {
+                is MenuEntry.Single -> {
+                    val opt = entry.option
+                    if (opt is SectionOption) {
+                        divider()
+                        section(tr(opt.labelKey))
+                    } else {
+                        if (opt is ActionOption && opt.danger) divider()
+                        row(
+                            highlight = rowHighlights(opt, editor),
+                            danger = (opt as? ActionOption)?.danger == true,
+                        ) {
+                            MenuOption(editor, opt, onDismiss, onAction)
+                        }
+                    }
+                }
+                is MenuEntry.Level -> {
+                    val choice = entry.choice
+                    submenu(
+                        id = entry.id,
+                        label = entry.label,
+                        trailing = entry.trailing ?: entry.options.count { it is ActionOption }.takeIf { it > 0 }?.toString(),
+                        icon = entry.icon?.let { icon -> { tint -> OptionIconView(icon, tint) } },
+                        submenuWidth = 212.dp,
+                    ) {
+                        section(entry.label)
+                        if (choice != null) {
+                            val count = choice.choices(editor).size
+                            for (idx in 0 until count) {
+                                row(highlight = true) { MenuChoiceRadio(editor, choice, idx) }
+                            }
+                        } else {
+                            for (opt in entry.options) {
+                                if (opt is ActionOption && opt.danger) divider()
+                                row(
+                                    highlight = rowHighlights(opt, editor),
+                                    danger = (opt as? ActionOption)?.danger == true,
+                                ) {
+                                    MenuOption(editor, opt, onDismiss, onAction)
+                                }
+                            }
+                        }
+                    }
                 }
             }
+            prevWasControl = nowControl
         }
     }
+
+    CascadingContextMenu(items = items, width = 236.dp)
 }
 
 /**

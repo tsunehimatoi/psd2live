@@ -810,25 +810,24 @@ private fun RailWorkspaceItem(
 			}
 		}
 
-		TabStripDropdown(expanded = showMenu, onDismissRequest = { showMenu = false }) {
-			WorkspaceContextMenuContent(
-				title = workspace.displayName(),
-				canClose = canClose,
-				canCloseTrailing = canCloseBelow,
-				closeTrailingLabelKey = "workspace.closeBelow",
-				onDismiss = { showMenu = false },
-				onRename = {
-					onSelect()
-					if (compact) onExpand()
-					draft = workspace.displayName()
-					renaming = true
-				},
-				onDuplicate = onDuplicate,
-				onClose = onClose,
-				onCloseOthers = onCloseOthers,
-				onCloseTrailing = onCloseBelow,
-			)
-		}
+		WorkspaceContextMenuPopup(
+			expanded = showMenu,
+			title = workspace.displayName(),
+			canClose = canClose,
+			canCloseTrailing = canCloseBelow,
+			closeTrailingLabelKey = "workspace.closeBelow",
+			onDismiss = { showMenu = false },
+			onRename = {
+				onSelect()
+				if (compact) onExpand()
+				draft = workspace.displayName()
+				renaming = true
+			},
+			onDuplicate = onDuplicate,
+			onClose = onClose,
+			onCloseOthers = onCloseOthers,
+			onCloseTrailing = onCloseBelow,
+		)
 	}
 }
 

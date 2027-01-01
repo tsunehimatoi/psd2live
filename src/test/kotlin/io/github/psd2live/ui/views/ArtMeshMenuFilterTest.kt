@@ -174,25 +174,34 @@ class ArtMeshMenuFilterTest {
 	}
 
 	@Test
-	fun contextMenuBuilderSkipsEmptySubmenusAndPreservesOrder() {
+	fun contextMenuBuilderSkipsEmptySubmenusAndNormalizesDividers() {
 		val built = contextMenuItems {
+			divider()
 			section("Layer")
 			row {}
+			divider()
+			divider()
 			submenu(id = "empty", label = "Empty") {}
 			submenu(id = "nonEmpty", label = "Add") {
-				row {}
+				divider()
+				action("Child", onClick = {})
+				divider()
 			}
 			divider()
-			row(danger = true) {}
+			action("Danger", danger = true, onClick = {})
+			divider()
 		}
-		assertEquals(5, built.size)
+		assertEquals(6, built.size)
 		assertTrue(built[0] is ContextMenuItem.Section)
 		assertTrue(built[1] is ContextMenuItem.Row)
-		val sub = built[2] as ContextMenuItem.Submenu
+		assertTrue(built[2] is ContextMenuItem.Divider)
+		val sub = built[3] as ContextMenuItem.Submenu
 		assertEquals("nonEmpty", sub.id)
 		assertEquals(1, sub.items.size)
-		assertTrue(built[3] is ContextMenuItem.Divider)
-		assertTrue((built[4] as ContextMenuItem.Row).danger)
+		assertTrue(built[4] is ContextMenuItem.Divider)
+		val dangerRow = built[5] as ContextMenuItem.Row
+		assertTrue(dangerRow.danger)
+		assertTrue(dangerRow.highlight)
 	}
 
 	@Test

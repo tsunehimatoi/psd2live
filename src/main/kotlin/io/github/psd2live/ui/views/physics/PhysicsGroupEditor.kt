@@ -42,7 +42,7 @@ import io.github.psd2live.algorithms.physics.RigPhysicsEdit
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.components.CompactIconButton
 import io.github.psd2live.ui.components.CompactTextField
-import io.github.psd2live.ui.components.TreeContextMenu
+import io.github.psd2live.ui.views.tooloptions.ContextMenuPopup
 import io.github.psd2live.ui.state.PSD2LiveState
 import io.github.psd2live.ui.state.PSD2LiveViewModel
 import io.github.psd2live.ui.theme.LocalToolColors
@@ -270,8 +270,12 @@ internal fun GroupTitle(
 			CompactIconButton(onClick = { menu = true }, size = 20.dp, tooltip = tr("physics.more")) {
 				Text("⋯", style = typography.body.copy(fontSize = 12.sp), color = colors.textMuted)
 			}
-			TreeContextMenu(expanded = menu, onDismissRequest = { menu = false }) {
-				PhysicsGroupMenuItems(viewModel, state, group, groups, onSelect, onRename = { renaming = true }) { menu = false }
+			ContextMenuPopup(
+				expanded = menu,
+				onDismissRequest = { menu = false },
+				width = 212.dp,
+			) {
+				addPhysicsGroupMenuItems(viewModel, state, group, groups, onSelect, onRename = { renaming = true }) { menu = false }
 			}
 		}
 	}

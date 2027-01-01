@@ -7,6 +7,10 @@ import io.github.psd2live.scenario.Characters
 import io.github.psd2live.testing.awaitState
 import io.github.psd2live.ui.state.DesktopWorkspace
 import io.github.psd2live.ui.state.PSD2LiveViewModel
+import io.github.psd2live.ui.tooloptions.ChoiceOption
+import io.github.psd2live.ui.tooloptions.SliderOption
+import io.github.psd2live.ui.tooloptions.ToggleOption
+import io.github.psd2live.ui.tooloptions.menuOptions
 import io.github.psd2live.ui.tooloptions.topOptions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -132,6 +136,18 @@ class CanvasInflatePinTest {
             assertTrue("inflate.pin.strength" in pinTopIds)
             assertTrue("inflate.pin.apply" in pinTopIds)
             assertTrue("inflate.pin.cancel" in pinTopIds)
+
+            // Context menu must contain ONLY contextual commands/submenus — never duplicated
+            // top/bottom toolbar sliders, switches, or choice dropdowns, and never disabled actions.
+            val idleMenuOptions = menuOptions(editor)
+            val idleMenuIds = idleMenuOptions.map { it.id }
+            assertTrue(
+                idleMenuOptions.none { it is SliderOption || it is ToggleOption || it is ChoiceOption<*> },
+                "Canvas context menu must not duplicate toolbar sliders/toggles/choices: $idleMenuIds",
+            )
+            assertFalse("inflate.pin.apply" in idleMenuIds, "Disabled inflate.pin.apply must be hidden in context menu")
+            assertFalse("inflate.pin.cancel" in idleMenuIds, "Disabled inflate.pin.cancel must be hidden in context menu")
+            assertFalse("deformation.stage" in idleMenuIds, "Geometry stage belongs in bottom options bar, not context menu")
         }
     }
 

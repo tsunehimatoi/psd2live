@@ -43,8 +43,8 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.text.style.TextOverflow
 import io.github.psd2live.ui.components.CanvasBackgroundMenuItems
-import io.github.psd2live.ui.components.CompactMenuItem
-import io.github.psd2live.ui.components.TreeContextMenu
+import io.github.psd2live.ui.components.IconClose
+import io.github.psd2live.ui.views.tooloptions.ContextMenuPopup
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.pointer.pointerInput
@@ -853,8 +853,8 @@ private fun DockTabStrip(node: DockNode, session: DockSession, window: java.awt.
                 drawCircle(dot, radius, Offset(center.x + (column - .5f) * step, center.y + row * step))
             }
         }) {
-            TreeContextMenu(expanded = groupMenu, onDismissRequest = { groupMenu = false }) {
-                CompactMenuItem(text = tr("dock.closeAll"), onClick = {
+            ContextMenuPopup(expanded = groupMenu, onDismissRequest = { groupMenu = false }, width = 184.dp) {
+                action(tr("dock.closeAll"), icon = { IconClose(Modifier.size(10.dp), it) }, onClick = {
                     groupMenu = false
                     node.modules.forEach { session.setModuleVisible(it, false) }
                 })
@@ -1232,30 +1232,33 @@ private fun DockHeader(id: String, session: DockSession, modifier: Modifier,
                 Text("↙", color = colors.textMuted, fontSize = 11.sp)
             }
         }
-        TreeContextMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            CompactMenuItem(text = tr(if (floating) "dock.return" else "dock.detach"), onClick = {
+        ContextMenuPopup(expanded = menu, onDismissRequest = { menu = false }, width = 196.dp) {
+            section(title)
+            action(tr(if (floating) "dock.return" else "dock.detach"), onClick = {
                 menu = false
                 if (floating) session.returnToDock(id) else session.detach(id)
             })
-            CompactMenuItem(
-                text = tr(if (canvas != null) "window.closeCanvas" else "dock.close"),
-                enabled = canClose,
-                onClick = {
-                    menu = false
-                    close()
-                },
-            )
-            if (siblings.size > 1) {
-                // Other tabs of the group are hidden, not destroyed, so a canvas among them keeps its view.
-                CompactMenuItem(text = tr("dock.closeOthers"), onClick = {
-                    menu = false
-                    siblings.filter { it != id }.forEach { session.setModuleVisible(it, false) }
-                    onSelect()
-                })
-                CompactMenuItem(text = tr("dock.closeAll"), onClick = {
-                    menu = false
-                    siblings.forEach { session.setModuleVisible(it, false) }
-                })
+            if (canClose || siblings.size > 1) {
+                divider()
+                if (canClose) {
+                    action(
+                        label = tr(if (canvas != null) "window.closeCanvas" else "dock.close"),
+                        icon = { IconClose(Modifier.size(10.dp), it) },
+                        onClick = { menu = false; close() },
+                    )
+                }
+                if (siblings.size > 1) {
+                    // Other tabs of the group are hidden, not destroyed, so a canvas among them keeps its view.
+                    action(tr("dock.closeOthers"), onClick = {
+                        menu = false
+                        siblings.filter { it != id }.forEach { session.setModuleVisible(it, false) }
+                        onSelect()
+                    })
+                    action(tr("dock.closeAll"), onClick = {
+                        menu = false
+                        siblings.forEach { session.setModuleVisible(it, false) }
+                    })
+                }
             }
         }
     }

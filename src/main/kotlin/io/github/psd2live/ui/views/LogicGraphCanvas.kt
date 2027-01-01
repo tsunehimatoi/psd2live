@@ -55,10 +55,15 @@ import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.components.AUTO_MULTI_COLUMN_THRESHOLD
 import io.github.psd2live.ui.components.AUTO_SEARCH_THRESHOLD
 import io.github.psd2live.ui.components.CategorizedMenuGrid
+import io.github.psd2live.ui.components.IconCollapseBranch
+import io.github.psd2live.ui.components.IconExpandBranch
+import io.github.psd2live.ui.components.IconEye
+import io.github.psd2live.ui.components.IconTrash
 import io.github.psd2live.ui.components.MenuCategoryColumn
 import io.github.psd2live.ui.components.MenuCategoryGroup
 import io.github.psd2live.ui.components.Text
 import io.github.psd2live.ui.components.distributeMenuColumns
+import io.github.psd2live.ui.views.tooloptions.ContextMenuPopup
 import io.github.psd2live.ui.theme.Corners
 import io.github.psd2live.ui.theme.LocalToolColors
 import io.github.psd2live.ui.theme.LocalToolTypography
@@ -747,53 +752,60 @@ internal fun LogicGraphCanvas(
 			}
 		}
 
-		// Right-click Node Context Menu
+		// Right-click Node Context Menu (unified CascadingContextMenu)
 		val ctx = canvasState.contextMenuNode
 		if (ctx != null && editable) {
 			val (nodeId, at) = ctx
 			val node = document.nodeById(nodeId)
 			if (node != null) {
-				Popup(
-					offset = IntOffset(at.x.roundToInt(), at.y.roundToInt()),
+				val ids = if (nodeId in canvasState.selectedIds) canvasState.selectedIds else setOf(nodeId)
+				val hasLinks = document.links.any { it.fromNode == nodeId || it.toNode == nodeId }
+				val nodeTitle = tr(LogicNodeKind.parse(node.kind).titleKey)
+				ContextMenuPopup(
+					expanded = true,
+					press = at,
 					onDismissRequest = { canvasState.contextMenuNode = null },
-					properties = PopupProperties(focusable = true),
+					width = 204.dp,
 				) {
-					Column(
-						modifier = Modifier
-							.width(172.dp)
-							.clip(RoundedCornerShape(Corners.Control))
-							.background(colors.panelElevated)
-							.border(1.dp, colors.border, RoundedCornerShape(Corners.Control))
-							.padding(4.dp),
-						verticalArrangement = Arrangement.spacedBy(2.dp),
-					) {
-						MenuActionRow(tr("logicGraph.ctx.duplicate")) {
-							val ids = if (nodeId in canvasState.selectedIds) canvasState.selectedIds else setOf(nodeId)
-							val (next, dupIds) = document.duplicateNodes(ids)
-							onDocumentChange(next)
-							canvasState.selectedIds = dupIds
-							canvasState.contextMenuNode = null
-						}
-						MenuActionRow(tr(if (node.muted) "logicGraph.ctx.unmute" else "logicGraph.ctx.mute")) {
-							val ids = if (nodeId in canvasState.selectedIds) canvasState.selectedIds else setOf(nodeId)
+					section(nodeTitle)
+					action(tr("logicGraph.ctx.duplicate"), onClick = {
+						val (next, dupIds) = document.duplicateNodes(ids)
+						onDocumentChange(next)
+						canvasState.selectedIds = dupIds
+						canvasState.contextMenuNode = null
+					})
+					action(
+						label = tr(if (node.muted) "logicGraph.ctx.unmute" else "logicGraph.ctx.mute"),
+						icon = { IconEye(visible = node.muted, modifier = Modifier.size(12.dp), tint = it) },
+						onClick = {
 							onDocumentChange(document.toggleMute(ids))
 							canvasState.contextMenuNode = null
-						}
-						MenuActionRow(tr(if (node.collapsed) "logicGraph.ctx.expand" else "logicGraph.ctx.collapse")) {
+						},
+					)
+					action(
+						label = tr(if (node.collapsed) "logicGraph.ctx.expand" else "logicGraph.ctx.collapse"),
+						icon = {
+							if (node.collapsed) IconExpandBranch(Modifier.size(12.dp), it)
+							else IconCollapseBranch(Modifier.size(12.dp), it)
+						},
+						onClick = {
 							onDocumentChange(document.updateNode(nodeId) { it.copy(collapsed = !it.collapsed) })
 							canvasState.contextMenuNode = null
-						}
-						MenuActionRow(tr("logicGraph.ctx.disconnect")) {
+						},
+					)
+					if (hasLinks) {
+						divider()
+						action(tr("logicGraph.ctx.disconnect"), onClick = {
 							onDocumentChange(document.removeLinks { it.fromNode == nodeId || it.toNode == nodeId })
 							canvasState.contextMenuNode = null
-						}
-						MenuActionRow(tr("logicGraph.ctx.delete"), danger = true) {
-							val ids = if (nodeId in canvasState.selectedIds) canvasState.selectedIds else setOf(nodeId)
-							onDocumentChange(document.deleteNodes(ids))
-							canvasState.selectedIds = emptySet()
-							canvasState.contextMenuNode = null
-						}
+						})
 					}
+					divider()
+					action(tr("logicGraph.ctx.delete"), danger = true, icon = { IconTrash(Modifier.size(12.dp), it) }, onClick = {
+						onDocumentChange(document.deleteNodes(ids))
+						canvasState.selectedIds = emptySet()
+						canvasState.contextMenuNode = null
+					})
 				}
 			}
 		}
@@ -908,38 +920,6 @@ private fun AddNodeMenuPopup(
 					categoryLabel(kind.category).lowercase().contains(q)
 			},
 			showCheckSlot = false,
-		)
-	}
-}
-
-@Composable
-private fun MenuActionRow(
-	label: String,
-	selected: Boolean = false,
-	danger: Boolean = false,
-	onClick: () -> Unit,
-) {
-	val colors = LocalToolColors.current
-	val typo = LocalToolTypography.current
-	Box(
-		modifier = Modifier
-			.fillMaxWidth()
-			.clip(RoundedCornerShape(3.dp))
-			.background(if (selected) colors.selection.copy(alpha = 0.45f) else Color.Transparent)
-			.handCursor()
-			.clickable(onClick = onClick)
-			.padding(horizontal = 8.dp, vertical = 4.dp),
-	) {
-		Text(
-			text = label,
-			style = typo.caption,
-			color = when {
-				danger -> colors.error
-				selected -> colors.accent
-				else -> colors.textPrimary
-			},
-			maxLines = 1,
-			overflow = TextOverflow.Ellipsis,
 		)
 	}
 }

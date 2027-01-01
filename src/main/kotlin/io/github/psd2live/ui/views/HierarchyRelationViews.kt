@@ -67,7 +67,7 @@ import io.github.psd2live.ui.theme.LocalToolTypography
 import io.github.psd2live.ui.theme.handCursor
 import io.github.psd2live.ui.views.texture.FloatingMenuRow
 import io.github.psd2live.ui.views.texture.FloatingMenuSection
-import io.github.psd2live.ui.views.tooloptions.GlidingColumn
+import io.github.psd2live.ui.views.tooloptions.ContextMenuPopup
 import kotlin.math.abs
 
 // -----------------------------------------------------------------------------
@@ -164,43 +164,18 @@ internal fun ClipDropChoiceMenu(
 	onApply: (replace: Boolean, invert: Boolean) -> Unit,
 	onDismiss: () -> Unit,
 ) {
-	val rows = listOf<Triple<Boolean, Boolean, @Composable () -> Unit>>(
-		Triple(false, false) {
-			FloatingMenuSection(tr("canvas.hierarchy.maskDropTitle", pending.targetDisplayName, pending.maskDisplayName))
-		},
-		Triple(true, false) {
-			FloatingMenuRow(
-				label = tr("canvas.hierarchy.maskDropAppend"),
-				onClick = { onApply(false, false) },
-				icon = { IconClipMask(Modifier.size(12.dp), it) },
-			)
-		},
-		Triple(true, false) {
-			FloatingMenuRow(
-				label = tr("canvas.hierarchy.maskDropReplace"),
-				onClick = { onApply(true, false) },
-				icon = { IconClipMask(Modifier.size(12.dp), it) },
-			)
-		},
-		Triple(true, false) {
-			FloatingMenuRow(
-				label = tr("canvas.hierarchy.maskDropAppendInvert"),
-				onClick = { onApply(false, true) },
-				icon = { IconInvertMask(Modifier.size(12.dp), it) },
-			)
-		},
-		Triple(true, false) {
-			FloatingMenuRow(
-				label = tr("canvas.hierarchy.maskDropReplaceInvert"),
-				onClick = { onApply(true, true) },
-				icon = { IconInvertMask(Modifier.size(12.dp), it) },
-			)
-		},
-	)
-	PressMenu(expanded = true, onDismissRequest = onDismiss, press = pending.dropOffset) {
-		GlidingColumn(Modifier.width(248.dp), rows.size, { rows[it].first }, dangers = { rows[it].second }) {
-			rows[it].third()
-		}
+	ContextMenuPopup(
+		expanded = true,
+		press = pending.dropOffset,
+		onDismissRequest = onDismiss,
+		width = 248.dp,
+	) {
+		section(tr("canvas.hierarchy.maskDropTitle", pending.targetDisplayName, pending.maskDisplayName))
+		action(tr("canvas.hierarchy.maskDropAppend"), icon = { IconClipMask(Modifier.size(12.dp), it) }, onClick = { onApply(false, false) })
+		action(tr("canvas.hierarchy.maskDropReplace"), icon = { IconClipMask(Modifier.size(12.dp), it) }, onClick = { onApply(true, false) })
+		divider()
+		action(tr("canvas.hierarchy.maskDropAppendInvert"), icon = { IconInvertMask(Modifier.size(12.dp), it) }, onClick = { onApply(false, true) })
+		action(tr("canvas.hierarchy.maskDropReplaceInvert"), icon = { IconInvertMask(Modifier.size(12.dp), it) }, onClick = { onApply(true, true) })
 	}
 }
 
