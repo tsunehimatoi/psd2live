@@ -24,11 +24,11 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import io.github.psd2live.application.atlas.WorkspaceAtlasTile
 import io.github.psd2live.codec.image.PngCodec
-import io.github.psd2live.core.TileTurn
 import io.github.psd2live.document.CanvasViewport
 import io.github.psd2live.document.art.LayerRaster
 import io.github.psd2live.document.atlas.AtlasIslandKind
@@ -48,11 +48,13 @@ import io.github.psd2live.ui.state.TextureWorkspaceState
 import io.github.psd2live.ui.state.isFoldedAtlasTile
 import io.github.psd2live.ui.theme.ToolColors
 import io.github.psd2live.ui.utils.rgbaImageBitmap
+import io.github.psd2live.ui.utils.toImageBitmapFast
 import io.github.psd2live.ui.views.CompositedCanvas
 import io.github.psd2live.ui.views.drawGpuFrame
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.awt.Window
+import java.awt.image.BufferedImage
 import java.util.WeakHashMap
 import kotlin.math.max
 import kotlin.math.min
@@ -85,6 +87,9 @@ internal fun AtlasCanvasSurface(
 	tileImages: Map<String, ImageBitmap>,
 	rawPageRaster: LayerRaster?,
 	rawPageBitmap: ImageBitmap?,
+	bakedPageImage: BufferedImage?,
+	bakedPageBitmap: ImageBitmap?,
+	hasPendingTiles: Boolean,
 	meshes: AtlasMeshes?,
 	hitGrip: (Offset) -> Pair<WorkspaceAtlasTile, BoundingHandle>?,
 ) {
@@ -122,9 +127,32 @@ internal fun AtlasCanvasSurface(
 			draft?.placements?.get(tile.layerId)?.let { (dx, dy) ->
 				return TileFrame.of(tile.copy(x = dx, y = dy))
 			}
-			if (turning?.layerId == tile.layerId) return TileFrame.of(tile.copy(x = turning.x, y = turning.y, rotation = turning.rotation))
+			if (turning?.layerId == tile.layerId) {
+				return TileFrame.of(
+					tile.copy(
+						x = turning.x,
+						y = turning.y,
+						width = turning.width,
+						height = turning.height,
+						rotation = turning.rotation,
+						rotatedOffsetX = 0f,
+						rotatedOffsetY = 0f,
+					),
+				)
+			}
 			previewed[tile.layerId]?.takeIf { it != 1f && scaling == null }?.let { factor ->
-				return TileFrame(tile.x.toFloat(), tile.y.toFloat(), tile.width * factor, tile.height * factor, tile.rotation)
+				val base = TileFrame.of(tile)
+				return TileFrame(
+					x = tile.x.toFloat(),
+					y = tile.y.toFloat(),
+					width = tile.width * factor,
+					height = tile.height * factor,
+					rotation = base.rotation,
+					contentWidth = base.contentWidth * factor,
+					contentHeight = base.contentHeight * factor,
+					rotatedOffsetX = base.rotatedOffsetX * factor,
+					rotatedOffsetY = base.rotatedOffsetY * factor,
+				)
 			}
 			if (scaling == null || tile.layerId !in scaling.layerIds) return null
 			return TileFrame.of(scaledTile(tile, scaling))
@@ -143,19 +171,53 @@ internal fun AtlasCanvasSurface(
 		}
 
 		fun bounds(tile: WorkspaceAtlasTile): Rect =
-			TileTurn.bounds(tile.x.toFloat(), tile.y.toFloat(), tile.width.toFloat(), tile.height.toFloat(), tile.rotation)
-				.let { Rect(it[0], it[1], it[2], it[3]) }
+			Rect(tile.x.toFloat(), tile.y.toFloat(), (tile.x + tile.width).toFloat(), (tile.y + tile.height).toFloat())
 
 		val filter = if (transform.scale >= 2f) FilterQuality.None else FilterQuality.Low
 		fun DrawScope.tilePixels(tile: WorkspaceAtlasTile, frame: TileFrame, alpha: Float) {
+			if (tile.kind == AtlasIslandKind.EMPTY_COLLAPSED) return
+			if (tile.kind == AtlasIslandKind.SOLID_COLLAPSED) {
+				val r = ((tile.collapsedRgba ushr 24) and 0xFF) / 255f
+				val g = ((tile.collapsedRgba ushr 16) and 0xFF) / 255f
+				val b = ((tile.collapsedRgba ushr 8) and 0xFF) / 255f
+				val a = ((tile.collapsedRgba and 0xFF) / 255f) * alpha
+				if (a > 0f) drawRect(Color(r, g, b, a), Offset(frame.x, frame.y), Size(frame.width, frame.height))
+				return
+			}
 			val image = tileImages[tile.layerId] ?: return
-			withTransform({
-				translate(frame.centre.x, frame.centre.y)
-				if (frame.rotation != 0f) rotate(frame.rotation, Offset.Zero)
-				scale(frame.width / tile.width, frame.height / tile.height, Offset.Zero)
-				translate(-tile.width / 2f, -tile.height / 2f)
-			}) {
-				drawImage(image, dstSize = IntSize(tile.width, tile.height), alpha = alpha, filterQuality = filter)
+			val srcX: Int
+			val srcY: Int
+			val srcW: Int
+			val srcH: Int
+			if (tile.sourceWidth > 0 && tile.sourceHeight > 0) {
+				srcX = tile.sourceX.coerceIn(0, (image.width - 1).coerceAtLeast(0))
+				srcY = tile.sourceY.coerceIn(0, (image.height - 1).coerceAtLeast(0))
+				srcW = tile.sourceWidth.coerceIn(1, (image.width - srcX).coerceAtLeast(1))
+				srcH = tile.sourceHeight.coerceIn(1, (image.height - srcY).coerceAtLeast(1))
+			} else {
+				srcX = 0; srcY = 0; srcW = image.width.coerceAtLeast(1); srcH = image.height.coerceAtLeast(1)
+			}
+			val drawBody: DrawScope.() -> Unit = {
+				withTransform({
+					translate(frame.centre.x, frame.centre.y)
+					if (frame.rotation != 0f) rotate(frame.rotation, Offset.Zero)
+					scale(frame.contentWidth / srcW, frame.contentHeight / srcH, Offset.Zero)
+					translate(-srcW / 2f, -srcH / 2f)
+				}) {
+					drawImage(
+						image,
+						srcOffset = IntOffset(srcX, srcY),
+						srcSize = IntSize(srcW, srcH),
+						dstSize = IntSize(srcW, srcH),
+						alpha = alpha,
+						filterQuality = filter,
+					)
+				}
+			}
+			if (frame.rotatedOffsetX != 0f || frame.rotatedOffsetY != 0f) {
+				clipRect(frame.x, frame.y, frame.x + frame.width, frame.y + frame.height) { drawBody() }
+			} else {
+				drawBody()
 			}
 		}
 
@@ -163,23 +225,30 @@ internal fun AtlasCanvasSurface(
 		clipRect {
 			drawChecker(pageRect, colors.checkerLight, colors.checkerDark)
 			val art = if (texture.heatmap) 0.45f else 1f
-			if (tiles.any { moved(it) != null }) AtlasPageProbe.liftedDraws.incrementAndGet()
+			val hasLifted = tiles.any { moved(it) != null }
+			if (hasLifted) AtlasPageProbe.liftedDraws.incrementAndGet()
 			if (gpuReady) {
 				val w = size.width.toInt()
 				val h = size.height.toInt()
 				val viewport = CanvasViewport(transform.scale.toDouble(), transform.left.toDouble(), transform.top.toDouble(), pageWidth.toFloat(), pageHeight.toFloat())
 				val liftedKey = tiles.mapNotNull { tile -> moved(tile)?.let { tile.layerId to it } }
 				CanvasGpu.draw(awtWindow, renderKey, listOf(snapshot, page, w, h, viewport, texture.showPage, texture.heatmap, texture.showMeshes, meshes,
-					selected, liftedKey, tiles, colors.accent, colors.textPrimary, rawPageRaster)) {
+					selected, liftedKey, tiles, colors.accent, colors.textPrimary, rawPageRaster, bakedPageImage, hasPendingTiles)) {
 					live.overlayCache.scene(AtlasSceneInput(snapshot, tiles, w, h, viewport, texture.showPage, texture.heatmap,
 						meshes?.takeIf { texture.showMeshes }, selected,
-						colors.textPrimary.copy(alpha = 0.35f).toArgb(), colors.accent.copy(alpha = 0.9f).toArgb(), rawPageRaster), ::moved)
+						colors.textPrimary.copy(alpha = 0.35f).toArgb(), colors.accent.copy(alpha = 0.9f).toArgb(),
+						rawPageRaster, bakedPageImage, hasPendingTiles), ::moved)
 						.also { if (liftedKey.isNotEmpty()) AtlasPageProbe.liftedGpuFrames.incrementAndGet() }
 				}?.let { drawGpuFrame(it) }
 			} else withTransform({ translate(transform.left, transform.top); scale(transform.scale, transform.scale, Offset.Zero) }) {
 				if (texture.showPage) {
-					if (tiles.isEmpty()) rawPageBitmap?.let { drawImage(it, dstSize = IntSize(pageWidth, pageHeight), alpha = art, filterQuality = filter) }
-					else for (tile in tiles) if (moved(tile) == null) tilePixels(tile, TileFrame.of(tile), art)
+					if (!hasLifted && !hasPendingTiles && bakedPageBitmap != null) {
+						drawImage(bakedPageBitmap, dstSize = IntSize(pageWidth, pageHeight), alpha = art, filterQuality = filter)
+					} else if (tiles.isEmpty()) {
+						rawPageBitmap?.let { drawImage(it, dstSize = IntSize(pageWidth, pageHeight), alpha = art, filterQuality = filter) }
+					} else {
+						for (tile in tiles) if (moved(tile) == null) tilePixels(tile, TileFrame.of(tile), art)
+					}
 				}
 			}
 			drawRect(colors.border, pageRect.topLeft, pageRect.size, style = Stroke(1f))
@@ -209,13 +278,7 @@ internal fun AtlasCanvasSurface(
 					drawPath(path, color, style = Stroke(if (isSelected) 2f else 1f, pathEffect = if (tile.shaped && !isSelected) DASH_SHAPED else null))
 				}
 				if ((isSelected || isHovered) && safetyMargin > 0f) {
-					val expandedFrame = TileFrame(
-						x = tile.x - safetyMargin,
-						y = tile.y - safetyMargin,
-						width = tile.width + safetyMargin * 2f,
-						height = tile.height + safetyMargin * 2f,
-						rotation = tile.rotation,
-					)
+					val expandedFrame = TileFrame.of(tile).expanded(safetyMargin)
 					val marginColor = if (isSelected) colors.warning.copy(alpha = 0.72f) else colors.warning.copy(alpha = 0.45f)
 					drawPath(outline(expandedFrame), marginColor, style = Stroke(1f, pathEffect = DASH_SAFETY))
 				}
@@ -247,7 +310,8 @@ internal fun AtlasCanvasSurface(
 						else withTransform({
 							translate(target.centre.x, target.centre.y)
 							if (target.rotation != 0f) rotate(target.rotation, Offset.Zero)
-							scale(target.width / committed.width, target.height / committed.height, Offset.Zero)
+							scale(target.contentWidth / committed.contentWidth.coerceAtLeast(1e-4f),
+								target.contentHeight / committed.contentHeight.coerceAtLeast(1e-4f), Offset.Zero)
 							if (committed.rotation != 0f) rotate(-committed.rotation, Offset.Zero)
 							translate(-committed.centre.x, -committed.centre.y)
 						}) { drawPath(path, color, style = HAIRLINE) }
@@ -338,6 +402,16 @@ internal fun rememberAtlasMeshes(state: PSD2LiveState, snapshot: TextureSnapshot
 		}
 	}
 	return built?.takeIf { it.first == Triple(model, snapshot, page) }?.second
+}
+
+@Composable
+internal fun rememberBakedPageBitmap(image: BufferedImage?, enabled: Boolean): ImageBitmap? {
+	val value by produceState<ImageBitmap?>(null, image, enabled) {
+		value = if (!enabled || image == null) null else withContext(Dispatchers.Default) {
+			image.toImageBitmapFast()
+		}
+	}
+	return value
 }
 
 @Composable

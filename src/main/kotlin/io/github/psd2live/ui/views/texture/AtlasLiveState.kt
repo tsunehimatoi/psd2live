@@ -197,6 +197,8 @@ internal data class TurnDrag(
 	val rotation: Float,
 	val x: Int,
 	val y: Int,
+	val width: Int,
+	val height: Int,
 	val collides: Boolean = false,
 )
 
@@ -205,24 +207,48 @@ internal data class AtlasMenu(val at: Offset, val layerId: String?)
 internal fun scaledTile(tile: WorkspaceAtlasTile, drag: DensityDrag): WorkspaceAtlasTile {
 	val width = Math.round(tile.width * drag.factor).coerceAtLeast(1)
 	val height = Math.round(tile.height * drag.factor).coerceAtLeast(1)
-	if (tile.layerId != drag.primary) return tile.copy(width = width, height = height)
+	val nextScaleX = tile.scaleX * drag.factor
+	val nextScaleY = tile.scaleY * drag.factor
+	val nextRotOffX = tile.rotatedOffsetX * drag.factor
+	val nextRotOffY = tile.rotatedOffsetY * drag.factor
+	if (tile.layerId != drag.primary) {
+		return tile.copy(
+			width = width,
+			height = height,
+			scaleX = nextScaleX,
+			scaleY = nextScaleY,
+			rotatedOffsetX = nextRotOffX,
+			rotatedOffsetY = nextRotOffY,
+		)
+	}
 	val frame = TileFrame.of(tile)
 	val fixed = frame.toPage(drag.anchor.x, drag.anchor.y)
-	val corner = Offset(drag.anchor.x * width / tile.width, drag.anchor.y * height / tile.height)
-	val r = Math.toRadians(tile.rotation.toDouble())
+	val newContentW = frame.contentWidth * drag.factor
+	val newContentH = frame.contentHeight * drag.factor
+	val corner = Offset(drag.anchor.x * drag.factor, drag.anchor.y * drag.factor)
+	val r = Math.toRadians(frame.rotation.toDouble())
 	val c = kotlin.math.cos(r).toFloat()
 	val s = kotlin.math.sin(r).toFloat()
-	val dx = corner.x - width / 2f
-	val dy = corner.y - height / 2f
+	val dx = corner.x - newContentW / 2f
+	val dy = corner.y - newContentH / 2f
 	val cx = fixed[0] - (c * dx - s * dy)
 	val cy = fixed[1] - (s * dx + c * dy)
-	return tile.copy(x = Math.round(cx - width / 2f), y = Math.round(cy - height / 2f), width = width, height = height)
+	return tile.copy(
+		x = Math.round(cx + nextRotOffX - width / 2f),
+		y = Math.round(cy + nextRotOffY - height / 2f),
+		width = width,
+		height = height,
+		scaleX = nextScaleX,
+		scaleY = nextScaleY,
+		rotatedOffsetX = nextRotOffX,
+		rotatedOffsetY = nextRotOffY,
+	)
 }
 
 internal fun boxOf(frame: TileFrame, transform: PageTransform, anchor: Offset?): TransformFrame {
 	val c = transform.toView(frame.centre.x, frame.centre.y)
-	val hw = frame.width * transform.scale / 2f
-	val hh = frame.height * transform.scale / 2f
+	val hw = frame.contentWidth * transform.scale / 2f
+	val hh = frame.contentHeight * transform.scale / 2f
 	return TransformFrame(BoundingBox(c.x - hw, c.y - hh, c.x + hw, c.y + hh), c, frame.rotation).withAnchor(anchor)
 }
 
@@ -234,6 +260,16 @@ internal fun cornerPoints(handle: BoundingHandle, width: Float, height: Float): 
 }
 
 internal fun turnedTile(tile: WorkspaceAtlasTile, anchor: Offset, rotation: Float): WorkspaceAtlasTile {
-	val centre = TileFrame.of(tile).centre.rotateAbout(anchor, rotation - tile.rotation)
-	return tile.copy(x = Math.round(centre.x - tile.width / 2f), y = Math.round(centre.y - tile.height / 2f), rotation = rotation)
+	val frame = TileFrame.of(tile)
+	val centre = frame.centre.rotateAbout(anchor, rotation - frame.rotation)
+	val (newW, newH) = tile.rotatedAabbSize(rotation)
+	return tile.copy(
+		x = Math.round(centre.x - newW / 2f),
+		y = Math.round(centre.y - newH / 2f),
+		width = newW,
+		height = newH,
+		rotation = rotation,
+		rotatedOffsetX = 0f,
+		rotatedOffsetY = 0f,
+	)
 }

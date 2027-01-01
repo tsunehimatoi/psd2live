@@ -11,7 +11,6 @@ import io.github.psd2live.application.atlas.WorkspaceTextureImage
 import io.github.psd2live.application.WorkspaceTexturePort
 import io.github.psd2live.application.atlas.WorkspaceTextureResult
 import io.github.psd2live.application.atlas.WorkspaceTileCollision
-import io.github.psd2live.core.TileTurn
 import io.github.psd2live.core.atlas.AtlasEngine
 import io.github.psd2live.document.LayerCanvasRect
 import io.github.psd2live.document.atlas.AtlasPackConfig
@@ -237,8 +236,7 @@ internal class AtlasWorkspaceController(private val vm: PSD2LiveViewModel) {
 		val shown = pages.flatMap { page -> snapshot.shownTiles(page, overlay) }.map { placed[it.layerId] ?: it }
 		return placed.values.any { tile ->
 			val page = snapshot.atlas.pages.getOrNull(tile.page)
-			val box = TileTurn.bounds(tile.x.toFloat(), tile.y.toFloat(), tile.width.toFloat(), tile.height.toFloat(), tile.rotation)
-			page == null || box[0] < -1e-3f || box[1] < -1e-3f || box[2] > page.width + 1e-3f || box[3] > page.height + 1e-3f ||
+			page == null || tile.x < 0 || tile.y < 0 || tile.x + tile.width > page.width || tile.y + tile.height > page.height ||
 				snapshot.collides(tile, tile.x, tile.y, shown)
 		}
 	}
@@ -379,28 +377,25 @@ internal class AtlasWorkspaceController(private val vm: PSD2LiveViewModel) {
 		}
 		val result = LinkedHashMap<String, WorkspaceAtlasTile>(movedTiles)
 		fun box(t: WorkspaceAtlasTile) =
-			TileTurn.bounds(t.x.toFloat(), t.y.toFloat(), t.width.toFloat(), t.height.toFloat(), t.rotation)
+			floatArrayOf(t.x.toFloat(), t.y.toFloat(), (t.x + t.width).toFloat(), (t.y + t.height).toFloat())
 		for (neighbor in colliding) {
-			val own = box(neighbor.copy(x = 0, y = 0))
-			val minX = ceil(-own[0]).toInt()
-			val maxX = (pageInfo.width - ceil(own[2]).toInt()).coerceAtLeast(minX)
-			val minY = ceil(-own[1]).toInt()
-			val maxY = (pageInfo.height - ceil(own[3]).toInt()).coerceAtLeast(minY)
+			val maxX = (pageInfo.width - neighbor.width).coerceAtLeast(0)
+			val maxY = (pageInfo.height - neighbor.height).coerceAtLeast(0)
 			val edges = occupied.map(::box)
 			val candidateXs = LinkedHashSet<Int>().apply {
-				add(neighbor.x.coerceIn(minX, maxX))
-				add(minX)
+				add(neighbor.x.coerceIn(0, maxX))
+				add(0)
 				for (e in edges) {
-					add(ceil(e[2] + padding - own[0]).toInt().coerceIn(minX, maxX))
-					add((kotlin.math.floor(e[0] - padding - own[2]).toInt()).coerceIn(minX, maxX))
+					add(ceil(e[2] + padding).toInt().coerceIn(0, maxX))
+					add((kotlin.math.floor(e[0] - padding - neighbor.width).toInt()).coerceIn(0, maxX))
 				}
 			}
 			val candidateYs = LinkedHashSet<Int>().apply {
-				add(neighbor.y.coerceIn(minY, maxY))
-				add(minY)
+				add(neighbor.y.coerceIn(0, maxY))
+				add(0)
 				for (e in edges) {
-					add(ceil(e[3] + padding - own[1]).toInt().coerceIn(minY, maxY))
-					add((kotlin.math.floor(e[1] - padding - own[3]).toInt()).coerceIn(minY, maxY))
+					add(ceil(e[3] + padding).toInt().coerceIn(0, maxY))
+					add((kotlin.math.floor(e[1] - padding - neighbor.height).toInt()).coerceIn(0, maxY))
 				}
 			}
 			var bestSpot: Pair<Int, Int>? = null
@@ -458,7 +453,14 @@ internal class AtlasWorkspaceController(private val vm: PSD2LiveViewModel) {
 		val placed = layerIds.mapNotNull { id ->
 			val tile = snapshot.tilesByLayer[id]?.shownAs(overlay) ?: return@mapNotNull null
 			val turned = normalizedRotation(turn(tile.rotation))
-			if (turned == tile.rotation) null else id to tile.copy(rotation = turned)
+			if (turned == tile.rotation) return@mapNotNull null
+			val (newW, newH) = tile.rotatedAabbSize(turned)
+			val pageInfo = snapshot.atlas.pages.getOrNull(tile.page)
+			val maxX = ((pageInfo?.width ?: snapshot.atlas.config.pageSize) - newW).coerceAtLeast(0)
+			val maxY = ((pageInfo?.height ?: snapshot.atlas.config.pageSize) - newH).coerceAtLeast(0)
+			val nextX = Math.round(tile.x + tile.width / 2f - newW / 2f).coerceIn(0, maxX)
+			val nextY = Math.round(tile.y + tile.height / 2f - newH / 2f).coerceIn(0, maxY)
+			id to tile.copy(x = nextX, y = nextY, width = newW, height = newH, rotation = turned, rotatedOffsetX = 0f, rotatedOffsetY = 0f)
 		}.toMap()
 		return placeTextureTiles(snapshot, placed, "texture.rotate.collides")
 	}
@@ -471,16 +473,12 @@ internal class AtlasWorkspaceController(private val vm: PSD2LiveViewModel) {
 		val size = snapshot.atlas.pages[page]
 		val padding = snapshot.atlas.config.safetyMarginPx
 		val standing = snapshot.shownTiles(page, overlay).filter { tile -> moving.none { it.layerId == tile.layerId } }.toMutableList()
-		fun box(tile: WorkspaceAtlasTile) =
-			TileTurn.bounds(tile.x.toFloat(), tile.y.toFloat(), tile.width.toFloat(), tile.height.toFloat(), tile.rotation)
 		val placed = LinkedHashMap<String, WorkspaceAtlasTile>()
 		for (tile in moving.sortedByDescending { it.width.toLong() * it.height }) {
-			val own = box(tile.copy(x = 0, y = 0))
-			val edges = standing.map(::box)
-			val xs = (listOf(0f) + edges.map { it[2] + padding }).map { ceil(it - own[0]).toInt() }.distinct().sorted()
-			val ys = (listOf(0f) + edges.map { it[3] + padding }).map { ceil(it - own[1]).toInt() }.distinct().sorted()
+			val xs = (listOf(0) + standing.map { it.x + it.width + padding }).distinct().sorted()
+			val ys = (listOf(0) + standing.map { it.y + it.height + padding }).distinct().sorted()
 			val spot = ys.asSequence().flatMap { y -> xs.asSequence().map { x -> x to y } }
-				.filter { (x, y) -> x + own[2] <= size.width && y + own[3] <= size.height }
+				.filter { (x, y) -> x + tile.width <= size.width && y + tile.height <= size.height }
 				.firstOrNull { (x, y) -> !snapshot.collides(tile.copy(page = page, x = x, y = y), x, y, standing) }
 			if (spot == null) {
 				updateTextureWorkspace { it.copy(error = tr("texture.page.full", page + 1)) }
@@ -513,11 +511,12 @@ internal class AtlasWorkspaceController(private val vm: PSD2LiveViewModel) {
 			val shown = committed.shownAs(overlay)
 			val ratio = (density ?: 1f) / (snapshot.layer(id)?.override?.density ?: 1f)
 			val (x, y) = origins[id] ?: (shown.x to shown.y)
+			val (nextW, nextH) = committed.rotatedAabbSize(shown.rotation, ratio)
 			id to shown.copy(
 				x = x,
 				y = y,
-				width = Math.round(committed.width * ratio).coerceAtLeast(1),
-				height = Math.round(committed.height * ratio).coerceAtLeast(1),
+				width = nextW,
+				height = nextH,
 				density = density ?: 1f,
 			)
 		}.toMap()

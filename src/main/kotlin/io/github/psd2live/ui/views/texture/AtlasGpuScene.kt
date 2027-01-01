@@ -6,8 +6,10 @@ import androidx.compose.ui.graphics.toArgb
 import io.github.psd2live.application.atlas.WorkspaceAtlasTile
 import io.github.psd2live.core.TileTurn
 import io.github.psd2live.document.CanvasViewport
+import io.github.psd2live.document.atlas.AtlasIslandKind
 import io.github.psd2live.render.AtlasScene
 import io.github.psd2live.render.FillBatch
+import io.github.psd2live.render.ImageTexture
 import io.github.psd2live.render.LineBatch
 import io.github.psd2live.render.OverlayItem
 import io.github.psd2live.render.OverlayScene
@@ -15,6 +17,7 @@ import io.github.psd2live.render.RasterTexture
 import io.github.psd2live.render.TextureQuad
 import io.github.psd2live.ui.state.TextureDensity
 import io.github.psd2live.ui.state.TextureSnapshot
+import java.awt.image.BufferedImage
 
 /*
  * The atlas page on the GPU renderer: what the page shows of its tiles - their pixels, the density heatmap and the
@@ -44,28 +47,80 @@ internal class AtlasSceneInput(
 	val wireColor: Int,
 	val accentColor: Int,
 	val fallbackPage: io.github.psd2live.document.art.LayerRaster? = null,
+	val bakedPageImage: BufferedImage? = null,
+	val hasPendingTiles: Boolean = false,
 )
 
 /**
- * Where a tile shows: its upright rectangle in page pixels - fractional while a gesture runs - turned [rotation]
- * degrees about its centre ([TileTurn]). Committed, queued, session and gesture tiles are all one of these.
+ * Where a tile shows on an atlas page: `[x..x+width, y..y+height]` is its post-rotation AABB in page pixels
+ * (matching [io.github.psd2live.document.atlas.AtlasIslandPlacement]), while its unrotated source crop of size
+ * `([contentWidth], [contentHeight])` is turned [rotation] degrees clockwise about [centre].
  */
-internal data class TileFrame(val x: Float, val y: Float, val width: Float, val height: Float, val rotation: Float) {
-	fun toPage(tx: Float, ty: Float): FloatArray = TileTurn.toPage(x, y, width, height, rotation, tx, ty)
-	fun toTile(px: Float, py: Float): FloatArray = TileTurn.toTile(x, y, width, height, rotation, px, py)
-	/** Top left, top right, bottom right, bottom left, page pixels. */
-	fun corners(): FloatArray = TileTurn.corners(x, y, width, height, rotation)
-	fun contains(px: Float, py: Float): Boolean = toTile(px, py).let { it[0] >= 0f && it[1] >= 0f && it[0] < width && it[1] < height }
-	val centre: Offset get() = Offset(x + width / 2f, y + height / 2f)
+internal data class TileFrame(
+	val x: Float,
+	val y: Float,
+	val width: Float,
+	val height: Float,
+	val rotation: Float,
+	val contentWidth: Float = width,
+	val contentHeight: Float = height,
+	val rotatedOffsetX: Float = 0f,
+	val rotatedOffsetY: Float = 0f,
+) {
+	/** Center of the rotated source crop on the page (pivot of [rotation]). */
+	val centre: Offset get() = Offset(x + width / 2f - rotatedOffsetX, y + height / 2f - rotatedOffsetY)
+	private val unrotX: Float get() = centre.x - contentWidth / 2f
+	private val unrotY: Float get() = centre.y - contentHeight / 2f
+
+	fun toPage(tx: Float, ty: Float): FloatArray =
+		TileTurn.toPage(unrotX, unrotY, contentWidth, contentHeight, rotation, tx, ty)
+
+	fun toTile(px: Float, py: Float): FloatArray =
+		TileTurn.toTile(unrotX, unrotY, contentWidth, contentHeight, rotation, px, py)
+
+	/** Top left, top right, bottom right, bottom left of the oriented source crop, page pixels. */
+	fun corners(): FloatArray = TileTurn.corners(unrotX, unrotY, contentWidth, contentHeight, rotation)
+
+	fun contains(px: Float, py: Float): Boolean {
+		if (px < x || py < y || px >= x + width || py >= y + height) return false
+		val local = toTile(px, py)
+		return local[0] >= 0f && local[1] >= 0f && local[0] < contentWidth && local[1] < contentHeight
+	}
+
+	/** Expands both the post-rotation AABB and oriented source frame uniformly by [margin] pixels. */
+	fun expanded(margin: Float): TileFrame = copy(
+		x = x - margin,
+		y = y - margin,
+		width = width + margin * 2f,
+		height = height + margin * 2f,
+		contentWidth = contentWidth + margin * 2f,
+		contentHeight = contentHeight + margin * 2f,
+	)
 
 	/** The page point [from] shows at ([px], [py]), where this frame shows the same point of the tile. */
 	fun retarget(from: TileFrame, px: Float, py: Float): FloatArray {
 		val local = from.toTile(px, py)
-		return toPage(local[0] * width / from.width, local[1] * height / from.height)
+		val sx = if (from.contentWidth > 1e-4f) contentWidth / from.contentWidth else 1f
+		val sy = if (from.contentHeight > 1e-4f) contentHeight / from.contentHeight else 1f
+		return toPage(local[0] * sx, local[1] * sy)
 	}
 
 	companion object {
-		fun of(tile: WorkspaceAtlasTile) = TileFrame(tile.x.toFloat(), tile.y.toFloat(), tile.width.toFloat(), tile.height.toFloat(), tile.rotation)
+		fun of(tile: WorkspaceAtlasTile): TileFrame {
+			val (cw, ch) = tile.unrotatedContentSize()
+			val normal = tile.kind == AtlasIslandKind.NORMAL
+			return TileFrame(
+				x = tile.x.toFloat(),
+				y = tile.y.toFloat(),
+				width = tile.width.toFloat(),
+				height = tile.height.toFloat(),
+				rotation = if (normal) tile.rotation else 0f,
+				contentWidth = cw,
+				contentHeight = ch,
+				rotatedOffsetX = if (normal) tile.rotatedOffsetX else 0f,
+				rotatedOffsetY = if (normal) tile.rotatedOffsetY else 0f,
+			)
+		}
 	}
 }
 
@@ -90,6 +145,8 @@ internal class AtlasOverlaySceneCache {
 		val nearest: Boolean,
 		val liftedIds: Set<String>,
 		val fallbackPage: io.github.psd2live.document.art.LayerRaster?,
+		val bakedPageImage: BufferedImage?,
+		val hasPendingTiles: Boolean,
 	)
 
 	private var cachedStandingKey: StandingKey? = null
@@ -121,6 +178,8 @@ internal class AtlasOverlaySceneCache {
 			nearest = nearest,
 			liftedIds = liftedIds,
 			fallbackPage = input.fallbackPage,
+			bakedPageImage = input.bakedPageImage,
+			hasPendingTiles = input.hasPendingTiles,
 		)
 		val standingSame = standingKey == cachedStandingKey && cachedStandingItems != null
 		if (standingSame && liftedKey == cachedLiftedFrames && cachedOverlay != null) {
@@ -159,6 +218,14 @@ internal class AtlasOverlaySceneCache {
 private fun worldCorners(frame: TileFrame): FloatArray =
 	frame.corners().also { c -> for (i in 1 until 8 step 2) c[i] = -c[i] }
 
+private fun collapsedRgbaToArgb(rgba: Int, alphaScale: Float): Int {
+	val r = (rgba ushr 24) and 0xFF
+	val g = (rgba ushr 16) and 0xFF
+	val b = (rgba ushr 8) and 0xFF
+	val a = Math.round(((rgba and 0xFF) * alphaScale)).coerceIn(0, 255)
+	return (a shl 24) or (r shl 16) or (g shl 8) or b
+}
+
 private fun tilePixelsItem(
 	input: AtlasSceneInput,
 	nearest: Boolean,
@@ -166,12 +233,33 @@ private fun tilePixelsItem(
 	frame: TileFrame,
 	alpha: Float,
 ): OverlayItem? {
+	if (tile.kind == AtlasIslandKind.EMPTY_COLLAPSED) return null
 	val corners = worldCorners(frame)
+	if (tile.kind == AtlasIslandKind.SOLID_COLLAPSED) {
+		val argb = collapsedRgbaToArgb(tile.collapsedRgba, alpha)
+		return if ((argb ushr 24) == 0) null else FillBatch(argb, listOf(corners))
+	}
 	val raster = input.snapshot.tileRaster(tile.layerId) ?: return null
+	val u0: Float
+	val v0: Float
+	val u1: Float
+	val v1: Float
+	if (tile.sourceWidth > 0 && tile.sourceHeight > 0 && raster.width > 0 && raster.height > 0) {
+		u0 = (tile.sourceX.toFloat() / raster.width).coerceIn(0f, 1f)
+		v0 = (tile.sourceY.toFloat() / raster.height).coerceIn(0f, 1f)
+		u1 = ((tile.sourceX + tile.sourceWidth).toFloat() / raster.width).coerceIn(u0, 1f)
+		v1 = ((tile.sourceY + tile.sourceHeight).toFloat() / raster.height).coerceIn(v0, 1f)
+	} else {
+		u0 = 0f; v0 = 0f; u1 = 1f; v1 = 1f
+	}
+	val clip = if (frame.rotatedOffsetX != 0f || frame.rotatedOffsetY != 0f) {
+		floatArrayOf(frame.x, -frame.y, frame.x + frame.width, -(frame.y + frame.height))
+	} else null
 	return TextureQuad(
 		RasterTexture(raster.width, raster.height, raster.rgba),
 		corners[0], corners[1], corners[4], corners[5],
-		alpha = alpha, nearest = nearest, clip = null, corners = corners,
+		u0 = u0, v0 = v0, u1 = u1, v1 = v1,
+		alpha = alpha, nearest = nearest, clip = clip, corners = corners,
 	)
 }
 
@@ -202,7 +290,14 @@ private fun buildStandingAtlasItems(
 	val art = if (input.heatmap) 0.45f else 1f
 	val standing = if (liftedIds.isEmpty()) input.tiles else input.tiles.filter { it.layerId !in liftedIds }
 	if (input.showPage) {
-		if (standing.isEmpty() && liftedIds.isEmpty() && input.fallbackPage != null) {
+		val baked = input.bakedPageImage
+		if (liftedIds.isEmpty() && !input.hasPendingTiles && baked != null) {
+			items += TextureQuad(
+				ImageTexture(baked),
+				0f, 0f, baked.width.toFloat(), -baked.height.toFloat(),
+				alpha = art, nearest = nearest,
+			)
+		} else if (standing.isEmpty() && liftedIds.isEmpty() && input.fallbackPage != null) {
 			val page = input.fallbackPage
 			val corners = worldCorners(TileFrame(0f, 0f, page.width.toFloat(), page.height.toFloat(), 0f))
 			items += TextureQuad(

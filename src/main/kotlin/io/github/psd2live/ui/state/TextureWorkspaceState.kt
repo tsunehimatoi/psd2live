@@ -7,7 +7,7 @@ import io.github.psd2live.application.atlas.WorkspaceImageFit
 import io.github.psd2live.application.atlas.WorkspaceLayerTexture
 import io.github.psd2live.application.atlas.WorkspaceTextureView
 import io.github.psd2live.core.RigPreviewModel
-import io.github.psd2live.core.TileTurn
+import io.github.psd2live.document.atlas.AtlasIslandPlacement
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.ln
 import kotlin.math.max
@@ -110,9 +110,27 @@ internal fun WorkspaceAtlasTile.shownAs(pending: Map<String, PendingTile>): Work
 	val p = pending[layerId] ?: return this
 	if (p.page == page && p.x == x && p.y == y && p.width == width && p.height == height && p.rotation == rotation &&
 		(p.density == null || p.density == density)) return this
-	val sx = p.width.toFloat() / width; val sy = p.height.toFloat() / height
-	return copy(page = p.page, x = p.x, y = p.y, width = p.width, height = p.height, scaleX = scaleX * sx, scaleY = scaleY * sy,
-		density = p.density ?: density, rotation = p.rotation)
+	val sameRot = AtlasIslandPlacement.normalizeAngleDeg(p.rotation) == AtlasIslandPlacement.normalizeAngleDeg(rotation)
+	val factor = if (sameRot) {
+		val sx = p.width.toFloat() / width.coerceAtLeast(1)
+		val sy = p.height.toFloat() / height.coerceAtLeast(1)
+		(sx + sy) * 0.5f
+	} else if (p.density != null && density > 0f) {
+		p.density / density
+	} else 1f
+	return copy(
+		page = p.page,
+		x = p.x,
+		y = p.y,
+		width = p.width,
+		height = p.height,
+		scaleX = scaleX * factor,
+		scaleY = scaleY * factor,
+		density = p.density ?: density,
+		rotation = p.rotation,
+		rotatedOffsetX = if (sameRot) rotatedOffsetX * factor else 0f,
+		rotatedOffsetY = if (sameRot) rotatedOffsetY * factor else 0f,
+	)
 }
 
 /** The tiles on [page] as the atlas shows them: committed, with queued edits applied. */
@@ -147,8 +165,10 @@ class TextureSnapshot(private val view: WorkspaceTextureView) {
 	internal fun collides(tile: WorkspaceAtlasTile, x: Int, y: Int, others: List<WorkspaceAtlasTile>): Boolean {
 		val rules = io.github.psd2live.application.atlas.WorkspaceAtlasPlacements
 		val moved = view.placed(tile.copy(x = x, y = y))
-		val pageSize = atlas.pages.firstOrNull()?.width ?: atlas.config.pageSize
-		if (rules.outside(moved, pageSize, atlas.config.maxPages)) return true
+		val pageSpec = atlas.pages.getOrNull(tile.page) ?: atlas.pages.firstOrNull()
+		val pageWidth = pageSpec?.width ?: atlas.config.pageSize
+		val pageHeight = pageSpec?.height ?: atlas.config.pageSize
+		if (rules.outside(moved, pageWidth, pageHeight, atlas.config.maxPages)) return true
 		val committedSelf = tilesByLayer[tile.layerId]
 		val selfUnchanged = committedSelf != null &&
 			committedSelf.page == tile.page &&
@@ -166,6 +186,9 @@ class TextureSnapshot(private val view: WorkspaceTextureView) {
 	/** The raster [layerId]'s tile shows (at its tile size). */
 	fun tileRaster(layerId: String): io.github.psd2live.document.art.LayerRaster? = view.tileRaster(layerId)
 
+	/** Resident baked image of [page] when already decoded in memory (never forces lazy external PNG decode). */
+	fun pageImage(page: Int): java.awt.image.BufferedImage? = view.pageImage(page)
+
 	/** The page's canonical PNG; encoding a large page takes a while, so read it off the UI thread. */
 	fun pagePng(page: Int): ByteArray = view.pagePng(page)
 
@@ -177,11 +200,7 @@ class TextureSnapshot(private val view: WorkspaceTextureView) {
 		view.pageThumbnail(page, targetPx)
 
 	/** Whether [atlas] is the atlas this version packs, so its page images can be shown as they are. */
-	fun matches(atlas: io.github.psd2live.core.PackedAtlas?): Boolean = atlas != null && atlas.pages.size == this.atlas.pages.size &&
-		atlas.placementByLayerId.size == tilesByLayer.size && this.atlas.tiles.all { tile ->
-			atlas.placementByLayerId[tile.layerId]?.let { it.page == tile.page && it.x == tile.x && it.y == tile.y &&
-				it.width == tile.width && it.height == tile.height } == true
-		}
+	fun matches(atlas: io.github.psd2live.core.PackedAtlas?): Boolean = view.matchesAtlas(atlas)
 
 	/**
 	 * The texture layer a selection id stands for: selections hold layer ids, but some views select a mesh by its
@@ -229,8 +248,8 @@ object TextureDensity {
 }
 
 /**
- * Where a tile dragged to ([x], [y]) lands: kept inside the page using its rotated [TileTurn.bounds]
- * (not its unrotated rectangle) and checked for collisions against standing tiles.
+ * Where a tile dragged to ([x], [y]) lands: kept inside the page using its post-rotation AABB
+ * `[x..x+width, y..y+height]` and checked for collisions against standing tiles.
  */
 internal fun placeDraggedTile(
 	tile: WorkspaceAtlasTile,
@@ -240,19 +259,16 @@ internal fun placeDraggedTile(
 	pageHeight: Int,
 	collides: (Int, Int) -> Boolean,
 ): TileDragDraft {
-	val box = TileTurn.bounds(0f, 0f, tile.width.toFloat(), tile.height.toFloat(), tile.rotation)
-	val minX = -box[0]
-	val maxX = (pageWidth - box[2]).coerceAtLeast(minX)
-	val minY = -box[1]
-	val maxY = (pageHeight - box[3]).coerceAtLeast(minY)
-	val ix = Math.round(x.coerceIn(minX, maxX))
-	val iy = Math.round(y.coerceIn(minY, maxY))
+	val maxX = (pageWidth - tile.width).coerceAtLeast(0).toFloat()
+	val maxY = (pageHeight - tile.height).coerceAtLeast(0).toFloat()
+	val ix = Math.round(x.coerceIn(0f, maxX))
+	val iy = Math.round(y.coerceIn(0f, maxY))
 	return TileDragDraft(tile.layerId, tile.page, ix, iy, collides(ix, iy))
 }
 
 /**
  * Multi-select tile drag: shifts [tiles] together by ([dx], [dy]), clamping the shared delta so every
- * tile's rotated [TileTurn.bounds] stays inside `[0..pageWidth, 0..pageHeight]`.
+ * tile's post-rotation AABB stays inside `[0..pageWidth, 0..pageHeight]`.
  */
 internal fun placeDraggedTiles(
 	primary: WorkspaceAtlasTile,
@@ -274,11 +290,10 @@ internal fun placeDraggedTiles(
 	var minDy = Float.NEGATIVE_INFINITY
 	var maxDy = Float.POSITIVE_INFINITY
 	for (tile in tiles) {
-		val box = TileTurn.bounds(tile.x.toFloat(), tile.y.toFloat(), tile.width.toFloat(), tile.height.toFloat(), tile.rotation)
-		minDx = max(minDx, -box[0])
-		maxDx = min(maxDx, pageWidth - box[2])
-		minDy = max(minDy, -box[1])
-		maxDy = min(maxDy, pageHeight - box[3])
+		minDx = max(minDx, -tile.x.toFloat())
+		maxDx = min(maxDx, (pageWidth - tile.x - tile.width).toFloat())
+		minDy = max(minDy, -tile.y.toFloat())
+		maxDy = min(maxDy, (pageHeight - tile.y - tile.height).toFloat())
 	}
 	val clampedDx = if (minDx <= maxDx) dx.coerceIn(minDx, maxDx) else 0f
 	val clampedDy = if (minDy <= maxDy) dy.coerceIn(minDy, maxDy) else 0f

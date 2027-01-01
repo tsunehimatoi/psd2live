@@ -100,7 +100,10 @@ private fun AtlasPageCanvas(state: PSD2LiveState, vm: PSD2LiveViewModel, snapsho
 	DisposableEffect(renderKey) { onDispose { CanvasGpu.release(renderKey) } }
 
 	val tileImages = rememberTileImages(snapshot, page, enabled = !gpuReady)
-	val rawPageRaster = rememberRawPageRaster(snapshot, page, enabled = tiles.isEmpty() && texture.showPage)
+	val bakedPageImage = remember(snapshot, page) { snapshot.pageImage(page) }
+	val bakedPageBitmap = rememberBakedPageBitmap(bakedPageImage, enabled = !gpuReady && texture.showPage)
+	val hasPendingTiles = overlay.isNotEmpty()
+	val rawPageRaster = rememberRawPageRaster(snapshot, page, enabled = tiles.isEmpty() && texture.showPage && bakedPageImage == null)
 	val rawPageBitmap = remember(rawPageRaster, gpuReady) {
 		if (gpuReady || rawPageRaster == null) null else rgbaImageBitmap(rawPageRaster.width, rawPageRaster.height, rawPageRaster.rgba)
 	}
@@ -177,6 +180,9 @@ private fun AtlasPageCanvas(state: PSD2LiveState, vm: PSD2LiveViewModel, snapsho
 			tileImages = tileImages,
 			rawPageRaster = rawPageRaster,
 			rawPageBitmap = rawPageBitmap,
+			bakedPageImage = bakedPageImage,
+			bakedPageBitmap = bakedPageBitmap,
+			hasPendingTiles = hasPendingTiles,
 			meshes = meshes,
 			hitGrip = gestures::hitGrip,
 		)

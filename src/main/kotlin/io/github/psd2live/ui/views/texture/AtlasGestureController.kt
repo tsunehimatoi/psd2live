@@ -23,7 +23,6 @@ import androidx.compose.ui.input.pointer.isShiftPressed
 import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.input.pointer.pointerInput
 import io.github.psd2live.application.atlas.WorkspaceAtlasTile
-import io.github.psd2live.core.TileTurn
 import io.github.psd2live.render.WindowGpu
 import io.github.psd2live.ui.BoundingHandle
 import io.github.psd2live.ui.TransformHandles
@@ -104,8 +103,7 @@ internal class AtlasGestureController(
 	}
 
 	fun bounds(tile: WorkspaceAtlasTile): Rect =
-		TileTurn.bounds(tile.x.toFloat(), tile.y.toFloat(), tile.width.toFloat(), tile.height.toFloat(), tile.rotation)
-			.let { Rect(it[0], it[1], it[2], it[3]) }
+		Rect(tile.x.toFloat(), tile.y.toFloat(), (tile.x + tile.width).toFloat(), (tile.y + tile.height).toFloat())
 
 	fun frame(rect: Rect) {
 		val vs = live.viewSize
@@ -264,9 +262,9 @@ internal class AtlasGestureController(
 					val tile = handle.first
 					val frame = TileFrame.of(tile)
 					val uv = live.anchors[tile.layerId] ?: Offset(0.5f, 0.5f)
-					val anchor = frame.toPage(uv.x * frame.width, uv.y * frame.height).let { Offset(it[0], it[1]) }
+					val anchor = frame.toPage(uv.x * frame.contentWidth, uv.y * frame.contentHeight).let { Offset(it[0], it[1]) }
 					val pressed = currentTransform().toPage(down.position)
-					var drag = TurnDrag(tile.layerId, tile.rotation, tile.x, tile.y)
+					var drag = TurnDrag(tile.layerId, tile.rotation, tile.x, tile.y, tile.width, tile.height)
 					live.turnDrag = drag; live.notifyChange(gpu); refreshCursor()
 					while (true) {
 						val move = awaitPointerEvent()
@@ -275,21 +273,42 @@ internal class AtlasGestureController(
 						var rotation = io.github.psd2live.document.normalizedRotation(tile.rotation + turnDegrees(anchor, pressed, currentTransform().toPage(change.position), false))
 						if (move.keyboardModifiers.isShiftPressed) rotation = io.github.psd2live.document.normalizedRotation(Math.round(rotation / 15f) * 15f)
 						val turned = turnedTile(tile, anchor, rotation)
-						drag = drag.copy(rotation = rotation, x = turned.x, y = turned.y, collides = vm.texturePlacementCollides(snapshotAtStart, mapOf(tile.layerId to turned)))
+						drag = drag.copy(
+							rotation = rotation,
+							x = turned.x,
+							y = turned.y,
+							width = turned.width,
+							height = turned.height,
+							collides = vm.texturePlacementCollides(snapshotAtStart, mapOf(tile.layerId to turned)),
+						)
 						live.turnDrag = drag; live.notifyChange(gpu); change.consume()
 					}
 					live.turnDrag = null; live.notifyChange(gpu); refreshCursor()
 					if (drag.rotation != tile.rotation || drag.x != tile.x || drag.y != tile.y) {
-						vm.placeTextureTiles(snapshotAtStart, mapOf(tile.layerId to tile.copy(x = drag.x, y = drag.y, rotation = drag.rotation)), "texture.rotate.collides")
+						vm.placeTextureTiles(
+							snapshotAtStart,
+							mapOf(
+								tile.layerId to tile.copy(
+									x = drag.x,
+									y = drag.y,
+									width = drag.width,
+									height = drag.height,
+									rotation = drag.rotation,
+									rotatedOffsetX = 0f,
+									rotatedOffsetY = 0f,
+								),
+							),
+							"texture.rotate.collides",
+						)
 					}
 					return@awaitEachGesture
 				}
 				if (handle != null) {
 					val (tile, corner) = handle
 					val frameAtStart = TileFrame.of(tile)
-					val (grip, opposite) = cornerPoints(corner, frameAtStart.width, frameAtStart.height)
+					val (grip, opposite) = cornerPoints(corner, frameAtStart.contentWidth, frameAtStart.contentHeight)
 					val uv = live.anchors[tile.layerId] ?: Offset(0.5f, 0.5f)
-					val anchorPoint = Offset(uv.x * frameAtStart.width, uv.y * frameAtStart.height)
+					val anchorPoint = Offset(uv.x * frameAtStart.contentWidth, uv.y * frameAtStart.contentHeight)
 					fun pagePt(point: Offset) = frameAtStart.toPage(point.x, point.y).let { Offset(it[0], it[1]) }
 					val primaryDensity = vm.shownTextureDensity(snapshotAtStart, tile.layerId)
 					var drag = DensityDrag(selection, tile.layerId, opposite, corner, 1f)
