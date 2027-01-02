@@ -1,6 +1,6 @@
 # PSD2Live Code Index
 
-Total indexed files: **2583** (machine-readable table: [`code-index.csv`](code-index.csv)).
+Total indexed files: **2584** (machine-readable table: [`code-index.csv`](code-index.csv)).
 
 ## `app-core/agent/agent` (10 files)
 
@@ -2673,7 +2673,7 @@ Total indexed files: **2583** (machine-readable table: [`code-index.csv`](code-i
 | [`WindowReceiptInbox.kt`](../src/test/kotlin/io/github/psd2live/tools/WindowReceiptInbox.kt) | 31 | 2 | 提供按激活边界切分与排队记录窗口呈现回执（PresentationReceipt）的测试辅助类。 | WindowReceiptInbox | added header KDoc |
 | [`WorkspaceLifecyclePerfTool.kt`](../src/test/kotlin/io/github/psd2live/tools/WorkspaceLifecyclePerfTool.kt) | 167 | 24 | 基于合成工程测量全量历史重开、快照与呈现状态标识复用的耗时与分配量。 | WorkspaceLifecyclePerfTool | added header KDoc; removed unused import RigParameterEdit |
 
-## `test-root/ui` (67 files)
+## `test-root/ui` (68 files)
 
 | File | Lines | Imports | Summary | Key Symbols | Cleanup / Refactor Hints |
 | --- | ---: | ---: | --- | --- | --- |
@@ -2734,6 +2734,7 @@ Total indexed files: **2583** (machine-readable table: [`code-index.csv`](code-i
 | [`ArtMeshMenuFilterTest.kt`](../src/test/kotlin/io/github/psd2live/ui/views/ArtMeshMenuFilterTest.kt) | 335 | 29 | 验证 ArtMesh 右键菜单项过滤、子菜单定位、层级拖拽与修改器所有权阻断及四语文案键。 | ArtMeshMenuFilterTest | added header KDoc |
 | [`CanvasBreadcrumbAndModeMenuTest.kt`](../src/test/kotlin/io/github/psd2live/ui/views/CanvasBreadcrumbAndModeMenuTest.kt) | 237 | 15 | 验证画面包屑祖先链解析、层级覆写环保护、折叠策略及模式菜单映射。 | CanvasBreadcrumbAndModeMenuTest | added header KDoc |
 | [`DockGroupTest.kt`](../src/test/kotlin/io/github/psd2live/ui/views/DockGroupTest.kt) | 39 | 3 | 验证停靠分组的合并、整体拆分及旧版画布布局修复与阴影标签补齐。 | DockGroupTest | added header KDoc |
+| [`HierarchyCpuThumbnailSchedulingTest.kt`](../src/test/kotlin/io/github/psd2live/ui/views/HierarchyCpuThumbnailSchedulingTest.kt) | 212 | 35 | 验证层级树 CPU 缩略图无论何时渲染完成，都不会丢失就绪回调或使用错误的行缓存键。 | HierarchyCpuThumbnailSchedulingTest | - |
 | [`HierarchyRelationIndexTest.kt`](../src/test/kotlin/io/github/psd2live/ui/views/HierarchyRelationIndexTest.kt) | 249 | 17 | 验证层级关系索引对遮罩、反向遮罩、胶合、深度拆分、切片、变形影响及原生骨骼的索引与高亮。 | HierarchyRelationIndexTest | added header KDoc |
 | [`HistoryTreeCompressionTest.kt`](../src/test/kotlin/io/github/psd2live/ui/views/HistoryTreeCompressionTest.kt) | 91 | 6 | 验证历史树紧凑分组对线性版本合并、分叉拆分、完整视图保留及布局计算的行为。 | HistoryTreeCompressionTest | moved class KDoc to file header |
 | [`MaterialUsageBadgeTest.kt`](../src/test/kotlin/io/github/psd2live/ui/views/MaterialUsageBadgeTest.kt) | 24 | 6 | 验证材质使用预览条目对共享图层、待生成几何图层与未知图层的展示。 | MaterialUsageBadgeTest | added header KDoc |
@@ -3072,7 +3073,7 @@ Total indexed files: **2583** (machine-readable table: [`code-index.csv`](code-i
 | [`AppTitleBarActions.kt`](../src/main/kotlin/io/github/psd2live/ui/components/AppTitleBarActions.kt) | 373 | 58 | Right-side title bar action buttons (sidebar toggles, language, theme) and custom window controls. | pressScale, TitleBarRightActions | Phase B UI decomposition (<900L, slimmed imports) |
 | [`AppTitleBarDropdowns.kt`](../src/main/kotlin/io/github/psd2live/ui/components/AppTitleBarDropdowns.kt) | 506 | 66 | Dropdown menu popup containers, menu rows, submenus, and section chrome for the title bar and app menus. | AppSeamlessDropdownMenu, AppDropdownMenu, AppMenuPanel, AppMenuItem, AppSubmenuItem, AppMenuSeparator, AppMenuHeader | Phase B UI decomposition (<900L, slimmed imports) |
 | [`AppTitleBarMenus.kt`](../src/main/kotlin/io/github/psd2live/ui/components/AppTitleBarMenus.kt) | 524 | 45 | Top-level File, View, Model, and Help menus for the application title bar. | TitleBarMenus | Phase B UI decomposition (<900L, slimmed imports) |
-| [`ArtMeshPreview.kt`](../src/main/kotlin/io/github/psd2live/ui/components/ArtMeshPreview.kt) | 1237 | 79 | 异步且支持 DPI 分级与 GPU/CPU 双路缓存的 ArtMesh 预览及图标组件。 | ArtMeshPreviewBackdrop, ArtMeshPreview, ArtMeshIcon, ArtMeshThumbState, ArtMeshThumbOutcome, ArtMeshThumbnailCache | added header KDoc / 文件超过 1200 行，可将 ArtMeshThumbnailCache 拆分为独立缓存/光栅化文件。 |
+| [`ArtMeshPreview.kt`](../src/main/kotlin/io/github/psd2live/ui/components/ArtMeshPreview.kt) | 1251 | 79 | 异步且支持 DPI 分级与 GPU/CPU 双路缓存的 ArtMesh 预览及图标组件。 | ArtMeshPreviewBackdrop, ArtMeshPreview, ArtMeshIcon, ArtMeshThumbState, ArtMeshThumbOutcome, ArtMeshThumbnailCache | added header KDoc / 文件超过 1200 行，可将 ArtMeshThumbnailCache 拆分为独立缓存/光栅化文件。 |
 | [`BoneGlyph.kt`](../src/main/kotlin/io/github/psd2live/ui/components/BoneGlyph.kt) | 222 | 7 | 统一的 Blender 风格八面体/矩形骨骼几何形状、图标及 IK 引导绘制工具。 | BoneShape, BoneKind, drawSingleBoneIcon, drawBoneIcon, IkGuideColor, drawIkGuide, drawCanvasBone | added header KDoc; removed unused import kotlin.math.roundToInt |
 | [`CanvasBackgroundMenu.kt`](../src/main/kotlin/io/github/psd2live/ui/components/CanvasBackgroundMenu.kt) | 156 | 26 | 画布顶部背景下拉菜单项，用于切换棋盘格、纯色或透明背景并调节颜色与格大小。 | CanvasBackgroundMenuItems | added header KDoc |
 | [`CanvasPieMenu.kt`](../src/main/kotlin/io/github/psd2live/ui/components/CanvasPieMenu.kt) | 418 | 36 | Blender 风格画布径向饼菜单状态机、扇区命中测试与 Compose 覆盖层。 | CanvasPieMenuKind, PieMenuSlice, hitTestPieSlice, ActivePieMenu, PieMenuController, clampPieCenter, CanvasPieMenuOverlay | added header KDoc |
@@ -3541,7 +3542,7 @@ Total indexed files: **2583** (machine-readable table: [`code-index.csv`](code-i
 | [`AnimationTrackListPane.kt`](../src/main/kotlin/io/github/psd2live/ui/views/animation/AnimationTrackListPane.kt) | 263 | 56 | Track list pane for the animation editor showing parameter tracks, keyframe tick marks, live numeric readouts, and per-track aid toggles. | TrackList | Phase B UI decomposition (<900L, slimmed imports) |
 | [`HierarchyTreeSkiaInput.kt`](../src/main/kotlin/io/github/psd2live/ui/views/hierarchy/HierarchyTreeSkiaInput.kt) | 596 | 21 | Pointer interaction helpers, drag-and-drop resolution, and active overlay state for the Skia hierarchy tree. | HierarchyHoverBox, HierarchyThumbBox, HierarchyDirtyState, HierarchyEyeScrubState, ActiveTreeOverlay, currentHierarchyRowVisibility, applyHierarchyRowsVisibilityBatch, hierarchyItemLayoutForRow, hierarchyVisibleDragBoundsSnapshot, handleHierarchyPointerMove | Phase B UI decomposition (<900L, slimmed imports) |
 | [`HierarchyTreeSkiaOverlays.kt`](../src/main/kotlin/io/github/psd2live/ui/views/hierarchy/HierarchyTreeSkiaOverlays.kt) | 197 | 31 | Sparse Compose overlays (root drop banner, context menus, mask and draw-order popovers) for the hierarchy tree. | HierarchyRootDropBanner, HierarchyTreeActiveOverlayHost | Phase B UI decomposition (<900L, slimmed imports) |
-| [`HierarchyTreeSkiaPainter.kt`](../src/main/kotlin/io/github/psd2live/ui/views/hierarchy/HierarchyTreeSkiaPainter.kt) | 549 | 27 | Atlas-backed Skia painter for virtualized hierarchy tree rows with async GPU/CPU ArtMesh thumbnails. | HierarchySkiaPainter | Phase B UI decomposition (<900L, slimmed imports) |
+| [`HierarchyTreeSkiaPainter.kt`](../src/main/kotlin/io/github/psd2live/ui/views/hierarchy/HierarchyTreeSkiaPainter.kt) | 552 | 28 | Atlas-backed Skia painter for virtualized hierarchy tree rows with async GPU/CPU ArtMesh thumbnails. | HierarchySkiaPainter | Phase B UI decomposition (<900L, slimmed imports) |
 | [`HierarchyTreeSkiaPrimitives.kt`](../src/main/kotlin/io/github/psd2live/ui/views/hierarchy/HierarchyTreeSkiaPrimitives.kt) | 397 | 19 | Shared Skia vector icon, guide line, thumbnail fitting, and paragraph shaping primitives for hierarchy rows. | HierarchySkiaPrimitives | Phase B UI decomposition (<900L, slimmed imports) |
 | [`HierarchyTreeSkiaRows.kt`](../src/main/kotlin/io/github/psd2live/ui/views/hierarchy/HierarchyTreeSkiaRows.kt) | 592 | 16 | Per-row Skia painting and deterministic hit-metric population for hierarchy tree row strips. | isHierarchyRowSelected, populateHierarchyHitMetrics, paintHierarchyReferenceRow, paintHierarchyDeformerRow, paintHierarchyBoneRow, paintHierarchyDrawableRow, paintHierarchySurfaceSliceRow | Phase B UI decomposition (<900L, slimmed imports) |
 | [`HierarchyTreeSkiaScroll.kt`](../src/main/kotlin/io/github/psd2live/ui/views/hierarchy/HierarchyTreeSkiaScroll.kt) | 309 | 13 | Fixed-height hierarchy display model, row hit metrics, scroll controller, and O(1) row coordinate math. | hierarchyEffectiveTopPadPx, canInitiateHierarchyDrag, resolveBoneToggleSelection, drawableOrderText, resolveEyeScrubRowRange, HierarchyDisplayRow, HierarchyDisplayModel, buildHierarchyDisplayModel, HierarchyRowHitMetrics, HierarchyScrollController | Phase B UI decomposition (<900L, slimmed imports) |

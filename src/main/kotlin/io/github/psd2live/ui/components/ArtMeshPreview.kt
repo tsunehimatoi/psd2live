@@ -501,6 +501,11 @@ internal object ArtMeshThumbnailCache {
 		override fun hashCode(): Int = 31 * System.identityHashCode(page) + key.hashCode()
 	}
 
+	/** What the cache held at one moment: the [exact] outcome, or else another tier to show until it is rendered. */
+	internal class Lookup(val exact: ArtMeshThumbOutcome?, val fallback: ImageBitmap?) {
+		val image: ImageBitmap? get() = if (exact != null) (exact as? ArtMeshThumbOutcome.Ready)?.image else fallback
+	}
+
 	private class PageEntry {
 		val inFlight = ConcurrentHashMap<ThumbKey, CompletableDeferred<ArtMeshThumbOutcome>>()
 	}
@@ -834,6 +839,15 @@ internal object ArtMeshThumbnailCache {
 		val gk = globalKey(request.page, request.key)
 		synchronized(lruLock) { lru[gk]?.outcome }?.let { return it }
 		return null
+	}
+
+	/**
+	 * Reads the exact outcome and the fallback under one lock. In two separate reads a render can finish in between,
+	 * and the exact thumbnail then comes back as a fallback.
+	 */
+	fun lookup(request: Request): Lookup = synchronized(lruLock) {
+		val exact = cachedExact(request)
+		Lookup(exact, if (exact == null) bestCachedImage(request) else null)
 	}
 
 	fun bestCachedImage(request: Request): ImageBitmap? {

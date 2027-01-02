@@ -15,6 +15,7 @@ import io.github.psd2live.ui.state.PSD2LiveState
 import io.github.psd2live.ui.state.TreeDropMark
 import io.github.psd2live.ui.theme.ToolColors
 import io.github.psd2live.util.UiThreadDispatch
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -43,14 +44,16 @@ private data class HierarchyRowCacheKey(
 )
 
 /** Native Skia painter for fixed-height hierarchy rows, backed by [SkiaShelfAtlas] + [GpuThumbnailService]. */
-internal class HierarchySkiaPainter : AutoCloseable {
+internal class HierarchySkiaPainter(
+	cpuThumbDispatcher: CoroutineDispatcher = Dispatchers.Default,
+) : AutoCloseable {
 	private val primitives = HierarchySkiaPrimitives()
 	private val fillPaint get() = primitives.fillPaint
 	private val strokePaint get() = primitives.strokePaint
 	private val hitMetricsByKey = HashMap<String, HierarchyRowHitMetrics>(256)
 	private val hitMetricsKeyByRowKey = HashMap<String, HierarchyRowCacheKey>(256)
 	private val keyScratch = HashMap<Int, HierarchyRowCacheKey>(64)
-	private val cpuThumbScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+	private val cpuThumbScope = CoroutineScope(SupervisorJob() + cpuThumbDispatcher)
 	private val cpuThumbInFlight = ConcurrentHashMap.newKeySet<ArtMeshThumbnailCache.Request>()
 
 	internal var cpuThumbnailDrawsForTest: Int = 0
@@ -290,30 +293,46 @@ internal class HierarchySkiaPainter : AutoCloseable {
 		}
 		val tier = ArtMeshThumbnailCache.tier(ceil(14f * density).toInt().coerceAtLeast(1))
 		val req = ArtMeshThumbnailCache.buildRequest(model, d, tier) ?: return 0L
-		return when (ArtMeshThumbnailCache.cachedExact(req)) {
+		val found = lookupOrRenderCpuThumbnail(req, onThumbBatchReady)
+		return when (found.exact) {
 			is ArtMeshThumbOutcome.Ready -> {
 				val stamp = (2L shl 32) or (req.key.hashCode().toLong() and 0xFFFFFFFFL)
 				if (stamp == 0L) 1L else stamp
 			}
 			ArtMeshThumbOutcome.Empty -> 0L
-			null -> {
-				if (cpuThumbInFlight.add(req)) {
-					cpuThumbScope.launch {
-						try {
-							ArtMeshThumbnailCache.getOrRender(req)
-							UiThreadDispatch.post { onThumbBatchReady() }
-						} finally {
-							cpuThumbInFlight.remove(req)
-						}
-					}
-				}
-				val fallback = ArtMeshThumbnailCache.bestCachedImage(req)
-				if (fallback != null) {
-					val stamp = (1L shl 32) or (req.key.hashCode().toLong() and 0xFFFFFFFFL)
-					if (stamp == 0L) 1L else stamp
-				} else 0L
-			}
+			null -> if (found.fallback != null) {
+				val stamp = (1L shl 32) or (req.key.hashCode().toLong() and 0xFFFFFFFFL)
+				if (stamp == 0L) 1L else stamp
+			} else 0L
 		}
+	}
+
+	/**
+	 * Returns what the cache holds for [req] now. If the exact thumbnail is missing and not being rendered yet,
+	 * also starts one background render, which ends in exactly one [onThumbBatchReady].
+	 */
+	private fun lookupOrRenderCpuThumbnail(
+		req: ArtMeshThumbnailCache.Request,
+		onThumbBatchReady: () -> Unit,
+	): ArtMeshThumbnailCache.Lookup {
+		val before = ArtMeshThumbnailCache.lookup(req)
+		if (before.exact != null || !cpuThumbInFlight.add(req)) return before
+		// This painter's previous render of the thumbnail may have finished between the lookup and the claim.
+		val found = ArtMeshThumbnailCache.lookup(req)
+		if (found.exact != null) {
+			cpuThumbInFlight.remove(req)
+			return found
+		}
+		cpuThumbScope.launch {
+			try {
+				ArtMeshThumbnailCache.getOrRender(req)
+			} finally {
+				// Must come before the callback: the repaint it causes has to be able to start a new render.
+				cpuThumbInFlight.remove(req)
+			}
+			UiThreadDispatch.post { onThumbBatchReady() }
+		}
+		return found
 	}
 
 	private fun computeRowStateHash(
@@ -503,23 +522,7 @@ internal class HierarchySkiaPainter : AutoCloseable {
 			val tier = ArtMeshThumbnailCache.tier(ceil(sizePx).toInt().coerceAtLeast(1))
 			val req = ArtMeshThumbnailCache.buildRequest(model, drawable, tier)
 			if (req != null) {
-				val readyBitmap = when (val exact = ArtMeshThumbnailCache.cachedExact(req)) {
-					is ArtMeshThumbOutcome.Ready -> exact.image
-					ArtMeshThumbOutcome.Empty -> null
-					null -> {
-						if (cpuThumbInFlight.add(req)) {
-							cpuThumbScope.launch {
-								try {
-									ArtMeshThumbnailCache.getOrRender(req)
-									UiThreadDispatch.post { onThumbBatchReady() }
-								} finally {
-									cpuThumbInFlight.remove(req)
-								}
-							}
-						}
-						ArtMeshThumbnailCache.bestCachedImage(req)
-					}
-				}
+				val readyBitmap = lookupOrRenderCpuThumbnail(req, onThumbBatchReady).image
 				if (readyBitmap != null) {
 					SkiaImage.makeFromBitmap(readyBitmap.asSkiaBitmap()).use { img ->
 						primitives.drawFittedThumbnail(canvas, img, 0f, 0f, img.width.toFloat(), img.height.toFloat(), inner, alpha)
