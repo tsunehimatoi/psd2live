@@ -75,7 +75,7 @@ data class ArtworkOptions(
 internal object ArtworkDrawList {
 	private val EMPTY_INT_ARRAY = IntArray(0)
 
-	/** The meshes of [drawables] at [geometry] to draw, back to front. */
+	/** The meshes of [drawables] at [geometry] to draw, back to front. [modelShows] decides for one without a layer. */
 	fun build(
 		allDrawables: List<Drawable>,
 		layerIdByDrawableId: Map<String, String>,
@@ -84,6 +84,7 @@ internal object ArtworkDrawList {
 		displayOrder: (Drawable) -> Float,
 		geometry: RigDeformedGeometry,
 		options: ArtworkOptions,
+		modelShows: (Drawable) -> Boolean = { it.isVisible },
 	): List<ArtworkDraw> {
 		val drawables = allDrawables.filter { it.mesh != null && it.id in geometry.worldPositions }
 			.sortedBy(displayOrder)
@@ -95,7 +96,7 @@ internal object ArtworkDrawList {
 			// A reference layer's quad has no atlas tile: the canvas draws its pixels on their own.
 			if (layerId != null && layerId in referenceLayerIds) continue
 			if (visible != null && layerId != null && layerId !in visible) continue
-			if (visible != null && layerId == null && drawable.id.raw !in visible && !drawable.isVisible) continue
+			if (visible != null && layerId == null && drawable.id.raw !in visible && !modelShows(drawable)) continue
 			val highlighted = options.highlightedLayerIds == null ||
 				(layerId != null && layerId in options.highlightedLayerIds) || drawable.id.raw in options.highlightedLayerIds
 			val dim = if (options.dimUnselected && !highlighted) options.dimmedAlphaMultiplier else 1f

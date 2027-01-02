@@ -97,20 +97,6 @@ fun PuppetModel.deformerSelfAndDescendants(id: DeformerId): Set<DeformerId> {
 	return collected
 }
 
-/** The drawables and slices that mask something but are hidden themselves, or under a hidden part. */
-fun PuppetModel.hiddenMaskIds(): Set<DrawableId> {
-	val masks = HashSet<DrawableId>()
-	drawables.forEach { masks += it.maskedBy }
-	surfaceSlices.forEach { masks += it.maskedBy }
-	fun collect(group: RenderGroup) {
-		group.composite?.let { masks += it.maskedBy }
-		for (child in group.children) if (child is RenderGroup) collect(child)
-	}
-	collect(renderRoot)
-	if (masks.isNotEmpty()) masks -= visibleDrawableIds()
-	return masks
-}
-
 /** The drawables and slices in guide (sketch) parts, which are there to draw after and stay out of the export. */
 fun PuppetModel.guideDrawableIds(): Set<DrawableId> {
 	if (parts.none { it.isSketch }) return emptySet()

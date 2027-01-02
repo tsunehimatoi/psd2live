@@ -25,6 +25,7 @@ import io.github.psd2live.application.WorkspaceOperations
 import io.github.psd2live.codec.image.PngCodec
 import io.github.psd2live.codec.psd.PsdReader
 import io.github.psd2live.codec.psd.PsdWriter
+import io.github.psd2live.core.NativePreview
 import io.github.psd2live.core.RigCanvasSupport
 import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.core.import.Cmo3ImportMode
@@ -57,6 +58,7 @@ import io.github.psd2live.scenario.Characters
 import io.github.psd2live.targets.cubism.cmo3.Cmo3Conversion
 import io.github.psd2live.targets.cubism.cmo3.format.Cmo3
 import io.github.psd2live.testing.onEdt
+import io.github.psd2live.ui.build
 import io.github.psd2live.ui.state.DesktopWorkspace
 import io.github.psd2live.ui.state.PSD2LiveState
 import io.github.psd2live.ui.state.PSD2LiveViewModel
@@ -118,8 +120,6 @@ class HierarchyHiddenInFileTest {
 		vm.assertTheCanvasMatchesThePreview()
 		vm.assertOneClickShows("Back")
 		vm.assertTheMenuShows("Back")
-		vm.click("Back")
-		assertTrue("Back" in vm.drawnOnCanvas())
 	}
 
 	@Test
@@ -283,6 +283,7 @@ class HierarchyHiddenInFileTest {
 		assertEquals(false, eyes()[id], "its eye before the click")
 		click(id)
 		assertTrue(id in state.value.effectiveVisibleLayerIds, "the canvas after one click")
+		assertTrue(id in drawnOnCanvas(), "drawn after one click")
 		assertEquals(true, eyes()[id], "its eye after one click")
 		click(id)
 		assertFalse(id in state.value.effectiveVisibleLayerIds, "the canvas after a second click")
@@ -327,12 +328,19 @@ class HierarchyHiddenInFileTest {
 	private fun PSD2LiveViewModel.assertTheCanvasMatchesThePreview() = assertEquals(
 		model().rig.puppet.visibleDrawableIds().mapTo(HashSet()) { model().rig.ownLayerIdByDrawableId[it.raw] }, state.value.effectiveVisibleLayerIds as Set<String?>)
 
-	private fun PSD2LiveViewModel.drawnOnCanvas(): List<String> = ArtworkDrawList.build(model().rig.puppet.drawables, model().rig.layerIdByDrawableId,
-		model().rig.pageByDrawableId, model().referenceLayerIds, { it.drawOrder }, RigCanvasSupport.evaluateExact(model()),
-		ArtworkOptions(visibleLayerIds = state.value.effectiveVisibleLayerIds)).map { it.drawableId.raw }
+	/** The layers the canvas draws, posed by the engine or, once it has compiled the model, by the runtime: both the same. */
+	private fun PSD2LiveViewModel.drawnOnCanvas(): Set<String> {
+		NativePreview.evaluate(model(), emptyMap())
+		NativePreview.awaitIdle()
+		return listOfNotNull(RigCanvasSupport.evaluateExact(model()), NativePreview.evaluate(model(), emptyMap(), allowSchedule = false)).map { geometry ->
+			ArtworkDrawList.build(model(), geometry, ArtworkOptions(visibleLayerIds = state.value.effectiveVisibleLayerIds))
+				.mapTo(HashSet()) { model().rig.ownLayerIdByDrawableId.getValue(it.drawableId.raw) }
+		}.distinct().single()
+	}
 
 	private fun PSD2LiveViewModel.assertEyesMatchTheCanvas(shown: Set<String>, moment: String) {
 		assertEquals(shown, state.value.effectiveVisibleLayerIds, "the canvas: $moment")
+		assertEquals(shown, drawnOnCanvas(), "drawn: $moment")
 		assertEquals(shown, eyes().filterValues { it == true }.keys, "the eyes: $moment")
 	}
 

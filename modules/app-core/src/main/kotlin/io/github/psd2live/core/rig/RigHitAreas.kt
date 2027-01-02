@@ -12,6 +12,7 @@ import io.github.psd2live.format.model.HitAreaIR
 import kotlinx.serialization.json.JsonObject
 import io.github.psd2live.rig.model.RigDeformedGeometry
 import io.github.psd2live.rig.model.PuppetModel
+import io.github.psd2live.rig.model.visibleDrawableIds
 
 object RigHitAreas {
 	val ID get() = RigHitAreaSpec.ID
@@ -96,7 +97,8 @@ object RigHitAreas {
 	 */
 	fun drawn(areas: List<RigHitArea>, model: PuppetModel, geometry: RigDeformedGeometry): Map<String, Pair<FloatArray, IntArray>> {
 		val wanted = areas.flatMapTo(HashSet()) { it.meshes }
-		return model.drawables.filter { it.id.raw in wanted && it.isVisible && it.mesh != null }.mapNotNull { d ->
+		val shown = model.visibleDrawableIds()
+		return model.drawables.filter { it.id.raw in wanted && it.id in shown && it.mesh != null }.mapNotNull { d ->
 			val points = geometry.worldPositions[d.id] ?: return@mapNotNull null
 			if ((geometry.opacity[d.id] ?: d.opacity) <= 0f) return@mapNotNull null
 			d.id.raw to (points to d.mesh!!.indices)
@@ -114,8 +116,9 @@ object RigHitAreas {
 		for (area in areas) {
 			for (meshId in area.meshes) areaByMesh.putIfAbsent(meshId, area)
 		}
+		val shown = model.visibleDrawableIds()
 		val candidates = model.drawables.filter { d ->
-			d.id.raw in areaByMesh && d.isVisible && d.mesh != null && (geometry.opacity[d.id] ?: d.opacity) > 0f
+			d.id.raw in areaByMesh && d.id in shown && d.mesh != null && (geometry.opacity[d.id] ?: d.opacity) > 0f
 		}.sortedByDescending { d -> geometry.drawOrder[d.id] ?: d.drawOrder }
 		for (d in candidates) {
 			val points = geometry.worldPositions[d.id] ?: continue

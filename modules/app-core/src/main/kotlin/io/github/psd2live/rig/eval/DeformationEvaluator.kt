@@ -13,12 +13,12 @@ import io.github.psd2live.rig.model.PuppetModel
  * per drawable (in the CMO3/MOC3 reverse-coordinate / Y-down model space). [drawOrder] and
  * [opacity] are the per-drawable scalars blended from the same keyform grid with the same weights -
  * [drawOrder] is the primary render-order sort key (the parts-tree order breaks ties), [opacity] is
- * multiplied into the drawable's alpha. All three maps share the same visible-drawable keys; hidden
- * drawables are absent from every map. [multiplyColor] and [screenColor] are the blended tints, already
+ * multiplied into the drawable's alpha. All three maps share the same keys, and hold the drawables the model hides too: a
+ * canvas may show one, so what to draw is up to the painter. [multiplyColor] and [screenColor] are the blended tints, already
  * folded over the parent deformers; a drawable missing from them draws untinted.
  *
  * Masks are looked up with [maskPositions] or [masksInEffect], not in [worldPositions]: a hidden drawable still masks, and
- * one out of effect ([inactive]) does not. [hiddenMasks] are the positions of hidden masks missing from [worldPositions].
+ * one out of effect ([inactive]) does not.
  */
 class DeformedGeometry(
 	val worldPositions: Map<DrawableId, FloatArray>,
@@ -28,7 +28,6 @@ class DeformedGeometry(
 	val screenColor: Map<DrawableId, ColorRgb> = emptyMap(),
 	val partDrawOrders: Map<PartId, Float> = emptyMap(),
 	val partCompositeStates: Map<PartId, PartRenderState> = emptyMap(),
-	val hiddenMasks: Map<DrawableId, FloatArray> = emptyMap(),
 	/**
 	 * Drawables out of effect at this pose, which neither draw nor mask: outside the key range of their shape, of a deformer
 	 * above them or of their part, or under a disabled bone. An evaluator may leave them out of every map instead.
@@ -37,21 +36,16 @@ class DeformedGeometry(
 	/** What guide parts hold: the export leaves it out of every list of masks, so it clips nothing here either. */
 	val guides: Set<DrawableId> = emptySet(),
 ) {
-	fun withWorldPositions(
-		positions: Map<DrawableId, FloatArray>,
-		hiddenMasks: Map<DrawableId, FloatArray> = this.hiddenMasks,
-	): DeformedGeometry =
-		DeformedGeometry(positions, drawOrder, opacity, multiplyColor, screenColor, partDrawOrders, partCompositeStates, hiddenMasks, inactive, guides)
+	fun withWorldPositions(positions: Map<DrawableId, FloatArray>): DeformedGeometry =
+		DeformedGeometry(positions, drawOrder, opacity, multiplyColor, screenColor, partDrawOrders, partCompositeStates, inactive, guides)
 
 	/** This pose with the vertices [moved] has, as a simulation gives them, in place of its own for what it poses. */
-	fun withMoved(moved: Map<DrawableId, FloatArray>): DeformedGeometry = withWorldPositions(
-		worldPositions + moved.filterKeys { it in worldPositions },
-		hiddenMasks + moved.filterKeys { it in hiddenMasks },
-	)
+	fun withMoved(moved: Map<DrawableId, FloatArray>): DeformedGeometry =
+		withWorldPositions(worldPositions + moved.filterKeys { it in worldPositions })
 
 	/** Where [id] covers what it masks, shown or hidden; null while it is out of effect and covers nothing. */
 	fun maskPositions(id: DrawableId): FloatArray? =
-		if (id in inactive) null else worldPositions[id] ?: hiddenMasks[id]
+		if (id in inactive) null else worldPositions[id]
 
 	/**
 	 * What artwork masked by [masks] is drawn through at this pose: the masks that cover something, none when it shows
@@ -79,7 +73,7 @@ interface DeformationEvaluator {
 	 *
 	 * @param PuppetModel model      The rig.
 	 * @param Map         parameters Parameter id → value (partial; the rest default).
-	 * @return DeformedGeometry World positions per visible drawable.
+	 * @return DeformedGeometry World positions per drawable, hidden ones too.
 	 */
 	fun evaluate(model: PuppetModel, parameters: Map<ParameterId, Float>): DeformedGeometry
 }
