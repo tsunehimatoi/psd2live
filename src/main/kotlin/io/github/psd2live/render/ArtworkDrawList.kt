@@ -18,7 +18,7 @@ import io.github.psd2live.rig.model.RigRenderPlanNode
  * @property opacity     Final opacity, the drawable's own times the pass alpha and any dimming.
  * @property tintColor   ARGB colour washed over the mesh's triangles after it is drawn, 0 for none.
  * @property tintAlpha   Strength of that wash.
- * @property maskIds     Meshes whose alpha clips this one; an empty list draws it unclipped.
+ * @property maskIds     Meshes whose alpha clips this one, shown or hidden; an empty list draws it unclipped.
  * @property maskPages   The atlas page of each of [maskIds].
  * @property invertMask  The part shows only outside its masks instead of inside them.
  * @property blendMode   Colour blend with what is under the mesh.
@@ -83,7 +83,7 @@ internal object ArtworkDrawList {
 	): List<ArtworkDraw> {
 		val drawables = allDrawables.filter { it.mesh != null && it.id in geometry.worldPositions }
 			.sortedBy(displayOrder)
-		var byId: Map<DrawableId, Drawable>? = null
+		val byId by lazy(LazyThreadSafetyMode.NONE) { allDrawables.associateBy { it.id } }
 		val visible = options.visibleLayerIds
 		val out = ArrayList<ArtworkDraw>(drawables.size)
 		for (drawable in drawables) {
@@ -100,20 +100,10 @@ internal object ArtworkDrawList {
 			val page = pageByDrawableId[drawable.id.raw] ?: drawable.texturePage
 			val tinted = options.tintColor != 0 && options.tintLayerIds != null &&
 				((layerId != null && layerId in options.tintLayerIds) || drawable.id.raw in options.tintLayerIds)
-			val masks: List<DrawableId>
-			val maskPages: IntArray
-			if (drawable.maskedBy.isEmpty()) {
-				masks = emptyList()
-				maskPages = EMPTY_INT_ARRAY
-			} else {
-				val map = byId ?: allDrawables.associateBy { it.id }.also { byId = it }
-				masks = drawable.maskedBy.filter { id ->
-					val source = map[id]
-					source != null && source.isVisible && source.mesh != null && id in geometry.worldPositions
-				}
-				maskPages = if (masks.isEmpty()) EMPTY_INT_ARRAY
-					else IntArray(masks.size) { pageByDrawableId[masks[it].raw] ?: map.getValue(masks[it]).texturePage }
-			}
+			val masks = if (drawable.maskedBy.isEmpty()) emptyList()
+				else geometry.masksInEffect(drawable.maskedBy, drawable.invertMask, byId) ?: continue
+			val maskPages = if (masks.isEmpty()) EMPTY_INT_ARRAY
+				else IntArray(masks.size) { pageByDrawableId[masks[it].raw] ?: byId.getValue(masks[it]).texturePage }
 			out += ArtworkDraw(drawable.id, page, opacity, if (tinted) options.tintColor else 0, options.tintAlpha, masks, maskPages,
 				invertMask = masks.isNotEmpty() && drawable.invertMask, blendMode = drawable.blendMode, alphaBlend = drawable.alphaBlendMode,
 				multiply = geometry.multiplyColor[drawable.id] ?: ColorRgb.MultiplyIdentity,
@@ -149,11 +139,7 @@ internal object ArtworkDrawList {
 					if (children.isEmpty()) continue
 					val multiply = state?.multiplyColor ?: composite.multiplyColor
 					val screen = state?.screenColor ?: composite.screenColor
-					val masks = if (composite.maskedBy.isEmpty()) emptyList()
-					else composite.maskedBy.filter { id ->
-						val source = drawablesById[id]
-						source != null && source.isVisible && source.mesh != null && id in geometry.worldPositions
-					}
+					val masks = geometry.masksInEffect(composite.maskedBy, composite.invertMask, drawablesById) ?: continue
 					val maskPages = IntArray(masks.size) {
 						pageByDrawableId[masks[it].raw] ?: drawablesById.getValue(masks[it]).texturePage
 					}

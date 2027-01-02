@@ -81,9 +81,9 @@ internal class SkiaRigPainter(
         val blendPaint = Paint()
         val coverPaint = Paint()
         /** View positions and texel coordinates of [id]'s triangles, expanded: no unsigned-short index limit. */
-        fun vertices(id: DrawableId, page: Int): Pair<FloatArray, FloatArray>? {
+        fun vertices(id: DrawableId, page: Int, world: FloatArray?): Pair<FloatArray, FloatArray>? {
             val mesh = byId[id]?.mesh ?: return null
-            val world = geometry.worldPositions[id] ?: return null
+            if (world == null) return null
             val image = images.getOrNull(page) ?: return null
             // Source pixels: page texel (u * W, v * H) lies at the raster pixel the tile's placement maps it to, through any turn.
             val source = sources?.forDrawable(id.raw, page)
@@ -114,7 +114,7 @@ internal class SkiaRigPainter(
             try {
                 ids.forEachIndexed { index, id ->
                     val page = pageOfMask(index, id) ?: return@forEachIndexed
-                    val (maskPositions, maskUvs) = vertices(id, page) ?: return@forEachIndexed
+                    val (maskPositions, maskUvs) = vertices(id, page, geometry.maskPositions(id)) ?: return@forEachIndexed
                     coverPaint.shader = shaderFor(id, page)
                     canvas.drawVertices(VertexMode.TRIANGLES, maskPositions, null, maskUvs, null, BlendMode.MODULATE, coverPaint)
                 }
@@ -123,7 +123,7 @@ internal class SkiaRigPainter(
         Paint().use { paint ->
             try {
                 fun drawMesh(draw: ArtworkDraw) {
-                    val (positions, uvs) = vertices(draw.drawableId, draw.page) ?: return
+                    val (positions, uvs) = vertices(draw.drawableId, draw.page, geometry.worldPositions[draw.drawableId]) ?: return
                     val masked = draw.maskIds.isNotEmpty()
                     val saved = canvas.save()
                     try {
@@ -192,6 +192,7 @@ internal class SkiaRigPainter(
                                 val state = geometry.partCompositeStates[node.partId]
                                 val opacity = (state?.opacity ?: composite.opacity).coerceIn(0f, 1f)
                                 if (opacity <= 0.001f) continue
+                                val masks = geometry.masksInEffect(composite.maskedBy, composite.invertMask, byId) ?: continue
                                 val region = groupBounds(node.children) ?: continue
                                 val multiply = state?.multiplyColor ?: composite.multiplyColor
                                 val screen = state?.screenColor ?: composite.screenColor
@@ -208,9 +209,7 @@ internal class SkiaRigPainter(
                                         canvas.saveLayer(region, groupPaint)
                                         try {
                                             drawPlan(node.children)
-                                            applyMask(composite.maskedBy, { _, id ->
-                                                pageOf(id).takeIf { byId[id]?.isVisible == true }
-                                            }, composite.invertMask)
+                                            applyMask(masks, { _, id -> pageOf(id) }, composite.invertMask)
                                         } finally { canvas.restore() }
                                     }
                                 } finally { tint?.close() }

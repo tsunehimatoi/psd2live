@@ -113,8 +113,7 @@ object WorkspaceViewRenderer {
 			val drawable = requireNotNull(model.rig.puppet.drawables.firstOrNull { it.id == id }) { "Unknown simulation mesh: ${id.raw}" }
 			require(vertices.size == requireNotNull(drawable.mesh).positions.size && vertices.all(Float::isFinite)) { "Invalid simulated mesh coordinates: ${id.raw}" }
 		}
-		val geometry = if (worldPositions.isEmpty()) evaluated else evaluated.withWorldPositions(
-			evaluated.worldPositions + worldPositions.filterKeys { it in evaluated.worldPositions })
+		val geometry = if (worldPositions.isEmpty()) evaluated else evaluated.withMoved(worldPositions)
 		val drawableBounds = RigCanvasSupport.boundsByDrawable(geometry)
 		val boundsByLayer = boundsByLayer(model, drawableBounds)
 		val resolvedFrame = resolveFrame(frame, boundsByLayer)

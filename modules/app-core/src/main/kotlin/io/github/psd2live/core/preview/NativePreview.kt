@@ -9,6 +9,8 @@ import io.github.psd2live.rig.model.PartId
 import io.github.psd2live.rig.model.PuppetModel
 import io.github.psd2live.rig.model.RigDeformedGeometry
 import io.github.psd2live.rig.model.RigPartRenderState
+import io.github.psd2live.rig.model.guideDrawableIds
+import io.github.psd2live.rig.model.hiddenMaskIds
 import io.github.psd2live.rig.model.visibleDrawableIds
 import java.lang.ref.WeakReference
 import java.util.concurrent.Executors
@@ -19,7 +21,7 @@ import java.util.concurrent.atomic.AtomicReference
  * The software preview's deformation through the Rust runtime (`p2lrt`): one runtime session per preview model,
  * compiled in the background the first time the model is evaluated (the engine answers meanwhile, so
  * transient drag previews never wait) and kept while the model lives. Results come back in the engine's
- * form (world y up, visible drawables only, plus grouped part draw orders and isolated composite states),
+ * form (world y up, visible drawables and hidden masks only, plus grouped part draw orders and isolated composite states),
  * pose for pose matching the engine's evaluation.
  * Without the runtime library, or when a rig fails to compile, callers keep
  * the engine; `-Dpsd2live.preview.runtime=false` turns it off.
@@ -33,6 +35,8 @@ object NativePreview {
 	private class Session(
 		val rig: P2lRuntime.Rig,
 		visible: Set<DrawableId>,
+		hiddenMasks: Set<DrawableId>,
+		val guides: Set<DrawableId>,
 		isolatedGroupPartIds: Set<PartId>,
 	) : AutoCloseable {
 		val defaults: FloatArray = rig.defaults
@@ -41,6 +45,7 @@ object NativePreview {
 		val visibleDrawables: Array<DrawableId?> = Array(rig.meshIds.size) { i ->
 			DrawableId(rig.meshIds[i]).takeIf { it in visible }
 		}
+		val hiddenMasks: List<IndexedValue<DrawableId>> = rig.meshIds.map(::DrawableId).withIndex().filter { it.value in hiddenMasks }
 		val partIds: Array<PartId> = Array(rig.partIds.size) { i -> PartId(rig.partIds[i]) }
 		val isolatedParts: BooleanArray = BooleanArray(rig.partIds.size) { i ->
 			rig.part(i).group == P2lRuntime.GROUP_ISOLATED || partIds[i] in isolatedGroupPartIds
@@ -102,19 +107,24 @@ object NativePreview {
 		val drawOrder = HashMap<DrawableId, Float>(visibleCount * 2)
 		val multiply = HashMap<DrawableId, ColorRgb>()
 		val screen = HashMap<DrawableId, ColorRgb>()
+		val inactive = HashSet<DrawableId>()
 		val mul = session.mulScratch
 		val scr = session.scrScratch
 
-		for (index in session.visibleDrawables.indices) {
-			val drawable = session.visibleDrawables[index] ?: continue
-			// `rig.vertices(index)` already returns a fresh FloatArray; flip Y in-place for zero extra array GC.
+		// `rig.vertices(index)` already returns a fresh FloatArray; flip Y in-place for zero extra array GC.
+		fun worldVertices(index: Int): FloatArray {
 			val pts = rig.vertices(index)
 			var i = 1
 			while (i < pts.size) {
 				pts[i] = -pts[i]
 				i += 2
 			}
-			positions[drawable] = pts
+			return pts
+		}
+		for (index in session.visibleDrawables.indices) {
+			val drawable = session.visibleDrawables[index] ?: continue
+			positions[drawable] = worldVertices(index)
+			if (rig.isInactive(index)) inactive += drawable
 			opacity[drawable] = rig.opacity(index)
 			drawOrder[drawable] = rig.drawOrder(index)
 			rig.colors(index, mul, scr)
@@ -124,6 +134,11 @@ object NativePreview {
 			if (scr[0] != 0f || scr[1] != 0f || scr[2] != 0f) {
 				screen[drawable] = ColorRgb(scr[0], scr[1], scr[2])
 			}
+		}
+
+		val hiddenMasks = HashMap<DrawableId, FloatArray>()
+		for ((index, mask) in session.hiddenMasks) {
+			if (rig.isInactive(index)) inactive += mask else hiddenMasks[mask] = worldVertices(index)
 		}
 
 		val partCount = session.partIds.size
@@ -157,6 +172,9 @@ object NativePreview {
 			screenColor = screen,
 			partDrawOrders = partDrawOrders,
 			partCompositeStates = partComposites,
+			hiddenMasks = hiddenMasks,
+			inactive = inactive,
+			guides = session.guides,
 		)
 	}
 
@@ -176,7 +194,7 @@ object NativePreview {
 					if (sessions.get(puppet) != null) continue
 					val session = runCatching {
 						val rig = runtime.load(RigIrCompiler.compile(next, includeTexturePngs = false)).also { it.behaviors(0) }
-						Session(rig, puppet.visibleDrawableIds(), collectIsolatedGroupParts(puppet.renderRoot))
+						Session(rig, puppet.visibleDrawableIds(), puppet.hiddenMaskIds(), puppet.guideDrawableIds(), collectIsolatedGroupParts(puppet.renderRoot))
 					}.getOrNull()
 					sessions.put(puppet, SessionSlot(session))
 				}

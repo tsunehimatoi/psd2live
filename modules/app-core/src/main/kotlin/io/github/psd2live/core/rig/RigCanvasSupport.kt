@@ -23,6 +23,7 @@ import io.github.psd2live.rig.model.DrawableMesh
 import io.github.psd2live.rig.model.ParameterId
 import io.github.psd2live.rig.model.PuppetModel
 import io.github.psd2live.rig.model.RenderGroup
+import io.github.psd2live.rig.model.hiddenMaskIds
 import io.github.psd2live.rig.model.visibleDrawableIds
 import java.awt.AlphaComposite
 import java.awt.BasicStroke
@@ -56,6 +57,7 @@ object RigCanvasSupport {
 		val deformersById: Map<io.github.psd2live.rig.model.DeformerId, Deformer> by lazy(LazyThreadSafetyMode.PUBLICATION) {
 			deformersByIdInit ?: puppet.deformers.associateBy { it.id }
 		}
+		val hiddenMaskIds: Set<DrawableId> by lazy(LazyThreadSafetyMode.PUBLICATION) { puppet.hiddenMaskIds() }
 	}
 
 	private const val MEMO_SLOTS = 4
@@ -119,7 +121,7 @@ object RigCanvasSupport {
 			?: NativePreview.evaluate(model, parameters, allowSchedule = !transient)
 			?: evaluator.evaluate(puppet, parameters)
 		val latest = recent.firstOrNull()
-		val deduped = if (latest != null && incremental == null) deduplicateWorldPositions(raw, latest.geometry.worldPositions) else raw
+		val deduped = if (latest != null && incremental == null) deduplicatePositions(raw, latest.geometry) else raw
 		val reusedDeformersById = matchedCandidate?.takeIf { it.puppet.deformers === puppet.deformers }?.deformersById
 		recordMemo(
 			IncrementalMemo(
@@ -150,6 +152,9 @@ object RigCanvasSupport {
 		) {
 			return null
 		}
+		// A drawable that has just become a mask has no mask positions in the previous geometry yet.
+		val hiddenMaskIds = puppet.hiddenMaskIds()
+		if (hiddenMaskIds != prev.hiddenMaskIds) return null
 		val dirtyDeformers = HashSet<io.github.psd2live.rig.model.DeformerId>()
 		if (puppet.deformers !== prev.puppet.deformers) {
 			val prevDefs = prev.puppet.deformers
@@ -208,6 +213,12 @@ object RigCanvasSupport {
 		var opacity: HashMap<DrawableId, Float>? = null
 		var multiply: HashMap<DrawableId, ColorRgb>? = null
 		var screen: HashMap<DrawableId, ColorRgb>? = null
+		val hiddenMasks = HashMap(prevGeom.hiddenMasks)
+		for (id in dirtyIds + dirtySlices.map { it.id }) if (id in hiddenMaskIds) {
+			val new = subEval.maskPositions(id)
+			if (new == null) hiddenMasks.remove(id)
+			else if (hiddenMasks[id]?.contentEquals(new) != true) hiddenMasks[id] = new
+		}
 		fun ensureDrawOrder() = drawOrder ?: HashMap(prevGeom.drawOrder).also { drawOrder = it }
 		fun ensureOpacity() = opacity ?: HashMap(prevGeom.opacity).also { opacity = it }
 		fun ensureMultiply() = multiply ?: HashMap(prevGeom.multiplyColor).also { multiply = it }
@@ -292,26 +303,33 @@ object RigCanvasSupport {
 			screenColor = screen ?: prevGeom.screenColor,
 			partDrawOrders = prevGeom.partDrawOrders,
 			partCompositeStates = prevGeom.partCompositeStates,
+			hiddenMasks = hiddenMasks,
+			inactive = prevGeom.inactive - dirtyIds - dirtySlices.mapTo(HashSet()) { it.id } + subEval.inactive,
+			guides = prevGeom.guides,
 		)
 	}
 
-	private fun deduplicateWorldPositions(
-		geometry: RigDeformedGeometry,
-		prevPositions: Map<DrawableId, FloatArray>,
-	): RigDeformedGeometry {
-		if (prevPositions.isEmpty()) return geometry
+	private fun deduplicatePositions(geometry: RigDeformedGeometry, prev: RigDeformedGeometry): RigDeformedGeometry {
+		val world = deduplicated(geometry.worldPositions, prev.worldPositions)
+		val masks = deduplicated(geometry.hiddenMasks, prev.hiddenMasks)
+		return if (world === geometry.worldPositions && masks === geometry.hiddenMasks) geometry else geometry.withWorldPositions(world, masks)
+	}
+
+	/** [positions] with the arrays of [prev] where they hold the same values; [positions] itself when none do. */
+	private fun deduplicated(positions: Map<DrawableId, FloatArray>, prev: Map<DrawableId, FloatArray>): Map<DrawableId, FloatArray> {
+		if (prev.isEmpty()) return positions
 		var reusedAny = false
-		val deduped = HashMap<DrawableId, FloatArray>(geometry.worldPositions.size * 2)
-		for ((id, world) in geometry.worldPositions) {
-			val old = prevPositions[id]
-			if (old != null && old.contentEquals(world)) {
+		val deduped = HashMap<DrawableId, FloatArray>(positions.size * 2)
+		for ((id, points) in positions) {
+			val old = prev[id]
+			if (old != null && old.contentEquals(points)) {
 				deduped[id] = old
 				reusedAny = true
 			} else {
-				deduped[id] = world
+				deduped[id] = points
 			}
 		}
-		return if (reusedAny) geometry.withWorldPositions(deduped) else geometry
+		return if (reusedAny) deduped else positions
 	}
 
 	fun hasRenderGroups(puppet: PuppetModel): Boolean = puppet.renderRoot.children.any { it is RenderGroup }
@@ -448,10 +466,11 @@ object RigCanvasSupport {
 					val state = geometry.partCompositeStates[node.partId]
 					val opacity = (state?.opacity ?: composite.opacity).coerceIn(0f, 1f)
 					if (opacity <= 0.001f) continue
+					val masks = geometry.masksInEffect(composite.maskedBy, composite.invertMask, drawableById) ?: continue
 					val region = clippedRegion(target, sceneBounds(node.children) ?: continue, clip)
 					if (region.isEmpty) continue
 					val layer = paintLayer(region) { paintPlan(it, node.children) }
-					val cover = paintMask(region, composite.maskedBy, drawableById, geometry, viewport, pageImage)
+					val cover = paintMask(region, masks, drawableById, geometry, viewport, pageImage)
 					compositeLayer(target, layer, region, clip, cover, composite.invertMask,
 						opacity = opacity, multiply = state?.multiplyColor ?: composite.multiplyColor,
 						screen = state?.screenColor ?: composite.screenColor, blend = composite.blendMode, alphaBlend = composite.alphaBlendMode)
@@ -521,9 +540,7 @@ object RigCanvasSupport {
 		drawableById: Map<DrawableId, Drawable>,
 		pageImage: (Drawable) -> BufferedImage?,
 	) {
-		val masks = drawable.maskedBy.filter { id ->
-			drawableById[id]?.isVisible == true && drawableById[id]?.mesh != null && id in geometry.worldPositions
-		}
+		val masks = geometry.masksInEffect(drawable.maskedBy, drawable.invertMask, drawableById) ?: return
 		val multiply = geometry.multiplyColor[drawable.id] ?: ColorRgb.MultiplyIdentity
 		val screen = geometry.screenColor[drawable.id] ?: ColorRgb.ScreenIdentity
 		val tinted = multiply != ColorRgb.MultiplyIdentity || screen != ColorRgb.ScreenIdentity
@@ -565,9 +582,9 @@ object RigCanvasSupport {
 	): BufferedImage? = if (masks.isEmpty()) null else paintLayer(region) { layer ->
 			val clip = layer.clip
 			for (id in masks) {
-				val mask = drawableById[id]?.takeIf { it.isVisible } ?: continue
+				val mask = drawableById.getValue(id)
 				val page = pageImage(mask) ?: continue
-				paintTriangles(layer, mask.mesh ?: continue, geometry.worldPositions[id] ?: continue, page, viewport, clip)
+				paintTriangles(layer, mask.mesh ?: continue, geometry.maskPositions(id) ?: continue, page, viewport, clip)
 			}
 		}
 
