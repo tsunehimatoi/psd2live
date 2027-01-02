@@ -11,7 +11,7 @@
 
 | 工作流 | 文件 | 作用 |
 | --- | --- | --- |
-| **CI** | `.github/workflows/ci.yml` | 常规 `push` / `pull_request` 运行 4 平台矩阵（Windows x64、Linux x64 / ARM64 含 Xvfb OpenGL 与 Vulkan Lavapipe、macOS ARM64 含 Metal API Validation 与渲染/契约校验）、`runtime/` `--no-default-features` 裁剪冒烟检查、`native/desktop-host` 测试、`pluginBuildTest` 及 MIT `p2l-runtime` 纯净度/合规分发审计（拒绝专有 SDK 与桌面专用符号/残留，并自动跳过纯文档与 `chore(release)` / `chore(sync)` 提交）；每周定时任务或手动 `workflow_dispatch`（`full_matrix: true`）扩展至完整 6 平台矩阵（含 Windows ARM64 与 macOS ARM64/Intel DMG 打包及启动器/worker 冒烟检查）。 |
+| **CI** | `.github/workflows/ci.yml` | 常规 `push` / `pull_request` 运行 4 平台矩阵（Windows x64、Linux x64 / ARM64 含 Xvfb OpenGL 与 Vulkan Lavapipe、macOS ARM64 含 Metal API Validation 与渲染/契约校验）、`runtime/` `--no-default-features` 裁剪冒烟检查（在 Windows 上另对每个 GPU 后端单独检查，并确认 Direct3D 着色器已预编译；在 Linux 上另以 Windows 为目标单独检查两个 Direct3D 后端）、`native/desktop-host` 测试、`pluginBuildTest` 及 MIT `p2l-runtime` 纯净度/合规分发审计（拒绝专有 SDK 与桌面专用符号/残留，并自动跳过纯文档与 `chore(release)` / `chore(sync)` 提交）；每周定时任务或手动 `workflow_dispatch`（`full_matrix: true`）扩展至完整 6 平台矩阵（含 Windows ARM64 与 macOS ARM64/Intel DMG 打包及启动器/worker 冒烟检查）。 |
 | **Docs Check** | `.github/workflows/docs-check.yml` | 文档与 README 变更时校验中/英/日/韩四语文档篇目一致性与本地相对链接（含其指向的章节）完整性（`.github/scripts/check_docs.py`）。 |
 | **Release** | `.github/workflows/release.yml` | 手动 `workflow_dispatch` 或推送 `v*` 标签时，构建 Windows、Linux、macOS 的桌面发行包、无头便携包与跨平台无头 Fat JAR（并审计确保无头包不包含 Cubism SDK 二进制或 `psd2live_desktop_host`），发布 GitHub Release 与 `SHA256SUMS.txt`。 |
 | **Runtime Prebuilt** | `.github/workflows/runtime-prebuilt.yml` | 构建 Windows / Linux / macOS（`x86_64` 与 `aarch64`）全 6 平台的纯净 `p2l_runtime`（`--features cubism-host`）与 `psd2live_desktop_host` 预构建动态库产物，供无 Rust 工具链的源码构建按源文件哈希校验下载。 |

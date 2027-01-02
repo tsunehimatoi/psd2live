@@ -25,10 +25,31 @@ runs:
         fi
         cargo check --locked --manifest-path runtime/Cargo.toml --no-default-features
         cargo check --locked --manifest-path runtime/Cargo.toml --no-default-features --features host-allocator,cubism-host
-        if [[ "${{ runner.os }}" == "Linux" ]] && command -v rustup >/dev/null 2>&1; then
-          rustup target add wasm32-unknown-unknown >/dev/null 2>&1 || true
-          if rustup target list --installed | grep -qx 'wasm32-unknown-unknown'; then
+        # Each renderer on its own: built together they can hide what one of them lacks.
+        if [[ "${{ runner.os }}" == "Windows" ]]; then
+          for renderer in d3d12 d3d11 opengl vulkan software; do
+            messages="$(cargo check --locked --lib --manifest-path runtime/Cargo.toml --no-default-features --features "host-allocator,gpu-$renderer" --message-format=json-render-diagnostics)"
+            if [[ "$renderer" == d3d* && "$messages" != *p2l_precompiled_d3d12_shaders* ]]; then
+              echo "::error::gpu-$renderer alone compiles its shaders whenever a renderer is created instead of ahead."
+              exit 1
+            fi
+          done
+        fi
+        if [[ "${{ runner.os }}" == "Linux" ]]; then
+          rustup target add wasm32-unknown-unknown x86_64-pc-windows-msvc >/dev/null 2>&1 || true
+          targets="$(rustup target list --installed 2>/dev/null || true)"
+          if grep -qx 'wasm32-unknown-unknown' <<< "$targets"; then
             cargo check --locked --manifest-path runtime/Cargo.toml --target wasm32-unknown-unknown --no-default-features
+          else
+            echo "::warning::runtime/ was not checked for WebAssembly: its Rust target could not be installed."
+          fi
+          # Only Windows can compile the Direct3D shaders ahead, so here the code that does it at run time is checked.
+          if grep -qx 'x86_64-pc-windows-msvc' <<< "$targets"; then
+            for renderer in d3d12 d3d11; do
+              cargo check --locked --lib --manifest-path runtime/Cargo.toml --target x86_64-pc-windows-msvc --no-default-features --features "host-allocator,gpu-$renderer"
+            done
+          else
+            echo "::warning::runtime/ was not checked for Windows from Linux: its Rust target could not be installed."
           fi
         fi
         cargo test --locked --release --manifest-path runtime/Cargo.toml "${extra_test_args[@]}"
