@@ -110,7 +110,7 @@ object WorkspaceHitAreaSchemas {
         else -> error("Unknown hit area operation")
     }
 
-    val result = s.obj(s.identity + mapOf("applied" to s.constant(false), "changed" to s.array(s.handle())), s.identity.keys)
+    val result = s.obj(WorkspaceAuthoringResultSchemas.compactFields + ("changed" to s.array(s.handle())), s.identity.keys)
 
     val area = s.obj(mapOf("id" to s.handle(), "name" to s.handle(), "meshes" to s.array(s.handle()), "missing" to s.array(s.handle())))
     val listResult = s.obj(mapOf("project_id" to s.handle(), "state" to s.handle(), "hit_areas" to s.array(area), "automatic" to s.boolean()),

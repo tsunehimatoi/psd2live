@@ -75,7 +75,7 @@ object WorkspaceSidecarSchemas {
         "entries" to s.array(entryResult), "missing" to s.array(s.handle())))
     private val poseResult = s.obj(mapOf("fade_in" to s.number(0), "groups" to s.array(s.array(
         s.obj(mapOf("part" to s.handle(), "links" to s.array(s.handle())), setOf("part"))))))
-    val edit = s.obj(s.identity + mapOf("applied" to s.constant(false), "changed" to s.array(s.handle(), 1, Int.MAX_VALUE)), s.identity.keys)
+    val edit = s.obj(WorkspaceAuthoringResultSchemas.compactFields, s.identity.keys)
     val list = s.obj(mapOf("project_id" to s.handle(), "state" to s.handle(), "standard" to s.boolean(), "expressions" to s.array(expressionResult)))
     val get = s.obj(mapOf("project_id" to s.handle(), "state" to s.handle(), "standard" to s.boolean(), "expression" to expressionResult))
     val poseGet = s.obj(mapOf("project_id" to s.handle(), "state" to s.handle(), "pose" to poseResult,

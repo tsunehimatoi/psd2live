@@ -678,10 +678,7 @@ object WorkspaceDeformPrimitiveSchemas {
 /** Register neutral MCP/application operations for native Bones, DeformInfluences, SurfaceSlices, and unified Weight Binding. */
 fun registerDeformPrimitiveOperations(registry: WorkspaceOperationRegistry, port: WorkspaceDocumentPort) {
     val s = WorkspaceResultSchema
-    val output = s.obj(
-        s.identity + mapOf("applied" to s.constant(false), "changed" to s.array(s.handle(), 1, Int.MAX_VALUE)),
-        s.identity.keys,
-    )
+    val output = s.obj(WorkspaceAuthoringResultSchemas.compactFields, s.identity.keys)
     val descriptions = mapOf(
         WorkspaceDeformPrimitiveEdits.OP_INFLUENCE_PUT to
             "Create or update a per-mesh DeformInfluence binding a Bone or DeformerChain source with 0..1 vertex weights, blend mode (weighted_sum, skin_lbs, skin_dqs), and optional parameter-driven intensity channels.",
