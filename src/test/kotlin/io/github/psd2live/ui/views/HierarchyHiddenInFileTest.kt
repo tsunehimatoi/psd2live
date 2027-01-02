@@ -171,6 +171,16 @@ class HierarchyHiddenInFileTest {
 
 	@Test
 	fun aWarpHiddenInItsFileCanBePickedOnTheCanvas() = importedModel(headVisible = false, warp = true) { vm -> vm.assertTheEyeDecidesPicking("warp") }
+	@Test
+	fun agentsFindADeformerHiddenInItsFileWhereTheCanvasPicksIt() = importedModel(headVisible = false) { vm, workspace ->
+		WorkspaceOperations(workspace.host).use { operations ->
+			val bounds = assertNotNull(RigCanvasSupport.boundsByDrawable(RigCanvasSupport.evaluateExact(vm.model()))["Face"])
+			val found = operations.registry.invoke("workspace_spatial_query", buildJsonObject {
+				putJsonArray("point") { add((bounds.left + bounds.right) / 2); add((bounds.top + bounds.bottom) / 2) }
+			}, WorkspaceOperationContext(MutationAuthor.AGENT)).data
+			assertEquals(listOf("Head"), found.getValue("deformers").jsonArray.map { it.jsonObject.getValue("id").jsonPrimitive.content })
+		}
+	}
 
 	/** A half has its own mesh in the model and, until it is toggled itself, the canvas entry of the layer it came from. */
 	@Test
