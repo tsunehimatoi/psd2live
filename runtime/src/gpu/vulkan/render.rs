@@ -706,31 +706,7 @@ impl VulkanBackend {
                         if let Some(rect) = clear_color {
                             let max_w = draw_w.min(active_fb_w);
                             let max_h = draw_h.min(active_fb_h);
-                            // Align offscreen scratch clears (Layer/Mask) to 2x2 fragment-quad
-                            // boundaries within renderArea so MSAA drivers (e.g. Mesa Lavapipe)
-                            // never read stale pixels from prior draws at odd scissor edges.
-                            let align_quad = matches!(pass, PassTarget::Layer(_) | PassTarget::Mask);
-                            let x0 = if align_quad {
-                                (rect[0] & !1).min(max_w)
-                            } else {
-                                rect[0].min(max_w)
-                            };
-                            let y0 = if align_quad {
-                                (rect[1] & !1).min(max_h)
-                            } else {
-                                rect[1].min(max_h)
-                            };
-                            let x1 = if align_quad {
-                                (rect[0].saturating_add(rect[2]).saturating_add(1) & !1).min(max_w)
-                            } else {
-                                rect[0].saturating_add(rect[2]).min(max_w)
-                            };
-                            let y1 = if align_quad {
-                                (rect[1].saturating_add(rect[3]).saturating_add(1) & !1).min(max_h)
-                            } else {
-                                rect[1].saturating_add(rect[3]).min(max_h)
-                            };
-                            if x1 > x0 && y1 > y0 {
+                            if let Some([x, y, width, height]) = area_to_clear(pass, rect, max_w, max_h) {
                                 let ca = VkClearAttachment {
                                     aspectMask: VK_IMAGE_ASPECT_COLOR_BIT,
                                     colorAttachment: 0,
@@ -740,14 +716,8 @@ impl VulkanBackend {
                                 };
                                 let cr = VkClearRect {
                                     rect: VkRect2D {
-                                        offset: VkOffset2D {
-                                            x: x0 as i32,
-                                            y: y0 as i32,
-                                        },
-                                        extent: VkExtent2D {
-                                            width: x1 - x0,
-                                            height: y1 - y0,
-                                        },
+                                        offset: VkOffset2D { x: x as i32, y: y as i32 },
+                                        extent: VkExtent2D { width, height },
                                     },
                                     baseArrayLayer: 0,
                                     layerCount: 1,

@@ -418,6 +418,24 @@ pub(super) fn project_bounds_to_scissor(
     }
 }
 
+/// What a pass clears before it draws inside `rect`, both `[x, y, width, height]`: one pixel more on every side of a
+/// layer or a mask, which still hold what earlier parts left there. With MSAA, Mesa's llvmpipe (25.2 does, 26.2 does not)
+/// lets half the samples through in the row above a scissor and in the column left of it, and would show those remains.
+#[cfg(all(any(feature = "gpu-opengl", feature = "gpu-vulkan"), not(target_arch = "wasm32")))]
+pub(super) fn area_to_clear(
+    pass: PassTarget,
+    [x, y, width, height]: [u32; 4],
+    draw_w: u32,
+    draw_h: u32,
+) -> Option<[u32; 4]> {
+    let margin = u32::from(pass != PassTarget::Root);
+    let (left, top) = (x.saturating_sub(margin), y.saturating_sub(margin));
+    let right = x.saturating_add(width).saturating_add(margin).min(draw_w);
+    let bottom = y.saturating_add(height).saturating_add(margin).min(draw_h);
+    (width > 0 && height > 0 && left < right && top < bottom)
+        .then(|| [left, top, right - left, bottom - top])
+}
+
 #[cfg(p2l_has_gpu_backend)]
 pub(super) fn convert_to_bgra8_premul<'a>(
     pixels: &'a [u8],
