@@ -209,3 +209,11 @@ fun SourceArt.isEffectivelyVisible(layer: SourceLayer): Boolean {
 	}
 	return true
 }
+
+/**
+ * The layers only a folder hides, each as a layer visibility that hides it: what knows the visibility of layers alone,
+ * as a rig and a canvas do, then leaves them out too.
+ */
+fun SourceArt.hiddenByFolders(): Map<String, Boolean> =
+	if (groups.all { it.visible }) emptyMap()
+	else layers.filter { it.visible && !isEffectivelyVisible(it) }.associate { it.id.raw to false }

@@ -7,7 +7,7 @@ import io.github.psd2live.project.*
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
 import io.github.psd2live.document.art.SourceArt
-import io.github.psd2live.document.art.isEffectivelyVisible
+import io.github.psd2live.document.art.hiddenByFolders
 import io.github.psd2live.codec.psd.PsdReader
 import java.nio.file.Files
 import java.nio.file.Path
@@ -176,9 +176,8 @@ class WorkspaceSourceImporter(
         // replaced, placed again or exported from the material browser. The rig reads only the source, as before.
         val context = currentCoroutineContext()
         return runInterruptible(Dispatchers.Default) {
-            // A hidden folder hides its layers, as when a PSD is reloaded: the rig and the canvases only know layer visibility.
-            val created = empty.copy(layerVisibility = source.layers.filter { it.visible && !source.isEffectivelyVisible(it) }
-                .associate { it.id.raw to false })
+            // As reloading a PSD does.
+            val created = empty.copy(layerVisibility = source.hiddenByFolders())
             RigBuildProfile.threadStage("source import: linked materials and raster hashes") {
                 val entries = input.materialEntries
                 if (entries != null) {

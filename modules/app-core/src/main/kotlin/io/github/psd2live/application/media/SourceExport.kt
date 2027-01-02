@@ -5,6 +5,7 @@ import io.github.psd2live.document.*
 import io.github.psd2live.core.*
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.document.art.SourceArt
+import io.github.psd2live.document.art.hiddenByFolders
 import java.nio.file.Path
 
 /** Source export is an application use case: it selects the CLI preset before target export. */
@@ -38,10 +39,13 @@ private fun PSD2LivePipeline.exportSource(source: SourceArt, name: String, direc
 fun PSD2LivePipeline.buildSourceExport(source: SourceArt, config: PipelineConfig = PipelineConfig(),
                                progress: ProgressListener = ProgressListener { _, _ -> }): RigPreviewModel = when {
 	!isStandaloneSource(config) -> buildPreview(source, config, progress)
-	config.meshOnly -> buildRawMeshExport(source, config, progress)
-	!config.generateDeformers -> buildRawWithoutDeformers(source, config, progress)
+	config.meshOnly -> buildRawMeshExport(source, config.withFoldersOf(source), progress)
+	!config.generateDeformers -> buildRawWithoutDeformers(source, config.withFoldersOf(source), progress)
 	else -> CliPresetBindings.build(this, source, config, progress)
 }
+
+/** The raw exports have no parts for the folders of [source], so a hidden folder hides its layers one by one. */
+private fun PipelineConfig.withFoldersOf(source: SourceArt): PipelineConfig = copy(layerVisibility = source.hiddenByFolders() + layerVisibility)
 
 /** The build's own progress, in the part of an export before the model is written. */
 private fun building(progress: ProgressListener) = ProgressListener { stage, fraction -> progress.update(stage, 0.04 + fraction * 0.54) }
