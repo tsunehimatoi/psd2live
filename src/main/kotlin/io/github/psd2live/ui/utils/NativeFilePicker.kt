@@ -2,6 +2,7 @@
 package io.github.psd2live.ui.utils
 
 import io.github.psd2live.i18n.tr
+import io.github.psd2live.util.P2lEnv
 import java.awt.Component
 import java.awt.Dialog
 import java.awt.EventQueue
@@ -11,8 +12,8 @@ import java.awt.KeyboardFocusManager
 import java.awt.Toolkit
 import java.awt.Window
 import java.io.File
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.FutureTask
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.swing.JDialog
 import javax.swing.JFileChooser
 import javax.swing.JOptionPane
@@ -24,6 +25,13 @@ object NativeFilePicker {
 
 	private val isPicking = AtomicBoolean(false)
 	private val isLinux = System.getProperty("os.name").orEmpty().contains("linux", ignoreCase = true)
+	private val isMac = System.getProperty("os.name").orEmpty().contains("mac", ignoreCase = true)
+
+	private sealed interface DialogResult {
+		data class Selected(val file: File) : DialogResult
+		data object Cancelled : DialogResult
+		data object Unavailable : DialogResult
+	}
 
 	/** Includes callers on Dispatchers.IO as well as menu callbacks already on the EDT. */
 	internal fun <T> onPickerThread(action: () -> T): T {
@@ -41,8 +49,15 @@ object NativeFilePicker {
 	 * It still opens successfully, so exception-based fallback cannot help. Use Swing on Linux, including folder
 	 * and multi-select pickers; a local Java UI delegate avoids GTK without changing the process's look and feel.
 	 */
-	internal fun linuxChooser(title: String, extensions: List<String>, filterLabel: String, initialPath: String?,
-		defaultName: String?, selectionMode: Int, multiple: Boolean): JFileChooser = object : JFileChooser() {
+	internal fun linuxChooser(
+		title: String,
+		extensions: List<String>,
+		filterLabel: String,
+		initialPath: String?,
+		defaultName: String?,
+		selectionMode: Int,
+		multiple: Boolean,
+	): JFileChooser = object : JFileChooser() {
 		override fun updateUI() { setUI(MetalFileChooserUI(this)) }
 		override fun createDialog(parent: Component?): JDialog = super.createDialog(parent).also { openPicker = it }
 		override fun approveSelection() {
@@ -50,9 +65,14 @@ object NativeFilePicker {
 				selectedFile?.takeIf { it.isDirectory }?.let { currentDirectory = it; return }
 				val target = selectedFile?.let { withExtension(it, extensions.single()) } ?: return
 				if (target.isDirectory) { currentDirectory = target; return }
-				if (target.exists() && JOptionPane.showConfirmDialog(this,
-					"${target.absolutePath}\n${tr("project.overwriteTitle")}", tr("project.overwriteTitle"),
-					JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE) != JOptionPane.YES_OPTION) return
+				if (target.exists() && JOptionPane.showConfirmDialog(
+						this,
+						"${target.absolutePath}\n${tr("project.overwriteTitle")}",
+						tr("project.overwriteTitle"),
+						JOptionPane.YES_NO_OPTION,
+						JOptionPane.WARNING_MESSAGE,
+					) != JOptionPane.YES_OPTION
+				) return
 				selectedFile = target
 			}
 			super.approveSelection()
@@ -65,42 +85,79 @@ object NativeFilePicker {
 			fileFilter = FileNameExtensionFilter(filterLabel, *extensions.toTypedArray())
 			isAcceptAllFileFilterUsed = false
 		}
-		initialPath?.takeIf { it.isNotBlank() }?.let(::File)?.let { path ->
-			val directory = if (path.isDirectory) path else path.parentFile
-			if (directory?.isDirectory == true) currentDirectory = directory
+		resolveInitialDirectory(initialPath, requireExists = false)?.let { currentDirectory = it }
+		if (!defaultName.isNullOrBlank()) {
+			selectedFile = File(defaultName).let { if (it.isAbsolute) it else File(currentDirectory, defaultName) }
 		}
-		if (!defaultName.isNullOrBlank()) selectedFile = File(defaultName).let { if (it.isAbsolute) it else File(currentDirectory, defaultName) }
 	}
 
-	private fun chooseLinux(window: Window?, title: String, extensions: List<String> = emptyList(), filterLabel: String = "",
-		initialPath: String? = null, defaultName: String? = null, saveExtension: String? = null,
-		selectionMode: Int = JFileChooser.FILES_ONLY, multiple: Boolean = false): List<File> = onPickerThread {
-		if (!isPicking.compareAndSet(false, true)) { focusOpenPicker(); return@onPickerThread emptyList() }
-		try {
-			val chooser = linuxChooser(title, extensions, filterLabel, initialPath, defaultName, selectionMode, multiple)
-			val parent = owner(window)
-			val result = if (saveExtension != null) chooser.showSaveDialog(parent) else chooser.showOpenDialog(parent)
-			if (result != JFileChooser.APPROVE_OPTION) emptyList()
-			else {
-				val files = if (multiple) chooser.selectedFiles.toList() else listOfNotNull(chooser.selectedFile)
-				files.map { if (saveExtension == null) it else withExtension(it, saveExtension) }
-					.filter { file ->
-						when {
-							saveExtension != null -> true
-							file.isDirectory -> selectionMode != JFileChooser.FILES_ONLY
-							!file.isFile || selectionMode == JFileChooser.DIRECTORIES_ONLY -> false
-							else -> extensions.isEmpty() || extensions.any { file.name.endsWith(".$it", ignoreCase = true) }
+	private fun chooseLinux(
+		window: Window?,
+		title: String,
+		extensions: List<String> = emptyList(),
+		filterLabel: String = "",
+		initialPath: String? = null,
+		defaultName: String? = null,
+		saveExtension: String? = null,
+		selectionMode: Int = JFileChooser.FILES_ONLY,
+		multiple: Boolean = false,
+	): List<File> = onPickerThread {
+		withPickerGuard(emptyList()) {
+			try {
+				val chooser = linuxChooser(title, extensions, filterLabel, initialPath, defaultName, selectionMode, multiple)
+				val parent = owner(window)
+				val result = if (saveExtension != null) chooser.showSaveDialog(parent) else chooser.showOpenDialog(parent)
+				if (result != JFileChooser.APPROVE_OPTION) emptyList()
+				else {
+					val files = if (multiple) chooser.selectedFiles.toList() else listOfNotNull(chooser.selectedFile)
+					files.map { if (saveExtension == null) it else withExtension(it, saveExtension) }
+						.filter { file ->
+							when {
+								saveExtension != null -> true
+								file.isDirectory -> selectionMode != JFileChooser.FILES_ONLY
+								!file.isFile || selectionMode == JFileChooser.DIRECTORIES_ONLY -> false
+								else -> extensions.isEmpty() || file.name.hasAnyExtension(extensions)
+							}
 						}
-					}
+				}
+			} finally {
+				openPicker?.dispose()
 			}
+		}
+	}
+
+	private inline fun <T> withPickerGuard(alreadyOpenValue: T, action: () -> T): T {
+		if (!isPicking.compareAndSet(false, true)) {
+			focusOpenPicker()
+			return alreadyOpenValue
+		}
+		return try {
+			action()
 		} finally {
-			openPicker?.dispose()
 			openPicker = null
 			isPicking.set(false)
 		}
 	}
 
-	private fun List<File>.singlePath(): String? = firstOrNull()?.toPath()?.toAbsolutePath()?.normalize()?.toString()
+	private fun normalizePath(file: File): String = file.toPath().toAbsolutePath().normalize().toString()
+
+	private fun List<File>.singlePath(): String? = firstOrNull()?.let(::normalizePath)
+
+	private fun String.hasAnyExtension(extensions: List<String>): Boolean =
+		extensions.any { endsWith(".$it", ignoreCase = true) }
+
+	private fun defaultSaveName(defaultName: String?, fallbackStem: String, extension: String): String =
+		withExtension(File(defaultName?.takeIf { it.isNotBlank() } ?: fallbackStem), extension).name
+
+	private fun defaultLinuxSavePath(defaultName: String?, fallbackStem: String, extension: String): String =
+		withExtension(File(defaultName?.takeIf { it.isNotBlank() } ?: fallbackStem), extension).path
+
+	private fun resolveInitialDirectory(initialPath: String?, requireExists: Boolean = true): File? {
+		if (initialPath.isNullOrBlank()) return null
+		val file = File(initialPath)
+		if (requireExists && !file.exists()) return null
+		return if (file.isDirectory) file else file.parentFile?.takeIf { it.isDirectory }
+	}
 
 	/** The picker window on screen, while one is. */
 	@Volatile private var openPicker: Window? = null
@@ -122,10 +179,15 @@ object NativeFilePicker {
 	 */
 	fun focusOpenPicker(): Boolean {
 		val picker = openPicker?.takeIf { it.isShowing }
-			?: Window.getWindows().firstOrNull { it.isShowing && (it is FileDialog || it is JDialog && it.contentPane.components.any { c -> c is JFileChooser }) }
+			?: Window.getWindows().firstOrNull {
+				it.isShowing && (it is FileDialog || it is JDialog && it.contentPane.components.any { c -> c is JFileChooser })
+			}
 		val raise = Runnable {
 			if (picker == null) Toolkit.getDefaultToolkit().beep()
-			else { picker.toFront(); picker.requestFocus() }
+			else {
+				picker.toFront()
+				picker.requestFocus()
+			}
 		}
 		if (EventQueue.isDispatchThread()) raise.run() else EventQueue.invokeLater(raise)
 		return picker != null
@@ -136,440 +198,273 @@ object NativeFilePicker {
 		override fun createDialog(parent: Component?): JDialog = super.createDialog(parent).also { openPicker = it }
 	}
 
-	private fun createFileDialog(window: Window?, title: String, mode: Int): FileDialog {
-		return when (val owner = owner(window)) {
+	private fun createFileDialog(window: Window?, title: String, mode: Int): FileDialog =
+		when (val owner = owner(window)) {
 			is Dialog -> FileDialog(owner, title, mode)
 			is Frame -> FileDialog(owner, title, mode)
 			else -> FileDialog(null as Frame?, title, mode)
 		}
+
+	private fun showNativeFileDialog(
+		window: Window?,
+		title: String,
+		mode: Int,
+		initialPath: String? = null,
+		filePattern: String? = null,
+		filenameFilter: ((String) -> Boolean)? = null,
+		macDirectoriesOnly: Boolean = false,
+	): DialogResult = try {
+		if (macDirectoriesOnly) System.setProperty("apple.awt.fileDialogForDirectories", "true")
+		val dialog = createFileDialog(window, title, mode).apply {
+			if (filenameFilter != null) setFilenameFilter { _, name -> filenameFilter(name) }
+			if (filePattern != null) file = filePattern
+			resolveInitialDirectory(initialPath)?.let { directory = it.absolutePath }
+			openPicker = this
+			isVisible = true
+		}
+		val dir = dialog.directory
+		val selectedFile = dialog.file
+		if (!dir.isNullOrBlank() && !selectedFile.isNullOrBlank()) DialogResult.Selected(File(dir, selectedFile))
+		else DialogResult.Cancelled
+	} catch (_: Throwable) {
+		DialogResult.Unavailable
+	} finally {
+		if (macDirectoriesOnly) System.setProperty("apple.awt.fileDialogForDirectories", "false")
 	}
 
-	/**
-	 * Opens the native OS file picker for any supported project or model file (.psd2live, .p2l, .psd, .cmo3).
-	 */
+	private fun showSystemChooser(
+		window: Window?,
+		title: String,
+		saveDialog: Boolean = false,
+		extensions: List<String> = emptyList(),
+		filterLabel: String = "",
+		acceptAll: Boolean = false,
+		initialPath: String? = null,
+		defaultFileName: String? = null,
+		selectionMode: Int = JFileChooser.FILES_ONLY,
+		multiple: Boolean = false,
+		selectInitialDir: Boolean = false,
+	): List<File>? = try {
+		UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName())
+		val initialDir = resolveInitialDirectory(initialPath)
+		val chooser = chooser().apply {
+			dialogTitle = title
+			fileSelectionMode = selectionMode
+			isMultiSelectionEnabled = multiple
+			if (extensions.isNotEmpty()) {
+				fileFilter = FileNameExtensionFilter(filterLabel, *extensions.toTypedArray())
+				if (acceptAll) isAcceptAllFileFilterUsed = true
+			}
+			if (initialDir != null) {
+				currentDirectory = initialDir
+				if (selectInitialDir) selectedFile = initialDir
+			}
+			if (defaultFileName != null) selectedFile = File(defaultFileName)
+		}
+		val result = if (saveDialog) chooser.showSaveDialog(owner(window)) else chooser.showOpenDialog(owner(window))
+		if (result != JFileChooser.APPROVE_OPTION) emptyList()
+		else if (multiple) chooser.selectedFiles?.toList().orEmpty()
+		else listOfNotNull(chooser.selectedFile)
+	} catch (_: Throwable) {
+		null
+	}
+
+	private fun pickOpenFile(
+		window: Window?,
+		title: String,
+		extensions: List<String>,
+		filterLabel: String,
+		initialPath: String? = null,
+		filePattern: String = extensions.joinToString(";") { "*.$it" },
+		acceptName: (String) -> Boolean = { it.hasAnyExtension(extensions) },
+	): String? {
+		if (isLinux) return chooseLinux(window, title, extensions, filterLabel, initialPath).singlePath()
+		return withPickerGuard(null) {
+			when (val result = showNativeFileDialog(window, title, FileDialog.LOAD, initialPath, filePattern, acceptName)) {
+				is DialogResult.Selected -> result.file.takeIf { acceptName(it.name) }?.let(::normalizePath)
+				DialogResult.Cancelled -> null
+				DialogResult.Unavailable -> showSystemChooser(
+					window = window,
+					title = title,
+					extensions = extensions,
+					filterLabel = filterLabel,
+					initialPath = initialPath,
+				)?.singlePath()
+			}
+		}
+	}
+
+	private fun pickSaveFile(
+		window: Window?,
+		title: String,
+		defaultName: String?,
+		fallbackStem: String,
+		extension: String,
+		filterLabel: String,
+		initialDir: String? = null,
+	): String? {
+		if (isLinux) {
+			return chooseLinux(
+				window = window,
+				title = title,
+				extensions = listOf(extension),
+				filterLabel = filterLabel,
+				initialPath = initialDir,
+				defaultName = defaultLinuxSavePath(defaultName, fallbackStem, extension),
+				saveExtension = extension,
+			).singlePath()
+		}
+		return withPickerGuard(null) {
+			val fileName = defaultSaveName(defaultName, fallbackStem, extension)
+			when (
+				val result = showNativeFileDialog(
+					window = window,
+					title = title,
+					mode = FileDialog.SAVE,
+					initialPath = initialDir,
+					filePattern = fileName,
+					filenameFilter = { it.endsWith(".$extension", ignoreCase = true) },
+				)
+			) {
+				is DialogResult.Selected -> normalizePath(withExtension(result.file, extension))
+				DialogResult.Cancelled -> null
+				DialogResult.Unavailable -> showSystemChooser(
+					window = window,
+					title = title,
+					saveDialog = true,
+					extensions = listOf(extension),
+					filterLabel = filterLabel,
+					initialPath = initialDir,
+					defaultFileName = fileName,
+				)?.firstOrNull()?.let { normalizePath(withExtension(it, extension)) }
+			}
+		}
+	}
+
+	private fun pickChooserFiles(
+		window: Window?,
+		title: String,
+		extensions: List<String>,
+		filterLabel: String,
+		initialPath: String? = null,
+		selectionMode: Int = JFileChooser.FILES_ONLY,
+		multiple: Boolean = false,
+		acceptAll: Boolean = false,
+		filesOnlyResult: Boolean = false,
+	): List<File> {
+		val files = if (isLinux) {
+			chooseLinux(window, title, extensions, filterLabel, initialPath, selectionMode = selectionMode, multiple = multiple)
+		} else {
+			withPickerGuard(emptyList()) {
+				showSystemChooser(
+					window = window,
+					title = title,
+					extensions = extensions,
+					filterLabel = filterLabel,
+					acceptAll = acceptAll,
+					initialPath = initialPath,
+					selectionMode = selectionMode,
+					multiple = multiple,
+				).orEmpty()
+			}
+		}
+		return if (filesOnlyResult) files.filter { it.isFile } else files
+	}
+
+	/** Opens the native OS file picker for any supported project or model file (.psd2live, .p2l, .psd, .cmo3). */
 	fun chooseOpenableFile(window: Window? = null, initialPath: String? = null): String? =
-		chooseSourceFile(
-			window,
-			initialPath,
-			listOf("psd2live", "p2l", "psd", "cmo3", "json", "zip"),
-			tr("dialog.chooseAnyFile"),
-			tr("dialog.anyFileFilter"),
+		pickOpenFile(
+			window = window,
+			title = tr("dialog.chooseAnyFile"),
+			extensions = listOf("psd2live", "p2l", "psd", "cmo3", "json", "zip"),
+			filterLabel = tr("dialog.anyFileFilter"),
+			initialPath = initialPath,
 		)
 
-	/**
-	 * Opens the modern native OS file picker for selecting a PSD file or a layout manifest (JSON, or a zip holding one).
-	 */
+	/** Opens the modern native OS file picker for selecting a PSD file or a layout manifest (JSON, or a zip holding one). */
 	fun choosePsdFile(window: Window? = null, initialPath: String? = null): String? =
-		chooseSourceFile(window, initialPath, listOf("psd", "json", "zip"), tr("dialog.choosePsd"), tr("dialog.psdFilter"))
+		pickOpenFile(window, tr("dialog.choosePsd"), listOf("psd", "json", "zip"), tr("dialog.psdFilter"), initialPath)
 
-    fun chooseModelSvg(): String? =
-        chooseSourceFile(null, null, listOf("svg"), tr("svg.order.openRaw"), "SVG (*.svg)")
+	fun chooseModelSvg(): String? =
+		pickOpenFile(null, tr("svg.order.openRaw"), listOf("svg"), "SVG (*.svg)")
 
 	fun chooseJsonFile(window: Window? = null, title: String): String? =
-        chooseSourceFile(window, null, listOf("json"), title, "JSON (*.json)")
+		pickOpenFile(window, title, listOf("json"), "JSON (*.json)")
 
 	fun chooseAudioWavFile(window: Window? = null, title: String = tr("animation.lipSync.chooseWav")): String? =
-		chooseSourceFile(window, null, listOf("wav"), title, "WAV (*.wav)")
+		pickOpenFile(window, title, listOf("wav"), "WAV (*.wav)")
 
-    fun choosePluginFile(window: Window? = null, title: String): String? =
-        chooseSourceFile(window, null, listOf("zip"), title, "ZIP (*.zip)")
+	fun choosePluginFile(window: Window? = null, title: String): String? =
+		pickOpenFile(window, title, listOf("zip"), "ZIP (*.zip)")
 
 	fun chooseZipFile(window: Window? = null, title: String): String? =
-		chooseSourceFile(window, null, listOf("zip"), title, "ZIP (*.zip)")
+		pickOpenFile(window, title, listOf("zip"), "ZIP (*.zip)")
 
 	fun chooseSaveJsonFile(window: Window? = null, title: String, defaultName: String? = null): String? =
-        chooseSaveFile(window, title, defaultName, "json", "JSON (*.json)")
+		pickSaveFile(window, title, defaultName, "preset", "json", "JSON (*.json)")
 
 	fun chooseCmo3File(window: Window? = null, initialPath: String? = null): String? =
-		chooseSourceFile(window, initialPath, listOf("cmo3"), tr("cmo3.chooseFile"), "Cubism model (*.cmo3)")
-
-	private fun chooseSourceFile(window: Window?, initialPath: String?, extensions: List<String>, title: String, filterLabel: String): String? {
-		if (isLinux) return chooseLinux(window, title, extensions, filterLabel, initialPath).singlePath()
-		fun accepted(name: String) = extensions.any { name.endsWith(".$it", ignoreCase = true) }
-		if (!isPicking.compareAndSet(false, true)) {
-			focusOpenPicker()
-			return null
-		}
-		try {
-
-			// 1. Try Java AWT FileDialog (native OS Open File Dialog)
-			try {
-				val dialog = createFileDialog(window, title, FileDialog.LOAD).apply {
-					setFilenameFilter { _, name -> accepted(name) }
-					file = extensions.joinToString(";") { "*.$it" }
-					if (!initialPath.isNullOrBlank()) {
-						val f = File(initialPath)
-						if (f.exists()) directory = if (f.isDirectory) f.absolutePath else f.parent
-					}
-					openPicker = this
-					isVisible = true
-				}
-				val dir = dialog.directory
-				val selectedFile = dialog.file
-				if (!dir.isNullOrBlank() && !selectedFile.isNullOrBlank()) {
-					val full = File(dir, selectedFile).toPath().toAbsolutePath().normalize().toString()
-					if (accepted(full)) {
-						return full
-					}
-				}
-				// Dialog completed normally and user cancelled
-				return null
-			} catch (_: Throwable) {}
-
-			// 2. Fallback to System Look & Feel JFileChooser only if native picker threw exception
-			try {
-				UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName())
-				val chooser = chooser().apply {
-					dialogTitle = title
-					fileFilter = javax.swing.filechooser.FileNameExtensionFilter(filterLabel, *extensions.toTypedArray())
-					if (!initialPath.isNullOrBlank()) {
-						val f = File(initialPath)
-						if (f.exists()) currentDirectory = if (f.isDirectory) f else f.parentFile
-					}
-				}
-				if (chooser.showOpenDialog(owner(window)) == JFileChooser.APPROVE_OPTION) {
-					return chooser.selectedFile.toPath().toAbsolutePath().normalize().toString()
-				}
-			} catch (_: Throwable) {}
-
-			return null
-		} finally {
-			openPicker = null
-			isPicking.set(false)
-		}
-	}
+		pickOpenFile(window, tr("cmo3.chooseFile"), listOf("cmo3"), "Cubism model (*.cmo3)", initialPath)
 
 	/** Opens the native OS file picker for a Cubism physics3.json to import. */
-	fun choosePhysicsFile(window: Window? = null): String? {
-		if (isLinux) return chooseLinux(window, tr("dialog.choosePhysics"), listOf("json"), tr("dialog.physicsFilter")).singlePath()
-		if (!isPicking.compareAndSet(false, true)) { focusOpenPicker(); return null }
-		try {
-			val title = tr("dialog.choosePhysics")
-			try {
-				val dialog = createFileDialog(window, title, FileDialog.LOAD).apply {
-					setFilenameFilter { _, name -> name.endsWith(".json", ignoreCase = true) }
-					file = "*.physics3.json"
-					openPicker = this
-					isVisible = true
-				}
-				val dir = dialog.directory
-				val selectedFile = dialog.file
-				return if (!dir.isNullOrBlank() && !selectedFile.isNullOrBlank()) File(dir, selectedFile).toPath().toAbsolutePath().normalize().toString() else null
-			} catch (_: Throwable) {}
-			try {
-				UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName())
-				val chooser = chooser().apply {
-					dialogTitle = title
-					fileFilter = javax.swing.filechooser.FileNameExtensionFilter(tr("dialog.physicsFilter"), "json")
-				}
-				if (chooser.showOpenDialog(owner(window)) == JFileChooser.APPROVE_OPTION) {
-					return chooser.selectedFile.toPath().toAbsolutePath().normalize().toString()
-				}
-			} catch (_: Throwable) {}
-			return null
-		} finally {
-			openPicker = null
-			isPicking.set(false)
-		}
-	}
+	fun choosePhysicsFile(window: Window? = null): String? =
+		pickOpenFile(
+			window = window,
+			title = tr("dialog.choosePhysics"),
+			extensions = listOf("json"),
+			filterLabel = tr("dialog.physicsFilter"),
+			filePattern = "*.physics3.json",
+		)
 
-	/**
-	 * Opens the native OS file picker for selecting an existing .psd2live project file.
-	 */
-	fun chooseProjectFile(window: Window? = null, initialPath: String? = null): String? {
-		if (isLinux) return chooseLinux(window, tr("project.open"), listOf("psd2live", "p2l"), "PSD2Live (*.psd2live, *.p2l)", initialPath).singlePath()
-		if (!isPicking.compareAndSet(false, true)) {
-			focusOpenPicker()
-			return null
-		}
-		try {
-			val title = tr("project.open")
-			try {
-				val dialog = createFileDialog(window, title, FileDialog.LOAD).apply {
-					setFilenameFilter { _, name -> io.github.psd2live.util.P2lEnv.isProjectFileName(name) }
-					file = "*.psd2live;*.p2l"
-					if (!initialPath.isNullOrBlank()) {
-						val f = File(initialPath)
-						if (f.exists()) directory = if (f.isDirectory) f.absolutePath else f.parent
-					}
-					openPicker = this
-					isVisible = true
-				}
-				val dir = dialog.directory
-				val selectedFile = dialog.file
-				if (!dir.isNullOrBlank() && !selectedFile.isNullOrBlank()) {
-					val full = File(dir, selectedFile).toPath().toAbsolutePath().normalize().toString()
-					if (io.github.psd2live.util.P2lEnv.isProjectFileName(full)) {
-						return full
-					}
-				}
-				// Dialog completed normally and user cancelled
-				return null
-			} catch (_: Throwable) {}
+	/** Opens the native OS file picker for selecting an existing .psd2live project file. */
+	fun chooseProjectFile(window: Window? = null, initialPath: String? = null): String? =
+		pickOpenFile(
+			window = window,
+			title = tr("project.open"),
+			extensions = listOf("psd2live", "p2l"),
+			filterLabel = "PSD2Live (*.psd2live, *.p2l)",
+			initialPath = initialPath,
+			acceptName = P2lEnv::isProjectFileName,
+		)
 
-			try {
-				UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName())
-				val chooser = chooser().apply {
-					dialogTitle = title
-					fileFilter = javax.swing.filechooser.FileNameExtensionFilter("PSD2Live (*.psd2live, *.p2l)", "psd2live", "p2l")
-					if (!initialPath.isNullOrBlank()) {
-						val f = File(initialPath)
-						if (f.exists()) currentDirectory = if (f.isDirectory) f else f.parentFile
-					}
-				}
-				if (chooser.showOpenDialog(owner(window)) == JFileChooser.APPROVE_OPTION) {
-					return chooser.selectedFile.toPath().toAbsolutePath().normalize().toString()
-				}
-			} catch (_: Throwable) {}
-			return null
-		} finally {
-			openPicker = null
-			isPicking.set(false)
-		}
-	}
+	/** Opens the native OS file picker for saving a single .psd2live project file. */
+	fun chooseSaveProjectFile(window: Window? = null, defaultName: String? = null, initialDir: String? = null): String? =
+		pickSaveFile(window, tr("project.saveAs"), defaultName, "project", "psd2live", "PSD2Live (*.psd2live)", initialDir)
 
-	/**
-	 * Opens the native OS file picker for saving a single .psd2live project file.
-	 */
-	fun chooseSaveProjectFile(window: Window? = null, defaultName: String? = null, initialDir: String? = null): String? {
-		if (isLinux) return chooseLinux(window, tr("project.saveAs"), listOf("psd2live"), "PSD2Live (*.psd2live)", initialDir,
-			withExtension(File(defaultName?.takeIf { it.isNotBlank() } ?: "project"), "psd2live").path, "psd2live").singlePath()
-		if (!isPicking.compareAndSet(false, true)) {
-			focusOpenPicker()
-			return null
-		}
-		try {
-			val title = tr("project.saveAs")
-			val defaultFileName = if (defaultName.isNullOrBlank()) "project.psd2live" else if (defaultName.endsWith(".psd2live", ignoreCase = true)) defaultName else "$defaultName.psd2live"
+	/** Opens the native OS file picker for saving a PSD (.psd) file. */
+	fun chooseSavePsdFile(window: Window? = null, defaultName: String? = null, initialDir: String? = null): String? =
+		pickSaveFile(window, tr("menu.file.reexportPsd"), defaultName, "export", "psd", "Photoshop Document (*.psd)", initialDir)
 
-			try {
-				val dialog = createFileDialog(window, title, FileDialog.SAVE).apply {
-					setFilenameFilter { _, name -> name.endsWith(".psd2live", ignoreCase = true) }
-					file = defaultFileName
-					if (!initialDir.isNullOrBlank()) {
-						val f = File(initialDir)
-						if (f.exists()) directory = if (f.isDirectory) f.absolutePath else f.parent
-					}
-					openPicker = this
-					isVisible = true
-				}
-				val dir = dialog.directory
-				val selectedFile = dialog.file
-				if (!dir.isNullOrBlank() && !selectedFile.isNullOrBlank()) {
-					val name = if (selectedFile.endsWith(".psd2live", ignoreCase = true)) selectedFile else "$selectedFile.psd2live"
-					return File(dir, name).toPath().toAbsolutePath().normalize().toString()
-				}
-				// Dialog completed normally and user cancelled
-				return null
-			} catch (_: Throwable) {}
-
-			try {
-				UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName())
-				val chooser = chooser().apply {
-					dialogTitle = title
-					fileFilter = javax.swing.filechooser.FileNameExtensionFilter("PSD2Live (*.psd2live)", "psd2live")
-					selectedFile = File(defaultFileName)
-					if (!initialDir.isNullOrBlank()) {
-						val f = File(initialDir)
-						if (f.exists()) currentDirectory = if (f.isDirectory) f else f.parentFile
-					}
-				}
-				if (chooser.showSaveDialog(owner(window)) == JFileChooser.APPROVE_OPTION) {
-					val f = chooser.selectedFile
-					val name = if (f.name.endsWith(".psd2live", ignoreCase = true)) f.name else "${f.name}.psd2live"
-					return File(f.parentFile ?: File("."), name).toPath().toAbsolutePath().normalize().toString()
-				}
-			} catch (_: Throwable) {}
-			return null
-		} finally {
-			openPicker = null
-			isPicking.set(false)
-		}
-	}
-
-	/**
-	 * Opens the native OS file picker for saving a PSD (.psd) file.
-	 */
-	fun chooseSavePsdFile(window: Window? = null, defaultName: String? = null, initialDir: String? = null): String? {
-		if (isLinux) return chooseLinux(window, tr("menu.file.reexportPsd"), listOf("psd"), "Photoshop Document (*.psd)", initialDir,
-			withExtension(File(defaultName?.takeIf { it.isNotBlank() } ?: "export"), "psd").path, "psd").singlePath()
-		if (!isPicking.compareAndSet(false, true)) {
-			focusOpenPicker()
-			return null
-		}
-		try {
-			val title = tr("menu.file.reexportPsd")
-			val defaultFileName = if (defaultName.isNullOrBlank()) "export.psd" else if (defaultName.endsWith(".psd", ignoreCase = true)) defaultName else "$defaultName.psd"
-
-			try {
-				val dialog = createFileDialog(window, title, FileDialog.SAVE).apply {
-					setFilenameFilter { _, name -> name.endsWith(".psd", ignoreCase = true) }
-					file = defaultFileName
-					if (!initialDir.isNullOrBlank()) {
-						val f = File(initialDir)
-						if (f.exists()) directory = if (f.isDirectory) f.absolutePath else f.parent
-					}
-					openPicker = this
-					isVisible = true
-				}
-				val dir = dialog.directory
-				val selectedFile = dialog.file
-				if (!dir.isNullOrBlank() && !selectedFile.isNullOrBlank()) {
-					val name = if (selectedFile.endsWith(".psd", ignoreCase = true)) selectedFile else "$selectedFile.psd"
-					return File(dir, name).toPath().toAbsolutePath().normalize().toString()
-				}
-				// Dialog completed normally and user cancelled
-				return null
-			} catch (_: Throwable) {}
-
-			try {
-				UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName())
-				val chooser = chooser().apply {
-					dialogTitle = title
-					fileFilter = javax.swing.filechooser.FileNameExtensionFilter("Photoshop Document (*.psd)", "psd")
-					selectedFile = File(defaultFileName)
-					if (!initialDir.isNullOrBlank()) {
-						val f = File(initialDir)
-						if (f.exists()) currentDirectory = if (f.isDirectory) f else f.parentFile
-					}
-				}
-				if (chooser.showSaveDialog(owner(window)) == JFileChooser.APPROVE_OPTION) {
-					val f = chooser.selectedFile
-					val name = if (f.name.endsWith(".psd", ignoreCase = true)) f.name else "${f.name}.psd"
-					return File(f.parentFile ?: File("."), name).toPath().toAbsolutePath().normalize().toString()
-				}
-			} catch (_: Throwable) {}
-			return null
-		} finally {
-			openPicker = null
-			isPicking.set(false)
-		}
-	}
-
-	/**
-	 * Opens the native OS file picker for saving a PNG image; the name gets ".png" when it lacks it.
-	 */
+	/** Opens the native OS file picker for saving a PNG image; the name gets ".png" when it lacks it. */
 	fun chooseSavePngFile(window: Window? = null, title: String, defaultName: String? = null): String? =
-        chooseSaveFile(window, title, defaultName ?: "image.png", "png", "PNG (*.png)")
+		pickSaveFile(window, title, defaultName, "image", "png", "PNG (*.png)")
 
-    private fun chooseSaveFile(window: Window?, title: String, defaultName: String?, extension: String, filter: String): String? {
-		if (isLinux) return chooseLinux(window, title, listOf(extension), filter,
-			defaultName = withExtension(File(defaultName?.takeIf { it.isNotBlank() } ?: if (extension == "png") "image" else "preset"), extension).path,
-			saveExtension = extension).singlePath()
-		if (!isPicking.compareAndSet(false, true)) {
-			focusOpenPicker()
-			return null
-		}
-		try {
-			val defaultFileName = if (defaultName.isNullOrBlank()) "${if (extension == "png") "image" else "preset"}.$extension" else if (defaultName.endsWith(".$extension", ignoreCase = true)) defaultName else "$defaultName.$extension"
-			fun named(name: String) = if (name.endsWith(".$extension", ignoreCase = true)) name else "$name.$extension"
-
-			try {
-				val dialog = createFileDialog(window, title, FileDialog.SAVE).apply {
-					setFilenameFilter { _, name -> name.endsWith(".$extension", ignoreCase = true) }
-					file = defaultFileName
-					openPicker = this
-					isVisible = true
-				}
-				val dir = dialog.directory
-				val selectedFile = dialog.file
-				if (!dir.isNullOrBlank() && !selectedFile.isNullOrBlank()) {
-					return File(dir, named(selectedFile)).toPath().toAbsolutePath().normalize().toString()
-				}
-				// Dialog completed normally and user cancelled
-				return null
-			} catch (_: Throwable) {}
-
-			try {
-				UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName())
-				val chooser = chooser().apply {
-					dialogTitle = title
-					fileFilter = javax.swing.filechooser.FileNameExtensionFilter(filter, extension)
-					selectedFile = File(defaultFileName)
-				}
-				if (chooser.showSaveDialog(owner(window)) == JFileChooser.APPROVE_OPTION) {
-					val f = chooser.selectedFile
-					return File(f.parentFile ?: File("."), named(f.name)).toPath().toAbsolutePath().normalize().toString()
-				}
-			} catch (_: Throwable) {}
-			return null
-		} finally {
-			openPicker = null
-			isPicking.set(false)
-		}
-	}
-
-	/**
-	 * Opens the modern native OS directory picker.
-	 */
+	/** Opens the modern native OS directory picker. */
 	fun chooseDirectory(window: Window? = null, initialPath: String? = null, title: String? = null): String? {
-		if (isLinux) return chooseLinux(window, title ?: tr("dialog.chooseOutput"), initialPath = initialPath,
-			selectionMode = JFileChooser.DIRECTORIES_ONLY).singlePath()
-		if (!isPicking.compareAndSet(false, true)) {
-			focusOpenPicker()
-			return null
+		val dialogTitle = title ?: tr("dialog.chooseOutput")
+		if (isLinux) {
+			return chooseLinux(
+				window = window,
+				title = dialogTitle,
+				initialPath = initialPath,
+				selectionMode = JFileChooser.DIRECTORIES_ONLY,
+			).singlePath()
 		}
-		try {
-			val dialogTitle = title ?: tr("dialog.chooseOutput")
-			val os = System.getProperty("os.name").orEmpty().lowercase()
-			val isWindows = os.contains("win")
-			val isMac = os.contains("mac")
-
-			val initialFile = if (!initialPath.isNullOrBlank()) {
-				val f = File(initialPath)
-				if (f.exists() && f.isDirectory) f
-				else if (f.parentFile?.exists() == true && f.parentFile.isDirectory) f.parentFile
-				else null
-			} else null
-			val initialDir = initialFile?.absolutePath.orEmpty()
-
-			// 1. On macOS, try native AWT FileDialog with directory mode
+		return withPickerGuard(null) {
 			if (isMac) {
-				try {
-					System.setProperty("apple.awt.fileDialogForDirectories", "true")
-					val dialog = createFileDialog(window, dialogTitle, FileDialog.LOAD).apply {
-						if (initialDir.isNotBlank()) directory = initialDir
-						openPicker = this
-						openPicker = this
-					isVisible = true
-					}
-					System.setProperty("apple.awt.fileDialogForDirectories", "false")
-					val dir = dialog.directory
-					val file = dialog.file
-					if (!dir.isNullOrBlank() && !file.isNullOrBlank()) {
-						val full = File(dir, file)
-						if (full.isDirectory) {
-							return full.toPath().toAbsolutePath().normalize().toString()
-						}
-					}
-					// User cancelled native dialog on macOS
-					return null
-				} catch (_: Throwable) {
-					System.setProperty("apple.awt.fileDialogForDirectories", "false")
+				when (val result = showNativeFileDialog(window, dialogTitle, FileDialog.LOAD, initialPath, macDirectoriesOnly = true)) {
+					is DialogResult.Selected -> return@withPickerGuard result.file.takeIf { it.isDirectory }?.let(::normalizePath)
+					DialogResult.Cancelled -> return@withPickerGuard null
+					DialogResult.Unavailable -> Unit
 				}
 			}
-
-			// 2. System Look & Feel directory chooser for Windows and Linux
-			try {
-				UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName())
-				val chooser = chooser().apply {
-					this.dialogTitle = dialogTitle
-					fileSelectionMode = JFileChooser.DIRECTORIES_ONLY
-					if (initialFile != null) {
-						currentDirectory = initialFile
-						selectedFile = initialFile
-					}
-				}
-				if (chooser.showOpenDialog(owner(window)) == JFileChooser.APPROVE_OPTION) {
-					val selected = chooser.selectedFile ?: return null
-					return selected.toPath().toAbsolutePath().normalize().toString()
-				}
-			} catch (_: Throwable) {}
-
-			return null
-		} finally {
-			openPicker = null
-			isPicking.set(false)
+			showSystemChooser(
+				window = window,
+				title = dialogTitle,
+				initialPath = initialPath,
+				selectionMode = JFileChooser.DIRECTORIES_ONLY,
+				selectInitialDir = true,
+			)?.singlePath()
 		}
 	}
 
@@ -577,156 +472,55 @@ object NativeFilePicker {
 	 * Opens a picker for a user-downloaded official Live2D Cubism SDK source:
 	 * an unextracted `CubismSdkForNative-*.zip`, an extracted SDK directory, or a `Live2DCubismCore.{dll,so,dylib}` library.
 	 */
-	fun chooseCubismSdkSource(window: Window? = null): String? {
-		val exts = listOf("zip", "dll", "so", "dylib")
-		val title = tr("dialog.chooseCubismSdk")
-		val filter = tr("dialog.cubismSdkFilter")
-		if (isLinux) {
-			return chooseLinux(
-				window = window,
-				title = title,
-				extensions = exts,
-				filterLabel = filter,
-				selectionMode = JFileChooser.FILES_AND_DIRECTORIES,
-				multiple = false,
-			).singlePath()
-		}
-		if (!isPicking.compareAndSet(false, true)) {
-			focusOpenPicker()
-			return null
-		}
-		try {
-			try {
-				UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName())
-				val chooser = chooser().apply {
-					dialogTitle = title
-					fileSelectionMode = JFileChooser.FILES_AND_DIRECTORIES
-					fileFilter = FileNameExtensionFilter(filter, *exts.toTypedArray())
-					isAcceptAllFileFilterUsed = true
-				}
-				if (chooser.showOpenDialog(owner(window)) == JFileChooser.APPROVE_OPTION) {
-					return chooser.selectedFile?.toPath()?.toAbsolutePath()?.normalize()?.toString()
-				}
-			} catch (_: Throwable) {}
-			return null
-		} finally {
-			openPicker = null
-			isPicking.set(false)
-		}
-	}
+	fun chooseCubismSdkSource(window: Window? = null): String? =
+		pickChooserFiles(
+			window = window,
+			title = tr("dialog.chooseCubismSdk"),
+			extensions = listOf("zip", "dll", "so", "dylib"),
+			filterLabel = tr("dialog.cubismSdkFilter"),
+			selectionMode = JFileChooser.FILES_AND_DIRECTORIES,
+			acceptAll = true,
+		).singlePath()
 
 	/**
 	 * Opens a picker for a user-supplied FFmpeg source:
 	 * an unextracted `.zip` / `.tar.xz` / `.tar.gz` archive, an extracted folder, or an `ffmpeg` / `ffmpeg.exe` binary.
 	 */
-	fun chooseFfmpegSource(window: Window? = null): String? {
-		val exts = listOf("zip", "xz", "gz", "tgz", "bz2", "tar", "exe")
-		val title = tr("dialog.chooseFfmpeg")
-		val filter = tr("dialog.ffmpegFilter")
-		if (isLinux) {
-			return chooseLinux(
-				window = window,
-				title = title,
-				extensions = exts,
-				filterLabel = filter,
-				selectionMode = JFileChooser.FILES_AND_DIRECTORIES,
-				multiple = false,
-			).singlePath()
-		}
-		if (!isPicking.compareAndSet(false, true)) {
-			focusOpenPicker()
-			return null
-		}
-		try {
-			try {
-				UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName())
-				val chooser = chooser().apply {
-					dialogTitle = title
-					fileSelectionMode = JFileChooser.FILES_AND_DIRECTORIES
-					fileFilter = FileNameExtensionFilter(filter, *exts.toTypedArray())
-					isAcceptAllFileFilterUsed = true
-				}
-				if (chooser.showOpenDialog(owner(window)) == JFileChooser.APPROVE_OPTION) {
-					return chooser.selectedFile?.toPath()?.toAbsolutePath()?.normalize()?.toString()
-				}
-			} catch (_: Throwable) {}
-			return null
-		} finally {
-			openPicker = null
-			isPicking.set(false)
-		}
-	}
+	fun chooseFfmpegSource(window: Window? = null): String? =
+		pickChooserFiles(
+			window = window,
+			title = tr("dialog.chooseFfmpeg"),
+			extensions = listOf("zip", "xz", "gz", "tgz", "bz2", "tar", "exe"),
+			filterLabel = tr("dialog.ffmpegFilter"),
+			selectionMode = JFileChooser.FILES_AND_DIRECTORIES,
+			acceptAll = true,
+		).singlePath()
 
 	/**
 	 * Opens a multi-select picker for material files and folders: images, PSD, CMO3, SVG and layout manifests
 	 * ([io.github.psd2live.application.WorkspaceMaterialFiles.fileExtensions]).
 	 */
-	fun chooseMaterialFiles(window: Window? = null): List<File> {
-		if (isLinux) return chooseLinux(window, tr("materials.import.title"),
-			io.github.psd2live.application.WorkspaceMaterialFiles.fileExtensions.toList(), tr("materials.import.filter"),
-			selectionMode = JFileChooser.FILES_AND_DIRECTORIES, multiple = true)
-		if (!isPicking.compareAndSet(false, true)) {
-			focusOpenPicker()
-			return emptyList()
-		}
-		try {
-			try {
-				UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName())
-				val chooser = chooser().apply {
-					dialogTitle = tr("materials.import.title")
-					isMultiSelectionEnabled = true
-					fileSelectionMode = JFileChooser.FILES_AND_DIRECTORIES
-					fileFilter = javax.swing.filechooser.FileNameExtensionFilter(tr("materials.import.filter"),
-						*io.github.psd2live.application.WorkspaceMaterialFiles.fileExtensions.toTypedArray())
-				}
-				if (chooser.showOpenDialog(owner(window)) == JFileChooser.APPROVE_OPTION) return chooser.selectedFiles?.toList().orEmpty()
-			} catch (_: Throwable) {}
-			return emptyList()
-		} finally {
-			openPicker = null
-			isPicking.set(false)
-		}
-	}
+	fun chooseMaterialFiles(window: Window? = null): List<File> =
+		pickChooserFiles(
+			window = window,
+			title = tr("materials.import.title"),
+			extensions = io.github.psd2live.application.WorkspaceMaterialFiles.fileExtensions.toList(),
+			filterLabel = tr("materials.import.filter"),
+			selectionMode = JFileChooser.FILES_AND_DIRECTORIES,
+			multiple = true,
+		)
 
-	/**
-	 * Opens a multi-select picker for transparent raster images and SVG files (PNG / WebP / TIFF / BMP / SVG).
-	 */
-	fun chooseTransparentImages(window: Window? = null, initialPath: String? = null): List<File> {
-		if (isLinux) return chooseLinux(window, tr("dialog.chooseTransparentImages"), listOf("png", "webp", "tif", "tiff", "bmp", "svg"),
-			tr("dialog.transparentImageFilter"), initialPath, multiple = true).filter { it.isFile }
-		if (!isPicking.compareAndSet(false, true)) {
-			focusOpenPicker()
-			return emptyList()
-		}
-		try {
-			val title = tr("dialog.chooseTransparentImages")
-			val extensions = arrayOf("png", "webp", "tif", "tiff", "bmp", "svg")
-			try {
-				UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName())
-				val chooser = chooser().apply {
-					dialogTitle = title
-					isMultiSelectionEnabled = true
-					fileFilter = javax.swing.filechooser.FileNameExtensionFilter(
-						tr("dialog.transparentImageFilter"),
-						*extensions,
-					)
-					if (!initialPath.isNullOrBlank()) {
-						val f = File(initialPath)
-						if (f.exists()) currentDirectory = if (f.isDirectory) f else f.parentFile
-					}
-				}
-				if (chooser.showOpenDialog(owner(window)) == JFileChooser.APPROVE_OPTION) {
-					return chooser.selectedFiles
-						?.filter { it.isFile }
-						.orEmpty()
-				}
-			} catch (_: Throwable) {}
-			return emptyList()
-		} finally {
-			openPicker = null
-			isPicking.set(false)
-		}
-	}
+	/** Opens a multi-select picker for transparent raster images and SVG files (PNG / WebP / TIFF / BMP / SVG). */
+	fun chooseTransparentImages(window: Window? = null, initialPath: String? = null): List<File> =
+		pickChooserFiles(
+			window = window,
+			title = tr("dialog.chooseTransparentImages"),
+			extensions = listOf("png", "webp", "tif", "tiff", "bmp", "svg"),
+			filterLabel = tr("dialog.transparentImageFilter"),
+			initialPath = initialPath,
+			multiple = true,
+			filesOnlyResult = true,
+		)
 }
 
 

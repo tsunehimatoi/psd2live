@@ -24,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.psd2live.algorithms.physics.PhysicsInput
@@ -34,6 +35,7 @@ import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.components.CompactButton
 import io.github.psd2live.ui.components.IconAdd
 import io.github.psd2live.ui.components.CompactDropdown
+import io.github.psd2live.ui.components.CompactFormRow
 import io.github.psd2live.ui.components.CompactIconButton
 import io.github.psd2live.ui.components.CompactToggleChip
 import io.github.psd2live.ui.components.IconClose
@@ -178,8 +180,13 @@ internal fun OutputRow(
 				IconClose(tint = colors.textMuted, modifier = Modifier.size(9.dp))
 			}
 		}
-		Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-			FieldLabel(tr("physics.vertex"), width = 76, tooltip = tr("physics.vertex.tip"))
+		CompactFormRow(
+			label = tr("physics.vertex"),
+			labelWidth = 76.dp,
+			tooltip = tr("physics.vertex.tip"),
+			labelAlign = TextAlign.Start,
+			spacing = 4.dp,
+		) {
 			val count = setting.segments.size
 			if (count <= 6) {
 				for (v in 1..count) CompactToggleChip("$v", output.vertex == v, { onChange(output.copy(vertex = v)) }, showCheckWhenSelected = false, height = 20.dp)

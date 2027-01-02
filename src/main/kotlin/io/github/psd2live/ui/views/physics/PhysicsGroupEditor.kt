@@ -41,6 +41,7 @@ import io.github.psd2live.algorithms.physics.PhysicsOutput
 import io.github.psd2live.algorithms.physics.PhysicsSourceType
 import io.github.psd2live.algorithms.physics.RigPhysicsEdit
 import io.github.psd2live.i18n.tr
+import io.github.psd2live.ui.components.CompactFieldHint
 import io.github.psd2live.ui.components.CompactIconButton
 import io.github.psd2live.ui.components.CompactTextField
 import io.github.psd2live.ui.views.tooloptions.ContextMenuPopup
@@ -168,7 +169,7 @@ internal fun PhysicsGroupEditor(
 			}
 		}) {
 			PhysicsPresetBar(PhysicsPresets.Kind.INPUT, group.id, setting) { viewModel.applyPhysicsPreset(group.id, it) }
-			if (setting.inputs.isEmpty()) Hint(tr("physics.inputs.empty"))
+			if (setting.inputs.isEmpty()) CompactFieldHint(tr("physics.inputs.empty"), warning = true)
 			setting.inputs.forEachIndexed { index, input ->
 				InputRow(index, input, parameters, setting, runtime, label,
 					onChange = { next -> edit { it.copy(inputs = it.inputs.mapIndexed { i, x -> if (i == index) next else x }) } },
@@ -182,7 +183,7 @@ internal fun PhysicsGroupEditor(
 				edit { it.copy(outputs = it.outputs + PhysicsOutput(id, shownSegment?.plus(1) ?: it.segments.size, 1f)) }
 			}
 		}) {
-			if (setting.outputs.isEmpty()) Hint(tr("physics.outputs.empty"))
+			if (setting.outputs.isEmpty()) CompactFieldHint(tr("physics.outputs.empty"), warning = true)
 			else OutputReachBar(
 				onFit = {
 					// The swing seen on the pendulum so far, as Cubism Editor fits to the playback's maximum;

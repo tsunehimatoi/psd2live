@@ -1,16 +1,12 @@
 /** Shared chrome, folder/name rows, link/ring slots, divider sizing, and context menus for the parameter panel. */
 package io.github.psd2live.ui.views
 
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.TooltipArea
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.drag
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -20,19 +16,15 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import io.github.psd2live.ui.components.Surface
 import io.github.psd2live.ui.components.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -404,6 +396,34 @@ internal val ParamThumbRadius = 4.8.dp
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
+private fun ParameterIconSlot(
+	tooltip: String,
+	enabled: Boolean = true,
+	height: Dp = 16.dp,
+	onClick: () -> Unit,
+	modifier: Modifier = Modifier,
+	icon: @Composable (hovered: Boolean) -> Unit,
+) {
+	val interaction = remember { MutableInteractionSource() }
+	val hovered by interaction.collectIsHoveredAsState()
+	TooltipArea(
+		tooltip = { ParameterTooltip(tooltip) },
+		delayMillis = Motion.TooltipDelay,
+	) {
+		Box(
+			modifier = modifier
+				.size(width = ParamRowLinkWidth, height = height)
+				.hoverable(interaction)
+				.clickable(enabled = enabled, interactionSource = interaction, indication = null, onClick = onClick)
+				.pointerHoverIcon(if (enabled) HandPointer else PointerIcon.Default),
+			contentAlignment = Alignment.Center,
+		) {
+			icon(hovered)
+		}
+	}
+}
+
+@Composable
 internal fun ParameterLinkSlot(
 	linked: Boolean,
 	enabled: Boolean,
@@ -413,38 +433,25 @@ internal fun ParameterLinkSlot(
 	tall: Boolean = false,
 ) {
 	val colors = LocalToolColors.current
-	val interaction = remember { MutableInteractionSource() }
-	val hovered by interaction.collectIsHoveredAsState()
-	val content = @Composable {
-		Box(
-			modifier = modifier
-				.size(width = ParamRowLinkWidth, height = if (tall) 36.dp else 16.dp)
-				.hoverable(interaction)
-				.clickable(enabled = enabled, interactionSource = interaction, indication = null, onClick = onClick)
-				.pointerHoverIcon(
-					if (enabled) HandPointer
-					else PointerIcon.Default,
-				),
-			contentAlignment = Alignment.Center,
-		) {
-			IconParameterLink(
-				linked = linked,
-				modifier = Modifier.size(width = 12.dp, height = if (tall) 24.dp else 16.dp),
-				tint = when {
-					!enabled -> colors.textDisabled.copy(alpha = 0.35f)
-					linked -> if (hovered) colors.accentHover else colors.accent
-					else -> if (hovered) colors.textPrimary else colors.textMuted.copy(alpha = 0.72f)
-				},
-			)
-		}
+	ParameterIconSlot(
+		tooltip = tooltip,
+		enabled = enabled,
+		height = if (tall) 36.dp else 16.dp,
+		onClick = onClick,
+		modifier = modifier,
+	) { hovered ->
+		IconParameterLink(
+			linked = linked,
+			modifier = Modifier.size(width = 12.dp, height = if (tall) 24.dp else 16.dp),
+			tint = when {
+				!enabled -> colors.textDisabled.copy(alpha = 0.35f)
+				linked -> if (hovered) colors.accentHover else colors.accent
+				else -> if (hovered) colors.textPrimary else colors.textMuted.copy(alpha = 0.72f)
+			},
+		)
 	}
-	TooltipArea(
-		tooltip = { ParameterTooltip(tooltip) },
-		delayMillis = Motion.TooltipDelay,
-	) { content() }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun ParameterRingToggleSlot(
 	active: Boolean,
@@ -452,31 +459,20 @@ internal fun ParameterRingToggleSlot(
 	modifier: Modifier = Modifier,
 ) {
 	val colors = LocalToolColors.current
-	val interaction = remember { MutableInteractionSource() }
-	val hovered by interaction.collectIsHoveredAsState()
-	val tooltip = tr(if (active) "parameters.ringModeDisableTooltip" else "parameters.ringModeEnableTooltip")
-	TooltipArea(
-		tooltip = { ParameterTooltip(tooltip) },
-		delayMillis = Motion.TooltipDelay,
-	) {
-		Box(
-			modifier = modifier
-				.size(width = ParamRowLinkWidth, height = 16.dp)
-				.hoverable(interaction)
-				.clickable(interactionSource = interaction, indication = null, onClick = onClick)
-				.pointerHoverIcon(HandPointer),
-			contentAlignment = Alignment.Center,
-		) {
-			IconParameterRing(
-				active = active,
-				modifier = Modifier.size(12.dp),
-				tint = when {
-					active -> colors.paramRepeatThumb
-					hovered -> colors.textPrimary
-					else -> colors.textMuted.copy(alpha = 0.78f)
-				},
-			)
-		}
+	ParameterIconSlot(
+		tooltip = tr(if (active) "parameters.ringModeDisableTooltip" else "parameters.ringModeEnableTooltip"),
+		onClick = onClick,
+		modifier = modifier,
+	) { hovered ->
+		IconParameterRing(
+			active = active,
+			modifier = Modifier.size(12.dp),
+			tint = when {
+				active -> colors.paramRepeatThumb
+				hovered -> colors.textPrimary
+				else -> colors.textMuted.copy(alpha = 0.78f)
+			},
+		)
 	}
 }
 

@@ -5,11 +5,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -457,14 +455,17 @@ private fun EntryRow(
 	open: RowAction? = null,
 	clear: RowAction? = null,
 ) {
-	SettingsRow(label) {
-		Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-			Value(value, Modifier.weight(1f), mono = mono, muted = muted)
-			Value(info.orEmpty(), Modifier.width(InfoColumn), muted = true, end = true)
-			for (action in listOf(open, clear)) Box(Modifier.width(ActionColumn)) {
-				if (action != null) CompactButton(action.text, onClick = action.onClick, enabled = action.enabled, height = 22.dp,
-					modifier = Modifier.fillMaxWidth())
-			}
+	CompactFormRow(
+		label = label,
+		labelWidth = SettingsLabelWidth - 12.dp,
+		labelAlign = TextAlign.Start,
+		spacing = 12.dp,
+	) {
+		Value(value, Modifier.weight(1f), mono = mono, muted = muted)
+		Value(info.orEmpty(), Modifier.width(InfoColumn), muted = true, end = true)
+		for (action in listOf(open, clear)) Box(Modifier.width(ActionColumn)) {
+			if (action != null) CompactButton(action.text, onClick = action.onClick, enabled = action.enabled, height = 22.dp,
+				modifier = Modifier.fillMaxWidth())
 		}
 	}
 }

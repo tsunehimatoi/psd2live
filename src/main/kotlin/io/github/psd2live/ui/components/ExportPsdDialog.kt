@@ -13,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.awt.ComposeWindow
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -82,59 +83,51 @@ fun ExportPsdDialog(
 		},
 	) {
 		// Destination File Section
-		Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-			Text(
-				text = tr("exportPsd.destinationFile"),
-				style = typography.caption.copy(fontWeight = FontWeight.SemiBold, fontSize = 10.5.sp),
-				color = colors.textPrimary,
-			)
-			Row(
-				modifier = Modifier.fillMaxWidth(),
-				verticalAlignment = Alignment.CenterVertically,
-				horizontalArrangement = Arrangement.spacedBy(6.dp),
+		CompactFormRow(
+			label = tr("exportPsd.destinationFile"),
+			labelWidth = 112.dp,
+			labelAlign = TextAlign.Start,
+		) {
+			Box(
+				modifier = Modifier
+					.weight(1f)
+					.height(28.dp)
+					.background(colors.inputBackground, RoundedCornerShape(4.dp))
+					.border(BorderStroke(1.dp, colors.border), RoundedCornerShape(4.dp))
+					.padding(horizontal = 8.dp),
+				contentAlignment = Alignment.CenterStart,
 			) {
-				Box(
-					modifier = Modifier
-						.weight(1f)
-						.height(28.dp)
-						.background(colors.inputBackground, RoundedCornerShape(4.dp))
-						.border(BorderStroke(1.dp, colors.border), RoundedCornerShape(4.dp))
-						.padding(horizontal = 8.dp),
-					contentAlignment = Alignment.CenterStart,
-				) {
-					Text(
-						text = targetPathString,
-						style = typography.monoSmall.copy(fontSize = 10.5.sp),
-						color = colors.textPrimary,
-						maxLines = 1,
-						overflow = TextOverflow.Ellipsis,
-					)
-				}
-				CompactButton(
-					text = tr("exportPsd.browse"),
-					isPrimary = false,
-					enabled = !isExporting,
-					onClick = {
-						val chosen = NativeFilePicker.chooseSavePsdFile(
-							window = window,
-							defaultName = computeDefaultFileName(selectedScale),
-							initialDir = sourceParentDir,
-						)
-						if (!chosen.isNullOrBlank()) {
-							targetPathString = chosen
-						}
-					},
+				Text(
+					text = targetPathString,
+					style = typography.monoSmall.copy(fontSize = 10.5.sp),
+					color = colors.textPrimary,
+					maxLines = 1,
+					overflow = TextOverflow.Ellipsis,
 				)
 			}
+			CompactButton(
+				text = tr("exportPsd.browse"),
+				isPrimary = false,
+				enabled = !isExporting,
+				onClick = {
+					val chosen = NativeFilePicker.chooseSavePsdFile(
+						window = window,
+						defaultName = computeDefaultFileName(selectedScale),
+						initialDir = sourceParentDir,
+					)
+					if (!chosen.isNullOrBlank()) {
+						targetPathString = chosen
+					}
+				},
+			)
 		}
 
 		// Resolution / Scale Section
-		Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-			Text(
-				text = tr("exportPsd.resolutionScale"),
-				style = typography.caption.copy(fontWeight = FontWeight.SemiBold, fontSize = 10.5.sp),
-				color = colors.textPrimary,
-			)
+		CompactFormRow(
+			label = tr("exportPsd.resolutionScale"),
+			labelWidth = 112.dp,
+			labelAlign = TextAlign.Start,
+		) {
 			Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
 				listOf(1, 2, 4).forEach { scale ->
 					val isSelected = selectedScale == scale
@@ -184,34 +177,30 @@ fun ExportPsdDialog(
 				.padding(10.dp),
 		) {
 			Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-				Row(
-					modifier = Modifier.fillMaxWidth(),
-					horizontalArrangement = Arrangement.SpaceBetween,
+				CompactFormRow(
+					label = tr("exportPsd.canvasDimensions"),
+					labelWidth = 140.dp,
+					labelAlign = TextAlign.Start,
 				) {
 					Text(
-						text = tr("exportPsd.canvasDimensions"),
-						style = typography.caption.copy(fontSize = 10.sp),
-						color = colors.textMuted,
-					)
-					Text(
-						text = "${canvasW} × ${canvasH} px",
+						text = "$canvasW × $canvasH px",
 						style = typography.monoSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.SemiBold),
 						color = colors.accent,
+						textAlign = TextAlign.End,
+						modifier = Modifier.weight(1f),
 					)
 				}
-				Row(
-					modifier = Modifier.fillMaxWidth(),
-					horizontalArrangement = Arrangement.SpaceBetween,
+				CompactFormRow(
+					label = tr("exportPsd.layerCount"),
+					labelWidth = 140.dp,
+					labelAlign = TextAlign.Start,
 				) {
-					Text(
-						text = tr("exportPsd.layerCount"),
-						style = typography.caption.copy(fontSize = 10.sp),
-						color = colors.textMuted,
-					)
 					Text(
 						text = "$layerCount",
 						style = typography.monoSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.SemiBold),
 						color = colors.textPrimary,
+						textAlign = TextAlign.End,
+						modifier = Modifier.weight(1f),
 					)
 				}
 			}
@@ -225,11 +214,9 @@ fun ExportPsdDialog(
 				label = tr("exportPsd.includeGenerated"),
 				enabled = !isExporting,
 			)
-			Text(
+			CompactFieldHint(
 				text = tr("exportPsd.includeGeneratedDesc"),
-				style = typography.caption.copy(fontSize = 9.5.sp),
-				color = colors.textMuted,
-				modifier = Modifier.padding(start = 22.dp),
+				modifier = Modifier.padding(start = 18.dp),
 			)
 		}
 	}

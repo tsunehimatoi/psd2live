@@ -20,7 +20,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.psd2live.core.MouthLipLayer
@@ -30,6 +29,7 @@ import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.components.ColorPickerSwatch
 import io.github.psd2live.ui.components.CompactButton
 import io.github.psd2live.ui.components.CompactCheckbox
+import io.github.psd2live.ui.components.CompactFormRow
 import io.github.psd2live.ui.components.CompactNumberSpinner
 import io.github.psd2live.ui.components.CompactSlider
 import io.github.psd2live.ui.components.CompactTextField
@@ -390,19 +390,11 @@ private fun LiveSliderSpinnerRow(
     spinnerScale: Double = 1.0,
 ) {
     val colors = LocalToolColors.current
-    val typography = LocalToolTypography.current
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
+    CompactFormRow(
+        label = label,
+        labelWidth = 76.dp,
+        spacing = 5.dp,
     ) {
-        Text(
-            text = label,
-            style = typography.body.copy(fontSize = 10.5.sp),
-            color = colors.textPrimary,
-            modifier = Modifier.width(76.dp),
-            textAlign = TextAlign.Right,
-        )
-        Spacer(Modifier.width(5.dp))
         CompactSlider(
             value = value,
             onValueChange = {},
@@ -425,7 +417,6 @@ private fun LiveSliderSpinnerRow(
                 onCommit(draft.end(composited))
             },
         )
-        Spacer(Modifier.width(4.dp))
         @Suppress("UNUSED_EXPRESSION")
         draft.fallbackVersion
         CompactNumberSpinner(

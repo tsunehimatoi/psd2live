@@ -51,6 +51,7 @@ import io.github.psd2live.core.modifier.RigModifierStack
 import io.github.psd2live.core.modifier.RigSourceModifiers
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.components.CompactButton
+import io.github.psd2live.ui.components.CompactFieldHint
 import io.github.psd2live.ui.components.LocalMenuOpensLeft
 import io.github.psd2live.ui.components.ModalPanel
 import io.github.psd2live.ui.components.ModalTone
@@ -266,10 +267,10 @@ internal fun ModifierApplyDialog(
                 }
             }
             if (fixedConflicts > 0) {
-                InspectorHint(tr("modifier.apply.fixedConflicts"), warning = true)
+                CompactFieldHint(tr("modifier.apply.fixedConflicts"), warning = true)
             }
             if (!canApplyPrefix) {
-                InspectorHint(tr("modifier.apply.blocked"), warning = true)
+                CompactFieldHint(tr("modifier.apply.blocked"), warning = true)
                 for (value in blockers) {
                     val blocker = value.jsonObject
                     val blockedId = blocker.getValue("id").jsonPrimitive.content

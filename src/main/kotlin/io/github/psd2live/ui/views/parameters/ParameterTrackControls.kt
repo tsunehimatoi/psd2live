@@ -7,13 +7,10 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -25,7 +22,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.skiaCanvas
 import io.github.psd2live.render.WindowGpu
-import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
@@ -46,7 +42,6 @@ import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.sin
 import io.github.psd2live.rig.model.EPS_KEY
-import io.github.psd2live.rig.model.Parameter
 
 /**
  * Maps a raw slider fraction [rawFraction] (0 at min, 1 at max) to a parameter value.
@@ -91,13 +86,107 @@ internal fun wrapParameterInputValue(
 	return if (bounded == 0f) 0f else bounded
 }
 
+private data class TrackKeyHit(val value: Float, val localY: Float)
+
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+private fun rememberParameterTrackPointerModifier(
+	baseModifier: Modifier,
+	enabled: Boolean,
+	valueRange: ClosedFloatingPointRange<Float>,
+	coords: LayoutCoordsBox,
+	hoverKey: Float?,
+	onHoverKeyChange: (Float?) -> Unit,
+	onHoverKey: ((key: Float?, trackCoords: LayoutCoordinates?, localY: Float) -> Unit)?,
+	onMiddleClick: (() -> Unit)?,
+	onValueChange: (Float) -> Unit,
+	onGestureStart: () -> Unit,
+	onGestureEnd: () -> Unit,
+	hitKey: (pos: Offset, width: Float, height: Float, density: Float, radiusPx: Float) -> TrackKeyHit?,
+	valueAt: (pos: Offset, width: Float, height: Float, density: Float) -> Float?,
+	defaultHoverY: (height: Float) -> Float,
+): Modifier {
+	val changeValue by rememberUpdatedState(onValueChange)
+	val hoverKeyCb by rememberUpdatedState(onHoverKey)
+	val middleClickCb by rememberUpdatedState(onMiddleClick)
+	val gestureStartCb by rememberUpdatedState(onGestureStart)
+	val gestureEndCb by rememberUpdatedState(onGestureEnd)
+	val hitKeyFn by rememberUpdatedState(hitKey)
+	val valueAtFn by rememberUpdatedState(valueAt)
+	val hoverKeyNow by rememberUpdatedState(hoverKey)
+	val setHoverKey by rememberUpdatedState(onHoverKeyChange)
+	val defaultHoverYFn by rememberUpdatedState(defaultHoverY)
+
+	return baseModifier
+		.onGloballyPositioned { coords.value = it }
+		.pointerHoverIcon(
+			if (enabled) PointerIcon(Cursor.getPredefinedCursor(Cursor.CROSSHAIR_CURSOR))
+			else PointerIcon.Default,
+		)
+		.onPointerEvent(PointerEventType.Move) { event ->
+			if (!enabled) return@onPointerEvent
+			if (event.changes.any { it.pressed }) {
+				if (hoverKeyNow != null) {
+					setHoverKey(null)
+					hoverKeyCb?.invoke(null, null, 0f)
+				}
+				return@onPointerEvent
+			}
+			val pos = event.changes.firstOrNull()?.position ?: return@onPointerEvent
+			val w = size.width.toFloat()
+			val h = size.height.toFloat()
+			val hit = hitKeyFn(pos, w, h, density, 10.dp.toPx())
+			val key = hit?.value
+			if (key != hoverKeyNow) {
+				setHoverKey(key)
+				hoverKeyCb?.invoke(key, coords.value, hit?.localY ?: defaultHoverYFn(h))
+			}
+		}
+		.onPointerEvent(PointerEventType.Exit) {
+			setHoverKey(null)
+			hoverKeyCb?.invoke(null, null, 0f)
+		}
+		.onPointerEvent(PointerEventType.Press) { event ->
+			if (event.button == PointerButton.Tertiary) {
+				middleClickCb?.invoke()
+				event.changes.forEach { it.consume() }
+				return@onPointerEvent
+			}
+			if (!enabled || event.button != PointerButton.Secondary) return@onPointerEvent
+			val pos = event.changes.firstOrNull()?.position ?: return@onPointerEvent
+			val hit = hitKeyFn(pos, size.width.toFloat(), size.height.toFloat(), density, 10.dp.toPx())
+				?: return@onPointerEvent
+			changeValue(hit.value)
+			event.changes.forEach { it.consume() }
+		}
+		.pointerInput(valueRange, enabled) {
+			if (!enabled) return@pointerInput
+			awaitEachGesture {
+				val down = awaitPrimaryDownOrConsume() ?: return@awaitEachGesture
+				try {
+					gestureStartCb()
+					val w = size.width.toFloat()
+					val h = size.height.toFloat()
+					val clickedKey = hitKeyFn(down.position, w, h, density, 7.dp.toPx())?.value
+					(clickedKey ?: valueAtFn(down.position, w, h, density))?.let(changeValue)
+					down.consume()
+					drag(down.id) { change ->
+						change.consume()
+						valueAtFn(change.position, size.width.toFloat(), size.height.toFloat(), density)?.let(changeValue)
+					}
+				} finally {
+					gestureEndCb()
+				}
+			}
+		}
+}
+
 /**
  * Cubism Parameter palette track: thin line + key dots (green when bound to selection, hollow otherwise) +
  * semantic current-value thumb (red for normal, purple for repeat; crisp square for blend shapes).
  * Left drag = free scrub (wraps past endpoints when [repeat]). Hover a key then right-click = snap to that key.
  * Middle-click = select bound object(s).
  */
-@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 internal fun ParameterTrack(
 	/** Read where the track draws: a live value moves the thumb without composing the row again. */
@@ -105,7 +194,7 @@ internal fun ParameterTrack(
 	onValueChange: (Float) -> Unit,
 	valueRange: ClosedFloatingPointRange<Float>,
 	keyMarks: List<SliderKeyMark>,
-    highlightedKeys: List<Float> = emptyList(),
+	highlightedKeys: List<Float> = emptyList(),
 	modifier: Modifier = Modifier,
 	enabled: Boolean = true,
 	repeat: Boolean = false,
@@ -124,9 +213,6 @@ internal fun ParameterTrack(
 	isResizing: Boolean = false,
 ) {
 	val colors = LocalToolColors.current
-	val changeValue by rememberUpdatedState(onValueChange)
-	val hoverKeyCb by rememberUpdatedState(onHoverKey)
-	val middleClickCb by rememberUpdatedState(onMiddleClick)
 	val valueNow by rememberUpdatedState(value)
 	val repeatNow by rememberUpdatedState(repeat)
 	val span = (valueRange.endInclusive - valueRange.start).takeIf { it > 1e-6f } ?: 1f
@@ -149,84 +235,38 @@ internal fun ParameterTrack(
 		return inset + ((v - valueRange.start) / span).coerceIn(0f, 1f) * usable
 	}
 
-	fun valueOf(x: Float, width: Float, inset: Float): Float {
-		val usable = (width - 2f * inset).coerceAtLeast(1f)
-		return mapParameterTrackPosition((x - inset) / usable, valueRange.start, valueRange.endInclusive, repeatNow)
-	}
-
-	fun hitKey(x: Float, width: Float, inset: Float, radius: Float): Float? {
-		var best: Float? = null
-		var bestDist = radius
-		for (mark in marksState) {
-			val dist = abs(xOf(width, mark.value, inset) - x)
-			if (dist <= bestDist) {
-				bestDist = dist
-				best = mark.value
-			}
-		}
-		return best
-	}
-
-	val pointerModifier = modifier
-		.height(28.dp)
-		.onGloballyPositioned { trackCoords.value = it }
-		.pointerHoverIcon(
-			if (enabled) PointerIcon(Cursor.getPredefinedCursor(Cursor.CROSSHAIR_CURSOR))
-			else PointerIcon.Default,
-		)
-		.onPointerEvent(PointerEventType.Move) { event ->
-			if (!enabled) return@onPointerEvent
-			if (event.changes.any { it.pressed }) {
-				if (hoverKey != null) {
-					hoverKey = null
-					hoverKeyCb?.invoke(null, null, 0f)
-				}
-				return@onPointerEvent
-			}
-			val x = event.changes.firstOrNull()?.position?.x ?: return@onPointerEvent
-			val inset = insetDp.toPx()
-			val key = hitKey(x, size.width.toFloat(), inset, 10.dp.toPx())
-			if (key != hoverKey) {
-				hoverKey = key
-				hoverKeyCb?.invoke(key, trackCoords.value, size.height * 0.62f)
-			}
-		}
-		.onPointerEvent(PointerEventType.Exit) {
-			hoverKey = null
-			hoverKeyCb?.invoke(null, null, 0f)
-		}
-		.onPointerEvent(PointerEventType.Press) { event ->
-			if (event.button == PointerButton.Tertiary) {
-				middleClickCb?.invoke()
-				event.changes.forEach { it.consume() }
-				return@onPointerEvent
-			}
-			if (!enabled || event.button != PointerButton.Secondary) return@onPointerEvent
-			val x = event.changes.firstOrNull()?.position?.x ?: return@onPointerEvent
-			val inset = insetDp.toPx()
-			val key = hitKey(x, size.width.toFloat(), inset, 10.dp.toPx()) ?: return@onPointerEvent
-			changeValue(key)
-			event.changes.forEach { it.consume() }
-		}
-		.pointerInput(valueRange, enabled) {
-			if (!enabled) return@pointerInput
-			val inset = insetDp.toPx()
-			awaitEachGesture {
-				val down = awaitPrimaryDownOrConsume() ?: return@awaitEachGesture
-				try {
-					onGestureStart()
-					val clickedKey = hitKey(down.position.x, size.width.toFloat(), inset, 7.dp.toPx())
-					changeValue(clickedKey ?: valueOf(down.position.x, size.width.toFloat(), inset))
-					down.consume()
-					drag(down.id) { change ->
-						change.consume()
-						changeValue(valueOf(change.position.x, size.width.toFloat(), inset))
-					}
-				} finally {
-					onGestureEnd()
+	val pointerModifier = rememberParameterTrackPointerModifier(
+		baseModifier = modifier.height(28.dp),
+		enabled = enabled,
+		valueRange = valueRange,
+		coords = trackCoords,
+		hoverKey = hoverKey,
+		onHoverKeyChange = { hoverKey = it },
+		onHoverKey = onHoverKey,
+		onMiddleClick = onMiddleClick,
+		onValueChange = onValueChange,
+		onGestureStart = onGestureStart,
+		onGestureEnd = onGestureEnd,
+		hitKey = { pos, width, height, density, radiusPx ->
+			val inset = insetDp.value * density
+			var best: Float? = null
+			var bestDist = radiusPx
+			for (mark in marksState) {
+				val dist = abs(xOf(width, mark.value, inset) - pos.x)
+				if (dist <= bestDist) {
+					bestDist = dist
+					best = mark.value
 				}
 			}
-		}
+			best?.let { TrackKeyHit(it, height * 0.62f) }
+		},
+		valueAt = { pos, width, _, density ->
+			val inset = insetDp.value * density
+			val usable = (width - 2f * inset).coerceAtLeast(1f)
+			mapParameterTrackPosition((pos.x - inset) / usable, valueRange.start, valueRange.endInclusive, repeatNow)
+		},
+		defaultHoverY = { height -> height * 0.62f },
+	)
 
 	val markHighlighted = remember(marks, highlightedKeys) {
 		BooleanArray(marks.size) { idx ->
@@ -355,6 +395,67 @@ internal suspend fun androidx.compose.ui.input.pointer.AwaitPointerEventScope.aw
 }
 
 @Composable
+private fun ParameterCompositedSurface(
+	modifier: Modifier,
+	holeGpu: WindowGpu?,
+	holeViewId: String?,
+	holeLayer: String?,
+	holeEnabled: Boolean,
+	drawAlpha: Float,
+	visualStamp: Any,
+	isValueStale: () -> Boolean,
+	onSkiaDraw: (
+		canvas: org.jetbrains.skia.Canvas,
+		width: Float,
+		height: Float,
+		d: Float,
+		fs: Float,
+	) -> Unit,
+	onFallbackDraw: (
+		canvas: org.jetbrains.skia.Canvas,
+		width: Float,
+		height: Float,
+		d: Float,
+		fs: Float,
+		applyAlphaLayer: Boolean,
+	) -> Unit,
+) {
+	if (holeGpu != null && holeViewId != null && holeGpu.composited.value) {
+		val lastVisual = remember { object { var value: Any? = null } }
+		LaunchedEffect(holeGpu, visualStamp) {
+			holeGpu.requestRedraw()
+		}
+		LiveCompositedHole(
+			modifier = modifier,
+			gpu = holeGpu,
+			viewId = holeViewId,
+			enabled = holeEnabled,
+			layer = holeLayer,
+			incrementalDirty = holeLayer != null,
+			stale = if (holeLayer != null) {
+				{ isValueStale() || visualStamp !== lastVisual.value }
+			} else null,
+			skipClipWhenUnclipped = true,
+			onFallbackDraw = {
+				drawIntoCanvas { canvas ->
+					onFallbackDraw(canvas.skiaCanvas, size.width, size.height, density, fontScale, true)
+				}
+			},
+			onSkiaDraw = { canvas, w, h, d, fs ->
+				lastVisual.value = visualStamp
+				onSkiaDraw(canvas, w, h, d, fs)
+			},
+		)
+		return
+	}
+	Canvas(modifier = modifier.alpha(drawAlpha)) {
+		drawIntoCanvas { canvas ->
+			onFallbackDraw(canvas.skiaCanvas, size.width, size.height, density, fontScale, false)
+		}
+	}
+}
+
+@Composable
 internal fun ParameterCompositedSurface1D(
 	modifier: Modifier,
 	holeGpu: WindowGpu?,
@@ -377,57 +478,37 @@ internal fun ParameterCompositedSurface1D(
 		currentVal: Float,
 	) -> Unit,
 ) {
-	if (holeGpu != null && holeViewId != null && holeGpu.composited.value) {
-		val slotVersionNow by rememberUpdatedState(slotVersion)
-		val dirtyState = remember {
-			object {
-				var lastSlotVersion = Long.MIN_VALUE
-				var lastValueBits = Int.MIN_VALUE
-				var lastVisual: Any? = null
-			}
-		}
-		LaunchedEffect(holeGpu, visualStamp) {
-			holeGpu.requestRedraw()
-		}
-		LiveCompositedHole(
-			modifier = modifier,
-			gpu = holeGpu,
-			viewId = holeViewId,
-			enabled = holeEnabled,
-			layer = holeLayer,
-			incrementalDirty = holeLayer != null,
-			stale = if (holeLayer != null) {
-				{
-					val verGetter = slotVersionNow
-					val valueChanged = if (verGetter != null) {
-						verGetter() != dirtyState.lastSlotVersion
-					} else {
-						valueNow().toRawBits() != dirtyState.lastValueBits
-					}
-					valueChanged || visualStamp !== dirtyState.lastVisual
-				}
-			} else null,
-			skipClipWhenUnclipped = true,
-			onFallbackDraw = {
-				drawIntoCanvas { canvas ->
-					paint(canvas.skiaCanvas, size.width, size.height, density, fontScale, false, true, valueNow())
-				}
-			},
-			onSkiaDraw = { canvas, w, h, d, fs ->
-				val v = valueNow()
-				dirtyState.lastSlotVersion = slotVersionNow?.invoke() ?: Long.MIN_VALUE
-				dirtyState.lastValueBits = v.toRawBits()
-				dirtyState.lastVisual = visualStamp
-				paint(canvas, w, h, d, fs, true, true, v)
-			},
-		)
-		return
-	}
-	Canvas(modifier = modifier.alpha(drawAlpha)) {
-		drawIntoCanvas { canvas ->
-			paint(canvas.skiaCanvas, size.width, size.height, density, fontScale, false, false, fallbackValue())
+	val slotVersionNow by rememberUpdatedState(slotVersion)
+	val dirtyState = remember {
+		object {
+			var lastSlotVersion = Long.MIN_VALUE
+			var lastValueBits = Int.MIN_VALUE
 		}
 	}
+	ParameterCompositedSurface(
+		modifier = modifier,
+		holeGpu = holeGpu,
+		holeViewId = holeViewId,
+		holeLayer = holeLayer,
+		holeEnabled = holeEnabled,
+		drawAlpha = drawAlpha,
+		visualStamp = visualStamp,
+		isValueStale = {
+			val verGetter = slotVersionNow
+			if (verGetter != null) verGetter() != dirtyState.lastSlotVersion
+			else valueNow().toRawBits() != dirtyState.lastValueBits
+		},
+		onSkiaDraw = { canvas, w, h, d, fs ->
+			val v = valueNow()
+			dirtyState.lastSlotVersion = slotVersionNow?.invoke() ?: Long.MIN_VALUE
+			dirtyState.lastValueBits = v.toRawBits()
+			paint(canvas, w, h, d, fs, true, true, v)
+		},
+		onFallbackDraw = { canvas, w, h, d, fs, applyAlphaLayer ->
+			val v = if (applyAlphaLayer) valueNow() else fallbackValue()
+			paint(canvas, w, h, d, fs, false, applyAlphaLayer, v)
+		},
+	)
 }
 
 @Composable
@@ -457,64 +538,48 @@ internal fun ParameterCompositedSurface2D(
 		curY: Float,
 	) -> Unit,
 ) {
-	if (holeGpu != null && holeViewId != null && holeGpu.composited.value) {
-		val xSlotVerNow by rememberUpdatedState(xSlotVersion)
-		val ySlotVerNow by rememberUpdatedState(ySlotVersion)
-		val dirtyState = remember {
-			object {
-				var lastXVer = Long.MIN_VALUE
-				var lastYVer = Long.MIN_VALUE
-				var lastXBits = Int.MIN_VALUE
-				var lastYBits = Int.MIN_VALUE
-				var lastVisual: Any? = null
+	val xSlotVerNow by rememberUpdatedState(xSlotVersion)
+	val ySlotVerNow by rememberUpdatedState(ySlotVersion)
+	val dirtyState = remember {
+		object {
+			var lastXVer = Long.MIN_VALUE
+			var lastYVer = Long.MIN_VALUE
+			var lastXBits = Int.MIN_VALUE
+			var lastYBits = Int.MIN_VALUE
+		}
+	}
+	ParameterCompositedSurface(
+		modifier = modifier,
+		holeGpu = holeGpu,
+		holeViewId = holeViewId,
+		holeLayer = holeLayer,
+		holeEnabled = holeEnabled,
+		drawAlpha = drawAlpha,
+		visualStamp = visualStamp,
+		isValueStale = {
+			val xv = xSlotVerNow
+			val yv = ySlotVerNow
+			if (xv != null && yv != null) {
+				xv() != dirtyState.lastXVer || yv() != dirtyState.lastYVer
+			} else {
+				xValueNow().toRawBits() != dirtyState.lastXBits || yValueNow().toRawBits() != dirtyState.lastYBits
 			}
-		}
-		LaunchedEffect(holeGpu, visualStamp) {
-			holeGpu.requestRedraw()
-		}
-		LiveCompositedHole(
-			modifier = modifier,
-			gpu = holeGpu,
-			viewId = holeViewId,
-			enabled = holeEnabled,
-			layer = holeLayer,
-			incrementalDirty = holeLayer != null,
-			stale = if (holeLayer != null) {
-				{
-					val xv = xSlotVerNow
-					val yv = ySlotVerNow
-					val changed = if (xv != null && yv != null) {
-						xv() != dirtyState.lastXVer || yv() != dirtyState.lastYVer
-					} else {
-						xValueNow().toRawBits() != dirtyState.lastXBits || yValueNow().toRawBits() != dirtyState.lastYBits
-					}
-					changed || visualStamp !== dirtyState.lastVisual
-				}
-			} else null,
-			skipClipWhenUnclipped = true,
-			onFallbackDraw = {
-				drawIntoCanvas { canvas ->
-					paint(canvas.skiaCanvas, size.width, size.height, density, fontScale, false, true, xValueNow(), yValueNow())
-				}
-			},
-			onSkiaDraw = { canvas, w, h, d, fs ->
-				val cx = xValueNow()
-				val cy = yValueNow()
-				dirtyState.lastXVer = xSlotVerNow?.invoke() ?: Long.MIN_VALUE
-				dirtyState.lastYVer = ySlotVerNow?.invoke() ?: Long.MIN_VALUE
-				dirtyState.lastXBits = cx.toRawBits()
-				dirtyState.lastYBits = cy.toRawBits()
-				dirtyState.lastVisual = visualStamp
-				paint(canvas, w, h, d, fs, true, true, cx, cy)
-			},
-		)
-		return
-	}
-	Canvas(modifier = modifier.alpha(drawAlpha)) {
-		drawIntoCanvas { canvas ->
-			paint(canvas.skiaCanvas, size.width, size.height, density, fontScale, false, false, fallbackX(), fallbackY())
-		}
-	}
+		},
+		onSkiaDraw = { canvas, w, h, d, fs ->
+			val cx = xValueNow()
+			val cy = yValueNow()
+			dirtyState.lastXVer = xSlotVerNow?.invoke() ?: Long.MIN_VALUE
+			dirtyState.lastYVer = ySlotVerNow?.invoke() ?: Long.MIN_VALUE
+			dirtyState.lastXBits = cx.toRawBits()
+			dirtyState.lastYBits = cy.toRawBits()
+			paint(canvas, w, h, d, fs, true, true, cx, cy)
+		},
+		onFallbackDraw = { canvas, w, h, d, fs, applyAlphaLayer ->
+			val cx = if (applyAlphaLayer) xValueNow() else fallbackX()
+			val cy = if (applyAlphaLayer) yValueNow() else fallbackY()
+			paint(canvas, w, h, d, fs, false, applyAlphaLayer, cx, cy)
+		},
+	)
 }
 
 /**
@@ -522,7 +587,6 @@ internal fun ParameterCompositedSurface2D(
  * Left drag rotates continuously around the ring across the seam; hover + right-click snaps to a key; middle-click
  * selects bound object(s).
  */
-@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 internal fun ParameterRingTrack(
 	value: () -> Float,
@@ -547,9 +611,6 @@ internal fun ParameterRingTrack(
 	isResizing: Boolean = false,
 ) {
 	val colors = LocalToolColors.current
-	val changeValue by rememberUpdatedState(onValueChange)
-	val hoverKeyCb by rememberUpdatedState(onHoverKey)
-	val middleClickCb by rememberUpdatedState(onMiddleClick)
 	val valueNow by rememberUpdatedState(value)
 	val span = (valueRange.endInclusive - valueRange.start).takeIf { it > 1e-6f } ?: 1f
 	val marks = remember(keyMarks, valueRange) {
@@ -571,88 +632,43 @@ internal fun ParameterRingTrack(
 	val keyRadiusDp = ParamKeyRadius
 	val thumbRadiusDp = ParamThumbRadius
 
-	fun hitKey(pos: Offset, width: Float, height: Float, density: Float, radiusPx: Float): Pair<Float, Float>? {
-		val geom = computeParameterRingGeometry(width, height, density)
-		var best: Pair<Float, Float>? = null
-		var bestDist = radiusPx
-		for (mark in marksState) {
-			val theta = parameterRingAngle(mark.value, valueRange.start, valueRange.endInclusive)
-			val mx = geom.cx + (cos(theta) * geom.radius).toFloat()
-			val my = geom.cy + (sin(theta) * geom.radius).toFloat()
-			val dist = hypot(mx - pos.x, my - pos.y)
-			if (dist <= bestDist) {
-				bestDist = dist
-				best = mark.value to my
-			}
-		}
-		return best
-	}
-
-	fun valueAt(pos: Offset, width: Float, height: Float, density: Float): Float? {
-		val geom = computeParameterRingGeometry(width, height, density)
-		val dx = pos.x - geom.cx
-		val dy = pos.y - geom.cy
-		if (hypot(dx, dy) < 2f * density) return null
-		return parameterRingValueFromOffset(dx, dy, valueRange.start, valueRange.endInclusive)
-	}
-
-	val pointerModifier = modifier
-		.onGloballyPositioned { ringCoords.value = it }
-		.pointerHoverIcon(
-			if (enabled) PointerIcon(Cursor.getPredefinedCursor(Cursor.CROSSHAIR_CURSOR))
-			else PointerIcon.Default,
-		)
-		.onPointerEvent(PointerEventType.Move) { event ->
-			if (!enabled) return@onPointerEvent
-			if (event.changes.any { it.pressed }) {
-				if (hoverKey != null) {
-					hoverKey = null
-					hoverKeyCb?.invoke(null, null, 0f)
-				}
-				return@onPointerEvent
-			}
-			val pos = event.changes.firstOrNull()?.position ?: return@onPointerEvent
-			val hit = hitKey(pos, size.width.toFloat(), size.height.toFloat(), density, 10.dp.toPx())
-			val key = hit?.first
-			if (key != hoverKey) {
-				hoverKey = key
-				hoverKeyCb?.invoke(key, ringCoords.value, hit?.second ?: (size.height * 0.5f))
-			}
-		}
-		.onPointerEvent(PointerEventType.Exit) {
-			hoverKey = null
-			hoverKeyCb?.invoke(null, null, 0f)
-		}
-		.onPointerEvent(PointerEventType.Press) { event ->
-			if (event.button == PointerButton.Tertiary) {
-				middleClickCb?.invoke()
-				event.changes.forEach { it.consume() }
-				return@onPointerEvent
-			}
-			if (!enabled || event.button != PointerButton.Secondary) return@onPointerEvent
-			val pos = event.changes.firstOrNull()?.position ?: return@onPointerEvent
-			val hit = hitKey(pos, size.width.toFloat(), size.height.toFloat(), density, 10.dp.toPx()) ?: return@onPointerEvent
-			changeValue(hit.first)
-			event.changes.forEach { it.consume() }
-		}
-		.pointerInput(valueRange, enabled) {
-			if (!enabled) return@pointerInput
-			awaitEachGesture {
-				val down = awaitPrimaryDownOrConsume() ?: return@awaitEachGesture
-				try {
-					onGestureStart()
-					val clickedKey = hitKey(down.position, size.width.toFloat(), size.height.toFloat(), density, 7.dp.toPx())?.first
-					(clickedKey ?: valueAt(down.position, size.width.toFloat(), size.height.toFloat(), density))?.let(changeValue)
-					down.consume()
-					drag(down.id) { change ->
-						change.consume()
-						valueAt(change.position, size.width.toFloat(), size.height.toFloat(), density)?.let(changeValue)
-					}
-				} finally {
-					onGestureEnd()
+	val pointerModifier = rememberParameterTrackPointerModifier(
+		baseModifier = modifier,
+		enabled = enabled,
+		valueRange = valueRange,
+		coords = ringCoords,
+		hoverKey = hoverKey,
+		onHoverKeyChange = { hoverKey = it },
+		onHoverKey = onHoverKey,
+		onMiddleClick = onMiddleClick,
+		onValueChange = onValueChange,
+		onGestureStart = onGestureStart,
+		onGestureEnd = onGestureEnd,
+		hitKey = { pos, width, height, density, radiusPx ->
+			val geom = computeParameterRingGeometry(width, height, density)
+			var best: TrackKeyHit? = null
+			var bestDist = radiusPx
+			for (mark in marksState) {
+				val theta = parameterRingAngle(mark.value, valueRange.start, valueRange.endInclusive)
+				val mx = geom.cx + (cos(theta) * geom.radius).toFloat()
+				val my = geom.cy + (sin(theta) * geom.radius).toFloat()
+				val dist = hypot(mx - pos.x, my - pos.y)
+				if (dist <= bestDist) {
+					bestDist = dist
+					best = TrackKeyHit(mark.value, my)
 				}
 			}
-		}
+			best
+		},
+		valueAt = { pos, width, height, density ->
+			val geom = computeParameterRingGeometry(width, height, density)
+			val dx = pos.x - geom.cx
+			val dy = pos.y - geom.cy
+			if (hypot(dx, dy) < 2f * density) null
+			else parameterRingValueFromOffset(dx, dy, valueRange.start, valueRange.endInclusive)
+		},
+		defaultHoverY = { height -> height * 0.5f },
+	)
 
 	val markHighlighted = remember(marks, highlightedKeys, span) {
 		BooleanArray(marks.size) { idx ->

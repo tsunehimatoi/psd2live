@@ -3,20 +3,18 @@
  */
 package io.github.psd2live.ui.views.physics
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import io.github.psd2live.algorithms.physics.PhysicsSegment
 import io.github.psd2live.algorithms.physics.RigPhysicsEdit
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.components.CompactDropdown
+import io.github.psd2live.ui.components.CompactFormRow
 import io.github.psd2live.ui.components.CompactIconButton
 import io.github.psd2live.ui.components.CompactToggleChip
 import io.github.psd2live.ui.components.IconAdd
@@ -41,8 +39,13 @@ internal fun SegmentBar(
 	@Composable
 	fun Action(tooltip: String, enabled: Boolean, onClick: () -> Unit, icon: @Composable () -> Unit) =
 		CompactIconButton(onClick = onClick, size = 20.dp, enabled = enabled, tooltip = tooltip, content = icon)
-	Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-		FieldLabel(tr("physics.segments"), width = 76, tooltip = tr("physics.segments.tip"))
+	CompactFormRow(
+		label = tr("physics.segments"),
+		labelWidth = 76.dp,
+		tooltip = tr("physics.segments.tip"),
+		labelAlign = TextAlign.Start,
+		spacing = 4.dp,
+	) {
 		CompactToggleChip(tr("physics.segments.all"), selected == null, { onSelect(null) }, showCheckWhenSelected = false, height = 20.dp)
 		if (count <= 6) {
 			for (i in 0 until count) {

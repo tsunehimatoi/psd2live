@@ -24,7 +24,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -73,7 +72,8 @@ import io.github.psd2live.document.settings.RigModules
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.ParameterKeyMarks
 import io.github.psd2live.ui.components.CompactButton
-import io.github.psd2live.ui.components.CompactDropdown
+import io.github.psd2live.ui.components.CompactDropdownRow
+import io.github.psd2live.ui.components.CompactFormRow
 import io.github.psd2live.ui.components.CompactNumberSpinner
 import io.github.psd2live.ui.components.CompactSlider
 import io.github.psd2live.ui.components.CompactToggleChip
@@ -478,50 +478,27 @@ private fun FaceModifierParametersCard(
                         .padding(top = 6.dp, bottom = 2.dp),
                     verticalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().height(22.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = tr("settings.rig.turnStyle"),
-                            style = typography.body.copy(fontSize = 10.5.sp),
-                            color = if (styleIndex != 0) colors.accent else colors.textPrimary,
-                            textAlign = TextAlign.Right,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.width(66.dp),
-                        )
-                        Spacer(Modifier.width(5.dp))
-                        CompactDropdown(
-                            items = styleKeys.indices.toList(),
-                            selectedItem = styleIndex,
-                            onItemSelected = { if (it != styleIndex) onPresetChange(it) },
-                            itemLabel = { tr("settings.rig.turnStyle." + styleKeys[it]) },
-                            enabled = enabled,
-                            height = 20.dp,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
+                    CompactDropdownRow(
+                        label = tr("settings.rig.turnStyle"),
+                        options = styleKeys.indices.toList(),
+                        selected = styleIndex,
+                        onSelected = { if (it != styleIndex) onPresetChange(it) },
+                        itemLabel = { tr("settings.rig.turnStyle." + styleKeys[it]) },
+                        labelWidth = 66.dp,
+                        enabled = enabled,
+                        height = 20.dp,
+                        modifier = Modifier.height(22.dp),
+                    )
                     Divider(color = colors.divider, thickness = 0.5.dp)
                     numericKnobs.forEach { knob ->
                         val committed = values[knob.id] ?: knob.default
                         var draft by remember(knob.id, committed) { mutableStateOf(committed) }
                         var dragging by remember(knob.id) { mutableStateOf(false) }
-                        val changed = abs(draft - knob.default) >= 0.5f
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
+                        CompactFormRow(
+                            label = tr("settings.rig.knob.face.depth-turn.${knob.id}"),
+                            labelWidth = 66.dp,
+                            spacing = 5.dp,
                         ) {
-                            Text(
-                                text = tr("settings.rig.knob.face.depth-turn.${knob.id}"),
-                                style = typography.body.copy(fontSize = 10.5.sp),
-                                color = if (changed) colors.accent else colors.textPrimary,
-                                textAlign = TextAlign.Right,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.width(66.dp),
-                            )
-                            Spacer(Modifier.width(5.dp))
                             CompactSlider(
                                 value = draft,
                                 onValueChange = { next ->
@@ -538,7 +515,6 @@ private fun FaceModifierParametersCard(
                                 height = 14.dp,
                                 modifier = Modifier.weight(1f),
                             )
-                            Spacer(Modifier.width(4.dp))
                             CompactNumberSpinner(
                                 value = draft.toDouble(),
                                 onValueChange = { next ->

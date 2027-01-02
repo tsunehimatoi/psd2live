@@ -401,8 +401,3 @@ internal fun FieldLabel(text: String, width: Int = 64, tooltip: String? = null) 
 		delayMillis = Motion.TooltipDelay,
 	) { label() }
 }
-
-@Composable
-internal fun Hint(text: String) {
-	Text(text, style = LocalToolTypography.current.caption.copy(fontSize = 9.5.sp), color = LocalToolColors.current.warning)
-}

@@ -22,6 +22,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -125,7 +126,7 @@ internal fun LocalUpscalerSetupCard(
 
 		// Model picker (curated local models) + 1-line description
 		if (selectedModel != null && catalogModels.isNotEmpty()) {
-			EnhanceFieldRow(label = tr("enhance.model.label"), labelWidth = 68.dp) {
+			CompactFormRow(label = tr("enhance.model.label"), labelWidth = 68.dp, labelAlign = TextAlign.Start) {
 				CompactDropdown(
 					items = catalogModels,
 					selectedItem = selectedModel,
@@ -143,7 +144,7 @@ internal fun LocalUpscalerSetupCard(
 
 			if (selectedModel.supportsDenoise) {
 				val levels = manifestModel?.supportedDenoiseLevels?.takeIf { it.isNotEmpty() } ?: listOf(-1, 0, 1, 2, 3)
-				EnhanceFieldRow(label = tr("enhance.ncnn.denoise"), labelWidth = 68.dp) {
+				CompactFormRow(label = tr("enhance.ncnn.denoise"), labelWidth = 68.dp, labelAlign = TextAlign.Start) {
 					Row(
 						modifier = Modifier.weight(1f),
 						horizontalArrangement = Arrangement.spacedBy(3.dp),
@@ -228,15 +229,15 @@ internal fun LocalUpscalerSetupCard(
 							}
 						}
 						if (mirrors.isNotEmpty()) {
-							EnhanceFieldRow(label = tr("enhance.ncnn.mirror"), labelWidth = 56.dp, fontSizeSp = 10f) {
-								CompactDropdown(
-									items = mirrors,
-									selectedItem = ui.selectedMirror.takeIf { it in mirrors } ?: mirrors.first(),
-									onItemSelected = { controller.setSelectedMirror(it) },
-									itemLabel = { it.removePrefix("https://").removePrefix("http://") },
-									modifier = Modifier.weight(1f),
-								)
-							}
+							CompactDropdownRow(
+								label = tr("enhance.ncnn.mirror"),
+								options = mirrors,
+								selected = ui.selectedMirror.takeIf { it in mirrors } ?: mirrors.first(),
+								onSelected = { controller.setSelectedMirror(it) },
+								itemLabel = { it.removePrefix("https://").removePrefix("http://") },
+								labelWidth = 56.dp,
+								labelAlign = TextAlign.Start,
+							)
 						}
 						Row(
 							modifier = Modifier.fillMaxWidth(),
@@ -314,7 +315,7 @@ internal fun ExternalProviderModelCard(
 	InspectorSectionBox(tr("enhance.quickConfig.title", friendlyName)) {
 		// Curated model picker + 1-line description
 		if (selectedModel != null && providerModels.isNotEmpty()) {
-			EnhanceFieldRow(label = tr("enhance.model.label"), labelWidth = 76.dp) {
+			CompactFormRow(label = tr("enhance.model.label"), labelWidth = 76.dp, labelAlign = TextAlign.Start) {
 				CompactDropdown(
 					items = providerModels,
 					selectedItem = selectedModel,
@@ -330,7 +331,7 @@ internal fun ExternalProviderModelCard(
 				color = colors.textMuted,
 			)
 			if (selectedModel.isCustomEntry) {
-				EnhanceFieldRow(label = tr("enhance.model.customInput"), labelWidth = 76.dp) {
+				CompactFormRow(label = tr("enhance.model.customInput"), labelWidth = 76.dp, labelAlign = TextAlign.Start) {
 					CompactTextField(
 						value = customModelDraft,
 						onValueChange = {
@@ -345,7 +346,7 @@ internal fun ExternalProviderModelCard(
 			}
 		}
 
-		EnhanceFieldRow(
+		CompactFormRow(
 			label = tr(
 				when {
 					isCli -> "settings.bridge.field.executable"
@@ -354,6 +355,7 @@ internal fun ExternalProviderModelCard(
 				},
 			),
 			labelWidth = 76.dp,
+			labelAlign = TextAlign.Start,
 		) {
 			CompactTextField(
 				value = baseUrl,
@@ -464,7 +466,7 @@ internal fun AlphaAndMattingSection(
 		)
 
 		// Matting method picker
-		EnhanceFieldRow(label = tr("enhance.matting.label"), labelWidth = 84.dp) {
+		CompactFormRow(label = tr("enhance.matting.label"), labelWidth = 84.dp, labelAlign = TextAlign.Start) {
 			CompactDropdown(
 				items = methods,
 				selectedItem = activeMatting.takeIf { it in methods } ?: methods.first(),
@@ -531,7 +533,7 @@ internal fun ExternalMattingFields(
 		when (method) {
 			MattingMethod.EXTERNAL_COMFY_BIREFNET,
 			MattingMethod.EXTERNAL_COMFY_RMBG2 -> {
-				EnhanceFieldRow(label = tr("enhance.matting.field.comfyUrl"), labelWidth = 80.dp, fontSizeSp = 10f) {
+				CompactFormRow(label = tr("enhance.matting.field.comfyUrl"), labelWidth = 80.dp, labelAlign = TextAlign.Start) {
 					CompactTextField(
 						value = comfyUrl,
 						onValueChange = {
@@ -543,7 +545,7 @@ internal fun ExternalMattingFields(
 						modifier = Modifier.weight(1f),
 					)
 				}
-				EnhanceFieldRow(label = tr("enhance.matting.field.comfyWorkflow"), labelWidth = 80.dp, fontSizeSp = 10f) {
+				CompactFormRow(label = tr("enhance.matting.field.comfyWorkflow"), labelWidth = 80.dp, labelAlign = TextAlign.Start) {
 					CompactTextField(
 						value = comfyWorkflow,
 						onValueChange = {
@@ -558,7 +560,7 @@ internal fun ExternalMattingFields(
 			}
 
 			MattingMethod.EXTERNAL_HTTP_MATTING -> {
-				EnhanceFieldRow(label = tr("enhance.matting.field.httpUrl"), labelWidth = 80.dp, fontSizeSp = 10f) {
+				CompactFormRow(label = tr("enhance.matting.field.httpUrl"), labelWidth = 80.dp, labelAlign = TextAlign.Start) {
 					CompactTextField(
 						value = httpUrl,
 						onValueChange = {
@@ -595,7 +597,7 @@ internal fun ExternalMattingFields(
 			}
 
 			MattingMethod.EXTERNAL_CLI_MATTING -> {
-				EnhanceFieldRow(label = tr("enhance.matting.field.cliExe"), labelWidth = 80.dp, fontSizeSp = 10f) {
+				CompactFormRow(label = tr("enhance.matting.field.cliExe"), labelWidth = 80.dp, labelAlign = TextAlign.Start) {
 					CompactTextField(
 						value = cliExe,
 						onValueChange = {
@@ -606,7 +608,7 @@ internal fun ExternalMattingFields(
 						modifier = Modifier.weight(1f),
 					)
 				}
-				EnhanceFieldRow(label = tr("enhance.matting.field.cliArgs"), labelWidth = 80.dp, fontSizeSp = 10f) {
+				CompactFormRow(label = tr("enhance.matting.field.cliArgs"), labelWidth = 80.dp, labelAlign = TextAlign.Start) {
 					CompactTextField(
 						value = cliArgs,
 						onValueChange = { raw ->

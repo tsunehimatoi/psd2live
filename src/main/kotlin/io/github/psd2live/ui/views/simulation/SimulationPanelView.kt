@@ -44,6 +44,7 @@ import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -63,10 +64,13 @@ import io.github.psd2live.ui.state.SimulationView
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.components.CompactButton
 import io.github.psd2live.ui.components.CompactCheckbox
+import io.github.psd2live.ui.components.CompactDraftSliderRow
 import io.github.psd2live.ui.components.CompactDropdown
+import io.github.psd2live.ui.components.CompactDropdownRow
+import io.github.psd2live.ui.components.CompactFieldHint
+import io.github.psd2live.ui.components.CompactFormRow
 import io.github.psd2live.ui.components.CompactIconButton
 import io.github.psd2live.ui.components.CompactNumberSpinner
-import io.github.psd2live.ui.components.CompactSlider
 import io.github.psd2live.ui.components.IconAdd
 import io.github.psd2live.ui.components.IconClose
 import io.github.psd2live.ui.components.IconReset
@@ -83,7 +87,6 @@ import io.github.psd2live.ui.views.SimSectionIcon
 import io.github.psd2live.ui.views.SimSectionIconView
 import io.github.psd2live.ui.views.VertexGroupKindIcon
 import io.github.psd2live.ui.views.physics.FieldLabel
-import io.github.psd2live.ui.views.physics.Hint
 import io.github.psd2live.ui.views.physics.PhysicsRowDivider
 import io.github.psd2live.ui.views.physics.PhysicsSection
 import io.github.psd2live.ui.views.physics.RowBadge
@@ -388,7 +391,7 @@ private fun StatusLine(status: PSD2LiveViewModel.SimulationStatus) {
 	when (status) {
 		PSD2LiveViewModel.SimulationStatus.Idle -> {}
 		PSD2LiveViewModel.SimulationStatus.Preparing -> Text(tr("sim.preparing"), style = style, color = colors.textMuted, modifier = modifier)
-		is PSD2LiveViewModel.SimulationStatus.Running -> if (status.notes.isNotEmpty()) Column(modifier) { status.notes.forEach { Hint(it) } }
+		is PSD2LiveViewModel.SimulationStatus.Running -> if (status.notes.isNotEmpty()) Column(modifier) { status.notes.forEach { CompactFieldHint(it, warning = true) } }
 		is PSD2LiveViewModel.SimulationStatus.Failed -> Text(status.message, style = style, color = colors.error, modifier = modifier)
 	}
 }
@@ -533,8 +536,14 @@ private fun TrainingRangeRow(parameter: Parameter, range: SimInputRange?, onComm
 		onCommit(if (min <= parameter.min && max >= parameter.max) null else SimInputRange(min, max))
 	}
 	val step = ((parameter.max - parameter.min) / 20f).toDouble()
-	Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(start = 10.dp)) {
-		FieldLabel(tr("sim.trainingRange"), tooltip = tr("sim.trainingRangeTip"))
+	CompactFormRow(
+		label = tr("sim.trainingRange"),
+		modifier = Modifier.padding(start = 10.dp),
+		labelWidth = 64.dp,
+		tooltip = tr("sim.trainingRangeTip"),
+		labelAlign = TextAlign.Start,
+		spacing = 4.dp,
+	) {
 		DraftNumber(low, parameter.min, parameter.default, step, Modifier.weight(1f)) { commit(it, high) }
 		Text("…", style = caption, color = colors.textMuted)
 		DraftNumber(high, parameter.default, parameter.max, step, Modifier.weight(1f)) { commit(low, it) }
@@ -598,13 +607,11 @@ private fun OutputSettings(sim: RigSimEdit, baked: String, onCommit: (SimOutput)
 		if (next != output) onCommit(next) else draftId = sim.outputId(baked)
 	}
 	Column(Modifier.padding(start = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-		Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-			FieldLabel(tr("sim.outputId"), tooltip = tr("sim.outputIdTip"))
+		CompactFormRow(label = tr("sim.outputId"), labelWidth = 64.dp, tooltip = tr("sim.outputIdTip"), labelAlign = TextAlign.Start, spacing = 4.dp) {
 			CompactTextField(draftId, { draftId = it }, Modifier.weight(1f), isMono = true, height = 20.dp, selectAllOnFocus = true,
 				onCommit = ::commitId, onFocusLost = ::commitId)
 		}
-		Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-			FieldLabel(tr("sim.outputRange"), tooltip = tr("sim.outputRangeTip"))
+		CompactFormRow(label = tr("sim.outputRange"), labelWidth = 64.dp, tooltip = tr("sim.outputRangeTip"), labelAlign = TextAlign.Start, spacing = 4.dp) {
 			DraftNumber(sim.outputRange(baked), RigSimEdit.OUTPUT_RANGES.start, RigSimEdit.OUTPUT_RANGES.endInclusive, 1.0, Modifier.weight(1f), unit = "±") {
 				onCommit(output.copy(range = it.takeIf { r -> r != SimGenerator.MODE_RANGE }))
 			}
@@ -682,7 +689,7 @@ private fun BakeEditor(
 				style = caption, color = if (bake.fit < 0.8f && bake.visual.isEmpty()) colors.warning else colors.textMuted)
 			if (bake.clipped > 0f || bake.jerk > 1.5f) Text(tr("sim.bakedMotion", (bake.peak * 100f).toInt(),
 				String.format(Locale.US, "%.1f", bake.clipped * 100f), String.format(Locale.US, "%.2f", bake.jerk)), style = caption, color = colors.warning)
-			remember(puppet, sim) { SimGenerator.issues(RigIrMapper.toIr(puppet), sim) }.forEach { Hint(it) }
+			remember(puppet, sim) { SimGenerator.issues(RigIrMapper.toIr(puppet), sim) }.forEach { CompactFieldHint(it, warning = true) }
 		}
 	}
 	Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -693,34 +700,22 @@ private fun BakeEditor(
 			enabled = bake != null && running == null && !state.canvasEditBusy, height = 22.dp)
 	}
 
-	Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-		FieldLabel(tr("sim.modes"), tooltip = tr("sim.modesTip"))
-		CompactDropdown((1..RigSimEdit.MAX_MODES).toList(), sim.modes, { commit(sim.copy(modes = it)) }, Modifier.weight(1f),
-			itemLabel = { "$it" }, height = 22.dp)
-	}
-	Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-		FieldLabel(tr("sim.vertical"), tooltip = tr("sim.verticalTip"))
-		CompactDropdown(listOf(null, true, false), sim.vertical, { commit(sim.copy(vertical = it)) }, Modifier.weight(1f),
-			itemLabel = { tr(when (it) { null -> "sim.verticalAuto"; true -> "sim.verticalOn"; false -> "sim.verticalOff" }) }, height = 22.dp)
-	}
-	Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-		FieldLabel(tr("sim.keys"), tooltip = tr("sim.keysTip"))
-		CompactDropdown(RigSimEdit.KEY_COUNTS.filter { it % 2 == 1 }, sim.keys, { commit(sim.copy(keys = it)) }, Modifier.weight(1f),
-			itemLabel = { "$it" }, height = 22.dp)
-	}
-	Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-		FieldLabel(tr("sim.exaggeration"), tooltip = tr("sim.exaggerationTip"))
-		CompactDropdown((listOf(1f, 1.15f, 1.3f, 1.5f, 1.75f, 2f) + sim.exaggeration).distinct().sorted(), sim.exaggeration,
-			{ commit(sim.copy(exaggeration = it)) }, Modifier.weight(1f), itemLabel = { "×" + String.format(Locale.US, "%.2f", it).trimEnd('0').trimEnd('.') }, height = 22.dp)
-	}
+	CompactDropdownRow(tr("sim.modes"), (1..RigSimEdit.MAX_MODES).toList(), sim.modes, { commit(sim.copy(modes = it)) }, { "$it" },
+		tooltip = tr("sim.modesTip"), labelWidth = 64.dp, labelAlign = TextAlign.Start)
+	CompactDropdownRow(tr("sim.vertical"), listOf(null, true, false), sim.vertical, { commit(sim.copy(vertical = it)) },
+		{ tr(when (it) { null -> "sim.verticalAuto"; true -> "sim.verticalOn"; false -> "sim.verticalOff" }) },
+		tooltip = tr("sim.verticalTip"), labelWidth = 64.dp, labelAlign = TextAlign.Start)
+	CompactDropdownRow(tr("sim.keys"), RigSimEdit.KEY_COUNTS.filter { it % 2 == 1 }, sim.keys, { commit(sim.copy(keys = it)) }, { "$it" },
+		tooltip = tr("sim.keysTip"), labelWidth = 64.dp, labelAlign = TextAlign.Start)
+	CompactDropdownRow(tr("sim.exaggeration"), (listOf(1f, 1.15f, 1.3f, 1.5f, 1.75f, 2f) + sim.exaggeration).distinct().sorted(), sim.exaggeration,
+		{ commit(sim.copy(exaggeration = it)) }, { "×" + String.format(Locale.US, "%.2f", it).trimEnd('0').trimEnd('.') },
+		tooltip = tr("sim.exaggerationTip"), labelWidth = 64.dp, labelAlign = TextAlign.Start)
 
 	PanelSectionRow(tr("sim.advanced"), advanced, { advanced = !advanced }, icon = null)
 	if (!advanced) return
-	Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-		FieldLabel(tr("sim.blendShapes"), tooltip = tr("sim.blendShapesTip"))
-		CompactDropdown(listOf(null, true, false), sim.blendShapes, { commit(sim.copy(blendShapes = it)) }, Modifier.weight(1f),
-			itemLabel = { tr(when (it) { null -> "sim.blendShapesAuto"; true -> "sim.blendShapesOn"; false -> "sim.blendShapesOff" }) }, height = 22.dp)
-	}
+	CompactDropdownRow(tr("sim.blendShapes"), listOf(null, true, false), sim.blendShapes, { commit(sim.copy(blendShapes = it)) },
+		{ tr(when (it) { null -> "sim.blendShapesAuto"; true -> "sim.blendShapesOn"; false -> "sim.blendShapesOff" }) },
+		tooltip = tr("sim.blendShapesTip"), labelWidth = 64.dp, labelAlign = TextAlign.Start)
 	if (sim.blendShapes == true && !puppet.runtimeTarget.supports(RuntimeFeature.MeshWarpBlendShapes))
 		Text(tr("sim.blendShapesUnavailable"), style = caption, color = colors.textMuted)
 	FieldLabel(tr("sim.trainingClips"), tooltip = tr("sim.trainingClipsTip"))
@@ -784,8 +779,7 @@ private fun CompareEditor(viewModel: PSD2LiveViewModel, state: PSD2LiveState, si
 	val workspace = state.activeWorkspace
 	val view = workspace.canvases.firstOrNull { it.mode == CanvasMode.PREVIEW && it.id !in workspace.hiddenModules }
 		?.session(CanvasMode.PREVIEW)?.view?.simulationView ?: SimulationView.REFERENCE
-	Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-		FieldLabel(tr("sim.compareView"), tooltip = tr("sim.compareViewTip"))
+	CompactFormRow(label = tr("sim.compareView"), labelWidth = 64.dp, tooltip = tr("sim.compareViewTip"), labelAlign = TextAlign.Start) {
 		CompactDropdown(SimulationView.entries, view, { viewModel.setSimulationView(it) }, Modifier.weight(1f),
 			itemLabel = { tr("sim.view.${it.jsonName}") }, enabled = live, height = 22.dp)
 		CompactButton(tr("sim.sideBySide"), { viewModel.showSimulationSideBySide(sim.id) }, enabled = sim.bake != null, height = 22.dp)
@@ -805,7 +799,7 @@ private fun CompareEditor(viewModel: PSD2LiveViewModel, state: PSD2LiveState, si
 	when {
 		check == null -> Unit
 		check.running -> Text(tr("sim.checking"), style = caption, color = colors.textMuted)
-		check.error != null -> Hint(check.error)
+		check.error != null -> CompactFieldHint(check.error, warning = true)
 		else -> for (result in check.results) VisualCheckLine(motions[result.motion] ?: result.motion, result.check)
 	}
 }
@@ -815,32 +809,27 @@ private fun MaterialEditor(kind: SimKind, material: SimMaterial, onCommit: (SimM
 	// Sliders move a local draft and commit once on release, so a drag is one history node.
 	var draft by remember(material) { mutableStateOf(material) }
 	val matching = SimMaterialPreset.matching(draft)
-	Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-		FieldLabel(tr("sim.materialPreset"), tooltip = tr("sim.materialPresetTip"))
-		val presets = SimMaterialPreset.of(kind).let { if (matching != null && matching !in it) it + matching else it }
-		CompactDropdown(listOf<SimMaterialPreset?>(null) + presets, matching, { if (it != null) onCommit(it.material) },
-			Modifier.weight(1f), itemLabel = { tr(if (it == null) "sim.preset.custom" else "sim.preset.${it.jsonName}") },
-			itemEnabled = { it != null }, height = 22.dp)
-	}
-	DraftSlider(tr("sim.stretch"), tr("sim.stretchTip"), draft.stretch, 0f..1f, { draft = draft.copy(stretch = it) }) { onCommit(draft) }
-	DraftSlider(tr("sim.bend"), tr("sim.bendTip"), draft.bend, 0f..1f, { draft = draft.copy(bend = it) }) { onCommit(draft) }
-	DraftSlider(tr("sim.area"), tr("sim.areaTip"), draft.area, 0f..1f, { draft = draft.copy(area = it) }) { onCommit(draft) }
-	DraftSlider(tr("sim.anisotropy"), tr("sim.anisotropyTip"), draft.anisotropy, 0f..1f, { draft = draft.copy(anisotropy = it) }) { onCommit(draft) }
-	DraftSlider(tr("sim.goal"), tr("sim.goalTip"), draft.goal, 0f..1f, { draft = draft.copy(goal = it) }) { onCommit(draft) }
-	DraftSlider(tr("sim.damping"), tr("sim.dampingTip"), draft.damping, 0f..8f, { draft = draft.copy(damping = it) }) { onCommit(draft) }
-	DraftSlider(tr("sim.mass"), tr("sim.massTip"), draft.mass, 0.2f..4f, { draft = draft.copy(mass = it) }) { onCommit(draft) }
-	DraftSlider(tr("sim.slack"), tr("sim.slackTip"), draft.slack, 0f..0.3f, { draft = draft.copy(slack = it) }) { onCommit(draft) }
-}
-
-@Composable
-private fun DraftSlider(title: String, tooltip: String, value: Float, range: ClosedFloatingPointRange<Float>, onChange: (Float) -> Unit, onFinished: () -> Unit) {
-	val colors = LocalToolColors.current
-	val typography = LocalToolTypography.current
-	Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-		FieldLabel(title, tooltip = tooltip)
-		CompactSlider(value, { onChange((it * 100f).toInt() / 100f) }, onValueChangeFinished = onFinished, modifier = Modifier.weight(1f), valueRange = range)
-		Text(String.format(Locale.US, "%.2f", value), style = typography.monoSmall, color = colors.textPrimary, modifier = Modifier.width(34.dp))
-	}
+	val presets = SimMaterialPreset.of(kind).let { if (matching != null && matching !in it) it + matching else it }
+	CompactDropdownRow(
+		label = tr("sim.materialPreset"),
+		options = listOf<SimMaterialPreset?>(null) + presets,
+		selected = matching,
+		onSelected = { if (it != null) onCommit(it.material) },
+		itemLabel = { tr(if (it == null) "sim.preset.custom" else "sim.preset.${it.jsonName}") },
+		tooltip = tr("sim.materialPresetTip"),
+		labelWidth = 64.dp,
+		labelAlign = TextAlign.Start,
+		itemEnabled = { it != null },
+	)
+	val quantize: (Float) -> Float = { (it * 100f).toInt() / 100f }
+	CompactDraftSliderRow(tr("sim.stretch"), draft.stretch, 0f..1f, { draft = draft.copy(stretch = it) }, { onCommit(draft) }, tooltip = tr("sim.stretchTip"), labelWidth = 64.dp, labelAlign = TextAlign.Start, valueWidth = 34.dp, quantize = quantize)
+	CompactDraftSliderRow(tr("sim.bend"), draft.bend, 0f..1f, { draft = draft.copy(bend = it) }, { onCommit(draft) }, tooltip = tr("sim.bendTip"), labelWidth = 64.dp, labelAlign = TextAlign.Start, valueWidth = 34.dp, quantize = quantize)
+	CompactDraftSliderRow(tr("sim.area"), draft.area, 0f..1f, { draft = draft.copy(area = it) }, { onCommit(draft) }, tooltip = tr("sim.areaTip"), labelWidth = 64.dp, labelAlign = TextAlign.Start, valueWidth = 34.dp, quantize = quantize)
+	CompactDraftSliderRow(tr("sim.anisotropy"), draft.anisotropy, 0f..1f, { draft = draft.copy(anisotropy = it) }, { onCommit(draft) }, tooltip = tr("sim.anisotropyTip"), labelWidth = 64.dp, labelAlign = TextAlign.Start, valueWidth = 34.dp, quantize = quantize)
+	CompactDraftSliderRow(tr("sim.goal"), draft.goal, 0f..1f, { draft = draft.copy(goal = it) }, { onCommit(draft) }, tooltip = tr("sim.goalTip"), labelWidth = 64.dp, labelAlign = TextAlign.Start, valueWidth = 34.dp, quantize = quantize)
+	CompactDraftSliderRow(tr("sim.damping"), draft.damping, 0f..8f, { draft = draft.copy(damping = it) }, { onCommit(draft) }, tooltip = tr("sim.dampingTip"), labelWidth = 64.dp, labelAlign = TextAlign.Start, valueWidth = 34.dp, quantize = quantize)
+	CompactDraftSliderRow(tr("sim.mass"), draft.mass, 0.2f..4f, { draft = draft.copy(mass = it) }, { onCommit(draft) }, tooltip = tr("sim.massTip"), labelWidth = 64.dp, labelAlign = TextAlign.Start, valueWidth = 34.dp, quantize = quantize)
+	CompactDraftSliderRow(tr("sim.slack"), draft.slack, 0f..0.3f, { draft = draft.copy(slack = it) }, { onCommit(draft) }, tooltip = tr("sim.slackTip"), labelWidth = 64.dp, labelAlign = TextAlign.Start, valueWidth = 34.dp, quantize = quantize)
 }
 
 /** The kinds a simulation reads per vertex, in the order they are usually painted. */

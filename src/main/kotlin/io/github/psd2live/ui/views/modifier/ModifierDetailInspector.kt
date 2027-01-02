@@ -38,10 +38,12 @@ import io.github.psd2live.core.modifier.capability
 import io.github.psd2live.document.settings.RigTuning
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.components.CompactButton
-import io.github.psd2live.ui.components.CompactCheckbox
-import io.github.psd2live.ui.components.CompactDropdown
+import io.github.psd2live.ui.components.CompactDropdownRow
+import io.github.psd2live.ui.components.CompactFieldHint
+import io.github.psd2live.ui.components.CompactFormRow
 import io.github.psd2live.ui.components.CompactNumberSpinner
 import io.github.psd2live.ui.components.CompactSlider
+import io.github.psd2live.ui.components.CompactToggleRow
 import io.github.psd2live.ui.components.Text
 import io.github.psd2live.ui.state.ModifierConflict
 import io.github.psd2live.ui.state.ModifierConflictAnalysis
@@ -117,10 +119,10 @@ internal fun ModifierInfoTab(
         title = tr("modifier.info.plugin"),
         defaultExpanded = true,
     ) {
-        InspectorFormRow(tr("modifier.info.status")) {
+        CompactFormRow(tr("modifier.info.status")) {
             ModifierStatusBadge(status)
         }
-        InspectorFormRow(tr("modifier.info.source")) {
+        CompactFormRow(tr("modifier.info.source")) {
             Text(
                 text = tr(
                     when {
@@ -134,7 +136,7 @@ internal fun ModifierInfoTab(
             )
         }
         if (installedPlugin != null && !isBuiltin) {
-            InspectorFormRow(tr("modifier.info.plugin")) {
+            CompactFormRow(tr("modifier.info.plugin")) {
                 Text(
                     text = installedPlugin.manifest.name,
                     style = typography.caption,
@@ -145,7 +147,7 @@ internal fun ModifierInfoTab(
             }
         }
         if (pluginId != null) {
-            InspectorFormRow(tr("modifier.info.pluginId")) {
+            CompactFormRow(tr("modifier.info.pluginId")) {
                 Text(
                     text = pluginId,
                     style = typography.caption,
@@ -156,7 +158,7 @@ internal fun ModifierInfoTab(
             }
         }
         if (pluginVersion != null) {
-            InspectorFormRow(tr("modifier.info.pluginVersion")) {
+            CompactFormRow(tr("modifier.info.pluginVersion")) {
                 Text(
                     text = pluginVersion,
                     style = typography.caption,
@@ -164,7 +166,7 @@ internal fun ModifierInfoTab(
                 )
             }
         }
-        InspectorFormRow(tr("modifier.info.algorithmVersion")) {
+        CompactFormRow(tr("modifier.info.algorithmVersion")) {
             Text(
                 text = "v${instance.version}",
                 style = typography.caption,
@@ -172,7 +174,7 @@ internal fun ModifierInfoTab(
             )
         }
         if (description != null) {
-            InspectorHint(description)
+            CompactFieldHint(description)
         }
     }
 
@@ -188,7 +190,7 @@ internal fun ModifierInfoTab(
         defaultExpanded = true,
     ) {
         for (dep in pluginDeps) {
-            InspectorFormRow(dep.id) {
+            CompactFormRow(dep.id) {
                 Text(
                     text = formatVersionRange(dep.version),
                     style = typography.caption,
@@ -197,10 +199,10 @@ internal fun ModifierInfoTab(
             }
         }
         for (issue in resolutionIssues) {
-            InspectorHint(issue, warning = true)
+            CompactFieldHint(issue, warning = true)
         }
         if (requires.isNotEmpty()) {
-            InspectorFormRow(tr("modifier.info.requires")) {
+            CompactFormRow(tr("modifier.info.requires")) {
                 Text(
                     text = requires.joinToString(),
                     style = typography.caption,
@@ -209,7 +211,7 @@ internal fun ModifierInfoTab(
             }
         }
         if (provides.isNotEmpty()) {
-            InspectorFormRow(tr("modifier.info.provides")) {
+            CompactFormRow(tr("modifier.info.provides")) {
                 Text(
                     text = provides.joinToString(),
                     style = typography.caption,
@@ -218,7 +220,7 @@ internal fun ModifierInfoTab(
             }
         }
         if (missingDeps.isNotEmpty()) {
-            InspectorHint(tr("modifier.dependencies", missingDeps.joinToString()), warning = true)
+            CompactFieldHint(tr("modifier.dependencies", missingDeps.joinToString()), warning = true)
         }
         if (pluginDeps.isEmpty() && requires.isEmpty() && provides.isEmpty() && missingDeps.isEmpty() && resolutionIssues.isEmpty()) {
             Text(
@@ -251,7 +253,7 @@ internal fun ModifierInfoTab(
             )
         }
         for (conflict in declaredConflicts) {
-            InspectorFormRow(conflict.id) {
+            CompactFormRow(conflict.id) {
                 Text(
                     text = formatVersionRange(conflict.version),
                     style = typography.caption,
@@ -260,7 +262,7 @@ internal fun ModifierInfoTab(
             }
         }
         for (issue in overrideIssues) {
-            InspectorHint(issue, warning = true)
+            CompactFieldHint(issue, warning = true)
         }
         if (stackConflict.severity == ModifierConflictSeverity.NONE && declaredConflicts.isEmpty() && overrideIssues.isEmpty()) {
             Text(
@@ -287,19 +289,26 @@ internal fun ModifierDependencies(instance: RigModifierInstance, stack: RigModif
         val candidates = capabilities.filter { cap -> RigModifierAlgorithms.registry.provides(cap, type) && cap.id != null && instance.targets.all { it in cap.targets } &&
             (type == RigSourceModifiers.SCAFFOLD || cap.config["scaffold"] == instance.config["scaffold"]) }
         val ids = (listOf(selected) + candidates.mapNotNull { it.id }).distinct()
-        InspectorFormRow(modifierName(type)) {
-            CompactDropdown(ids, selected, { next ->
+        CompactDropdownRow(
+            label = modifierName(type),
+            options = ids,
+            selected = selected,
+            onSelected = { next ->
                 if (next != selected) {
                     val field = when (type) { RigSourceModifiers.SCAFFOLD -> "scaffold"; spec.module?.base -> "base"; else -> "dependencies" }
                     val value = if (field == "dependencies") JsonObject(instance.config[field]?.jsonObject.orEmpty() + (type to JsonPrimitive(next))) else JsonPrimitive(next)
                     vm.editModifier("modifier_update", buildJsonObject { put("id", instance.id); put("type", instance.type); put("config", JsonObject(instance.config + (field to value))) })
                 }
-            }, itemLabel = { id ->
+            },
+            itemLabel = { id ->
                 if (candidates.none { it.id == id }) tr("modifier.provider.missing", id) else stack.instances.firstOrNull { it.id == id }?.let { provider ->
                     provider.config["name"]?.jsonPrimitive?.contentOrNull ?: "${modifierName(provider.type)} · ${stack.index(id) + 1}"
                 } ?: modifierName(type)
-            }, itemEnabled = { id -> candidates.any { it.id == id } }, enabled = enabled, height = 20.dp, modifier = Modifier.fillMaxWidth())
-        }
+            },
+            enabled = enabled,
+            itemEnabled = { id -> candidates.any { it.id == id } },
+            height = 20.dp,
+        )
     }
 }
 
@@ -378,23 +387,31 @@ internal fun ModifierSourceValues(
             title = tr("modifier.scaffold"),
             defaultExpanded = true,
         ) {
-            InspectorFormRow(tr("model.deformer.featureDisplacement"), labelWidth = 110.dp) {
-                CompactCheckbox(instance.config["featureDisplacement"]?.jsonPrimitive?.booleanOrNull == true, { value ->
+            CompactToggleRow(
+                label = tr("model.deformer.featureDisplacement"),
+                checked = instance.config["featureDisplacement"]?.jsonPrimitive?.booleanOrNull == true,
+                onCheckedChange = { value ->
                     vm.editModifier("modifier_update", buildJsonObject {
                         put("id", instance.id); put("type", instance.type)
                         put("config", JsonObject(instance.config + ("featureDisplacement" to JsonPrimitive(value))))
                     })
-                }, enabled = enabled)
-            }
+                },
+                labelWidth = 110.dp,
+                enabled = enabled,
+            )
             for ((key, label) in listOf("frontHairSway" to "modifier.frontHairSway", "backHairSway" to "modifier.backHairSway")) {
-                InspectorFormRow(tr(label), labelWidth = 110.dp) {
-                    CompactCheckbox(instance.config[key]?.jsonPrimitive?.booleanOrNull != false, { value ->
+                CompactToggleRow(
+                    label = tr(label),
+                    checked = instance.config[key]?.jsonPrimitive?.booleanOrNull != false,
+                    onCheckedChange = { value ->
                         vm.editModifier("modifier_update", buildJsonObject {
                             put("id", instance.id); put("type", instance.type)
                             put("config", JsonObject(instance.config + (key to JsonPrimitive(value))))
                         })
-                    }, enabled = enabled)
-                }
+                    },
+                    labelWidth = 110.dp,
+                    enabled = enabled,
+                )
             }
         }
         return
@@ -458,12 +475,10 @@ internal fun ModifierNumber(label: String, value: Float, range: ClosedFloatingPo
     LaunchedEffect(value) { if (!editing) draft = value }
     val start = { if (!editing) { editing = true; expected = vm.modifierEditState() } }
     val finish = { if (editing) { editing = false; if (draft != value) commit(draft, expected) { if (!editing) draft = actualValue } } }
-    InspectorFormRow(label) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.Gap)) {
-            CompactSlider(draft, { draft = if (integer) round(it) else it }, start, finish, valueRange = range, enabled = enabled, modifier = Modifier.weight(1f))
-            CompactNumberSpinner(draft.toDouble(), { draft = if (integer) round(it).toFloat() else it.toFloat() }, min = range.start.toDouble(), max = range.endInclusive.toDouble(),
-                decimals = if (integer || unit == "%") 0 else 2, unit = unit, enabled = enabled, height = 20.dp, modifier = Modifier.width(68.dp), onEditStart = start, onEditEnd = finish)
-        }
+    CompactFormRow(label, spacing = Spacing.Gap) {
+        CompactSlider(draft, { draft = if (integer) round(it) else it }, start, finish, valueRange = range, enabled = enabled, modifier = Modifier.weight(1f))
+        CompactNumberSpinner(draft.toDouble(), { draft = if (integer) round(it).toFloat() else it.toFloat() }, min = range.start.toDouble(), max = range.endInclusive.toDouble(),
+            decimals = if (integer || unit == "%") 0 else 2, unit = unit, enabled = enabled, height = 20.dp, modifier = Modifier.width(68.dp), onEditStart = start, onEditEnd = finish)
     }
 }
 

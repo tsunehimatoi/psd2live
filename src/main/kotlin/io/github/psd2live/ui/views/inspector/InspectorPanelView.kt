@@ -46,9 +46,10 @@ import io.github.psd2live.ui.CanvasEditor
 import io.github.psd2live.ui.WeightBindingSourceKind
 import io.github.psd2live.ui.components.CompactButton
 import io.github.psd2live.ui.components.CompactCheckbox
-import io.github.psd2live.ui.components.CompactDropdown
+import io.github.psd2live.ui.components.CompactDropdownRow
 import io.github.psd2live.ui.components.CompactNumberSpinner
 import io.github.psd2live.ui.components.CompactTextField
+import io.github.psd2live.ui.components.CompactToggleRow
 import io.github.psd2live.ui.components.Divider
 import io.github.psd2live.ui.components.IconClose
 import io.github.psd2live.ui.components.Text
@@ -256,33 +257,30 @@ private fun DeformPathInspector(
                 )
             }
 
-            InspectorFormRow(label = tr("inspector.pathClosed")) {
-                CompactCheckbox(
-                    checked = path.closed,
-                    onCheckedChange = { closed ->
-                        if (!editable) return@CompactCheckbox
-                        if (closed && path.points.size < 3) return@CompactCheckbox
-                        editor.changePath { it.copy(closed = closed) }
-                    },
-                    enabled = editable && (path.closed || path.points.size >= 3),
-                )
-            }
+            CompactToggleRow(
+                label = tr("inspector.pathClosed"),
+                checked = path.closed,
+                onCheckedChange = { closed ->
+                    if (!editable) return@CompactToggleRow
+                    if (closed && path.points.size < 3) return@CompactToggleRow
+                    editor.changePath { it.copy(closed = closed) }
+                },
+                enabled = editable && (path.closed || path.points.size >= 3),
+            )
 
-            InspectorFormRow(label = tr("inspector.pathEditLevel")) {
-                CompactDropdown(
-                    items = listOf(2 to "L2", 3 to "L3"),
-                    selectedItem = path.editLevel to "L${path.editLevel}",
-                    onItemSelected = { (level, _) ->
-                        if (!editable) return@CompactDropdown
-                        editor.changePath { it.copy(editLevel = level) }
-                        editor.pathLevel = level
-                    },
-                    itemLabel = { it.second },
-                    modifier = Modifier.fillMaxWidth(),
-                    height = 23.dp,
-                    enabled = editable,
-                )
-            }
+            CompactDropdownRow(
+                label = tr("inspector.pathEditLevel"),
+                options = listOf(2 to "L2", 3 to "L3"),
+                selected = path.editLevel to "L${path.editLevel}",
+                onSelected = { (level, _) ->
+                    if (!editable) return@CompactDropdownRow
+                    editor.changePath { it.copy(editLevel = level) }
+                    editor.pathLevel = level
+                },
+                itemLabel = { it.second },
+                height = 23.dp,
+                enabled = editable,
+            )
         }
 
         // Per-control-point fold line flag

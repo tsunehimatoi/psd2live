@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -39,6 +41,7 @@ import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.skiaCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.psd2live.core.MotionTemplate
@@ -49,6 +52,9 @@ import io.github.psd2live.i18n.tr
 import io.github.psd2live.render.WindowGpu
 import io.github.psd2live.ui.components.CompactButton
 import io.github.psd2live.ui.components.CompactDropdown
+import io.github.psd2live.ui.components.CompactDropdownRow
+import io.github.psd2live.ui.components.CompactFieldHint
+import io.github.psd2live.ui.components.CompactFormRow
 import io.github.psd2live.ui.components.CompactIconButton
 import io.github.psd2live.ui.components.CompactNumberSpinner
 import io.github.psd2live.ui.components.CompactTextField
@@ -117,6 +123,56 @@ internal object AnimationAuthoringDefaults {
 			}?.id?.raw
 			?: eligible.first().id.raw
 	}
+}
+
+@Composable
+private fun DialogErrorText(errorText: String?) {
+	if (errorText != null) {
+		Text(errorText, style = LocalToolTypography.current.caption, color = LocalToolColors.current.error)
+	}
+}
+
+@Composable
+private fun RowScope.AxisBoundSpinner(
+	label: String,
+	value: Float,
+	min: Double,
+	max: Double,
+	enabled: Boolean,
+	onChange: (Float) -> Unit,
+) {
+	Text(label, style = LocalToolTypography.current.caption, color = LocalToolColors.current.textMuted)
+	CompactNumberSpinner(
+		value.toDouble(),
+		{ onChange(it.toFloat()) },
+		min = min,
+		max = max,
+		step = 1.0,
+		decimals = 1,
+		enabled = enabled,
+		modifier = Modifier.weight(1f),
+		height = 20.dp,
+	)
+}
+
+@Composable
+private fun FpsSpinnerField(
+	fps: Int,
+	enabled: Boolean,
+	modifier: Modifier = Modifier,
+	onChange: (Int) -> Unit,
+) {
+	CompactNumberSpinner(
+		fps.toDouble(),
+		{ onChange(it.toInt().coerceIn(1, 120)) },
+		min = 1.0,
+		max = 120.0,
+		step = 1.0,
+		decimals = 0,
+		enabled = enabled,
+		modifier = modifier,
+		height = 24.dp,
+	)
 }
 
 @Composable
@@ -295,8 +351,7 @@ private fun ControllerRecorderDialog(
 			Text(tr("animation.controller.clipName"), style = typography.caption, color = colors.textMuted)
 			CompactTextField(clipName, { clipName = it }, Modifier.weight(1f), enabled = recording == null && !busy, height = 24.dp)
 			Text("FPS", style = typography.caption, color = colors.textMuted)
-			CompactNumberSpinner(fps.toDouble(), { fps = it.toInt().coerceIn(1, 120) }, min = 1.0, max = 120.0, step = 1.0,
-				decimals = 0, enabled = recording == null && !busy, modifier = Modifier.width(64.dp), height = 24.dp)
+			FpsSpinnerField(fps, enabled = recording == null && !busy, modifier = Modifier.width(64.dp)) { fps = it }
 		}
 
 		Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
@@ -455,9 +510,7 @@ private fun ControllerRecorderDialog(
 			}
 		}
 
-		if (errorText != null) {
-			Text(errorText.orEmpty(), style = typography.caption, color = colors.error)
-		}
+		DialogErrorText(errorText)
 	}
 }
 
@@ -492,18 +545,15 @@ private fun ControllerAxisTargetSection(
 						enabled = enabled, size = 18.dp) { IconClose(modifier = Modifier.size(10.dp), tint = colors.textMuted) }
 				}
 				Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-					Text("-", style = typography.caption, color = colors.textMuted)
-					CompactNumberSpinner(target.negative.toDouble(), { v ->
-						onUpdate(targets.mapIndexed { i, old -> if (i == idx) old.copy(negative = v.toFloat()) else old })
-					}, min = min, max = max, step = 1.0, decimals = 1, enabled = enabled, modifier = Modifier.weight(1f), height = 20.dp)
-					Text("0", style = typography.caption, color = colors.textMuted)
-					CompactNumberSpinner(target.center.toDouble(), { v ->
-						onUpdate(targets.mapIndexed { i, old -> if (i == idx) old.copy(center = v.toFloat()) else old })
-					}, min = min, max = max, step = 1.0, decimals = 1, enabled = enabled, modifier = Modifier.weight(1f), height = 20.dp)
-					Text("+", style = typography.caption, color = colors.textMuted)
-					CompactNumberSpinner(target.positive.toDouble(), { v ->
-						onUpdate(targets.mapIndexed { i, old -> if (i == idx) old.copy(positive = v.toFloat()) else old })
-					}, min = min, max = max, step = 1.0, decimals = 1, enabled = enabled, modifier = Modifier.weight(1f), height = 20.dp)
+					AxisBoundSpinner("-", target.negative, min, max, enabled) { v ->
+						onUpdate(targets.mapIndexed { i, old -> if (i == idx) old.copy(negative = v) else old })
+					}
+					AxisBoundSpinner("0", target.center, min, max, enabled) { v ->
+						onUpdate(targets.mapIndexed { i, old -> if (i == idx) old.copy(center = v) else old })
+					}
+					AxisBoundSpinner("+", target.positive, min, max, enabled) { v ->
+						onUpdate(targets.mapIndexed { i, old -> if (i == idx) old.copy(positive = v) else old })
+					}
 				}
 			}
 		}
@@ -566,11 +616,10 @@ private fun ApplyTemplateDialog(
 			)
 		},
 	) {
-		Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-			Text(tr("animation.controller.clipName"), style = typography.caption, color = colors.textMuted)
+		CompactFormRow(label = tr("animation.controller.clipName"), labelWidth = 64.dp, labelAlign = TextAlign.Start, spacing = 8.dp) {
 			CompactTextField(clipName, { clipName = it }, Modifier.weight(1f), enabled = !busy, height = 24.dp)
 		}
-		Text(tr("animation.template.mappingHint"), style = typography.caption, color = colors.textMuted)
+		CompactFieldHint(tr("animation.template.mappingHint"))
 		for (sourceId in template.parameterIds.sorted()) {
 			val selected = mappings[sourceId]
 			Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -589,7 +638,7 @@ private fun ApplyTemplateDialog(
 				)
 			}
 		}
-		if (errorText != null) Text(errorText.orEmpty(), style = typography.caption, color = colors.error)
+		DialogErrorText(errorText)
 	}
 }
 
@@ -599,8 +648,6 @@ private fun BakePhysicsDialog(
 	source: io.github.psd2live.algorithms.motion.MotionClip,
 	onDismiss: () -> Unit,
 ) {
-	val colors = LocalToolColors.current
-	val typography = LocalToolTypography.current
 	var fps by remember { mutableStateOf(60) }
 	var tailSeconds by remember { mutableStateOf(0.5f) }
 	var errorText by remember { mutableStateOf<String?>(null) }
@@ -635,18 +682,17 @@ private fun BakePhysicsDialog(
 			)
 		},
 	) {
-		Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-			Text("FPS", style = typography.caption, color = colors.textMuted, modifier = Modifier.weight(1f))
-			CompactNumberSpinner(fps.toDouble(), { fps = it.toInt().coerceIn(1, 120) }, min = 1.0, max = 120.0,
-				step = 1.0, decimals = 0, enabled = !busy, modifier = Modifier.width(88.dp), height = 24.dp)
+		CompactFormRow(label = "FPS", labelWidth = 120.dp, labelAlign = TextAlign.Start, spacing = 8.dp) {
+			Spacer(Modifier.weight(1f))
+			FpsSpinnerField(fps, enabled = !busy, modifier = Modifier.width(88.dp)) { fps = it }
 		}
-		Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-			Text(tr("animation.bakePhysics.tail"), style = typography.caption, color = colors.textMuted, modifier = Modifier.weight(1f))
+		CompactFormRow(label = tr("animation.bakePhysics.tail"), labelWidth = 120.dp, labelAlign = TextAlign.Start, spacing = 8.dp) {
+			Spacer(Modifier.weight(1f))
 			CompactNumberSpinner(tailSeconds.toDouble(), { tailSeconds = it.toFloat().coerceIn(0f, 30f) },
 				min = 0.0, max = 30.0, step = 0.25, decimals = 2, unit = "s", enabled = !busy, modifier = Modifier.width(88.dp), height = 24.dp)
 		}
-		Text(tr("animation.bakePhysics.hint"), style = typography.caption, color = colors.textMuted)
-		if (errorText != null) Text(errorText.orEmpty(), style = typography.caption, color = colors.error)
+		CompactFieldHint(tr("animation.bakePhysics.hint"))
+		DialogErrorText(errorText)
 	}
 }
 
@@ -713,27 +759,25 @@ private fun BakeLipSyncDialog(
 				NativeFilePicker.chooseAudioWavFile()?.let { wavPath = it; errorText = null }
 			}, height = 24.dp)
 		}
-		Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-			Text(tr("animation.lipSync.parameter"), style = typography.caption, color = colors.textMuted, modifier = Modifier.width(84.dp))
-			CompactDropdown(
-				items = eligible.map { it.id.raw },
-				selectedItem = parameterId,
-				onItemSelected = { parameterId = it },
-				itemLabel = { id -> "${paramById[id]?.name ?: id} ($id)" },
-				enabled = !busy && eligible.isNotEmpty(),
-				modifier = Modifier.weight(1f),
-				height = 24.dp,
-			)
-		}
+		CompactDropdownRow<String?>(
+			label = tr("animation.lipSync.parameter"),
+			options = eligible.map { it.id.raw },
+			selected = parameterId,
+			onSelected = { parameterId = it },
+			itemLabel = { id -> if (id != null) "${paramById[id]?.name ?: id} ($id)" else "" },
+			labelWidth = 84.dp,
+			labelAlign = TextAlign.Start,
+			enabled = !busy && eligible.isNotEmpty(),
+			height = 24.dp,
+		)
 		Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
 			Text("FPS", style = typography.caption, color = colors.textMuted)
-			CompactNumberSpinner(fps.toDouble(), { fps = it.toInt().coerceIn(1, 120) }, min = 1.0, max = 120.0,
-				step = 1.0, decimals = 0, enabled = !busy, modifier = Modifier.weight(1f), height = 24.dp)
+			FpsSpinnerField(fps, enabled = !busy, modifier = Modifier.weight(1f)) { fps = it }
 			Text(tr("animation.lipSync.gain"), style = typography.caption, color = colors.textMuted)
 			CompactNumberSpinner(gain.toDouble(), { gain = it.toFloat().coerceIn(0.1f, 50f) }, min = 0.1, max = 50.0,
 				step = 0.5, decimals = 1, enabled = !busy, modifier = Modifier.weight(1f), height = 24.dp)
 		}
-		if (errorText != null) Text(errorText.orEmpty(), style = typography.caption, color = colors.error)
+		DialogErrorText(errorText)
 	}
 }
 

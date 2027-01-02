@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -26,8 +25,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -37,7 +34,9 @@ import androidx.compose.ui.window.PopupProperties
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.rig.model.ColorRgb
 import io.github.psd2live.ui.components.ColorPickerPopupContent
-import io.github.psd2live.ui.components.CompactSlider
+import io.github.psd2live.ui.components.CompactDraftSliderRow
+import io.github.psd2live.ui.components.CompactFieldHint
+import io.github.psd2live.ui.components.CompactFormRow
 import io.github.psd2live.ui.components.CompactTextField
 import io.github.psd2live.ui.components.GridIcon
 import io.github.psd2live.ui.components.IconReset
@@ -88,22 +87,12 @@ internal fun InspectorFormRow(
     labelWidth: Dp = 88.dp,
     content: @Composable () -> Unit,
 ) {
-    val colors = LocalToolColors.current
-    val typography = LocalToolTypography.current
-
-    Row(
-        modifier = modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
+    CompactFormRow(
+        label = label,
+        modifier = modifier,
+        labelWidth = labelWidth,
+        spacing = 8.dp,
     ) {
-        Text(
-            text = label,
-            style = typography.caption.copy(fontSize = 11.sp),
-            color = colors.textPrimary,
-            textAlign = TextAlign.End,
-            modifier = Modifier.width(labelWidth).padding(end = 8.dp),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
         Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
             content()
         }
@@ -113,13 +102,7 @@ internal fun InspectorFormRow(
 /** A line of explanation under inspector rows, in the caption style; [warning] marks something to act on. */
 @Composable
 internal fun InspectorHint(text: String, modifier: Modifier = Modifier, warning: Boolean = false) {
-    val colors = LocalToolColors.current
-    Text(
-        text = text,
-        style = LocalToolTypography.current.caption,
-        color = if (warning) colors.warning else colors.textMuted,
-        modifier = modifier.padding(start = 4.dp),
-    )
+    CompactFieldHint(text = text, modifier = modifier, warning = warning)
 }
 
 /** Color row with rectangular swatch popup picker, hex text field, and reset button. */
@@ -294,38 +277,24 @@ internal fun InspectorOpacityRow(
     val draft by viewModel.referenceOpacityDraft.collectAsState()
     val opacity = draft?.takeIf { it.target == reference }?.opacity ?: value
     val token = "$kind.opacity.$id"
-    InspectorFormRow(label = tr("inspector.opacity")) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            CompactSlider(
-                value = opacity,
-                onValueChange = { next ->
-                    if (reference != null) viewModel.previewReferenceOpacity(reference, next)
-                    else viewModel.applyRigStaticLive(token, kind, id, "opacity" to JsonPrimitive(next))
-                },
-                onValueChangeFinished = {
-                    if (reference != null) {
-                        viewModel.commitReferenceOpacity(
-                            reference,
-                            viewModel.referenceOpacityDraft.value?.takeIf { it.target == reference }?.opacity ?: opacity,
-                        )
-                    } else {
-                        viewModel.endEditorField(token)
-                    }
-                },
-                modifier = Modifier.weight(1f),
-                height = 23.dp,
-            )
-            Text(
-                text = "${(opacity * 100f).roundToInt()}%",
-                color = LocalToolColors.current.textPrimary,
-                style = LocalToolTypography.current.monoSmall,
-                textAlign = TextAlign.End,
-                modifier = Modifier.width(36.dp),
-            )
-        }
-    }
+    CompactDraftSliderRow(
+        label = tr("inspector.opacity"),
+        value = opacity,
+        range = 0f..1f,
+        onDraftChange = { next ->
+            if (reference != null) viewModel.previewReferenceOpacity(reference, next)
+            else viewModel.applyRigStaticLive(token, kind, id, "opacity" to JsonPrimitive(next))
+        },
+        onCommit = {
+            if (reference != null) {
+                viewModel.commitReferenceOpacity(
+                    reference,
+                    viewModel.referenceOpacityDraft.value?.takeIf { it.target == reference }?.opacity ?: opacity,
+                )
+            } else {
+                viewModel.endEditorField(token)
+            }
+        },
+        valueFormat = { "${(it * 100f).roundToInt()}%" },
+    )
 }

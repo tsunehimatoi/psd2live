@@ -57,6 +57,7 @@ import io.github.psd2live.document.SemanticTag
 import io.github.psd2live.document.Side
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.components.CompactCategorizedSelect
+import io.github.psd2live.ui.components.CompactFormRow
 import io.github.psd2live.ui.components.CompactIconButton
 import io.github.psd2live.ui.components.Divider
 import io.github.psd2live.ui.components.IconChevron
@@ -144,21 +145,11 @@ internal fun BindingListRegion(
                                 ) { _, finding ->
                                     val isMissing = finding.kind == PsdGuideBindings.Kind.MISSING || finding.layers.isEmpty()
                                     val selected = !isMissing && state.bindingFocus == finding.layers
-                                    val badgeColor = when (finding.kind) {
-                                        PsdGuideBindings.Kind.MISSING -> colors.error
-                                        PsdGuideBindings.Kind.SIDE,
-                                        PsdGuideBindings.Kind.CONFLICT,
-                                        PsdGuideBindings.Kind.DUPLICATE,
-                                        -> colors.warning
-                                        PsdGuideBindings.Kind.UNKNOWN -> colors.textMuted
-                                    }
+                                    val badgeColor = findingKindColor(finding.kind)
                                     val badgeBg = when (finding.kind) {
                                         PsdGuideBindings.Kind.MISSING -> colors.errorContainer
-                                        PsdGuideBindings.Kind.SIDE,
-                                        PsdGuideBindings.Kind.CONFLICT,
-                                        PsdGuideBindings.Kind.DUPLICATE,
-                                        -> colors.warning.copy(alpha = 0.14f)
                                         PsdGuideBindings.Kind.UNKNOWN -> colors.controlBackground
+                                        else -> colors.warning.copy(alpha = 0.14f)
                                     }
                                     val title = if (isMissing) {
                                         partLabel(finding.tag)
@@ -517,23 +508,14 @@ internal fun BindingSelectionInspector(
                 }
 
                 if (findingForLayer != null) {
-                    val reason = tr("psdGuide.binding.${findingForLayer.kind.name.lowercase()}", partLabel(findingForLayer.tag))
-                    val reasonColor = when (findingForLayer.kind) {
-                        PsdGuideBindings.Kind.SIDE,
-                        PsdGuideBindings.Kind.CONFLICT,
-                        PsdGuideBindings.Kind.DUPLICATE,
-                        -> colors.warning
-                        PsdGuideBindings.Kind.MISSING -> colors.error
-                        PsdGuideBindings.Kind.UNKNOWN -> colors.textMuted
-                    }
                     Text(
-                        text = reason,
+                        text = tr("psdGuide.binding.${findingForLayer.kind.name.lowercase()}", partLabel(findingForLayer.tag)),
                         style = typography.caption,
-                        color = reasonColor,
+                        color = findingKindColor(findingForLayer.kind),
                     )
                 }
 
-                InspectorFormRow(tr("psdGuide.binding.part"), labelWidth = 72.dp) {
+                CompactFormRow(tr("psdGuide.binding.part"), labelWidth = 72.dp, spacing = 8.dp) {
                     CompactCategorizedSelect(
                         columns = semanticTagMenuColumns(),
                         selected = value.tag,
@@ -547,7 +529,7 @@ internal fun BindingSelectionInspector(
                     )
                 }
 
-                InspectorFormRow(tr("psdGuide.binding.sideLabel"), labelWidth = 72.dp) {
+                CompactFormRow(tr("psdGuide.binding.sideLabel"), labelWidth = 72.dp, spacing = 8.dp) {
                     Box(
                         Modifier
                             .fillMaxWidth()
@@ -569,5 +551,18 @@ internal fun BindingSelectionInspector(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun findingKindColor(kind: PsdGuideBindings.Kind): Color {
+    val colors = LocalToolColors.current
+    return when (kind) {
+        PsdGuideBindings.Kind.MISSING -> colors.error
+        PsdGuideBindings.Kind.SIDE,
+        PsdGuideBindings.Kind.CONFLICT,
+        PsdGuideBindings.Kind.DUPLICATE,
+        -> colors.warning
+        PsdGuideBindings.Kind.UNKNOWN -> colors.textMuted
     }
 }

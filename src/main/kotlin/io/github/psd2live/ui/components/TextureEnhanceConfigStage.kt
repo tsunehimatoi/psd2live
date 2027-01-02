@@ -30,6 +30,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -242,15 +243,15 @@ private fun ScopeAndRuleSection(
 		}
 
 		// Preset dropdown
-		EnhanceFieldRow(label = tr("enhance.rules.presetLabel"), labelWidth = 68.dp) {
-			CompactDropdown(
-				items = EnhanceRulePreset.entries,
-				selectedItem = ui.ruleConfig.preset,
-				onItemSelected = { controller.setRulePreset(it) },
-				itemLabel = { tr(presetLabelKey(it)) },
-				modifier = Modifier.weight(1f),
-			)
-		}
+		CompactDropdownRow(
+			label = tr("enhance.rules.presetLabel"),
+			options = EnhanceRulePreset.entries,
+			selected = ui.ruleConfig.preset,
+			onSelected = { controller.setRulePreset(it) },
+			itemLabel = { tr(presetLabelKey(it)) },
+			labelWidth = 68.dp,
+			labelAlign = TextAlign.Start,
+		)
 
 		// Custom threshold controls when CUSTOM_RULES selected
 		if (ui.ruleConfig.preset == EnhanceRulePreset.CUSTOM_RULES) {

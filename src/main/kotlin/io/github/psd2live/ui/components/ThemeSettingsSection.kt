@@ -34,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -245,8 +246,6 @@ private fun CustomThemeEditor(
 	onDuplicate: () -> Unit,
 	onDelete: () -> Unit,
 ) {
-	val colors = LocalToolColors.current
-	val typography = LocalToolTypography.current
 	val resolved = theme.resolve()
 	var name by remember(theme.id) { mutableStateOf(theme.name) }
 	val commitName = {
@@ -314,26 +313,18 @@ private fun ThemeTokenRow(
 	modifier: Modifier = Modifier,
 ) {
 	val colors = LocalToolColors.current
-	val typography = LocalToolTypography.current
 	var hex by remember(color) { mutableStateOf(ThemeCodec.formatColor(color)) }
 	val commitHex = {
 		val parsed = ThemeCodec.parseColor(hex)
 		if (parsed == null) hex = ThemeCodec.formatColor(color) else if (parsed != color) onColor(parsed)
 	}
 
-	Row(
+	CompactFormRow(
+		label = tr(token.labelKey),
 		modifier = modifier.height(24.dp),
-		horizontalArrangement = Arrangement.spacedBy(6.dp),
-		verticalAlignment = Alignment.CenterVertically,
+		labelWidth = 112.dp,
+		labelAlign = TextAlign.Start,
 	) {
-		Text(
-			text = tr(token.labelKey),
-			style = typography.body.copy(fontSize = 11.5.sp, fontWeight = if (overridden) FontWeight.Medium else FontWeight.Normal),
-			color = if (overridden) colors.textPrimary else colors.textMuted,
-			maxLines = 1,
-			overflow = TextOverflow.Ellipsis,
-			modifier = Modifier.weight(1f),
-		)
 		PaintColorChip(
 			color = color.copy(alpha = 1f),
 			onColorChanged = { onColor(it.copy(alpha = color.alpha)) },
@@ -347,7 +338,7 @@ private fun ThemeTokenRow(
 			onFocusLost = commitHex,
 			isMono = true,
 			height = 22.dp,
-			modifier = Modifier.width(86.dp),
+			modifier = Modifier.weight(1f),
 		)
 		Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
 			if (overridden) {

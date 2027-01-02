@@ -4,6 +4,7 @@
  */
 package io.github.psd2live.ui.views
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -37,6 +38,8 @@ import io.github.psd2live.document.MeshUnits
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.components.CompactButton
 import io.github.psd2live.ui.components.CompactCheckbox
+import io.github.psd2live.ui.components.CompactFieldHint
+import io.github.psd2live.ui.components.CompactFormRow
 import io.github.psd2live.ui.components.CompactNumberSpinner
 import io.github.psd2live.ui.components.Text
 import io.github.psd2live.ui.state.PsdGuideState
@@ -186,98 +189,52 @@ private fun GlobalMeshGuideEditor(
             }
         }
 
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .verticalScroll(scroll)
-                    .padding(end = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                MeshSettingsFields(
-                    settings = draft.mesh,
-                    onChange = { draft = draft.copy(mesh = it) },
-                    enabled = !state.saving,
-                    showHints = showHints,
-                    onGestureStart = { dragging = true },
-                    onGestureEnd = { dragging = false },
-                    advancedExtra = {
-                        MeshFormRow(label = tr("settings.alphaThreshold")) {
-                            CompactNumberSpinner(
-                                value = draft.alphaThreshold.toDouble(),
-                                onValueChange = { draft = draft.copy(alphaThreshold = it.toInt().coerceIn(0, 255)) },
-                                min = 0.0,
-                                max = 255.0,
-                                step = 1.0,
-                                decimals = 0,
-                                unit = tr("settings.unit.byte"),
-                                enabled = !state.saving,
-                                modifier = Modifier.weight(1f),
-                                height = 22.dp,
-                            )
-                        }
-                        if (showHints) {
-                            Text(
-                                tr("mesh.settings.alphaThresholdHint"),
-                                style = typography.caption.copy(fontSize = 9.sp),
-                                color = colors.textMuted,
-                            )
-                        }
-                        CompactCheckbox(
-                            checked = draft.alphaCoverage,
-                            onCheckedChange = { draft = draft.copy(alphaCoverage = it) },
-                            label = tr("mesh.settings.alphaCoverage"),
-                            enabled = !state.saving,
+        MeshSettingsScrollBox(scroll = scroll, modifier = Modifier.weight(1f).fillMaxWidth()) {
+            MeshSettingsFields(
+                settings = draft.mesh,
+                onChange = { draft = draft.copy(mesh = it) },
+                enabled = !state.saving,
+                showHints = showHints,
+                onGestureStart = { dragging = true },
+                onGestureEnd = { dragging = false },
+                advancedExtra = {
+                    MeshAlphaFields(
+                        alphaThreshold = draft.alphaThreshold,
+                        onAlphaThresholdChange = { draft = draft.copy(alphaThreshold = it) },
+                        alphaCoverage = draft.alphaCoverage,
+                        onAlphaCoverageChange = { draft = draft.copy(alphaCoverage = it) },
+                        enabled = !state.saving,
+                        showHints = showHints,
+                    )
+                    Text(
+                        tr("mesh.settings.unitsGroup"),
+                        style = typography.caption.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Bold),
+                        color = colors.textMuted,
+                    )
+                    CompactCheckbox(
+                        checked = draft.units == MeshUnits.DOCUMENT,
+                        onCheckedChange = { draft = draft.copy(units = if (it) MeshUnits.DOCUMENT else MeshUnits.PIXELS) },
+                        label = tr("mesh.settings.unitsDocument"),
+                        enabled = !state.saving,
+                    )
+                    if (showHints || draft.units == MeshUnits.DOCUMENT) {
+                        val scale = MeshResolution.unitScale(draft.units, artSource.widthPx, artSource.heightPx)
+                        CompactFieldHint(
+                            if (showHints) tr("mesh.settings.unitsHint", MeshResolution.REFERENCE_SIDE.toString())
+                            else tr("mesh.settings.unitsScale", String.format(Locale.ROOT, "%.2f", scale)),
                         )
-                        if (showHints) {
-                            Text(
-                                tr("mesh.settings.alphaCoverageHint"),
-                                style = typography.caption.copy(fontSize = 9.sp),
-                                color = colors.textMuted,
-                            )
-                        }
-                        Text(
-                            tr("mesh.settings.unitsGroup"),
-                            style = typography.caption.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Bold),
-                            color = colors.textMuted,
-                        )
-                        CompactCheckbox(
-                            checked = draft.units == MeshUnits.DOCUMENT,
-                            onCheckedChange = { draft = draft.copy(units = if (it) MeshUnits.DOCUMENT else MeshUnits.PIXELS) },
-                            label = tr("mesh.settings.unitsDocument"),
-                            enabled = !state.saving,
-                        )
-                        if (showHints || draft.units == MeshUnits.DOCUMENT) {
-                            val scale = MeshResolution.unitScale(draft.units, artSource.widthPx, artSource.heightPx)
-                            Text(
-                                if (showHints) tr("mesh.settings.unitsHint", MeshResolution.REFERENCE_SIDE.toString())
-                                else tr("mesh.settings.unitsScale", String.format(Locale.ROOT, "%.2f", scale)),
-                                style = typography.caption.copy(fontSize = 9.sp),
-                                color = colors.textMuted,
-                            )
-                        }
-                        CompactCheckbox(
-                            checked = draft.trace == MeshTrace.TEXTURE,
-                            onCheckedChange = { draft = draft.copy(trace = if (it) MeshTrace.TEXTURE else MeshTrace.CANVAS) },
-                            label = tr("mesh.settings.traceTexture"),
-                            enabled = !state.saving,
-                        )
-                        if (showHints) {
-                            Text(
-                                tr("mesh.settings.traceHint", MeshResolution.MAX_DETAIL.toInt().toString()),
-                                style = typography.caption.copy(fontSize = 9.sp),
-                                color = colors.textMuted,
-                            )
-                        }
-                    },
-                )
-            }
-            if (scroll.canScrollForward || scroll.canScrollBackward) {
-                VerticalScrollbar(
-                    adapter = rememberScrollbarAdapter(scroll),
-                    modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(6.dp),
-                )
-            }
+                    }
+                    CompactCheckbox(
+                        checked = draft.trace == MeshTrace.TEXTURE,
+                        onCheckedChange = { draft = draft.copy(trace = if (it) MeshTrace.TEXTURE else MeshTrace.CANVAS) },
+                        label = tr("mesh.settings.traceTexture"),
+                        enabled = !state.saving,
+                    )
+                    if (showHints) {
+                        CompactFieldHint(tr("mesh.settings.traceHint", MeshResolution.MAX_DETAIL.toInt().toString()))
+                    }
+                },
+            )
         }
     }
 }
@@ -341,72 +298,93 @@ private fun SelectedLayerMeshGuideForm(
             }
         }
         if (uncovered != null && uncovered >= 0.005f) {
-            Text(
+            CompactFieldHint(
                 text = tr("mesh.settings.uncovered", String.format(Locale.ROOT, "%.0f", uncovered * 100f)),
-                style = typography.caption.copy(fontSize = 9.sp),
-                color = colors.warning,
+                warning = true,
             )
         }
 
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .verticalScroll(scroll)
-                    .padding(end = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                MeshSettingsFields(
-                    settings = draft,
-                    onChange = { draft = it },
-                    enabled = !state.saving,
-                    showHints = showHints,
-                    onGestureStart = { dragging = true },
-                    onGestureEnd = { dragging = false },
-                    advancedExtra = {
-                        MeshFormRow(label = tr("settings.alphaThreshold")) {
-                            CompactNumberSpinner(
-                                value = (draft.alphaThreshold ?: global.alphaThreshold).toDouble(),
-                                onValueChange = { draft = draft.copy(alphaThreshold = it.toInt().coerceIn(0, 255)) },
-                                min = 0.0,
-                                max = 255.0,
-                                step = 1.0,
-                                decimals = 0,
-                                unit = tr("settings.unit.byte"),
-                                enabled = !state.saving,
-                                modifier = Modifier.weight(1f),
-                                height = 22.dp,
-                            )
-                        }
-                        if (showHints) {
-                            Text(
-                                tr("mesh.settings.alphaThresholdHint"),
-                                style = typography.caption.copy(fontSize = 9.sp),
-                                color = colors.textMuted,
-                            )
-                        }
-                        CompactCheckbox(
-                            checked = draft.alphaCoverage ?: global.alphaCoverage,
-                            onCheckedChange = { draft = draft.copy(alphaCoverage = it) },
-                            label = tr("mesh.settings.alphaCoverage"),
-                            enabled = !state.saving,
-                        )
-                        if (showHints) {
-                            Text(
-                                tr("mesh.settings.alphaCoverageHint"),
-                                style = typography.caption.copy(fontSize = 9.sp),
-                                color = colors.textMuted,
-                            )
-                        }
-                    },
-                )
-            }
-            if (scroll.canScrollForward || scroll.canScrollBackward) {
-                VerticalScrollbar(
-                    adapter = rememberScrollbarAdapter(scroll),
-                    modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(6.dp),
-                )
-            }
+        MeshSettingsScrollBox(scroll = scroll, modifier = Modifier.weight(1f).fillMaxWidth()) {
+            MeshSettingsFields(
+                settings = draft,
+                onChange = { draft = it },
+                enabled = !state.saving,
+                showHints = showHints,
+                onGestureStart = { dragging = true },
+                onGestureEnd = { dragging = false },
+                advancedExtra = {
+                    MeshAlphaFields(
+                        alphaThreshold = draft.alphaThreshold ?: global.alphaThreshold,
+                        onAlphaThresholdChange = { draft = draft.copy(alphaThreshold = it) },
+                        alphaCoverage = draft.alphaCoverage ?: global.alphaCoverage,
+                        onAlphaCoverageChange = { draft = draft.copy(alphaCoverage = it) },
+                        enabled = !state.saving,
+                        showHints = showHints,
+                    )
+                },
+            )
         }
+    }
+}
+
+@Composable
+private fun MeshSettingsScrollBox(
+    scroll: ScrollState,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    Box(modifier) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(scroll)
+                .padding(end = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            content()
+        }
+        if (scroll.canScrollForward || scroll.canScrollBackward) {
+            VerticalScrollbar(
+                adapter = rememberScrollbarAdapter(scroll),
+                modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(6.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun MeshAlphaFields(
+    alphaThreshold: Int,
+    onAlphaThresholdChange: (Int) -> Unit,
+    alphaCoverage: Boolean,
+    onAlphaCoverageChange: (Boolean) -> Unit,
+    enabled: Boolean,
+    showHints: Boolean,
+) {
+    CompactFormRow(label = tr("settings.alphaThreshold"), labelWidth = 76.dp, spacing = 5.dp) {
+        CompactNumberSpinner(
+            value = alphaThreshold.toDouble(),
+            onValueChange = { onAlphaThresholdChange(it.toInt().coerceIn(0, 255)) },
+            min = 0.0,
+            max = 255.0,
+            step = 1.0,
+            decimals = 0,
+            unit = tr("settings.unit.byte"),
+            enabled = enabled,
+            modifier = Modifier.weight(1f),
+            height = 22.dp,
+        )
+    }
+    if (showHints) {
+        CompactFieldHint(tr("mesh.settings.alphaThresholdHint"))
+    }
+    CompactCheckbox(
+        checked = alphaCoverage,
+        onCheckedChange = onAlphaCoverageChange,
+        label = tr("mesh.settings.alphaCoverage"),
+        enabled = enabled,
+    )
+    if (showHints) {
+        CompactFieldHint(tr("mesh.settings.alphaCoverageHint"))
     }
 }

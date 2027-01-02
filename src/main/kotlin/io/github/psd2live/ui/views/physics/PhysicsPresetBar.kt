@@ -3,9 +3,7 @@
  */
 package io.github.psd2live.ui.views.physics
 
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
 import io.github.psd2live.ui.components.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -13,8 +11,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.psd2live.core.PhysicsPresets
@@ -23,6 +21,7 @@ import io.github.psd2live.application.WorkspacePhysicsPresetEntry
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.components.CompactButton
 import io.github.psd2live.ui.components.CompactDropdown
+import io.github.psd2live.ui.components.CompactFormRow
 import io.github.psd2live.ui.components.CompactIconButton
 import io.github.psd2live.ui.components.CompactTextField
 import io.github.psd2live.ui.views.tooloptions.DropdownMenuPopup
@@ -73,8 +72,7 @@ internal fun PhysicsPresetBar(kind: PhysicsPresets.Kind, groupId: String, settin
 		}
 	}
 
-	Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-		FieldLabel(tr("physics.preset"))
+	CompactFormRow(label = tr("physics.preset"), labelWidth = 64.dp, labelAlign = TextAlign.Start, spacing = 4.dp) {
 		if (naming != null) {
 			CompactTextField(draft, { draft = it }, modifier = Modifier.weight(1f), height = 20.dp, selectAllOnFocus = true,
 				placeholder = tr("physics.preset.namePlaceholder"), onCommit = ::commit, onFocusLost = { if (naming != null) commit() })

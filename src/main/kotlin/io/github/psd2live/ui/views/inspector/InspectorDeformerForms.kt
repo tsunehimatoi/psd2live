@@ -53,9 +53,10 @@ import io.github.psd2live.ui.components.AppMenuItem
 import io.github.psd2live.ui.components.CategorizedMenuGrid
 import io.github.psd2live.ui.components.CompactButton
 import io.github.psd2live.ui.components.CompactCheckbox
-import io.github.psd2live.ui.components.CompactDropdown
+import io.github.psd2live.ui.components.CompactDropdownRow
 import io.github.psd2live.ui.components.CompactNumberSpinner
 import io.github.psd2live.ui.components.CompactTextField
+import io.github.psd2live.ui.components.CompactToggleRow
 import io.github.psd2live.ui.components.IconChevron
 import io.github.psd2live.ui.components.IconClose
 import io.github.psd2live.ui.components.Text
@@ -118,50 +119,46 @@ private fun InspectorIdentityAndParentRows(
         )
     }
 
-    InspectorFormRow(label = tr("inspector.part")) {
-        val partOptions = listOf("" to tr("inspector.none")) + allParts
-        val selectedItem = partOptions.firstOrNull { it.first == currentPartId } ?: partOptions.first()
-        CompactDropdown(
-            items = partOptions,
-            selectedItem = selectedItem,
-            onItemSelected = { selected ->
-                val nextPart = selected.first.takeIf { it.isNotEmpty() }?.let(::PartId)
-                viewModel.applyRigStructure(
-                    partAction,
-                    kind,
-                    id,
-                    buildJsonObject { put(partField, nextPart?.raw?.let(::JsonPrimitive) ?: JsonNull) },
-                )
-            },
-            itemLabel = { it.second },
-            modifier = Modifier.fillMaxWidth(),
-            height = 23.dp,
-        )
-    }
+    val partOptions = listOf("" to tr("inspector.none")) + allParts
+    val selectedPart = partOptions.firstOrNull { it.first == currentPartId } ?: partOptions.first()
+    CompactDropdownRow(
+        label = tr("inspector.part"),
+        options = partOptions,
+        selected = selectedPart,
+        onSelected = { selected ->
+            val nextPart = selected.first.takeIf { it.isNotEmpty() }?.let(::PartId)
+            viewModel.applyRigStructure(
+                partAction,
+                kind,
+                id,
+                buildJsonObject { put(partField, nextPart?.raw?.let(::JsonPrimitive) ?: JsonNull) },
+            )
+        },
+        itemLabel = { it.second },
+        height = 23.dp,
+    )
 
-    InspectorFormRow(label = tr("inspector.deformer")) {
-        val deformerOptions = listOf("" to tr("inspector.none")) + allDeformers.filter { it.first != id }
-        val selectedItem = deformerOptions.firstOrNull { it.first == currentParentDeformerId } ?: deformerOptions.first()
-        CompactDropdown(
-            items = deformerOptions,
-            selectedItem = selectedItem,
-            onItemSelected = { selected ->
-                val nextParent = selected.first.takeIf { it.isNotEmpty() }?.let(::DeformerId)
-                viewModel.applyRigStructure(
-                    parentAction,
-                    kind,
-                    id,
-                    buildJsonObject {
-                        put("space", JsonPrimitive(parentSpace))
-                        put("parent_id", nextParent?.raw?.let(::JsonPrimitive) ?: JsonNull)
-                    },
-                )
-            },
-            itemLabel = { it.second },
-            modifier = Modifier.fillMaxWidth(),
-            height = 23.dp,
-        )
-    }
+    val deformerOptions = listOf("" to tr("inspector.none")) + allDeformers.filter { it.first != id }
+    val selectedDeformer = deformerOptions.firstOrNull { it.first == currentParentDeformerId } ?: deformerOptions.first()
+    CompactDropdownRow(
+        label = tr("inspector.deformer"),
+        options = deformerOptions,
+        selected = selectedDeformer,
+        onSelected = { selected ->
+            val nextParent = selected.first.takeIf { it.isNotEmpty() }?.let(::DeformerId)
+            viewModel.applyRigStructure(
+                parentAction,
+                kind,
+                id,
+                buildJsonObject {
+                    put("space", JsonPrimitive(parentSpace))
+                    put("parent_id", nextParent?.raw?.let(::JsonPrimitive) ?: JsonNull)
+                },
+            )
+        },
+        itemLabel = { it.second },
+        height = 23.dp,
+    )
 }
 
 /** Shared multiply-color and screen-color rows for drawables and deformers. */
@@ -490,39 +487,35 @@ internal fun ArtMeshInspector(
         )
 
         // Blend Mode
-        InspectorFormRow(label = tr("inspector.blendMode")) {
-            val modeItems = listOf(
-                BlendMode.Normal to tr("inspector.blendMode.normal"),
-                BlendMode.Multiply to tr("inspector.blendMode.multiply"),
-                BlendMode.Additive to tr("inspector.blendMode.additive"),
-            )
-            val currentMode = modeItems.firstOrNull {
-                it.first == drawable.blendMode ||
-                    (drawable.blendMode == BlendMode.MultiplyPremultiplied && it.first == BlendMode.Multiply) ||
-                    (drawable.blendMode == BlendMode.AdditivePremultiplied && it.first == BlendMode.Additive)
-            } ?: modeItems.first()
-
-            CompactDropdown(
-                items = modeItems,
-                selectedItem = currentMode,
-                onItemSelected = { selected ->
-                    viewModel.applyRigStaticNow("mesh", drawable.id.raw, "blend_mode" to JsonPrimitive(selected.first.name))
-                },
-                itemLabel = { it.second },
-                modifier = Modifier.fillMaxWidth(),
-                height = 23.dp,
-            )
-        }
+        val modeItems = listOf(
+            BlendMode.Normal to tr("inspector.blendMode.normal"),
+            BlendMode.Multiply to tr("inspector.blendMode.multiply"),
+            BlendMode.Additive to tr("inspector.blendMode.additive"),
+        )
+        val currentMode = modeItems.firstOrNull {
+            it.first == drawable.blendMode ||
+                (drawable.blendMode == BlendMode.MultiplyPremultiplied && it.first == BlendMode.Multiply) ||
+                (drawable.blendMode == BlendMode.AdditivePremultiplied && it.first == BlendMode.Additive)
+        } ?: modeItems.first()
+        CompactDropdownRow(
+            label = tr("inspector.blendMode"),
+            options = modeItems,
+            selected = currentMode,
+            onSelected = { selected ->
+                viewModel.applyRigStaticNow("mesh", drawable.id.raw, "blend_mode" to JsonPrimitive(selected.first.name))
+            },
+            itemLabel = { it.second },
+            height = 23.dp,
+        )
 
         // Culling
-        InspectorFormRow(label = tr("inspector.culling")) {
-            CompactCheckbox(
-                checked = drawable.culling,
-                onCheckedChange = { culled ->
-                    viewModel.applyRigStaticNow("mesh", drawable.id.raw, "culling" to JsonPrimitive(culled))
-                },
-            )
-        }
+        CompactToggleRow(
+            label = tr("inspector.culling"),
+            checked = drawable.culling,
+            onCheckedChange = { culled ->
+                viewModel.applyRigStaticNow("mesh", drawable.id.raw, "culling" to JsonPrimitive(culled))
+            },
+        )
 
         // User Data
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -707,14 +700,13 @@ internal fun WarpDeformerInspector(
         VertexInfoRows(editor = editor)
 
         // Quad transform (3.2 method)
-        InspectorFormRow(label = tr("inspector.quadTransform")) {
-            CompactCheckbox(
-                checked = warp.isQuadTransform,
-                onCheckedChange = { quad ->
-                    viewModel.applyRigStaticNow("warp", warp.id.raw, "quad" to JsonPrimitive(quad))
-                },
-            )
-        }
+        CompactToggleRow(
+            label = tr("inspector.quadTransform"),
+            checked = warp.isQuadTransform,
+            onCheckedChange = { quad ->
+                viewModel.applyRigStaticNow("warp", warp.id.raw, "quad" to JsonPrimitive(quad))
+            },
+        )
     }
 }
 
