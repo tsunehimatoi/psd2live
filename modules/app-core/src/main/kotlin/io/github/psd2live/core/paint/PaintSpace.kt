@@ -202,6 +202,12 @@ class PaintSpace(
 			PaintSpace(LayerSpace(0f, 0f, width.toFloat(), height.toFloat(), width, height), 0, 0, width, height, raster)
 
 		/**
+		 * The raster grid of [layer] and no more of the canvas than a pixel around it, where a fill can go past the art: for a
+		 * layer that keeps no paint beyond its raster, and so needs no canvas to grow on.
+		 */
+		fun around(layer: SourceLayer): PaintSpace = LayerSpace.of(layer).let { PaintSpace(it, -1, -1, it.rasterWidth + 2, it.rasterHeight + 2) }
+
+		/**
 		 * The space [layer] is painted in on a [canvasWidth] x [canvasHeight] canvas: the canvas itself for a layer
 		 * at one pixel per canvas unit over its integer bounds (or a fully transparent one), else the layer's raster
 		 * grid extended to the canvas edges - with margins shrunk evenly around the layer when that would exceed

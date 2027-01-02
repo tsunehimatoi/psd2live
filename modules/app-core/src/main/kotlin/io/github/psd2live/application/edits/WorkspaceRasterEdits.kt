@@ -107,13 +107,15 @@ object WorkspaceRasterEdits {
         arguments: JsonObject,
         work: WorkspaceRasterWork = WorkspaceRasterWork.Direct,
     ): WorkspaceDocument {
-        val (painting, touched) = document.paintLayerImage(arguments, work)
+        val layerId = arguments.getValue("layer_id").jsonPrimitive.content
+        val art = WorkspaceMeshPaint.target(document, model, layerId)?.let { model.meshArt(layerId) }
+        val (painting, touched) = document.paintLayerImage(arguments, work, art)
         val region = painting.space.layerArea().let { area -> touched?.let { if (area.isEmpty) it else area.union(it) } ?: area }
         return prepare(
             document,
             model,
             WorkspacePaintRaster.capture(
-                arguments.getValue("layer_id").jsonPrimitive.content,
+                layerId,
                 painting.image,
                 painting.space,
                 region,
@@ -219,6 +221,7 @@ object WorkspaceRasterEdits {
         if (request.rect == null) require(request.raster.width == canvasWidth && request.raster.height == canvasHeight) {
             "Paint image dimensions must match the source canvas"
         }
+        WorkspaceMeshPaint.target(document, model, request.layerId)?.let { return WorkspaceMeshPaint.commit(document, model, it, request, work) }
         val id = AssetPaintEngine.sourceLayerFor(model, model.analysis, request.layerId)?.id?.raw
             ?: throw IllegalArgumentException("Paint layer not found: ${request.layerId}")
         val layer = document.source.layers.singleOrNull { it.id.raw == id }

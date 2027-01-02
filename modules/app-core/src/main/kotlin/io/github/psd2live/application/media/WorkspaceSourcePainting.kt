@@ -13,6 +13,7 @@ import io.github.psd2live.core.RasterPaintShape
 import kotlinx.serialization.json.*
 import io.github.psd2live.document.art.LayerBounds
 import io.github.psd2live.document.art.LayerRaster
+import io.github.psd2live.document.art.SourceLayer
 import java.awt.image.BufferedImage
 import kotlin.math.floor
 
@@ -77,20 +78,23 @@ class LayerPaintImage(val space: PaintSpace, val image: BufferedImage)
 const val GENERATED_LIP_PAINT = "Lip outlines are generated from the mouth layer and cannot be painted: change them with " +
     "the settings mouthColor, mouthThickness and mouthShape, or turn mouthOutlineEnabled off and paint the mouth layer"
 
-/** Seeds a paint image of layer [id] in its own raster space ([PaintSpace.of]). */
-fun WorkspaceDocument.layerPaintImage(id: String, checkpoint: () -> Unit = {}): LayerPaintImage {
+/**
+ * Seeds a paint image of layer [id] in its own raster space ([PaintSpace.of]), or when no source layer is called that of
+ * [art], which keeps no paint beyond its raster.
+ */
+fun WorkspaceDocument.layerPaintImage(id: String, checkpoint: () -> Unit = {}, art: SourceLayer? = null): LayerPaintImage {
     checkpoint()
-    val layer = source.layers.singleOrNull { it.id.raw == id }
+    val layer = source.layers.singleOrNull { it.id.raw == id } ?: art
         ?: throw IllegalArgumentException(if (MouthLipLayer.isLipId(id)) GENERATED_LIP_PAINT else "Source layer not found: $id")
-    val space = PaintSpace.of(layer, source.widthPx, source.heightPx)
+    val space = if (layer === art) PaintSpace.around(art) else PaintSpace.of(layer, source.widthPx, source.heightPx)
     return LayerPaintImage(space, space.image(layer, checkpoint))
 }
 
-/** One gesture painted on layer `layer_id`'s pixels in its own raster space, with the area it touched. */
+/** One gesture painted on layer `layer_id`'s pixels, or [art]'s as in [layerPaintImage], in its own raster space, with the area it touched. */
 fun WorkspaceDocument.paintLayerImage(arguments: JsonObject,
-    work: WorkspaceRasterWork = WorkspaceRasterWork.Direct): Pair<LayerPaintImage, java.awt.Rectangle?> {
+    work: WorkspaceRasterWork = WorkspaceRasterWork.Direct, art: SourceLayer? = null): Pair<LayerPaintImage, java.awt.Rectangle?> {
     work.progress(0f, "Preparing source pixels")
-    val painting = layerPaintImage(arguments.getValue("layer_id").jsonPrimitive.content, work::checkpoint)
+    val painting = layerPaintImage(arguments.getValue("layer_id").jsonPrimitive.content, work::checkpoint, art)
     var touched: java.awt.Rectangle? = null
     paintRasterGesture(painting.image, arguments, work, before = { touched = touched?.union(it) ?: java.awt.Rectangle(it) },
         space = painting.space)

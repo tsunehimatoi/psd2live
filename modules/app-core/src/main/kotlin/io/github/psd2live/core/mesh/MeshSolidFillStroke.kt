@@ -55,9 +55,9 @@ object MeshSolidFillStroke {
         canvasWidth: Int,
         canvasHeight: Int,
         checkpoint: () -> Unit = {},
+        space: PaintSpace = PaintSpace.of(layer, canvasWidth, canvasHeight),
     ): PaintedLayer {
         requireNotNull(drawable.mesh) { "Drawable ${drawable.id.raw} has no mesh" }
-        val space = PaintSpace.of(layer, canvasWidth, canvasHeight)
         val image = space.image(layer, checkpoint)
         var dirty: Rectangle? = null
         renderOnImage(

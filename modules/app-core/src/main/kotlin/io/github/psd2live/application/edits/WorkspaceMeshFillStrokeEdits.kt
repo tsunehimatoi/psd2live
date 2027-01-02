@@ -21,7 +21,8 @@ object WorkspaceMeshFillStrokeEdits {
         work: WorkspaceRasterWork = WorkspaceRasterWork.Direct,
     ): WorkspaceDocument {
         val (drawable, layerId) = resolveTarget(model, targetId(request))
-        val layer = document.source.layers.singleOrNull { it.id.raw == layerId }
+        val source = document.source.layers.singleOrNull { it.id.raw == layerId }
+        val layer = source ?: WorkspaceMeshPaint.target(document, model, layerId)?.let { model.meshArt(layerId) }
             ?: throw IllegalArgumentException("Source layer not found: $layerId")
 
         val options = parseOptions(request)
@@ -34,6 +35,7 @@ object WorkspaceMeshFillStrokeEdits {
             canvasWidth = document.source.widthPx,
             canvasHeight = document.source.heightPx,
             checkpoint = work::checkpoint,
+            space = if (source == null) PaintSpace.around(layer) else PaintSpace.of(layer, document.source.widthPx, document.source.heightPx),
         )
 
         work.progress(0.65f, "Committing painted layer pixels")
