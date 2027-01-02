@@ -211,12 +211,11 @@ suspend fun <V> WorkspaceHost<V>.doSaveCapture(
 private fun <V> thumbnailOfCapture(capture: WorkspaceHost.ProjectCapture<V>): ByteArray? = runCatching {
     val model = capture.model
     val source = model.analysis.source
-    val layers = model.rig.layerIdByDrawableId.values.filterTo(mutableSetOf()) { capture.layerVisibility[it] != false }
     WorkspaceViewRenderer.modelComposite(
         model,
         "thumbnail",
         emptyMap(),
-        layers,
+        capture.document.defaultRenderLayers(model),
         emptySet(),
         WorkspaceViewFrame.CanvasRect(Bounds(0f, 0f, source.widthPx.toFloat(), source.heightPx.toFloat())),
         WorkspaceViewBackground.TRANSPARENT,

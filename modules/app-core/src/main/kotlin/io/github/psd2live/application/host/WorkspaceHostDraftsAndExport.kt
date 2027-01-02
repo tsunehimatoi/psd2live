@@ -482,7 +482,7 @@ suspend fun <V> WorkspaceHost<V>.doCaptureProject(
                     captured.auxiliary,
                     baseline = presentation.savedView(captured, ui),
                     model = captured.model,
-                    layerVisibility = captured.document.layerVisibility,
+                    document = captured.document,
                 )
             }
         }
