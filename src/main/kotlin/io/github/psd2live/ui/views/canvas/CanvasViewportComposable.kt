@@ -715,7 +715,11 @@ fun CanvasViewportComposable(
 	// it for every pan step or slider sample re-requests a frame out of pace and makes a drag stutter.
 	val parameterScrubActive = viewModel.parameterScrubActive
 	val continuousPump = canvasState.animationEnabled || physicsLive || parameterScrubActive
-	val pausedPoseKey = if (continuousPump) Unit else if (layoutMotionPose) canvasState.previewParameterValues else canvasState.parameterValues
+	val pausedPoseKey = if (continuousPump) Unit else Triple(
+		if (layoutMotionPose) canvasState.previewParameterValues else canvasState.parameterValues,
+		canvasState.layerVisibility,
+		canvasState.deformerVisibility,
+	)
 	// The preview's own cap paces the pump, by default none: every display refresh asks for a frame. Physics
 	// steps at the project's rate whatever this is, interpolating between its steps.
 	val pumpInterval = frameIntervalNanos(previewFrameRate)
@@ -806,18 +810,23 @@ fun CanvasViewportComposable(
 					var lastPose = viewModel.state.value.previewPanelState().parameterValues
 					var lastCameraVersion = camera.version
 					var lastScrubVersion = viewModel.parameterScrubVersion
+					var lastHiddenDrawables = viewModel.state.value.forCanvas(canvasId).nativePreviewVisibility.hiddenDrawableIds
 					while (isActive) {
 						// p2lrt's advanced mode simulates on its own clock: it never reports rest, so it keeps rendering.
 						while (isActive && !runtimeSimulates && !viewModel.parameterScrubActive && System.nanoTime() - started > PAUSED_PHYSICS_WARMUP_NANOS && viewModel.previewSettled &&
 							System.nanoTime() - lastPointerActivityNanos.get() > PAUSED_TRACKING_SETTLE_NANOS) {
-							val pose = viewModel.state.value.previewPanelState().parameterValues
+							val snap = viewModel.state.value
+							val pose = snap.previewPanelState().parameterValues
 							if (pose != lastPose) { lastPose = pose; break }
 							if (camera.version != lastCameraVersion) { lastCameraVersion = camera.version; break }
 							if (viewModel.parameterScrubVersion != lastScrubVersion) { lastScrubVersion = viewModel.parameterScrubVersion; break }
+							val hiddenNow = snap.forCanvas(canvasId).nativePreviewVisibility.hiddenDrawableIds
+							if (hiddenNow != lastHiddenDrawables) { lastHiddenDrawables = hiddenNow; break }
 							delay(PAUSED_PHYSICS_POLL_MILLIS)
 						}
 						lastCameraVersion = camera.version
 						lastScrubVersion = viewModel.parameterScrubVersion
+						lastHiddenDrawables = viewModel.state.value.forCanvas(canvasId).nativePreviewVisibility.hiddenDrawableIds
 						val frameNanos = frame()
 						if (!pacer.due(frameNanos)) continue
 						requestFrame(0f, frameNanos)

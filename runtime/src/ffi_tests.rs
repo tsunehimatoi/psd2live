@@ -1871,3 +1871,50 @@ fn gpu_target_gl_framebuffer_and_disabled_backend_stubs_preserve_abi() {
         }
     }
 }
+
+#[test]
+fn a_mesh_host_opacity_override_hides_and_restores_without_deactivating_clip_masks() {
+    let mut r = triangle(None);
+    r.meshes[0].id = "mask".into();
+    r.meshes[0].draw_order = 10.0;
+    let mut target = r.meshes[0].clone();
+    target.id = "target".into();
+    target.draw_order = 20.0;
+    target.masked_by = vec![0];
+    r.meshes.push(target);
+    r.render.children = vec![RenderNode::Mesh(0), RenderNode::Mesh(1)];
+
+    unsafe {
+        let h = open(|| Ok(r), ptr::null_mut(), 0);
+        assert!(!h.is_null());
+        assert_eq!(p2l_mesh_host_opacity(ptr::null(), 0), 0.0);
+        assert!(!p2l_set_mesh_opacity(ptr::null_mut(), 0, 0.0));
+        assert_eq!(p2l_mesh_host_opacity(h, 0), 1.0);
+        assert!(p2l_mesh_host_opacity(h, 9).is_nan());
+        assert!(!p2l_set_mesh_opacity(h, 9, 0.0));
+
+        // Hide mask mesh itself: opacity drops to 0 and P2L_MESH_VISIBLE clears, but it is NOT P2L_MESH_INACTIVE.
+        assert!(p2l_set_mesh_opacity(h, 0, 0.0));
+        assert_eq!(p2l_mesh_host_opacity(h, 0), 0.0);
+        p2l_evaluate(h);
+        assert_eq!(p2l_mesh_opacity(h, 0), 0.0);
+        assert_eq!(p2l_mesh_changes(h, 0) & MESH_VISIBLE, 0);
+        assert_eq!(p2l_mesh_changes(h, 0) & MESH_INACTIVE, 0);
+        assert_ne!(p2l_mesh_changes(h, 0) & MESH_VISIBILITY_CHANGED, 0);
+        assert_eq!(p2l_mesh_opacity(h, 1), 1.0);
+
+        // Non-finite resets to 1.0 and restores visibility cleanly.
+        assert!(p2l_set_mesh_opacity(h, 0, f32::NAN));
+        assert_eq!(p2l_mesh_host_opacity(h, 0), 1.0);
+        p2l_evaluate(h);
+        assert_eq!(p2l_mesh_opacity(h, 0), 1.0);
+        assert_ne!(p2l_mesh_changes(h, 0) & MESH_VISIBLE, 0);
+
+        // Clamping out-of-range values to 0..1.
+        assert!(p2l_set_mesh_opacity(h, 1, -0.5));
+        assert_eq!(p2l_mesh_host_opacity(h, 1), 0.0);
+        assert!(p2l_set_mesh_opacity(h, 1, 2.5));
+        assert_eq!(p2l_mesh_host_opacity(h, 1), 1.0);
+        p2l_rig_free(h);
+    }
+}

@@ -23,7 +23,7 @@ use std::sync::Arc;
 /// The ABI version, `p2l_abi_version`: the major changes when a function changes or goes, the minor when
 /// functions are added. Kept equal to `P2L_ABI_VERSION_MAJOR` / `_MINOR` in the header.
 pub const ABI_MAJOR: u32 = 1;
-pub const ABI_MINOR: u32 = 9;
+pub const ABI_MINOR: u32 = 10;
 
 pub use crate::gpu::{GlGetProcAddress, VulkanInit};
 
@@ -414,6 +414,9 @@ pub struct Handle {
     /// The rig's opacity: the host's, and the one clips set.
     pub(super) opacity: f32,
     pub(super) clip_opacity: f32,
+    /// Per-mesh opacity multiplier set by the host (1 unless overridden), applied in `apply_pose_overrides`.
+    pub(super) mesh_opacities: Vec<f32>,
+    pub(super) mesh_opacity_override_count: usize,
     /// Colors the host puts in place of a mesh's, or of every mesh under a part.
     pub(super) mesh_colors: Vec<Option<Colors>>,
     pub(super) part_colors: Vec<Option<Colors>>,
@@ -509,6 +512,8 @@ impl Handle {
             events: Vec::new(),
             opacity: 1.0,
             clip_opacity: 1.0,
+            mesh_opacities: vec![1.0; rig.meshes.len()],
+            mesh_opacity_override_count: 0,
             mesh_colors: vec![None; rig.meshes.len()],
             part_colors: vec![None; rig.parts.len()],
             color_override_count: 0,
@@ -719,6 +724,13 @@ pub(super) fn apply_pose_overrides(handle: &mut Handle) {
     let opacity = handle.opacity * handle.clip_opacity;
     if opacity != 1.0 {
         pose.opacity.iter_mut().for_each(|o| *o *= opacity);
+    }
+    if handle.mesh_opacity_override_count > 0 {
+        for (o, &m_op) in pose.opacity.iter_mut().zip(handle.mesh_opacities.iter()) {
+            if m_op != 1.0 {
+                *o *= m_op;
+            }
+        }
     }
     if handle.color_override_count > 0 {
         let model = &handle.model;

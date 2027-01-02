@@ -61,4 +61,6 @@ data class PreviewRenderRequest(
 	val physics: Boolean = true,
 	/** Runs the native ABI 1.6 interactive sandbox (touch policies, cloth grab, wind/force, logic graph, surfaces). */
 	val interactive: Boolean = false,
+	/** Drawable IDs temporarily hidden in this preview canvas (rendered at host opacity 0 without deactivating clip masks). */
+	val hiddenDrawableIds: Set<String> = emptySet(),
 )

@@ -102,6 +102,14 @@ class PreviewSessions(
 			else -> p2lrtSession?.renderPath
 		}
 
+	/**
+	 * Whether the active native preview runtime can apply per-drawable hiding directly inside the GPU rig
+	 * (`p2l_set_mesh_opacity`, ABI 1.10+) without falling back off the composited preview hole.
+	 */
+	val supportsDrawableHiding: Boolean
+		get() = !(active == PreviewBackend.CUBISM && cubismFactory != null) &&
+			io.github.psd2live.format.eval.P2lRuntime.load()?.meshOpacitySupported == true
+
 	/** Switches to [backend]; the next [load] or the model already loaded plays on it. */
 	fun select(backend: PreviewBackend) {
 		requested = backend

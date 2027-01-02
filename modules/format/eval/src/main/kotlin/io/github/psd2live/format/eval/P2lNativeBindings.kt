@@ -293,6 +293,8 @@ internal class P2lNativeBindings(private val lookup: SymbolLookup) {
 	private val p2lMocVersion = optional("p2l_moc_version", FunctionDescriptor.of(P2L_INT, P2L_ADDRESS), critical = true)
 	private val p2lSettled = optional("p2l_settled", FunctionDescriptor.of(P2L_BYTE, P2L_ADDRESS), critical = true)
 	private val p2lMeshChanges = optional("p2l_mesh_changes", FunctionDescriptor.of(P2L_INT, P2L_ADDRESS, P2L_INT), critical = true)
+	private val p2lMeshHostOpacity = optional("p2l_mesh_host_opacity", FunctionDescriptor.of(P2L_FLOAT, P2L_ADDRESS, P2L_INT), critical = true)
+	private val p2lSetMeshOpacity = optional("p2l_set_mesh_opacity", FunctionDescriptor.of(P2L_BYTE, P2L_ADDRESS, P2L_INT, P2L_FLOAT), critical = true)
 	private val p2lPartDrawOrder = optional("p2l_part_draw_order", FunctionDescriptor.of(P2L_FLOAT, P2L_ADDRESS, P2L_INT), critical = true)
 	private val p2lSetParameterOverride = optional("p2l_set_parameter_override", FunctionDescriptor.of(P2L_BYTE, P2L_ADDRESS, P2L_INT, P2L_FLOAT, P2L_FLOAT), critical = true)
 	private val p2lClearParameterOverrides = optional("p2l_clear_parameter_overrides", FunctionDescriptor.ofVoid(P2L_ADDRESS), critical = true)
@@ -431,6 +433,10 @@ internal class P2lNativeBindings(private val lookup: SymbolLookup) {
 	fun mocVersion(rig: MemorySegment): Int = p2lMocVersion?.let { it.invokeExact(rig) as Int } ?: 0
 	fun settled(rig: MemorySegment): Boolean = p2lSettled?.let { (it.invokeExact(rig) as Byte).toInt() != 0 } ?: false
 	fun meshChanges(rig: MemorySegment, index: Int): Int = p2lMeshChanges?.let { it.invokeExact(rig, index) as Int } ?: P2L_MESH_ALL_CHANGED
+	fun supportsMeshOpacity(): Boolean = p2lSetMeshOpacity != null && p2lMeshHostOpacity != null
+	fun meshHostOpacity(rig: MemorySegment, index: Int): Float = p2lMeshHostOpacity?.let { it.invokeExact(rig, index) as Float } ?: 1f
+	fun setMeshOpacity(rig: MemorySegment, index: Int, opacity: Float): Boolean =
+		p2lSetMeshOpacity?.let { (it.invokeExact(rig, index, opacity) as Byte).toInt() != 0 } ?: false
 	fun partDrawOrder(rig: MemorySegment, index: Int): Float = p2lPartDrawOrder?.let { it.invokeExact(rig, index) as Float } ?: Float.NaN
 	fun setParameterOverride(rig: MemorySegment, index: Int, value: Float, weight: Float): Boolean =
 		p2lSetParameterOverride?.let { (it.invokeExact(rig, index, value, weight) as Byte).toInt() != 0 } ?: false

@@ -17,6 +17,7 @@ import io.github.psd2live.i18n.I18n
 import io.github.psd2live.i18n.tr
 import io.github.psd2live.ui.EditHierarchyMode
 import io.github.psd2live.rig.model.ParameterId
+import io.github.psd2live.rig.model.visibleDrawableIds
 import io.github.psd2live.ui.theme.CustomTheme
 import io.github.psd2live.ui.theme.ThemeCatalog
 import io.github.psd2live.ui.theme.ToolColors
@@ -26,6 +27,17 @@ import io.github.psd2live.core.minimumAtlasSize
 import io.github.psd2live.project.WorkspaceHistorySnapshot
 import io.github.psd2live.project.ParameterSnapshot
 import io.github.psd2live.project.HistoryAnnotation
+
+/** Native preview visibility delta between the compiled model's default visibility and the canvas's effective visibility. */
+@Immutable
+data class NativePreviewVisibility(
+	val hiddenDrawableIds: Set<String> = emptySet(),
+	val revealsDocumentHidden: Boolean = false,
+) {
+	companion object {
+		val Default = NativePreviewVisibility()
+	}
+}
 
 /** Pending request to open the SVG part splitting dialog. */
 @Immutable
@@ -1057,6 +1069,43 @@ data class PSD2LiveState(
 		}
 
 		visibilityInFile.keys.filterTo(linkedSetOf()) { isLayerVisible(it) && !layerHiddenByDeformer(it) }
+	}
+
+	/**
+	 * Single-source-of-truth visibility projection for the native Preview runtime (`p2l_runtime` / `cubism-host`):
+	 * - [hiddenDrawableIds]: drawables normally visible in the compiled model that this canvas temporarily hides
+	 *   (applied directly on the native GPU rig via `p2l_set_mesh_opacity(idx, 0f)` at full native FPS).
+	 * - [revealsDocumentHidden]: true only when this canvas explicitly reveals a drawable that the compiled model
+	 *   itself hides (requiring the fallback painter because a 0-opacity/omitted native mesh cannot be multiplied up).
+	 */
+	val nativePreviewVisibility: NativePreviewVisibility by lazy(LazyThreadSafetyMode.PUBLICATION) {
+		if (layerVisibility.isEmpty() && deformerVisibility.isEmpty()) return@lazy NativePreviewVisibility.Default
+		val model = previewModel ?: return@lazy NativePreviewVisibility.Default
+		val visibleInModel = model.rig.puppet.visibleDrawableIds()
+		val visibleInCanvas = effectiveVisibleLayerIds
+		var hidden: LinkedHashSet<String>? = null
+		var revealsHidden = false
+		for (drawable in model.rig.puppet.drawables) {
+			if (drawable.mesh == null) continue
+			val layerId = model.rig.ownLayerIdByDrawableId[drawable.id.raw]
+				?: model.rig.layerIdByDrawableId[drawable.id.raw]
+			if (layerId != null && layerId in model.referenceLayerIds) continue
+			val modelShows = drawable.id in visibleInModel
+			val canvasShows = if (layerId != null) layerId in visibleInCanvas else modelShows
+			if (modelShows && !canvasShows) {
+				(hidden ?: LinkedHashSet<String>().also { hidden = it }).add(drawable.id.raw)
+			} else if (!modelShows && canvasShows) {
+				revealsHidden = true
+			}
+		}
+		val hiddenSet = hidden
+		if (hiddenSet != null && model.rig.puppet.surfaceSlices.isNotEmpty()) {
+			for (slice in model.rig.puppet.surfaceSlices) {
+				if (slice.meshId.raw in hiddenSet) hiddenSet.add(slice.id.raw)
+			}
+		}
+		if (hidden == null && !revealsHidden) NativePreviewVisibility.Default
+		else NativePreviewVisibility(hidden ?: emptySet(), revealsHidden)
 	}
 
 	/**

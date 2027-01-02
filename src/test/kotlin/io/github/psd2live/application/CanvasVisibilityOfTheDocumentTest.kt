@@ -64,6 +64,52 @@ class CanvasVisibilityOfTheDocumentTest {
 		}
 	}
 
+	@Test
+	fun unhidingAndShowAllPruneRedundantVisibilityEntriesAndPreserveNativePreviewEligibility() = hiddenReferenceLayer { vm, _, hiddenRefLayer ->
+		val model = assertNotNull(vm.state.value.previewModel)
+		val visibleLayer = vm.state.value.analysis!!.layers.first { it.source.id.raw != hiddenRefLayer && it.source.visible }.source.id.raw
+		val expectedDrawableId = model.rig.ownLayerIdByDrawableId.entries.first { it.value == visibleLayer }.key
+
+		// Initially clean: zero visibility overrides, default native preview projection.
+		assertEquals(emptyMap(), vm.state.value.layerVisibility)
+		assertEquals(emptyMap(), vm.state.value.deformerVisibility)
+		assertEquals(io.github.psd2live.ui.state.NativePreviewVisibility.Default, vm.state.value.nativePreviewVisibility)
+
+		// Hiding a visible part records only the hidden entry and exposes its drawable ID to the native runtime
+		// without setting revealsDocumentHidden (so Preview stays on the native GPU hole).
+		onEdt { vm.toggleLayerVisibility(visibleLayer) }
+		assertEquals(mapOf(visibleLayer to false), vm.state.value.layerVisibility)
+		val whileHidden = vm.state.value.nativePreviewVisibility
+		assertTrue(expectedDrawableId in whileHidden.hiddenDrawableIds)
+		assertTrue(!whileHidden.revealsDocumentHidden)
+
+		// Unhiding prunes back to an empty map instead of leaving a stale {visibleLayer: true} entry.
+		onEdt { vm.toggleLayerVisibility(visibleLayer) }
+		assertEquals(emptyMap(), vm.state.value.layerVisibility)
+		assertEquals(io.github.psd2live.ui.state.NativePreviewVisibility.Default, vm.state.value.nativePreviewVisibility)
+
+		// Deformer hide -> unhide also prunes back to emptyMap().
+		val deformerId = model.rig.puppet.deformers.firstOrNull()?.id?.raw
+		if (deformerId != null) {
+			onEdt { vm.setDeformerVisibility(deformerId, false) }
+			assertEquals(mapOf(deformerId to false), vm.state.value.deformerVisibility)
+			onEdt { vm.setDeformerVisibility(deformerId, true) }
+			assertEquals(emptyMap(), vm.state.value.deformerVisibility)
+		}
+
+		// Show All keeps ONLY genuine overrides over document-hidden layers (not every visible layer mapped to true).
+		onEdt { vm.setAllLayersVisibility(true) }
+		assertEquals(mapOf(hiddenRefLayer to true), vm.state.value.layerVisibility)
+
+		// Legacy saved records containing redundant {visibleLayer: true} normalize cleanly to emptyMap().
+		val scope = CanvasVisibilityScope.of(model, vm.state.value.documentLayerVisibility)
+		val legacyNormalized = CanvasVisibilityProcessor.normalize(
+			CanvasVisibility(layers = mapOf(visibleLayer to true), deformers = mapOf("any-deformer" to true)),
+			scope,
+		)
+		assertEquals(CanvasVisibility(), legacyNormalized)
+	}
+
 	/** A hidden reference image moved into the layer stack: its file shows the layer, the document hides it. */
 	private fun hiddenReferenceLayer(check: suspend (PSD2LiveViewModel, DesktopWorkspace, String) -> Unit) = runBlocking {
 		PSD2LiveViewModel().use { vm ->

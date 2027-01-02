@@ -40,6 +40,7 @@ class P2lrtPreviewSession(
 		val digest: ByteArray,
 		val writtenParameterIds: Map<ParameterId, String> = emptyMap(),
 		val canonicalByWritten: Map<String, ParameterId> = emptyMap(),
+		val writtenDrawableIds: Map<String, String> = emptyMap(),
 		val motionSlots: Map<String, Pair<String, Int>> = emptyMap(),
 	) {
 		private val refs = AtomicInteger(1)
@@ -112,6 +113,10 @@ class P2lrtPreviewSession(
 		/** `parameterIds` by raw id and preallocated `ParameterId` keys, built once per rig instead of on every frame. */
 		var parameterIndex: Map<String, Int>? = null
 		var parameterIdObjects: Array<ParameterId>? = null
+		/** `meshIds` by raw id, built once per rig for O(1) visibility override updates. */
+		var meshIndex: Map<String, Int>? = null
+		var lastHiddenDrawableIds: Set<String> = emptySet()
+		var lastHiddenMeshIndices: IntArray = IntArray(0)
 		/** Cached slot mapping from incoming `ParameterFloatMap.keyArray` -> native rig parameter index (zero per-frame HashMap lookups). */
 		var lastOverrideKeyArray: Array<ParameterId>? = null
 		var lastOverrideSlots: IntArray = IntArray(0)
@@ -353,6 +358,7 @@ class P2lrtPreviewSession(
 
 		val parameterIds = model.rig.puppet.parameters.map { it.id }
 		val written = runCatching { cubismWrittenParameterIds(bundle, parameterIds) }.getOrDefault(emptyMap())
+		val writtenDrawables = runCatching { cubismWrittenDrawableIds(bundle, model.rig.puppet.drawables) }.getOrDefault(emptyMap())
 		val canonicalByWritten = buildMap<String, ParameterId>(parameterIds.size * 2) {
 			for (id in parameterIds) put(id.raw, id)
 			for ((canonical, short) in written) put(short, canonical)
@@ -367,6 +373,7 @@ class P2lrtPreviewSession(
 			digest = digest,
 			writtenParameterIds = written,
 			canonicalByWritten = canonicalByWritten,
+			writtenDrawableIds = writtenDrawables,
 			motionSlots = slots,
 		)
 		return Loaded(target, shared, pages, presentation, cubismFingerprint = fingerprint)
@@ -492,6 +499,11 @@ class P2lrtPreviewSession(
 		}
 
 		val rig = view.rig
+		val visibilityChanged = syncHiddenMeshes(view, current.shared, rig, request.hiddenDrawableIds)
+		if (visibilityChanged) {
+			view.lastInputValid = false
+			view.lastPoseOverrides = null
+		}
 		val parameters: Map<ParameterId, Float>
 		val activeAdvanced: Boolean
 		val interactiveSnapshot: PreviewInteractiveSnapshot?
@@ -558,6 +570,41 @@ class P2lrtPreviewSession(
 			view.gpu,
 			current.generation,
 		)
+	}
+
+	private fun syncHiddenMeshes(
+		view: View,
+		shared: SharedModel,
+		rig: P2lRuntime.Rig,
+		hiddenDrawableIds: Set<String>,
+	): Boolean {
+		if (hiddenDrawableIds === view.lastHiddenDrawableIds ||
+			(hiddenDrawableIds.isEmpty() && view.lastHiddenDrawableIds.isEmpty()) ||
+			hiddenDrawableIds == view.lastHiddenDrawableIds
+		) {
+			return false
+		}
+		for (idx in view.lastHiddenMeshIndices) {
+			rig.setMeshOpacity(idx, 1f)
+		}
+		if (hiddenDrawableIds.isEmpty()) {
+			view.lastHiddenDrawableIds = emptySet()
+			view.lastHiddenMeshIndices = IntArray(0)
+			return true
+		}
+		val indexById = view.meshIndex ?: rig.meshIds.withIndex().associate { it.value to it.index }.also { view.meshIndex = it }
+		val nextIndices = IntArray(hiddenDrawableIds.size)
+		var count = 0
+		for (rawId in hiddenDrawableIds) {
+			val writtenId = shared.writtenDrawableIds[rawId] ?: rawId
+			val idx = indexById[writtenId] ?: indexById[rawId] ?: continue
+			if (rig.setMeshOpacity(idx, 0f)) {
+				nextIndices[count++] = idx
+			}
+		}
+		view.lastHiddenDrawableIds = if (hiddenDrawableIds.size <= 16) HashSet(hiddenDrawableIds) else hiddenDrawableIds.toSet()
+		view.lastHiddenMeshIndices = if (count == nextIndices.size) nextIndices else nextIndices.copyOf(count)
+		return true
 	}
 
 	private fun applyOverridesIntoArray(

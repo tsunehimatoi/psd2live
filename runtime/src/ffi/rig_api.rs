@@ -446,6 +446,31 @@ pub unsafe extern "C" fn p2l_opacity(handle: *const Handle) -> f32 {
     with!(handle, 0.0, |h| h.opacity * h.clip_opacity)
 }
 
+/// The opacity the host gave mesh [index] (1 unless set); NaN when there is no such mesh.
+#[no_mangle]
+pub unsafe extern "C" fn p2l_mesh_host_opacity(handle: *const Handle, index: u32) -> f32 {
+    with!(handle, 0.0, |h| h.mesh_opacities.get(index as usize).copied().unwrap_or(f32::NAN))
+}
+
+/// Gives mesh [index] a host opacity multiplier, 0..1 (non-finite resets to 1), applied from the next evaluation
+/// without deactivating the mesh as a clip mask; false when there is no such mesh.
+#[no_mangle]
+pub unsafe extern "C" fn p2l_set_mesh_opacity(handle: *mut Handle, index: u32, opacity: f32) -> bool {
+    with_mut!(handle, false, |h| {
+        let Some(slot) = h.mesh_opacities.get_mut(index as usize) else { return false };
+        let was_overridden = *slot != 1.0;
+        let next = if opacity.is_finite() { opacity.clamp(0.0, 1.0) } else { 1.0 };
+        let is_overridden = next != 1.0;
+        *slot = next;
+        if !was_overridden && is_overridden {
+            h.mesh_opacity_override_count += 1;
+        } else if was_overridden && !is_overridden {
+            h.mesh_opacity_override_count = h.mesh_opacity_override_count.saturating_sub(1);
+        }
+        true
+    })
+}
+
 /// Puts [multiply] and [screen] (three floats each) in place of the mesh's evaluated colors from the next
 /// evaluation; both null gives the mesh its own back. False for no such mesh.
 #[no_mangle]

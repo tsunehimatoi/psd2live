@@ -902,6 +902,8 @@ class PSD2LiveViewModel : AutoCloseable {
 	internal val _previewBackend = MutableStateFlow(PreviewBackend.P2LRT)
 	/** The runtime that draws the preview canvases: p2lrt by default, or Cubism comparison when selected and installed. */
 	val previewBackend: StateFlow<PreviewBackend> = _previewBackend.asStateFlow()
+	/** Whether the active preview backend applies per-drawable visibility hiding directly inside the native GPU rig. */
+	val previewSupportsDrawableHiding: Boolean get() = sdkSession.supportsDrawableHiding
 
 	internal val sdkSession: PreviewSessions = run {
         io.github.psd2live.ui.RenderPreviewBridge.install()

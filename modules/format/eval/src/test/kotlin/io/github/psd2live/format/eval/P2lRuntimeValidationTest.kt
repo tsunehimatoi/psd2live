@@ -74,8 +74,9 @@ class P2lRuntimeValidationTest {
 			return
 		}
 		assertTrue(runtime.gpuSupported, "Expected ABI 1.7+ GPU support in compiled p2l_runtime")
+		assertTrue(runtime.meshOpacitySupported, "Expected ABI 1.10+ per-mesh host opacity support in compiled p2l_runtime")
 		val abiMinor = runtime.abiVersion and 0xffff
-		assertTrue(abiMinor >= 7, "Expected ABI minor >= 7, got $abiMinor")
+		assertTrue(abiMinor >= 10, "Expected ABI minor >= 10, got $abiMinor")
 
 		runtime.createSoftwareGpu().use { gpu ->
 			assertEquals(P2lRuntime.GPU_BACKEND_SOFTWARE, gpu.backend)

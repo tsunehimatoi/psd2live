@@ -207,10 +207,13 @@ internal fun BoxScope.CanvasViewportArtLayer(
 		// texture drawn below is the frame just requested.
 		previewTick.intValue
 		val previewDrawn = if (mode == CanvasMode.PREVIEW) previewGpu?.takeIf { it.valid() }?.let { gpu -> gpu.drain(); gpu.resources.frame(renderKey) } else null
+		val nativeVisibility = canvasState.nativePreviewVisibility
+		val nativeVisibilitySupported = !nativeVisibility.revealsDocumentHidden &&
+			(nativeVisibility.hiddenDrawableIds.isEmpty() || viewModel.previewSupportsDrawableHiding)
 		// Path guides never paint outside the Edit tab (see 3e), so they cannot force the
 		// preview off its native SDK frame.
 		val canUseNativeSdk = mode == CanvasMode.PREVIEW &&
-			canvasState.layerVisibility.isEmpty() && canvasState.deformerVisibility.isEmpty() &&
+			nativeVisibilitySupported &&
 			previewWarpIds.isEmpty() && previewRotationIds.isEmpty() && !showMesh && !informationSelectedOnly && showTexture &&
 			!isDimmingActive &&
 			hoveredLayerId == null && hoveredDeformerId == null &&

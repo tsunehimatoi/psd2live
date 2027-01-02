@@ -76,9 +76,10 @@ extern "C" {
  * rig previews and binary canvas/atlas scene streams. 1.8 adds native OpenGL 3.3 Core / OpenGL ES 3.0,
  * Direct3D 11, and Vulkan 1.1+ GPU backends alongside iOS Metal and Android/iOS/HarmonyOS NEXT Cubism host support.
  * 1.9 adds GPU rig drawing through a full matrix, p2l_gpu_draw_rig_transform, expression priorities,
- * p2l_set_expression_priority, and P2L_MESH_INACTIVE for hosts that draw masks themselves. */
+ * p2l_set_expression_priority, and P2L_MESH_INACTIVE for hosts that draw masks themselves.
+ * 1.10 adds per-mesh host opacity overrides, p2l_set_mesh_opacity and p2l_mesh_host_opacity. */
 #define P2L_ABI_VERSION_MAJOR 1
-#define P2L_ABI_VERSION_MINOR 9
+#define P2L_ABI_VERSION_MINOR 10
 #define P2L_ABI_VERSION ((P2L_ABI_VERSION_MAJOR << 16) | P2L_ABI_VERSION_MINOR)
 #define P2L_ABI_COMPATIBLE(v) (((v) >> 16) == P2L_ABI_VERSION_MAJOR && ((v) & 0xffffu) >= P2L_ABI_VERSION_MINOR)
 /* The ABI the library implements, major << 16 | minor. */
@@ -314,6 +315,10 @@ int32_t p2l_mesh_part(const P2lRig *rig, uint32_t index);
 uint32_t p2l_mesh_masks(const P2lRig *rig, uint32_t index, uint32_t *out, uint32_t capacity, bool *inverted);
 const float *p2l_mesh_vertices(const P2lRig *rig, uint32_t index);
 float p2l_mesh_opacity(const P2lRig *rig, uint32_t index);
+/* An opacity the host gives the mesh, 0..1 (1 until set), multiplying its evaluated opacity without
+ * deactivating it as a clip mask; NaN / false when there is no such mesh. */
+float p2l_mesh_host_opacity(const P2lRig *rig, uint32_t index);
+bool p2l_set_mesh_opacity(P2lRig *rig, uint32_t index, float opacity);
 float p2l_mesh_draw_order(const P2lRig *rig, uint32_t index);
 void p2l_mesh_colors(const P2lRig *rig, uint32_t index, float *multiply, float *screen);
 /* Whether the mesh draws at the last evaluation (in the render order with an opacity above 0), and what changed

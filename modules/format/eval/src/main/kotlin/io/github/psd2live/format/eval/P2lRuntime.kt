@@ -24,6 +24,9 @@ public class P2lRuntime private constructor(private val native: P2lNativeBinding
 	/** The ABI the library implements, `major shl 16 or minor`. */
 	public val abiVersion: Int get() = native.abiVersion()
 
+	/** Whether the loaded runtime exposes native per-mesh host opacity overrides (`p2l_set_mesh_opacity`, ABI 1.10+). */
+	public val meshOpacitySupported: Boolean get() = native.supportsMeshOpacity()
+
 	/** Whether this `p2l_runtime` binary was compiled with the optional Cubism `.moc3` host layer (`false` by default). */
 	public val cubismHostEnabled: Boolean get() = native.cubismHostEnabled()
 
@@ -274,6 +277,10 @@ public class P2lRuntime private constructor(private val native: P2lNativeBinding
 		}
 
 		public fun opacity(index: Int): Float = native.meshOpacity(h(), index)
+		/** Host-supplied opacity multiplier for mesh [index] (`1f` unless overridden, `NaN` out of range). */
+		public fun meshHostOpacity(index: Int): Float = native.meshHostOpacity(h(), index)
+		/** Sets a host opacity multiplier (`0f..1f`) on mesh [index] without deactivating it as a clip mask. */
+		public fun setMeshOpacity(index: Int, opacity: Float): Boolean = native.setMeshOpacity(h(), index, opacity)
 		public fun drawOrder(index: Int): Float = native.meshDrawOrder(h(), index)
 		public fun partDrawOrder(index: Int): Float = native.partDrawOrder(h(), index)
 

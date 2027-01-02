@@ -81,7 +81,7 @@ object CanvasVisibilityProcessor {
     fun apply(current: CanvasVisibility, intent: CanvasVisibilityIntent, scope: CanvasVisibilityScope?): CanvasVisibility {
         fun layers() = requireNotNull(scope) { "No model is loaded" }.layers
         fun requireLayer(id: String) = require(scope == null || id in scope.layerIds) { "Layer not found: $id" }
-        return when (intent) {
+        val raw = when (intent) {
             is CanvasVisibilityIntent.Restore -> {
                 val value=intent.value
                 require(scope==null || (value.layers.keys.all { it in scope.layerIds } && value.deformers.keys.all { it in scope.deformerIds }))
@@ -114,6 +114,53 @@ object CanvasVisibilityProcessor {
                 if (current.isolatedLayerId == intent.layerId && current.isolationSnapshot != null) apply(current, CanvasVisibilityIntent.Unsolo, scope)
                 else apply(current, CanvasVisibilityIntent.Solo(intent.layerId), scope)
         }
+        return canonicalize(raw, scope)
+    }
+
+    /**
+     * Strips redundant override entries whose value already equals the layer/deformer default so unhiding a part
+     * or invoking "Show All" returns to an empty override map cleanly instead of accumulating stale `id -> true` flags.
+     */
+    fun canonicalize(value: CanvasVisibility, scope: CanvasVisibilityScope?): CanvasVisibility {
+        val prunedDeformers = pruneDeformerOverrides(value.deformers)
+        val prunedLayers = pruneLayerOverrides(value.layers, scope)
+        val prunedSnapshot = value.isolationSnapshot?.let { pruneLayerOverrides(it, scope) }
+        return if (prunedLayers == value.layers && prunedDeformers == value.deformers && prunedSnapshot == value.isolationSnapshot) {
+            value
+        } else {
+            value.copy(layers = prunedLayers, deformers = prunedDeformers, isolationSnapshot = prunedSnapshot)
+        }
+    }
+
+    private fun pruneDeformerOverrides(deformers: Map<String, Boolean>): Map<String, Boolean> {
+        if (deformers.isEmpty()) return deformers
+        if (deformers.values.all { !it }) return deformers
+        val filtered = LinkedHashMap<String, Boolean>(deformers.size)
+        for ((id, visible) in deformers) {
+            if (!visible) filtered[id] = false
+        }
+        return if (filtered.isEmpty()) emptyMap() else filtered
+    }
+
+    private fun pruneLayerOverrides(layers: Map<String, Boolean>, scope: CanvasVisibilityScope?): Map<String, Boolean> {
+        if (layers.isEmpty() || scope == null) return layers
+        val defaultVisible = HashMap<String, Boolean>(scope.layers.size * 2)
+        for (layer in scope.layers) defaultVisible[layer.id] = layer.sourceVisible
+        val pruned = LinkedHashMap<String, Boolean>(layers.size)
+        // First pass: base/non-mirrored layers against their model/document default.
+        for ((id, visible) in layers) {
+            if (id.endsWith(":l") || id.endsWith(":r")) continue
+            val def = defaultVisible[id]
+            if (def == null || visible != def) pruned[id] = visible
+        }
+        // Second pass: mirrored `:l` / `:r` halves inherit any surviving parent override before falling back to default.
+        for ((id, visible) in layers) {
+            if (!(id.endsWith(":l") || id.endsWith(":r"))) continue
+            val base = id.dropLast(2)
+            val inherited = pruned[base] ?: defaultVisible[id]
+            if (inherited == null || visible != inherited) pruned[id] = visible
+        }
+        return if (pruned.isEmpty()) emptyMap() else pruned
     }
 
     /**
@@ -131,10 +178,12 @@ object CanvasVisibilityProcessor {
         return if (ended == records) auxiliary else CanvasVisibilityCodec.withRecords(auxiliary, ended)
     }
 
-    /** A solo whose layer no longer exists reads as no solo; the stored record is not rewritten. */
-    fun normalize(value: CanvasVisibility, scope: CanvasVisibilityScope): CanvasVisibility =
-        if (value.isolatedLayerId == null || value.isolatedLayerId in scope.layerIds) value
+    /** Normalizes a stored record against [scope], dropping stale solos and redundant default-matching overrides. */
+    fun normalize(value: CanvasVisibility, scope: CanvasVisibilityScope): CanvasVisibility {
+        val soloFixed = if (value.isolatedLayerId == null || value.isolatedLayerId in scope.layerIds) value
         else value.copy(isolatedLayerId = null, isolationSnapshot = null)
+        return canonicalize(soloFixed, scope)
+    }
 
     fun hiddenLayerIds(value: CanvasVisibility, scope: CanvasVisibilityScope): List<String> =
         scope.layers.filterNot { value.layerVisible(it.id, it.sourceVisible) }.map { it.id }

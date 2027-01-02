@@ -383,6 +383,7 @@ internal fun PSD2LiveViewModel.requestSdkFrameImpl(width: Int, height: Int, scal
 			parameterScrubPose(snapshot, if (!isAnim && snapshot.activeWorkspace.pose?.authoringPose != true && pausedPhysics.isNotEmpty()) framed + pausedPhysics else framed)
 		}
 	}
+	val previewCanvasState = if (useActiveCanvasFields) snapshot else snapshot.forCanvas(canvas.id)
 	sdkSession.render(
 		PreviewRenderRequest(
 			width = width,
@@ -405,6 +406,7 @@ internal fun PSD2LiveViewModel.requestSdkFrameImpl(width: Int, height: Int, scal
 			advanced = AppSettings.previewAdvanced || useInteractiveP2lrt,
 			physics = snapshot.previewPhysicsActive,
 			interactive = useInteractiveP2lrt,
+			hiddenDrawableIds = previewCanvasState.nativePreviewVisibility.hiddenDrawableIds,
 		),
 	)
 }

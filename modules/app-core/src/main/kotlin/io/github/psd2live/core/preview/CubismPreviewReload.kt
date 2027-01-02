@@ -253,3 +253,30 @@ fun cubismWrittenParameterIds(bundle: CubismRuntimeBundle,
     require(written.size == parameters.size) { "Cubism parameter layout differs from the preview model" }
     return parameters.zip(written).associate { (id, parameter) -> id to parameter.id }
 }
+
+/** Resolves canonical model drawable IDs to the written IDs stored inside the Cubism `.moc3` binary. */
+fun cubismWrittenDrawableIds(
+    bundle: CubismRuntimeBundle,
+    drawables: List<io.github.psd2live.rig.model.Drawable>,
+): Map<String, String> {
+    if (drawables.isEmpty()) return emptyMap()
+    val manifest = io.github.psd2live.targets.cubism.moc3.format.Moc3.readModel3(
+        bundle.assets.single { it.path == bundle.manifestPath }.bytes.decodeToString(),
+    )
+    val directory = bundle.manifestPath.substringBeforeLast('/', "")
+    val path = listOf(directory, manifest.fileReferences.moc).filter { it.isNotEmpty() }.joinToString("/")
+    val bytes = bundle.assets.single { it.path == path }.bytes
+    val written = io.github.psd2live.targets.cubism.moc3.format.moc.MocCodec.read(bytes).drawables()
+    if (written.isEmpty()) return emptyMap()
+    val meshDrawables = drawables.filter { it.mesh != null }
+    if (written.size == meshDrawables.size) {
+        return buildMap(written.size) {
+            for (i in written.indices) {
+                val raw = meshDrawables[i].id.raw
+                val w = written[i].id
+                if (raw != w) put(raw, w)
+            }
+        }
+    }
+    return emptyMap()
+}
