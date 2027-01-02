@@ -65,7 +65,7 @@ fun registerCanvasVisibilityOperations(registry: WorkspaceOperationRegistry, por
             "canvas" to item(next, address))))
     }
     registry.register(WorkspaceOperationDefinition("canvas_visibility_get",
-        "Read the local layer/deformer visibility and solo of every live canvas session, optionally filtered by workspace_id, canvas_id or mode. hidden_layer_ids lists the source layers that session does not draw. A canvas never edited reads as all visible.",
+        "Read the local layer/deformer visibility and solo of every live canvas session, optionally filtered by workspace_id, canvas_id or mode. hidden_layer_ids lists the layers that session hides one by one: by its own flag, else by the document's visibility, else by the one in the imported file. Layers under a deformer hidden in deformers are not drawn either, but are not listed. layers and deformers hold only what was edited in that session, so both are empty for a canvas never edited.",
         schemaObject(mapOf("workspace_id" to nonEmpty, "canvas_id" to nonEmpty, "mode" to modes)), WorkspaceOperationKind.QUERY,
         resultSchema = WorkspaceCanvasVisibilityResultSchemas.forOperation("canvas_visibility_get"))) { request, _ ->
         val captured = port.canvasVisibility()

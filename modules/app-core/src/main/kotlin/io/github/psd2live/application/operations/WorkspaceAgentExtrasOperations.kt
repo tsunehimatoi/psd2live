@@ -331,7 +331,7 @@ private fun executeSpatialQuery(queries: WorkspaceQueries, request: JsonObject):
 
     val deformerHits = if (!includeDeformers) emptyList() else {
         puppet.deformers.mapNotNull { deformer ->
-            if (!includeHidden && !deformer.isVisible) return@mapNotNull null
+            // One its file hides is found too: the canvas picks it, and the meshes below it are drawn.
             val b = deformerBounds[deformer.id.raw] ?: return@mapNotNull null
             val overlaps = if (mode == "point") {
                 px in b.left..b.right && py in b.top..b.bottom

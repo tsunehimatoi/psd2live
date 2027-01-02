@@ -1009,19 +1009,28 @@ data class PSD2LiveState(
 		io.github.psd2live.application.WorkspaceHierarchyEdits.displayParentOverrides(parentOverrides)
 	}
 
-	fun isLayerVisible(layerId: String, defaultVisible: Boolean = true): Boolean {
+	/** The layers a canvas shows or hides, each with the visibility the file it came from gives it ([canvasLayers]). */
+	private val visibilityInFile: Map<String, Boolean> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+		previewModel?.canvasLayers().orEmpty().associate { it.id to it.sourceVisible }
+	}
+
+	/** Whether the eye of [layerId] is on: its canvas entry, then the document's, then the visibility in its file. */
+	fun isLayerVisible(layerId: String): Boolean {
 		layerVisibility[layerId]?.let { return it }
 		val parentId = when {
 			layerId.endsWith(":l") || layerId.endsWith(":r") -> layerId.dropLast(2)
 			else -> null
 		}
 		return parentId?.let(layerVisibility::get)
-			?: documentLayerVisibility[layerId] ?: parentId?.let(documentLayerVisibility::get) ?: defaultVisible
+			?: documentLayerVisibility[layerId] ?: parentId?.let(documentLayerVisibility::get)
+			?: visibilityInFile[layerId] ?: true
 	}
 
-	fun isDeformerVisible(deformerId: String, defaultVisible: Boolean = true): Boolean {
-		return deformerVisibility[deformerId] ?: defaultVisible
-	}
+	/**
+	 * Whether the eye of [deformerId] is on. Only its canvas entry turns it off, and the meshes below with it: the flag a
+	 * file gives a deformer hides that deformer alone, and Cubism Core and the runtime draw the meshes below it.
+	 */
+	fun isDeformerVisible(deformerId: String): Boolean = deformerVisibility[deformerId] ?: true
 
 	val effectiveVisibleLayerIds: Set<String> by lazy(LazyThreadSafetyMode.PUBLICATION) {
 		val model = previewModel ?: return@lazy emptySet()
@@ -1047,10 +1056,7 @@ data class PSD2LiveState(
 			::isHidden
 		}
 
-		model.canvasLayers()
-			.asSequence()
-			.filter { isLayerVisible(it.id, it.sourceVisible) && !layerHiddenByDeformer(it.id) }
-			.mapTo(linkedSetOf()) { it.id }
+		visibilityInFile.keys.filterTo(linkedSetOf()) { isLayerVisible(it) && !layerHiddenByDeformer(it) }
 	}
 
 	/**

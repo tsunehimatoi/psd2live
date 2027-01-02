@@ -66,7 +66,7 @@ internal fun DeformerMenu(
 	val singleSimpleDelete = deleteRows.size == 1 && !hasChildren && chainIds.size == 1
 
 	val topActions = if (modifierOwner != null) emptyList() else buildList {
-		val visible = state.isDeformerVisible(deformer.id.raw, deformer.isVisible)
+		val visible = state.isDeformerVisible(deformer.id.raw)
 		add(
 			FloatingMenuAction(
 				label = tr("objectOps.cut"),

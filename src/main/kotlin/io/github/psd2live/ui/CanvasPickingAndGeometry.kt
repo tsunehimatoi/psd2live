@@ -158,11 +158,11 @@ internal fun CanvasEditor.targetImpl(source: PuppetModel?, layerId: String?, def
     val kind: String; val id: String; val parent: DeformerId?; val indices: IntArray
     val drawableMesh = drawable?.mesh
     if (deformer is Deformer.Warp) {
-        if (!deformer.isSelectable || !deformer.isVisible || currentState.deformerVisibility[deformer.id.raw] == false) return null
+        if (!deformer.isSelectable || !currentState.isDeformerVisible(deformer.id.raw)) return null
         kind = "warp"; id = deformer.id.raw; parent = deformer.parent
         indices = IntArray(0)
     } else if (deformer is Deformer.Rotation) {
-        if (!deformer.isSelectable || !deformer.isVisible || currentState.deformerVisibility[deformer.id.raw] == false) return null
+        if (!deformer.isSelectable || !currentState.isDeformerVisible(deformer.id.raw)) return null
         kind = "rotation"; id = deformer.id.raw; parent = deformer.parent; indices = IntArray(0)
     } else if (drawable != null && drawableMesh != null) {
         if (layerId !in currentState.effectiveVisibleLayerIds || !drawable.isSelectable) return null

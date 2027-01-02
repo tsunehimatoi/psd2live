@@ -2,6 +2,7 @@
 package io.github.psd2live.application
 
 import io.github.psd2live.core.RigPreviewModel
+import io.github.psd2live.rig.model.visibleDrawableIds
 import kotlinx.serialization.json.*
 
 enum class CanvasViewMode { EDIT, PREVIEW; val key: String get() = name.lowercase() }
@@ -22,18 +23,23 @@ data class CanvasVisibility(
     val isolationSnapshot: Map<String, Boolean>? = null,
 ) {
     /** Same fallback as the hierarchy eye: a mirrored half inherits its source layer's entry. */
-    fun layerVisible(id: String, defaultVisible: Boolean): Boolean = layers[id]
-        ?: (if (id.endsWith(":l") || id.endsWith(":r")) layers[id.dropLast(2)] else null)
-        ?: defaultVisible
+    fun layerVisible(id: String, defaultVisible: Boolean): Boolean = layers.ofLayer(id) ?: defaultVisible
 }
+
+private fun Map<String, Boolean>.ofLayer(id: String): Boolean? =
+    this[id] ?: if (id.endsWith(":l") || id.endsWith(":r")) this[id.dropLast(2)] else null
 
 data class CanvasLayer(val id: String, val sourceVisible: Boolean)
 
-/** The meshes no source layer stands for, as a canvas names them: an imported model has atlas pages in place of layers. */
+/**
+ * The meshes no source layer stands for, as a canvas names them: an imported model has atlas pages in place of layers.
+ * One in a part the model hides is as hidden as one the model hides itself.
+ */
 fun RigPreviewModel.canvasLayersWithoutSource(): List<CanvasLayer> {
     val sources = analysis.layers.mapTo(HashSet()) { it.source.id.raw }
+    val visible = rig.puppet.visibleDrawableIds()
     return rig.puppet.drawables.mapNotNull { drawable ->
-        rig.ownLayerIdByDrawableId[drawable.id.raw]?.takeIf { it !in sources }?.let { CanvasLayer(it, drawable.isVisible) }
+        rig.ownLayerIdByDrawableId[drawable.id.raw]?.takeIf { it !in sources }?.let { CanvasLayer(it, drawable.id in visible) }
     }
 }
 
@@ -41,11 +47,15 @@ fun RigPreviewModel.canvasLayersWithoutSource(): List<CanvasLayer> {
 fun RigPreviewModel.canvasLayers(): List<CanvasLayer> =
     analysis.layers.map { CanvasLayer(it.source.id.raw, it.source.visible) } + canvasLayersWithoutSource()
 
-/** What a canvas can name. [layers] drives whole-canvas actions; IDs also accept drawable-mapped layers. */
+/**
+ * What a canvas can name. [layers] drives whole-canvas actions and holds what each layer shows before the canvas has an
+ * entry for it; IDs also accept drawable-mapped layers.
+ */
 data class CanvasVisibilityScope(val layers: List<CanvasLayer>, val layerIds: Set<String>, val deformerIds: Set<String>) {
     companion object {
-        fun of(model: RigPreviewModel): CanvasVisibilityScope {
-            val layers = model.canvasLayers()
+        /** [documentVisibility] is the document's own layer visibility, which goes before the one in a layer's file. */
+        fun of(model: RigPreviewModel, documentVisibility: Map<String, Boolean>): CanvasVisibilityScope {
+            val layers = model.canvasLayers().map { CanvasLayer(it.id, documentVisibility.ofLayer(it.id) ?: it.sourceVisible) }
             return CanvasVisibilityScope(layers, layers.mapTo(HashSet()) { it.id } + model.rig.layerIdByDrawableId.values,
                 model.rig.puppet.deformers.mapTo(HashSet()) { it.id.raw })
         }
@@ -222,7 +232,7 @@ data class WorkspaceCanvasVisibilitySnapshot(
 class WorkspaceCanvasVisibilityCommands(private val runtime: WorkspaceRuntime<RigPreviewModel>) {
     /** [addresses] are the host's live canvases; a canvas with no record reads as the default. */
     fun snapshot(capture: WorkspaceCapture<RigPreviewModel>, addresses: Collection<CanvasAddress>): WorkspaceCanvasVisibilitySnapshot {
-        val scope = CanvasVisibilityScope.of(capture.model)
+        val scope = CanvasVisibilityScope.of(capture.model, capture.document.layerVisibility)
         val records = CanvasVisibilityCodec.decode(capture.auxiliary)
         return WorkspaceCanvasVisibilitySnapshot(capture.projectId, capture.state, capture.historyHead,
             addresses.associateWith { CanvasVisibilityProcessor.normalize(records[it] ?: CanvasVisibility(), scope) }, scope)
@@ -235,7 +245,7 @@ class WorkspaceCanvasVisibilityCommands(private val runtime: WorkspaceRuntime<Ri
         if (state != before.state) throw WorkspaceConflict(state, before.state)
         require(projectId == before.projectId) { "Operation targets another project" }
         require(address in addresses) { "Canvas not found: ${address.workspaceId}/${address.canvasId}/${address.mode.key}" }
-        val scope = CanvasVisibilityScope.of(before.model)
+        val scope = CanvasVisibilityScope.of(before.model, before.document.layerVisibility)
         val records = CanvasVisibilityCodec.decode(before.auxiliary)
         val current = CanvasVisibilityProcessor.normalize(records[address] ?: CanvasVisibility(), scope)
         val next = CanvasVisibilityProcessor.apply(current, intent, scope)
