@@ -767,6 +767,285 @@ fn an_expression_fading_out_stays_over_a_new_one_of_lower_priority() {
     }
 }
 
+/// An expression on parameter 0 with a fade in and a fade out of their own, and what it adds to the 4 there at full
+/// weight; the other one, without fades, overwrites with -10.
+fn one_to_restart(fade_in: f32, fade_out: f32, blend: crate::expression::Blend) -> (Rig, f32) {
+    use crate::expression::Blend;
+    let (v, full) = if blend == Blend::Add { (2.0, 2.0) } else { (-6.0, -10.0) };
+    let mut r = faces(&[(0.0, blend, v), (0.0, Blend::Overwrite, -10.0)]);
+    (r.expressions[0].fade_in, r.expressions[0].fade_out) = (fade_in, fade_out);
+    (r, full)
+}
+
+/// Starts or stops expression 0, by p2l_expression or by adding and removing it.
+unsafe fn switch(handle: *mut Handle, alone: bool, on: bool) {
+    match (alone, on) {
+        (true, _) => p2l_expression(handle, if on { 0 } else { -1 }),
+        (false, true) => assert!(p2l_expression_add(handle, 0)),
+        (false, false) => assert!(p2l_expression_remove(handle, 0)),
+    }
+}
+
+#[test]
+fn an_expression_started_again_while_it_fades_out_goes_on_from_its_weight() {
+    use crate::expression::Blend;
+    for blend in [Blend::Add, Blend::Overwrite] {
+        for (fade_in, fade_out) in [(1.0, 1.0), (0.2, 1.0), (1.0, 0.2)] {
+            for priority in [None, Some(3)] {
+                for alone in [true, false] {
+                    let (rig, full) = one_to_restart(fade_in, fade_out, blend);
+                    let handle = rig_on(rig);
+                    unsafe {
+                        p2l_behaviors(handle, 0);
+                        assert!(priority.is_none_or(|p| p2l_set_expression_priority(handle, 0, p)));
+                        let weight = || (current(handle) - 4.0) / full;
+                        switch(handle, alone, true);
+                        p2l_update(handle, fade_in);
+                        switch(handle, alone, false);
+                        p2l_update(handle, fade_out / 2.0);
+                        let left = weight();
+                        assert!((left - 0.5).abs() < 1e-5, "{left}");
+                        switch(handle, alone, true);
+                        let mut before = left;
+                        for passed in 1..=12 {
+                            p2l_update(handle, fade_in / 10.0);
+                            let (now, want) = (weight(), left + (1.0 - left) * eased((passed as f32 / 10.0).min(1.0)));
+                            let case = format!("{blend:?} {fade_in} {fade_out} {priority:?} {alone} {passed}: {now} for {want}");
+                            assert!((now - want).abs() < 1e-5, "{case}");
+                            assert!(now > before - 1e-6 && now < 1.0 + 1e-6, "{case}");
+                            before = now;
+                        }
+                        p2l_rig_free(handle);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn an_expression_switched_on_and_off_in_a_row_goes_on_from_its_weight_every_time() {
+    use crate::expression::Blend;
+    for blend in [Blend::Add, Blend::Overwrite] {
+        for alone in [true, false] {
+            let (rig, full) = one_to_restart(1.0, 0.8, blend);
+            let handle = rig_on(rig);
+            unsafe {
+                p2l_behaviors(handle, 0);
+                let mut want = 0.0;
+                for (on, time) in [(true, 0.6), (false, 0.3), (true, 0.3), (false, 0.2), (true, 0.1), (false, 0.5), (true, 0.7), (false, 0.4)] {
+                    switch(handle, alone, on);
+                    p2l_update(handle, time);
+                    want = if on { want + (1.0 - want) * eased(time) } else { want * (1.0 - eased(time / 0.8)) };
+                    let now = (current(handle) - 4.0) / full;
+                    assert!((now - want).abs() < 1e-5, "{blend:?} {alone} {on} {time}: {now} for {want}");
+                }
+                p2l_rig_free(handle);
+            }
+        }
+    }
+}
+
+/// What is left of [below] under an expression overwriting with [v] at [weight].
+fn overwritten(below: f32, v: f32, weight: f32) -> f32 {
+    below * (1.0 - weight) + v * weight
+}
+
+#[test]
+fn an_expression_started_again_over_a_later_one_of_its_priority_fades_in_anew() {
+    use crate::expression::Blend;
+    // Expression 0 comes back over 1, which started while it faded out. 1 still plays then or, stopped 0.1 s before,
+    // fades out itself.
+    for priority in [None, Some(3)] {
+        for (alone, stopped) in [(true, false), (false, false), (true, true), (false, true)] {
+            let handle = rig_on(faces(&[(1.0, Blend::Overwrite, 10.0), (0.8, Blend::Overwrite, -10.0)]));
+            unsafe {
+                p2l_behaviors(handle, 0);
+                (0..2).for_each(|i| assert!(priority.is_none_or(|p| p2l_set_expression_priority(handle, i, p))));
+                switch(handle, alone, true);
+                p2l_update(handle, 1.0);
+                switch(handle, alone, false);
+                p2l_update(handle, 0.2);
+                if alone { p2l_expression(handle, 1) } else { assert!(p2l_expression_add(handle, 1)) }
+                p2l_update(handle, 0.3);
+                let waited = if stopped { 0.1 } else { 0.0 };
+                if stopped {
+                    if alone { p2l_expression(handle, -1) } else { assert!(p2l_expression_remove(handle, 1)) }
+                    p2l_update(handle, waited);
+                }
+                switch(handle, alone, true);
+                for passed in [0.1f32, 0.2, 0.3, 0.4] {
+                    p2l_update(handle, 0.1);
+                    let other = if alone || stopped {
+                        eased(0.3 / 0.8) * (1.0 - eased((waited + passed) / 0.8))
+                    } else {
+                        eased((0.3 + passed) / 0.8)
+                    };
+                    let left = overwritten(4.0, 10.0, 1.0 - eased(0.5 + waited + passed));
+                    let want = overwritten(overwritten(left, -10.0, other), 10.0, eased(passed));
+                    let case = format!("{priority:?} {alone} {stopped} {passed}: {} for {want}", current(handle));
+                    assert!((current(handle) - want).abs() < 1e-4, "{case}");
+                }
+                p2l_rig_free(handle);
+            }
+        }
+    }
+}
+
+#[test]
+fn an_expression_fading_out_in_two_places_goes_on_from_the_later_one() {
+    use crate::expression::Blend;
+    let handle = rig_on(faces(&[(1.0, Blend::Overwrite, 10.0), (1.0, Blend::Overwrite, -10.0)]));
+    unsafe {
+        p2l_behaviors(handle, 0);
+        // 0 fades out under 1 and, started again, over it.
+        assert!(p2l_expression_add(handle, 0));
+        p2l_update(handle, 1.0);
+        assert!(p2l_expression_remove(handle, 0));
+        p2l_update(handle, 0.1);
+        assert!(p2l_expression_add(handle, 1));
+        p2l_update(handle, 0.1);
+        assert!(p2l_expression_add(handle, 0));
+        p2l_update(handle, 0.6);
+        assert!(p2l_expression_remove(handle, 0));
+        p2l_update(handle, 0.1);
+        let from = eased(0.6) * (1.0 - eased(0.1));
+        assert!(p2l_expression_add(handle, 0));
+        for passed in [0.05f32, 0.1, 0.15, 0.2] {
+            p2l_update(handle, 0.05);
+            let below = overwritten(4.0, 10.0, 1.0 - eased((0.9 + passed).min(1.0)));
+            let want = overwritten(overwritten(below, -10.0, eased(0.8 + passed)), 10.0, from + (1.0 - from) * eased(passed));
+            assert!((current(handle) - want).abs() < 1e-4, "{passed}: {} for {want}", current(handle));
+        }
+        p2l_rig_free(handle);
+    }
+}
+
+#[test]
+fn an_expression_started_again_under_or_over_one_of_another_priority_goes_on_from_its_weight() {
+    for (priority, over) in [(1, false), (3, true)] {
+        let handle = rig_on(slow_and_instant());
+        unsafe {
+            p2l_behaviors(handle, 0);
+            assert!(p2l_set_expression_priority(handle, 0, priority) && p2l_set_expression_priority(handle, 1, 2));
+            assert!(p2l_expression_add(handle, 0));
+            p2l_update(handle, 1.0);
+            assert!(p2l_expression_remove(handle, 0) && p2l_expression_add(handle, 1));
+            p2l_update(handle, 0.5);
+            assert!(p2l_expression_add(handle, 0));
+            p2l_update(handle, 0.5);
+            let shown = if over { weight_over(handle) } else {
+                assert_eq!(current(handle), -10.0);
+                // Without the one over it, 4 is left under the weight.
+                assert!(p2l_expression_remove(handle, 1));
+                p2l_update(handle, 0.0);
+                (current(handle) - 4.0) / 6.0
+            };
+            assert!((shown - 0.75).abs() < 1e-5, "{priority}: {shown}");
+            // It started later than the other one, so it is listed after it.
+            assert!(!over || {
+                let mut playing = [9u32; 2];
+                p2l_expressions_playing(handle, playing.as_mut_ptr(), 2) == 2 && playing == [1, 0]
+            });
+            p2l_rig_free(handle);
+        }
+    }
+}
+
+#[test]
+fn an_expression_that_never_went_plays_on_when_started_again() {
+    use crate::expression::Blend;
+    // Without a fade out nothing of it would be left to go on from: between two updates it is stopped and started
+    // again, as by a graph state that follows another with the same expression, or left alone by p2l_expression.
+    for fade_out in [0.0, 1.0] {
+        for left_alone in [true, false] {
+            let (rig, full) = one_to_restart(1.0, fade_out, Blend::Overwrite);
+            let handle = rig_on(rig);
+            unsafe {
+                p2l_behaviors(handle, 0);
+                if left_alone {
+                    assert!(p2l_expression_add(handle, 1));
+                }
+                assert!(p2l_expression_add(handle, 0));
+                p2l_update(handle, 0.5);
+                if left_alone {
+                    p2l_expression(handle, 0);
+                } else {
+                    assert!(p2l_expression_remove(handle, 0) && p2l_expression_add(handle, 0));
+                }
+                let mut playing = [9u32; 2];
+                assert_eq!((p2l_expressions_playing(handle, playing.as_mut_ptr(), 2), playing), (1, [0, 9]));
+                // Its fade in goes on as if nothing had happened; the other one is gone at once.
+                p2l_update(handle, 0.25);
+                let now = (current(handle) - 4.0) / full;
+                assert!((now - eased(0.75)).abs() < 1e-5, "{fade_out} {left_alone}: {now}");
+                p2l_rig_free(handle);
+            }
+        }
+    }
+}
+
+#[test]
+fn an_expression_started_and_stopped_before_every_update_fades_out_as_if_left_alone() {
+    use crate::expression::Blend;
+    for fade_in in [0.0, 0.3, 1.0] {
+        for alone in [true, false] {
+            let (rig, full) = one_to_restart(fade_in, 1.0, Blend::Overwrite);
+            let handle = rig_on(rig);
+            unsafe {
+                p2l_behaviors(handle, 0);
+                switch(handle, alone, true);
+                p2l_update(handle, 1.0);
+                switch(handle, alone, false);
+                for passed in 1..=12 {
+                    p2l_update(handle, 0.1);
+                    // Without a fade in it is at full weight as soon as it starts, so it fades out from there every time.
+                    let faded = if fade_in > 0.0 { (passed as f32 / 10.0).min(1.0) } else { 0.1 };
+                    let (now, want) = ((current(handle) - 4.0) / full, 1.0 - eased(faded));
+                    assert!((now - want).abs() < 1e-5, "{fade_in} {alone} {passed}: {now} for {want}");
+                    switch(handle, alone, true);
+                    switch(handle, alone, false);
+                }
+                p2l_rig_free(handle);
+            }
+        }
+    }
+}
+
+#[test]
+fn of_two_graph_ops_on_one_expression_the_last_decides() {
+    use crate::graph::*;
+    // Both set expression 0 on every update, one to on and one to off.
+    for last_on in [true, false] {
+        let mut r = faces(&[(1.0, crate::expression::Blend::Overwrite, 10.0)]);
+        r.extensions.graph = GraphProgram {
+            register_count: 2,
+            state_slots: 0,
+            inputs: vec![("a".into(), 1.0), ("b".into(), 1.0)],
+            ops: vec![
+                GraphOp::ReadInput { slot: 0, dst: 0 },
+                GraphOp::ReadInput { slot: 1, dst: 1 },
+                GraphOp::SetExpression { expr: 0, active: 0 },
+                GraphOp::SetExpression { expr: 0, active: 1 },
+            ],
+            machines: vec![],
+        };
+        let handle = rig_on(r);
+        unsafe {
+            p2l_behaviors(handle, 0);
+            p2l_update(handle, 1.0);
+            assert_eq!(current(handle), 10.0);
+            assert!(p2l_graph_set_input(handle, if last_on { 0 } else { 1 }, 0.0));
+            for passed in 1..=10 {
+                p2l_update(handle, 0.1);
+                let want = if last_on { 10.0 } else { overwritten(4.0, 10.0, 1.0 - eased(passed as f32 / 10.0)) };
+                assert!((current(handle) - want).abs() < 1e-4, "{last_on} {passed}: {} for {want}", current(handle));
+            }
+            p2l_rig_free(handle);
+        }
+    }
+}
+
 #[test]
 fn rigs_of_one_model_have_expression_priorities_of_their_own() {
     let model = Arc::new(Model::new(rivals()));

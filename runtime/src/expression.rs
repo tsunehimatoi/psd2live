@@ -51,9 +51,13 @@ pub struct ExpressionPlayer {
 #[derive(Debug, Clone, Copy)]
 struct Entry {
     index: usize,
+    /// The weight it fades in from: what was left of it when it started again, else 0.
+    from: f32,
     age: f32,
     /// When fading out: the weight it had when it began to, and the time since.
     fading: Option<(f32, f32)>,
+    /// The fade out it started again from, if it did.
+    resumed: Option<(f32, f32)>,
 }
 
 impl ExpressionPlayer {
@@ -64,7 +68,7 @@ impl ExpressionPlayer {
     fn weight(rig: &Rig, e: &Entry) -> f32 {
         let expression = &rig.expressions[e.index];
         let fade = expression.fade_in;
-        let weight = if fade > 0.0 { ease(e.age / fade) } else { 1.0 };
+        let weight = e.from + (1.0 - e.from) * if fade > 0.0 { ease(e.age / fade) } else { 1.0 };
         match e.fading {
             None => weight,
             Some((start, time)) => {
@@ -78,8 +82,35 @@ impl ExpressionPlayer {
     fn fade_out(&mut self, rig: &Rig, which: impl Fn(usize) -> bool) {
         for e in &mut self.entries {
             if e.fading.is_none() && which(e.index) {
-                e.fading = Some((ExpressionPlayer::weight(rig, e), 0.0));
+                let weight = ExpressionPlayer::weight(rig, e);
+                // Not risen since it started again, it never came back: the fade out it was in goes on.
+                let resumed = e.resumed.filter(|_| weight == e.from);
+                e.fading = Some(resumed.unwrap_or((weight, 0.0)));
             }
+        }
+    }
+
+    fn priority(&self, index: usize) -> u32 {
+        self.priorities.get(index).copied().unwrap_or(0)
+    }
+
+    /// The newest entry for expression [index], about to start. What is left of it goes on in the new entry, so it
+    /// does not sink first. Not when another expression of its priority started after it: going over that one all
+    /// at once would jump, so the old entry fades out where it is and the new one fades in from 0.
+    fn start(&mut self, rig: &Rig, index: usize) -> Entry {
+        let left = self.entries.iter().rposition(|e| e.index == index)
+            .filter(|&i| self.entries[i + 1..].iter().all(|e| self.priority(e.index) != self.priority(index)))
+            .map(|i| self.entries.remove(i));
+        match left {
+            // Still playing, or stopped since the last update: it never went, so its fade in goes on.
+            Some(e) if e.fading.is_none_or(|(_, time)| time == 0.0) => Entry { fading: None, ..e },
+            left => Entry {
+                index,
+                from: left.map_or(0.0, |e| ExpressionPlayer::weight(rig, &e)),
+                age: 0.0,
+                fading: None,
+                resumed: left.and_then(|e| e.fading),
+            },
         }
     }
 
@@ -89,10 +120,9 @@ impl ExpressionPlayer {
         if index.is_some() && self.active().collect::<Vec<_>>() == [index.unwrap()] {
             return;
         }
+        let started = index.map(|i| self.start(rig, i));
         self.fade_out(rig, |_| true);
-        if let Some(i) = index {
-            self.entries.push(Entry { index: i, age: 0.0, fading: None });
-        }
+        self.entries.extend(started);
     }
 
     /// Sets the priority of expression [index], 0 until then: the higher it is, the later the expression applies.
@@ -114,7 +144,8 @@ impl ExpressionPlayer {
         if index >= rig.expressions.len() || self.active().any(|i| i == index) {
             return false;
         }
-        self.entries.push(Entry { index, age: 0.0, fading: None });
+        let started = self.start(rig, index);
+        self.entries.push(started);
         true
     }
 
