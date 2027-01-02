@@ -1,21 +1,41 @@
-/** Verifies that the hierarchy's eye starts from the visibility an item has in its own file: one click shows a hidden one. */
+/** Verifies that the hierarchy starts from the visibility an item has in its own file: one click, drag or use of the menu shows a hidden one. */
 package io.github.psd2live.ui.views
 
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerButton
+import androidx.compose.ui.input.pointer.PointerButtons
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
+import io.github.psd2live.application.CanvasVisibility
+import io.github.psd2live.application.CanvasVisibilityProcessor
+import io.github.psd2live.application.CanvasVisibilityScope
+import io.github.psd2live.application.WorkspaceOperationContext
+import io.github.psd2live.application.WorkspaceOperations
 import io.github.psd2live.codec.image.PngCodec
 import io.github.psd2live.codec.psd.PsdReader
 import io.github.psd2live.codec.psd.PsdWriter
+import io.github.psd2live.core.RigCanvasSupport
 import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.core.import.Cmo3ImportMode
 import io.github.psd2live.document.WorkspaceSourceLayer
+import io.github.psd2live.document.art.LayerBlend
 import io.github.psd2live.document.art.RasterImage
 import io.github.psd2live.i18n.tr
+import io.github.psd2live.project.MutationAuthor
+import io.github.psd2live.project.WorkspaceSourceGroup
+import io.github.psd2live.render.ArtworkDrawList
+import io.github.psd2live.render.ArtworkOptions
 import io.github.psd2live.render.SkiaShelfAtlas
 import io.github.psd2live.rig.model.BlendMode
 import io.github.psd2live.rig.model.Deformer
@@ -26,9 +46,13 @@ import io.github.psd2live.rig.model.DrawableMesh
 import io.github.psd2live.rig.model.KeyformCell
 import io.github.psd2live.rig.model.KeyformGrid
 import io.github.psd2live.rig.model.OrgChild
+import io.github.psd2live.rig.model.Part
+import io.github.psd2live.rig.model.PartId
 import io.github.psd2live.rig.model.PuppetModel
 import io.github.psd2live.rig.model.RigIrMapper
 import io.github.psd2live.rig.model.RotationPivotForm
+import io.github.psd2live.rig.model.WarpLatticeForm
+import io.github.psd2live.rig.model.visibleDrawableIds
 import io.github.psd2live.scenario.Characters
 import io.github.psd2live.targets.cubism.cmo3.Cmo3Conversion
 import io.github.psd2live.targets.cubism.cmo3.format.Cmo3
@@ -39,6 +63,12 @@ import io.github.psd2live.ui.state.PSD2LiveViewModel
 import io.github.psd2live.ui.theme.CompactToolTheme
 import io.github.psd2live.ui.theme.ToolColors
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.putJsonArray
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.ImageInfo
 import org.jetbrains.skia.Surface
@@ -121,31 +151,26 @@ class HierarchyHiddenInFileTest {
 	}
 
 	/**
-	 * The flag a file gives a deformer hides the deformer alone: Cubism Core, the preview and every export draw the meshes
-	 * below it. Only an entry of the canvas hides those, and one click sets it.
+	 * The flag a file gives a deformer hides the deformer alone: Cubism Core and the runtime draw the meshes below it. Only an entry of the canvas hides those, and one click sets it.
 	 */
 	@Test
 	fun theMenuOfADeformerHiddenInItsFileAgreesWithTheCanvas() = importedModel(headVisible = false) { vm ->
 		assertFalse(vm.head().isVisible, "the file hides the deformer")
 		vm.assertEyesMatchTheCanvas(setOf("Back", "Face", "Nose"), "after the import")
 		assertTrue(vm.headEye())
-		vm.pressTheMenu("canvas.hierarchy.action.hide")
+		vm.pressTheMenuOfTheDeformer("canvas.hierarchy.action.hide")
 		assertEquals(setOf("Back"), vm.state.value.effectiveVisibleLayerIds, "the canvas after one use of the menu")
 		assertFalse(vm.headEye())
-		vm.pressTheMenu("canvas.hierarchy.action.show")
+		vm.pressTheMenuOfTheDeformer("canvas.hierarchy.action.show")
 		assertEquals(setOf("Back", "Face", "Nose"), vm.state.value.effectiveVisibleLayerIds, "the canvas after the second")
 		assertTrue(vm.headEye())
 	}
 
 	@Test
-	fun aDeformerHiddenInItsFileIsEditedOnTheCanvas() = importedModel(headVisible = false) { vm ->
-		fun target() = onEdt { vm.canvasEditor.target(deformerId = "Head") }
-		assertNotNull(target(), "its eye is on")
-		onEdt { vm.setDeformerVisibility("Head", false) }
-		assertNull(target(), "its eye is off")
-		onEdt { vm.setDeformerVisibility("Head", true) }
-		assertNotNull(target(), "its eye is on again")
-	}
+	fun aRotationHiddenInItsFileCanBePickedOnTheCanvas() = importedModel(headVisible = false) { vm -> vm.assertTheEyeDecidesPicking("rotation") }
+
+	@Test
+	fun aWarpHiddenInItsFileCanBePickedOnTheCanvas() = importedModel(headVisible = false, warp = true) { vm -> vm.assertTheEyeDecidesPicking("warp") }
 
 	/** A half has its own mesh in the model and, until it is toggled itself, the canvas entry of the layer it came from. */
 	@Test
@@ -153,13 +178,19 @@ class HierarchyHiddenInFileTest {
 		val model = assertNotNull(vm.state.value.previewModel)
 		val halves = model.rig.layerIdByDrawableId + mapOf("Hidden" to "brow:l", "Back" to "brow:r")
 		val state = vm.state.value.copy(previewModel = model.copy(rig = model.rig.copy(layerIdByDrawableId = halves)))
-		fun shown(state: PSD2LiveState) = listOf("brow:l", "brow:r").filter { state.isLayerVisible(it) }
-			.also { eyes -> assertEquals(eyes, listOf("brow:l", "brow:r").filter { it in state.effectiveVisibleLayerIds }) }
+		val both = listOf("brow:l", "brow:r")
+		fun shown(state: PSD2LiveState) = both.filter { state.isLayerVisible(it) }.also { eyes ->
+			assertEquals(eyes, both.filter { it in state.effectiveVisibleLayerIds }, "the canvas")
+			val scope = CanvasVisibilityScope.of(assertNotNull(state.previewModel), state.documentLayerVisibility)
+			assertEquals(both - eyes, CanvasVisibilityProcessor.hiddenLayerIds(CanvasVisibility(state.layerVisibility), scope).filter { it in both }, "whole-canvas actions")
+		}
 		assertEquals(listOf("brow:r"), shown(state), "no entry")
 		assertEquals(listOf("brow:l", "brow:r"), shown(state.copy(layerVisibility = mapOf("brow" to true))), "the layer shown")
 		assertEquals(emptyList(), shown(state.copy(layerVisibility = mapOf("brow" to false))), "the layer hidden")
 		assertEquals(listOf("brow:l"), shown(state.copy(layerVisibility = mapOf("brow" to false, "brow:l" to true))), "one half shown")
 		assertEquals(listOf("brow:l", "brow:r"), shown(state.copy(documentLayerVisibility = mapOf("brow" to true))), "shown by the document")
+		assertEquals(emptyList(), shown(state.copy(documentLayerVisibility = mapOf("brow" to false))), "hidden by the document")
+		assertEquals(listOf("brow:r"), shown(state.copy(documentLayerVisibility = mapOf("brow" to false, "brow:r" to true))), "one half shown by the document")
 	}
 
 	private fun PSD2LiveViewModel.head() = model().rig.puppet.deformers.single()
@@ -169,14 +200,19 @@ class HierarchyHiddenInFileTest {
 			isLastChild = true, ancestorHasNextSibling = emptyList(), ancestorPathActive = emptyList(), hasSelectedSiblingBelow = false)),
 		model(), state.value))
 
-	/** Opens the context menu of the deformer and presses the button named by [key], which it must have. */
+	private fun PSD2LiveViewModel.pressTheMenuOfTheDeformer(key: String) = pressTheMenu(key) {
+		DeformerMenu(head(), listOf("Head"), state.value, this, close = {}, expandBranch = {}, collapseBranch = {}, onRequestCreate = null)
+	}
+
+	private fun PSD2LiveViewModel.pressTheMenuOf(id: String, key: String) = pressTheMenu(key) {
+		val drawable = rows().single { it.layerId(model()) == id }.row.drawable
+		ArtMeshMenu(drawable, id, drawable.parentDeformerId?.raw, state.value, this, close = {})
+	}
+
+	/** Opens [menu] and presses the button named by [key], which it must have. */
 	@OptIn(ExperimentalComposeUiApi::class)
-	private fun PSD2LiveViewModel.pressTheMenu(key: String) = onEdt {
-		val scene = ImageComposeScene(width = 600, height = 600, density = Density(1f)) {
-			CompactToolTheme {
-				DeformerMenu(head(), listOf("Head"), state.value, this, close = {}, expandBranch = {}, collapseBranch = {}, onRequestCreate = null)
-			}
-		}
+	private fun pressTheMenu(key: String, menu: @Composable () -> Unit) = onEdt {
+		val scene = ImageComposeScene(width = 600, height = 900, density = Density(1f)) { CompactToolTheme { menu() } }
 		try {
 			scene.render(0L).close()
 			fun nodes(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::nodes)
@@ -186,6 +222,15 @@ class HierarchyHiddenInFileTest {
 		} finally {
 			scene.close()
 		}
+	}
+
+	private fun PSD2LiveViewModel.assertTheEyeDecidesPicking(kind: String) {
+		fun picked() = onEdt { canvasEditor.target(deformerId = "Head")?.kind }
+		assertEquals(kind, picked(), "its eye is on")
+		onEdt { setDeformerVisibility("Head", false) }
+		assertNull(picked(), "its eye is off")
+		onEdt { setDeformerVisibility("Head", true) }
+		assertEquals(kind, picked(), "its eye is on again")
 	}
 
 	private fun PSD2LiveViewModel.assertOneClickShows(id: String) {
@@ -200,35 +245,46 @@ class HierarchyHiddenInFileTest {
 	}
 
 	private fun PSD2LiveViewModel.assertTheMenuShows(id: String) {
-		assertFalse(state.value.isLayerVisible(id), "the menu offers to show it")
-		onEdt { toggleLayerVisibility(id) }
+		pressTheMenuOf(id, "canvas.hierarchy.showLayer")
 		assertTrue(id in state.value.effectiveVisibleLayerIds, "the canvas after one use")
-		assertTrue(state.value.isLayerVisible(id), "the menu offers to hide it")
+		pressTheMenuOf(id, "canvas.hierarchy.hideLayer")
+		assertFalse(id in state.value.effectiveVisibleLayerIds, "the canvas after the second")
 	}
 
 	/** Showing by a drag that reaches the item, and hiding by one that has nothing to do there. */
 	private fun PSD2LiveViewModel.assertADragShows(id: String) {
-		val rows = rows()
-		onEdt { applyHierarchyRowsVisibilityBatch(rows, false, model(), state.value, this) }
+		val ids = eyes().keys
+		val other = ids.first { it != id }
+		overTheEyes { press(other); move(ids.first()); move(ids.last()); release() }
 		assertFalse(id in state.value.layerVisibility, "a drag that hides leaves what is hidden alone")
 		assertEquals(emptySet(), state.value.effectiveVisibleLayerIds)
-		onEdt { applyHierarchyRowsVisibilityBatch(rows, true, model(), state.value, this) }
-		assertTrue(id in state.value.effectiveVisibleLayerIds, "a drag that shows")
-		assertEquals(rows.size, state.value.effectiveVisibleLayerIds.size)
+		overTheEyes { press(other); move(ids.first()); move(ids.last()); release() }
+		assertEquals(ids, state.value.effectiveVisibleLayerIds, "a drag that shows")
 	}
 
+	/** Painted on its own, and through a row cache that holds the row with its eye on: the key must tell the two apart. */
 	private fun PSD2LiveViewModel.assertTheEyeIsDrawnHidden(id: String) {
 		val other = eyes().keys.first { it != id && it in state.value.effectiveVisibleLayerIds }
-		EyePainter().use { painter ->
-			fun eye(target: String, entry: Boolean?) =
-				painter.eye(rows().single { it.layerId(model()) == target }, model(), state.value.copy(layerVisibility = if (entry == null) emptyMap() else mapOf(target to entry)))
-			val shown = eye(id, true)
-			val hidden = eye(id, false)
-			assertNotEquals(shown, hidden)
-			assertEquals(hidden, eye(id, null), "the eye of an item its file hides")
-			assertEquals(eye(other, true), eye(other, null), "the eye of an item its file shows")
+		fun EyePainter.eye(target: String, entry: Boolean?) = eye(rows().single { it.layerId(model()) == target }, model(),
+			state.value.copy(layerVisibility = if (entry == null) emptyMap() else mapOf(target to entry)))
+		fun painted(target: String, entry: Boolean?) = EyePainter().use { it.eye(target, entry) }
+		val hidden = painted(id, false)
+		assertNotEquals(painted(id, true), hidden)
+		assertEquals(hidden, painted(id, null), "the eye of an item its file hides")
+		assertEquals(painted(other, true), painted(other, null), "the eye of an item its file shows")
+		EyePainter().use { cached ->
+			assertNotEquals(hidden, cached.eye(id, true))
+			assertEquals(hidden, cached.eye(id, null), "the eye from the row cache")
 		}
 	}
+
+	/** What the preview and the exports show of the model when no canvas changes it. */
+	private fun PSD2LiveViewModel.assertTheCanvasMatchesThePreview() = assertEquals(
+		model().rig.puppet.visibleDrawableIds().mapTo(HashSet()) { model().rig.ownLayerIdByDrawableId[it.raw] }, state.value.effectiveVisibleLayerIds as Set<String?>)
+
+	private fun PSD2LiveViewModel.drawnOnCanvas(): List<String> = ArtworkDrawList.build(model().rig.puppet.drawables, model().rig.layerIdByDrawableId,
+		model().rig.pageByDrawableId, model().referenceLayerIds, { it.drawOrder }, RigCanvasSupport.evaluateExact(model()),
+		ArtworkOptions(visibleLayerIds = state.value.effectiveVisibleLayerIds)).map { it.drawableId.raw }
 
 	private fun PSD2LiveViewModel.assertEyesMatchTheCanvas(shown: Set<String>, moment: String) {
 		assertEquals(shown, state.value.effectiveVisibleLayerIds, "the canvas: $moment")
@@ -248,11 +304,51 @@ class HierarchyHiddenInFileTest {
 	private fun PSD2LiveViewModel.eyes(): Map<String, Boolean?> =
 		rows().associate { assertNotNull(it.layerId(model())) to currentHierarchyRowVisibility(it, model(), state.value) }
 
-	/** What pressing the eye of [id]'s row does. */
-	private fun PSD2LiveViewModel.click(id: String) = onEdt {
-		val row = rows().single { it.layerId(model()) == id }
-		val visible = assertNotNull(currentHierarchyRowVisibility(row, model(), state.value))
-		applyHierarchyRowsVisibilityBatch(listOf(row), !visible, model(), state.value, this)
+	private fun PSD2LiveViewModel.click(id: String) = overTheEyes { press(id); release() }
+
+	/** The mouse over the hierarchy itself, which shows one row per mesh. */
+	private class EyePointer(private val rows: List<String>, private val send: (PointerEventType, Offset, Boolean) -> Unit) {
+		private var at = Offset.Zero
+		private fun to(id: String) { at = Offset(EYE_X, HIERARCHY_TOP_PAD_DP + (rows.indexOf(id) + .5f) * TREE_ROW_HEIGHT_DP) }
+		fun press(id: String) { to(id); send(PointerEventType.Press, at, true) }
+		fun move(id: String) { to(id); send(PointerEventType.Move, at, true) }
+		fun release() = send(PointerEventType.Release, at, false)
+	}
+
+	@OptIn(ExperimentalComposeUiApi::class)
+	private fun PSD2LiveViewModel.overTheEyes(play: EyePointer.() -> Unit) = onEdt {
+		val rows = rows()
+		val drawables = model().rig.puppet.drawables.associateBy { it.id.raw }
+		val relations = HierarchyRelationIndex.build(model())
+		val none = HierarchySearchFilter(active = false, query = "", matchedIds = emptySet(), visibleIds = emptySet(), expandIds = emptySet())
+		val drag = TreeDragState()
+		val scroll = HierarchyScrollController()
+		val scene = ImageComposeScene(width = WIDTH, height = 240, density = Density(1f)) {
+			val shown by state.collectAsState()
+			CompactToolTheme {
+				HierarchyTreeSkiaViewport(
+					displayModel = HierarchyDisplayModel(rows, emptyMap()),
+					flatHierarchy = HierarchyFlatData(rows.map { it.row }, emptyList(), emptyList(), emptyMap(), 0),
+					model = model(), state = shown, viewModel = this, expandedMap = HashMap(), deformerChildrenMap = emptyMap(), deformerById = emptyMap(),
+					drawableById = drawables, deformerNameById = emptyMap(), treeDragState = drag, relations = relations,
+					relationUi = HierarchyRelationUiContext(false, relations, RelationHighlight(), emptySet(), emptySet(), HashMap(), emptyList(), drawables, emptyMap()) {},
+					searchFilter = none, selectedDrawableIds = emptySet(), selectedAncestorDeformerIds = emptySet(), selectedDescendantLabelByAncestor = emptyMap(),
+					scrollController = scroll, treeDrop = null, treeDropZone = Modifier, onRequestOpenDeformPaths = null, onRequestCreate = null, onPendingClipDrop = {},
+				)
+			}
+		}
+		try {
+			var time = 0L
+			fun frame() { Snapshot.sendApplyNotifications(); scene.render(time).close(); time += 16_000_000L }
+			frame()
+			EyePointer(rows.map { assertNotNull(it.layerId(model())) }) { type, at, pressed ->
+				scene.sendPointerEvent(type, at, buttons = PointerButtons(isPrimaryPressed = pressed),
+					button = PointerButton.Primary.takeIf { type != PointerEventType.Move })
+				frame()
+			}.play()
+		} finally {
+			scene.close()
+		}
 	}
 
 	/** Draws rows through one row cache, so a row whose cache key misses a change of its eye shows the old one. */
@@ -296,24 +392,40 @@ class HierarchyHiddenInFileTest {
 		}
 	}
 
-	private fun importedModel(headVisible: Boolean = true, check: suspend (PSD2LiveViewModel) -> Unit) = workspace { vm, workspace ->
-		workspace.importCmo3(writeModel(temp.resolve("model.cmo3"), headVisible), Cmo3ImportMode.NEW)
-		check(vm)
+	private fun importedModel(headVisible: Boolean = true, partVisible: Boolean = true, warp: Boolean = false, check: suspend (PSD2LiveViewModel, DesktopWorkspace) -> Unit) =
+		workspace { vm, workspace ->
+			workspace.importCmo3(writeModel(temp.resolve("model.cmo3"), headVisible, partVisible, warp), Cmo3ImportMode.NEW)
+			check(vm, workspace)
+		}
+
+	private fun importedModel(headVisible: Boolean = true, partVisible: Boolean = true, warp: Boolean = false, check: suspend (PSD2LiveViewModel) -> Unit) =
+		importedModel(headVisible, partVisible, warp) { vm, _ -> check(vm) }
+
+	/** The head drawing with its first layer hidden, by its own eye or that of its folder, and the id of that layer. */
+	private fun importedPsd(inHiddenFolder: Boolean = false, check: suspend (PSD2LiveViewModel, String) -> Unit) = workspace { vm, workspace ->
+		val psd = Characters.headPsd(temp)
+		val hidden = hideFirstLayer(psd, inHiddenFolder)
+		workspace.importPsd(psd.toString(), true)
+		check(vm, hidden)
 	}
 
-	/** The head drawing with its first layer hidden, and the id of that layer. */
-	private fun importedPsd(check: suspend (PSD2LiveViewModel, String) -> Unit) = workspace { vm, workspace ->
-		val psd = Characters.headPsd(temp)
+	private fun hideFirstLayer(psd: Path, inHiddenFolder: Boolean): String {
 		val art = PsdReader.read(Files.readAllBytes(psd))
 		val hidden = art.layers.first().id
-		val layers = art.layers.map { if (it.id == hidden) (WorkspaceSourceLayer.copyOf(it, it.order) as WorkspaceSourceLayer).copy(visible = false) else it }
-		Files.write(psd, PsdWriter.write(art.widthPx, art.heightPx, layers, art.groups))
-		workspace.importPsd(psd.toString(), true)
-		check(vm, hidden.raw)
+		val layers = art.layers.map { layer ->
+			if (layer.id != hidden) return@map layer
+			val copy = WorkspaceSourceLayer.copyOf(layer, layer.order) as WorkspaceSourceLayer
+			if (inHiddenFolder) copy.copy(groupPath = "Folder/Inner") else copy.copy(visible = false)
+		}
+		val folders = if (inHiddenFolder) listOf("Folder" to false, "Folder/Inner" to true).map { (path, visible) ->
+			WorkspaceSourceGroup(path, path.substringAfterLast('/'), visible, 1f, false, LayerBlend.Normal, true)
+		} else emptyList()
+		Files.write(psd, PsdWriter.write(art.widthPx, art.heightPx, layers, art.groups + folders))
+		return hidden.raw
 	}
 
-	/** Four quads on one page: one on its own, two under a deformer, and one the model hides. */
-	private fun writeModel(path: Path, headVisible: Boolean): Path {
+	/** Four quads on one page: one in a part, two under a deformer, and one the model hides. */
+	private fun writeModel(path: Path, headVisible: Boolean, partVisible: Boolean, warp: Boolean): Path {
 		val head = DeformerId("Head")
 		fun quad(id: String, x: Float, parent: DeformerId? = null, visible: Boolean = true) = Drawable(
 			DrawableId(id), id, parent, BlendMode.Normal, emptyList(),
@@ -321,11 +433,14 @@ class HierarchyHiddenInFileTest {
 				floatArrayOf(.125f, .125f, .375f, .125f, .375f, .375f, .125f, .375f), intArrayOf(0, 1, 2, 0, 2, 3)),
 			null, texturePage = 0, isVisible = visible)
 		val drawables = listOf(quad("Back", 8f), quad("Face", 0f, head), quad("Nose", 8f, head), quad("Hidden", 40f, visible = false))
+		fun <T> still(form: T) = KeyformGrid(emptyList(), listOf(KeyformCell(intArrayOf(), form)))
+		val lattice = FloatArray(18) { if (it % 2 == 0) (it / 2 % 3) * 32f else (it / 6) * 32f }
+		val part = Part(PartId("Part"), "Part", listOf(OrgChild.Drawable(DrawableId("Back"))), isVisible = partVisible)
 		val puppet = PuppetModel(
-			parameters = emptyList(), parts = emptyList(),
-			deformers = listOf(Deformer.Rotation(head, "Head", null, null, 0f,
-				KeyformGrid(emptyList(), listOf(KeyformCell(intArrayOf(), RotationPivotForm(32f, 32f, 0f, 1f)))), isVisible = headVisible)),
-			drawables = drawables, rootChildren = drawables.map { OrgChild.Drawable(it.id) }, rootPartId = null,
+			parameters = emptyList(), parts = listOf(part),
+			deformers = listOf(if (warp) Deformer.Warp(head, "Head", null, null, 2, 2, true, still(WarpLatticeForm(lattice)), isVisible = headVisible)
+				else Deformer.Rotation(head, "Head", null, null, 0f, still(RotationPivotForm(32f, 32f, 0f, 1f)), isVisible = headVisible)),
+			drawables = drawables, rootChildren = listOf(OrgChild.Part(part.id)) + drawables.drop(1).map { OrgChild.Drawable(it.id) }, rootPartId = null,
 			canvasWidth = 64f, canvasHeight = 64f,
 		)
 		val pixels = ByteArray(64 * 64 * 4) { if (it % 4 == 3) -1 else 120 }
@@ -333,5 +448,12 @@ class HierarchyHiddenInFileTest {
 		val converted = Cmo3Conversion.freshCmo3(RigIrMapper.toIr(puppet), listOf(page), drawables.associate { it.id.raw to 0 }, "Hidden in file", 0L, 0)
 		Files.write(path, Cmo3.write(converted.model))
 		return path
+	}
+
+	private companion object {
+		const val WIDTH = 320
+
+		/** The viewport leaves 6 for its scrollbar; a row ends with 6 of padding and an eye 16 wide. */
+		const val EYE_X = WIDTH - 6f - 6f - 8f
 	}
 }

@@ -1009,7 +1009,7 @@ data class PSD2LiveState(
 		io.github.psd2live.application.WorkspaceHierarchyEdits.displayParentOverrides(parentOverrides)
 	}
 
-	/** The layers a canvas shows or hides, each with the visibility it has in the file it came from. */
+	/** The layers a canvas shows or hides, each with the visibility the file it came from gives it ([canvasLayers]). */
 	private val visibilityInFile: Map<String, Boolean> by lazy(LazyThreadSafetyMode.PUBLICATION) {
 		previewModel?.canvasLayers().orEmpty().associate { it.id to it.sourceVisible }
 	}
@@ -1028,7 +1028,7 @@ data class PSD2LiveState(
 
 	/**
 	 * Whether the eye of [deformerId] is on. Only its canvas entry turns it off, and the meshes below with it: the flag a
-	 * file gives a deformer hides that deformer alone, and Cubism Core, the preview and every export draw its meshes.
+	 * file gives a deformer hides that deformer alone, and Cubism Core and the runtime draw the meshes below it.
 	 */
 	fun isDeformerVisible(deformerId: String): Boolean = deformerVisibility[deformerId] ?: true
 

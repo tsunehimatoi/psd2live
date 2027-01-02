@@ -38,6 +38,19 @@ class CanvasVisibilityOfTheDocumentTest {
 		assertEquals(before, vm.state.value.effectiveVisibleLayerIds, "inverted twice")
 	}
 
+	/** Without a workspace attached the editor applies the action to its own state. */
+	@Test
+	fun invertShowsALayerTheDocumentHidesWithoutAWorkspace() = hiddenReferenceLayer { vm, _, layer ->
+		PSD2LiveViewModel().use { alone ->
+			val shown = vm.state.value
+			onEdt {
+				alone.setStateForTest(alone.state.value.copy(previewModel = shown.previewModel, analysis = shown.analysis, documentLayerVisibility = shown.documentLayerVisibility))
+				alone.invertLayerVisibility()
+			}
+			assertEquals(setOf(layer), alone.state.value.effectiveVisibleLayerIds)
+		}
+	}
+
 	@Test
 	fun theHiddenLayersOfACanvasIncludeOneTheDocumentHides() = hiddenReferenceLayer { vm, workspace, layer ->
 		WorkspaceOperations(workspace.host).use { operations ->
