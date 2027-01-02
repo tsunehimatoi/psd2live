@@ -6,6 +6,7 @@ import io.github.psd2live.document.MeshEdgeMode
 import io.github.psd2live.document.MeshFillAlgorithm
 
 import androidx.compose.runtime.Immutable
+import io.github.psd2live.application.canvasLayers
 import io.github.psd2live.document.LayerClassificationOverride
 import io.github.psd2live.core.PipelineAnalysis
 import io.github.psd2live.document.PipelineConfig
@@ -1044,10 +1045,10 @@ data class PSD2LiveState(
 			::isHidden
 		}
 
-		model.analysis.layers
+		model.canvasLayers()
 			.asSequence()
-			.filter { isLayerVisible(it.source.id.raw, it.source.visible) && !layerHiddenByDeformer(it.source.id.raw) }
-			.mapTo(linkedSetOf()) { it.source.id.raw }
+			.filter { isLayerVisible(it.id, it.sourceVisible) && !layerHiddenByDeformer(it.id) }
+			.mapTo(linkedSetOf()) { it.id }
 	}
 
 	/**

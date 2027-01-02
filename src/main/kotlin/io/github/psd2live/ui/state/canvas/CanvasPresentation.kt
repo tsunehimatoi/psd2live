@@ -3,6 +3,7 @@
  */
 package io.github.psd2live.ui.state
 
+import io.github.psd2live.application.canvasLayers
 import io.github.psd2live.core.applyTo
 import androidx.compose.runtime.Immutable
 import io.github.psd2live.rig.model.ParameterId
@@ -168,7 +169,7 @@ fun PSD2LiveState.previewPanelState(): PSD2LiveState {
 internal fun pruneCanvasSessions(state: PSD2LiveState): PSD2LiveState {
     val preview = state.previewModel ?: return state
     val puppet = preview.rig.puppet
-    val layerIds = preview.analysis.layers.mapTo(HashSet()) { it.source.id.raw }
+    val layerIds = preview.canvasLayers().mapTo(HashSet()) { it.id }
     val deformerIds = puppet.deformers.mapTo(HashSet()) { it.id.raw }
     val parameterIds = puppet.parameters.mapTo(HashSet()) { it.id }
     fun CanvasPresentation.pruned(): CanvasPresentation {
