@@ -24,7 +24,6 @@ import io.github.psd2live.rig.model.InfluenceSource
 import io.github.psd2live.rig.model.ParameterId
 import io.github.psd2live.rig.model.PuppetModel
 import io.github.psd2live.rig.model.RenderGroup
-import io.github.psd2live.rig.model.hiddenMaskIds
 import io.github.psd2live.rig.model.visibleDrawableIds
 import java.awt.AlphaComposite
 import java.awt.BasicStroke
@@ -58,7 +57,6 @@ object RigCanvasSupport {
 		val deformersById: Map<io.github.psd2live.rig.model.DeformerId, Deformer> by lazy(LazyThreadSafetyMode.PUBLICATION) {
 			deformersByIdInit ?: puppet.deformers.associateBy { it.id }
 		}
-		val hiddenMaskIds: Set<DrawableId> by lazy(LazyThreadSafetyMode.PUBLICATION) { puppet.hiddenMaskIds() }
 	}
 
 	private const val MEMO_SLOTS = 4
@@ -153,9 +151,6 @@ object RigCanvasSupport {
 		) {
 			return null
 		}
-		// A drawable that has just become a mask has no mask positions in the previous geometry yet.
-		val hiddenMaskIds = puppet.hiddenMaskIds()
-		if (hiddenMaskIds != prev.hiddenMaskIds) return null
 		// Deformers and bones, by raw ID: they hang on each other, so a change passes down through both.
 		val dirtyTransforms = HashSet<String>()
 		if (puppet.deformers !== prev.puppet.deformers) {
@@ -208,7 +203,6 @@ object RigCanvasSupport {
 			}
 		}
 		if (dirtyIds.size * 2 >= puppet.drawables.size) return null
-		val visibleIds = puppet.visibleDrawableIds()
 		val dirtyDrawables = puppet.drawables.filter { it.id in dirtyIds }
 		val dirtySlices = if (puppet.surfaceSlices.isEmpty()) emptyList() else puppet.surfaceSlices.filter { it.meshId in dirtyIds }
 		val subPuppet = puppet.copy(drawables = dirtyDrawables, surfaceSlices = dirtySlices)
@@ -221,25 +215,11 @@ object RigCanvasSupport {
 		var opacity: HashMap<DrawableId, Float>? = null
 		var multiply: HashMap<DrawableId, ColorRgb>? = null
 		var screen: HashMap<DrawableId, ColorRgb>? = null
-		val hiddenMasks = HashMap(prevGeom.hiddenMasks)
-		for (id in dirtyIds + dirtySlices.map { it.id }) if (id in hiddenMaskIds) {
-			val new = subEval.maskPositions(id)
-			if (new == null) hiddenMasks.remove(id)
-			else if (hiddenMasks[id]?.contentEquals(new) != true) hiddenMasks[id] = new
-		}
 		fun ensureDrawOrder() = drawOrder ?: HashMap(prevGeom.drawOrder).also { drawOrder = it }
 		fun ensureOpacity() = opacity ?: HashMap(prevGeom.opacity).also { opacity = it }
 		fun ensureMultiply() = multiply ?: HashMap(prevGeom.multiplyColor).also { multiply = it }
 		fun ensureScreen() = screen ?: HashMap(prevGeom.screenColor).also { screen = it }
 		for (id in dirtyIds) {
-			if (id !in visibleIds) {
-				worldPositions.remove(id)
-				if (id in prevGeom.drawOrder) ensureDrawOrder().remove(id)
-				if (id in prevGeom.opacity) ensureOpacity().remove(id)
-				if (id in prevGeom.multiplyColor) ensureMultiply().remove(id)
-				if (id in prevGeom.screenColor) ensureScreen().remove(id)
-				continue
-			}
 			val newWorld = subEval.worldPositions[id]
 			if (newWorld != null) {
 				val oldWorld = prevGeom.worldPositions[id]
@@ -266,14 +246,6 @@ object RigCanvasSupport {
 		}
 		for (slice in dirtySlices) {
 			val id = slice.id
-			if (id !in visibleIds) {
-				worldPositions.remove(id)
-				if (id in prevGeom.drawOrder) ensureDrawOrder().remove(id)
-				if (id in prevGeom.opacity) ensureOpacity().remove(id)
-				if (id in prevGeom.multiplyColor) ensureMultiply().remove(id)
-				if (id in prevGeom.screenColor) ensureScreen().remove(id)
-				continue
-			}
 			val newWorld = subEval.worldPositions[id]
 			if (newWorld != null) {
 				val hostWorld = worldPositions[slice.meshId]
@@ -311,7 +283,6 @@ object RigCanvasSupport {
 			screenColor = screen ?: prevGeom.screenColor,
 			partDrawOrders = prevGeom.partDrawOrders,
 			partCompositeStates = prevGeom.partCompositeStates,
-			hiddenMasks = hiddenMasks,
 			inactive = prevGeom.inactive - dirtyIds - dirtySlices.mapTo(HashSet()) { it.id } + subEval.inactive,
 			guides = prevGeom.guides,
 		)
@@ -319,8 +290,7 @@ object RigCanvasSupport {
 
 	private fun deduplicatePositions(geometry: RigDeformedGeometry, prev: RigDeformedGeometry): RigDeformedGeometry {
 		val world = deduplicated(geometry.worldPositions, prev.worldPositions)
-		val masks = deduplicated(geometry.hiddenMasks, prev.hiddenMasks)
-		return if (world === geometry.worldPositions && masks === geometry.hiddenMasks) geometry else geometry.withWorldPositions(world, masks)
+		return if (world === geometry.worldPositions) geometry else geometry.withWorldPositions(world)
 	}
 
 	/** [positions] with the arrays of [prev] where they hold the same values; [positions] itself when none do. */

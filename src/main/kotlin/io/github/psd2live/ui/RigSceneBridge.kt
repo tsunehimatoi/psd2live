@@ -13,6 +13,7 @@ import io.github.psd2live.render.RenderRigSnapshot
 import io.github.psd2live.rig.model.Drawable
 import io.github.psd2live.rig.model.DrawableMesh
 import io.github.psd2live.rig.model.RigDeformedGeometry
+import io.github.psd2live.rig.model.visibleDrawableIds
 import java.awt.image.BufferedImage
 import java.awt.image.DataBufferInt
 import java.util.IdentityHashMap
@@ -129,15 +130,19 @@ internal fun ArtworkDrawList.build(
     geometry: RigDeformedGeometry,
     options: ArtworkOptions,
     pageByDrawableIdOverride: Map<String, Int>? = null,
-): List<ArtworkDraw> = build(
-    allDrawables = model.rig.puppet.drawables,
-    layerIdByDrawableId = model.rig.layerIdByDrawableId,
-    pageByDrawableId = pageByDrawableIdOverride ?: model.rig.pageByDrawableId,
-    referenceLayerIds = model.referenceLayerIds,
-    displayOrder = { RigCanvasSupport.displayOrder(model, it, geometry, options.drawOrderOverrides) },
-    geometry = geometry,
-    options = options,
-)
+): List<ArtworkDraw> {
+    val shownByModel by lazy(LazyThreadSafetyMode.NONE) { model.rig.puppet.visibleDrawableIds() }
+    return build(
+        allDrawables = model.rig.puppet.drawables,
+        layerIdByDrawableId = model.rig.layerIdByDrawableId,
+        pageByDrawableId = pageByDrawableIdOverride ?: model.rig.pageByDrawableId,
+        referenceLayerIds = model.referenceLayerIds,
+        displayOrder = { RigCanvasSupport.displayOrder(model, it, geometry, options.drawOrderOverrides) },
+        geometry = geometry,
+        options = options,
+        modelShows = { it.id in shownByModel },
+    )
+}
 
 internal fun ArtworkDrawList.buildPlan(
     model: RigPreviewModel,

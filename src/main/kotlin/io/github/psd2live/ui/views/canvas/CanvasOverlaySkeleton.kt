@@ -420,7 +420,11 @@ internal fun BoxScope.CanvasOverlaySkeletonEditLayer(
                                 val left = minOf(start.x, end.x); val right = maxOf(start.x, end.x)
                                 val top = minOf(start.y, end.y); val bottom = maxOf(start.y, end.y)
                                 val neutralGeometry = neutralGeometryMemo.evaluate(preview, pose, editor.gesturePuppet)
-                                val hits = neutralGeometry?.worldPositions.orEmpty().filter { (_, positions) ->
+                                // Only what the canvas shows: a hidden mesh in the box would be bound unseen.
+                                val visible = editor.state.effectiveVisibleLayerIds
+                                val hits = neutralGeometry?.worldPositions.orEmpty().filterKeys { id ->
+                                    preview?.rig?.layerIdByDrawableId?.get(id.raw).let { it == null || it in visible }
+                                }.filter { (_, positions) ->
                                     val xs = positions.indices.filter { it % 2 == 0 }.map { vp.x(positions[it]).toFloat() }
                                     val ys = positions.indices.filter { it % 2 == 1 }.map { vp.yFromWorld(positions[it]).toFloat() }
                                     xs.isNotEmpty() && xs.min() <= right && xs.max() >= left && ys.min() <= bottom && ys.max() >= top
