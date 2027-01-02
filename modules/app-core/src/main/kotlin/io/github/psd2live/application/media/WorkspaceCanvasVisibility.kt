@@ -2,6 +2,7 @@
 package io.github.psd2live.application
 
 import io.github.psd2live.core.RigPreviewModel
+import io.github.psd2live.rig.model.visibleDrawableIds
 import kotlinx.serialization.json.*
 
 enum class CanvasViewMode { EDIT, PREVIEW; val key: String get() = name.lowercase() }
@@ -30,11 +31,15 @@ private fun Map<String, Boolean>.ofLayer(id: String): Boolean? =
 
 data class CanvasLayer(val id: String, val sourceVisible: Boolean)
 
-/** The meshes no source layer stands for, as a canvas names them: an imported model has atlas pages in place of layers. */
+/**
+ * The meshes no source layer stands for, as a canvas names them: an imported model has atlas pages in place of layers.
+ * One in a part the model hides is as hidden as one the model hides itself.
+ */
 fun RigPreviewModel.canvasLayersWithoutSource(): List<CanvasLayer> {
     val sources = analysis.layers.mapTo(HashSet()) { it.source.id.raw }
+    val visible = rig.puppet.visibleDrawableIds()
     return rig.puppet.drawables.mapNotNull { drawable ->
-        rig.ownLayerIdByDrawableId[drawable.id.raw]?.takeIf { it !in sources }?.let { CanvasLayer(it, drawable.isVisible) }
+        rig.ownLayerIdByDrawableId[drawable.id.raw]?.takeIf { it !in sources }?.let { CanvasLayer(it, drawable.id in visible) }
     }
 }
 

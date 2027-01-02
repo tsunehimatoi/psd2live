@@ -112,6 +112,40 @@ class HierarchyHiddenInFileTest {
 	fun theEyeOfALayerThePsdHidesIsDrawnHidden() = importedPsd { vm, hidden -> vm.assertTheEyeIsDrawnHidden(hidden) }
 
 	@Test
+	fun aMeshInAPartTheModelHidesStartsHidden() = importedModel(partVisible = false) { vm ->
+		assertTrue(vm.model().rig.puppet.drawables.single { it.id.raw == "Back" }.isVisible, "its own flag")
+		vm.assertEyesMatchTheCanvas(setOf("Face", "Nose"), "after the import")
+		vm.assertTheCanvasMatchesThePreview()
+		vm.assertOneClickShows("Back")
+		vm.assertTheMenuShows("Back")
+		vm.click("Back")
+		assertTrue("Back" in vm.drawnOnCanvas())
+	}
+
+	@Test
+	fun aLayerInAFolderThePsdHidesStartsHidden() = importedPsd(inHiddenFolder = true) { vm, hidden ->
+		assertTrue(vm.model().analysis.layers.single { it.source.id.raw == hidden }.source.visible, "its own flag")
+		vm.assertEyesMatchTheCanvas(vm.eyes().keys - hidden, "after the import")
+		vm.assertTheCanvasMatchesThePreview()
+		vm.assertOneClickShows(hidden)
+		vm.assertTheMenuShows(hidden)
+	}
+
+	@Test
+	fun reloadingAPsdShowsTheLayersOfAFolderThatIsNoLongerHidden() = workspace { vm, workspace ->
+		val psd = Characters.headPsd(temp)
+		val hidden = hideFirstLayer(psd, inHiddenFolder = true)
+		workspace.importPsd(psd.toString(), true)
+		assertFalse(hidden in vm.state.value.effectiveVisibleLayerIds)
+		val art = PsdReader.read(Files.readAllBytes(psd))
+		val shown = art.groups.map { WorkspaceSourceGroup(it.path, it.name, true, it.opacity, it.clipped, it.blend, it.passThrough) }
+		Files.write(psd, PsdWriter.write(art.widthPx, art.heightPx, art.layers, shown))
+		assertTrue(workspace.reloadPsd(workspace.snapshot().state, psd.toString()).applied)
+		vm.assertEyesMatchTheCanvas(vm.eyes().keys.filterNotNull().toSet(), "after the reload")
+		vm.assertTheCanvasMatchesThePreview()
+	}
+
+	@Test
 	fun aReferenceRowStartsFromTheVisibilityInTheFile() = importedPsd { vm, hidden ->
 		val row = referenceLayerRow(vm.state.value, hidden, "reference")
 		assertFalse(row.visible, "the row of a layer hidden in the PSD")
@@ -171,6 +205,7 @@ class HierarchyHiddenInFileTest {
 
 	@Test
 	fun aWarpHiddenInItsFileCanBePickedOnTheCanvas() = importedModel(headVisible = false, warp = true) { vm -> vm.assertTheEyeDecidesPicking("warp") }
+
 	@Test
 	fun agentsFindADeformerHiddenInItsFileWhereTheCanvasPicksIt() = importedModel(headVisible = false) { vm, workspace ->
 		WorkspaceOperations(workspace.host).use { operations ->

@@ -7,6 +7,7 @@ import io.github.psd2live.project.*
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
 import io.github.psd2live.document.art.SourceArt
+import io.github.psd2live.document.art.isEffectivelyVisible
 import io.github.psd2live.codec.psd.PsdReader
 import java.nio.file.Files
 import java.nio.file.Path
@@ -165,7 +166,7 @@ class WorkspaceSourceImporter(
             rigEdits = RigEditOverlay.Empty)
         val overlay = if (modifiers == null) RigEditOverlay.Empty else RigEditOverlay(
             modifierStack = io.github.psd2live.core.modifier.RigModifierStack().toJson())
-        val created = WorkspaceDocument(source, emptyMap(), overrides, emptyMap(), overlay,
+        val empty = WorkspaceDocument(source, emptyMap(), overrides, emptyMap(), overlay,
             WorkspaceSettingsCodec.encode(config),
             layout = if (layout) WorkspaceLayout(generation = WorkspaceGeneration.NotGenerated, layerTags = input.userTags,
                 referenceLayerIds = input.references) else WorkspaceLayout.Empty,
@@ -175,6 +176,9 @@ class WorkspaceSourceImporter(
         // replaced, placed again or exported from the material browser. The rig reads only the source, as before.
         val context = currentCoroutineContext()
         return runInterruptible(Dispatchers.Default) {
+            // A hidden folder hides its layers, as when a PSD is reloaded: the rig and the canvases only know layer visibility.
+            val created = empty.copy(layerVisibility = source.layers.filter { it.visible && !source.isEffectivelyVisible(it) }
+                .associate { it.id.raw to false })
             RigBuildProfile.threadStage("source import: linked materials and raster hashes") {
                 val entries = input.materialEntries
                 if (entries != null) {
