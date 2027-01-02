@@ -1,6 +1,6 @@
 # PSD2Live Code Index
 
-Total indexed files: **2588** (machine-readable table: [`code-index.csv`](code-index.csv)).
+Total indexed files: **2589** (machine-readable table: [`code-index.csv`](code-index.csv)).
 
 ## `app-core/agent/agent` (10 files)
 
@@ -199,7 +199,7 @@ Total indexed files: **2588** (machine-readable table: [`code-index.csv`](code-i
 | [`SourceExport.kt`](../modules/app-core/src/main/kotlin/io/github/psd2live/application/media/SourceExport.kt) | 52 | 5 | 提供应用层源图导出入口，按配置选择独立 CLI 预设或完整预览构建路径。 | run, buildSourceExport | added header KDoc |
 | [`WorkspaceAssetSessions.kt`](../modules/app-core/src/main/kotlin/io/github/psd2live/application/media/WorkspaceAssetSessions.kt) | 141 | 20 | 直接基于 WorkspaceStore 与 AssetPool 执行参考图准备、PNG 导入、配准与重处理会话。 | WorkspaceAssetSessions, WorkspaceAssetJobExecution | added header KDoc |
 | [`WorkspaceAssetWorkflow.kt`](../modules/app-core/src/main/kotlin/io/github/psd2live/application/media/WorkspaceAssetWorkflow.kt) | 805 | 59 | 提供基于 WorkspaceStore 与 AssetPool 的辅助 PNG 资产工作流（参考图准备、配准、重处理、预览及图层置入）。 | WorkspaceAssetWorkflow, decodeAndProcessPngAsset, addLayer, replacePlacedLayer, placedAsset | added 1-line KDoc header / 文件已达 805 行，接近拆分门禁，可按参考图准备/配准/像素处理拆分。 |
-| [`WorkspaceCanvasVisibility.kt`](../modules/app-core/src/main/kotlin/io/github/psd2live/application/media/WorkspaceCanvasVisibility.kt) | 251 | 2 | 管理与文档导出可见性解耦的单画布视图可见性状态、编解码及辅助 CAS 命令。 | CanvasViewMode, CanvasAddress, CanvasVisibility, CanvasVisibilityScope, CanvasVisibilityIntent, CanvasVisibilityProcessor, CanvasVisibilityCodec, WorkspaceCanvasVisibilityCommands | added 1-line KDoc header |
+| [`WorkspaceCanvasVisibility.kt`](../modules/app-core/src/main/kotlin/io/github/psd2live/application/media/WorkspaceCanvasVisibility.kt) | 256 | 2 | 管理与文档导出可见性解耦的单画布视图可见性状态、编解码及辅助 CAS 命令。 | CanvasViewMode, CanvasAddress, CanvasVisibility, CanvasVisibilityScope, CanvasVisibilityIntent, CanvasVisibilityProcessor, CanvasVisibilityCodec, WorkspaceCanvasVisibilityCommands | added 1-line KDoc header |
 | [`WorkspaceCmo3Importer.kt`](../modules/app-core/src/main/kotlin/io/github/psd2live/application/media/WorkspaceCmo3Importer.kt) | 169 | 24 | 将外部 .cmo3 模型通过延迟 AssetPool 场景导入工作区文档并提交到运行时。 | WorkspaceCmo3Importer, replacedLayout, mutation | added 1-line KDoc header |
 | [`WorkspaceExportSession.kt`](../modules/app-core/src/main/kotlin/io/github/psd2live/application/media/WorkspaceExportSession.kt) | 252 | 8 | 封装面向单次提交模型的暂存、可取消模型/目标/PSD 导出会话及带备份回滚的原子文件发布。 | WorkspaceExportSession, WorkspaceExportFiles | added 1-line KDoc header |
 | [`WorkspaceLayoutPreview.kt`](../modules/app-core/src/main/kotlin/io/github/psd2live/application/media/WorkspaceLayoutPreview.kt) | 90 | 11 | 提供仅用于渲染预览的布局待处理图层临时父变形器投影，不修改权威编辑模型。 | WorkspaceLayoutPreview | added 1-line KDoc header |
@@ -2492,10 +2492,11 @@ Total indexed files: **2588** (machine-readable table: [`code-index.csv`](code-i
 | --- | ---: | ---: | --- | --- | --- |
 | [`WebTargetTest.kt`](../modules/targets/web/src/test/kotlin/io/github/psd2live/targets/web/WebTargetTest.kt) | 83 | 11 | 验证 Web 导出中含保留字符的模型名称 URL 编码，以及压缩、名称剔除、紧凑浮点与高级选项透传。 | WebTargetTest | added KDoc header |
 
-## `test-root/application` (12 files)
+## `test-root/application` (13 files)
 
 | File | Lines | Imports | Summary | Key Symbols | Cleanup / Refactor Hints |
 | --- | ---: | ---: | --- | --- | --- |
+| [`CanvasVisibilityOfTheDocumentTest.kt`](../src/test/kotlin/io/github/psd2live/application/CanvasVisibilityOfTheDocumentTest.kt) | 75 | 22 | 验证画布的反选与隐藏图层列表以文档赋予图层的可见性为初始状态，与画布实际绘制一致。 | CanvasVisibilityOfTheDocumentTest | - |
 | [`Cmo3AtlasPackTest.kt`](../src/test/kotlin/io/github/psd2live/application/Cmo3AtlasPackTest.kt) | 794 | 60 | 验证未打包 CMO3 图集页面的延迟导入、网格/矩形打包、预算与自动模式切换、撤销重做、v3 持久化及导出像素一致性。 | Cmo3AtlasPackTest | added header KDoc; removed unused imports PipelineConfig and contentOrNull / 与其它测试共享的 solidQuadrantRgba 和 WorkspaceOperations.runJob 辅助函数可考虑抽取到 testing/ 公共辅助类。 |
 | [`ImportedMeshVisibilityTest.kt`](../src/test/kotlin/io/github/psd2live/application/ImportedMeshVisibilityTest.kt) | 171 | 39 | 验证导入的 CMO3 模型中没有源图层的网格在画布、层级可见性、选择与默认渲染中均可见。 | ImportedMeshVisibilityTest | - |
 | [`LayerDependencyTest.kt`](../src/test/kotlin/io/github/psd2live/application/LayerDependencyTest.kt) | 94 | 6 | 验证无头层依赖边界：application、agent、project、core 和 history 等包不引用 UI 或 Compose 且包依赖无环。 | LayerDependencyTest | moved header KDoc before package; removed unused import Files |
@@ -2738,7 +2739,7 @@ Total indexed files: **2588** (machine-readable table: [`code-index.csv`](code-i
 | [`CanvasBreadcrumbAndModeMenuTest.kt`](../src/test/kotlin/io/github/psd2live/ui/views/CanvasBreadcrumbAndModeMenuTest.kt) | 237 | 15 | 验证画面包屑祖先链解析、层级覆写环保护、折叠策略及模式菜单映射。 | CanvasBreadcrumbAndModeMenuTest | added header KDoc |
 | [`DockGroupTest.kt`](../src/test/kotlin/io/github/psd2live/ui/views/DockGroupTest.kt) | 39 | 3 | 验证停靠分组的合并、整体拆分及旧版画布布局修复与阴影标签补齐。 | DockGroupTest | added header KDoc |
 | [`HierarchyCpuThumbnailSchedulingTest.kt`](../src/test/kotlin/io/github/psd2live/ui/views/HierarchyCpuThumbnailSchedulingTest.kt) | 212 | 35 | 验证层级树 CPU 缩略图无论何时渲染完成，都不会丢失就绪回调或使用错误的行缓存键。 | HierarchyCpuThumbnailSchedulingTest | - |
-| [`HierarchyHiddenInFileTest.kt`](../src/test/kotlin/io/github/psd2live/ui/views/HierarchyHiddenInFileTest.kt) | 274 | 42 | 验证层级树的可见性图标以源文件（CMO3 网格或 PSD 图层）中的可见性为初始状态，单击、菜单与拖动均可一次显示隐藏项。 | HierarchyHiddenInFileTest | - |
+| [`HierarchyHiddenInFileTest.kt`](../src/test/kotlin/io/github/psd2live/ui/views/HierarchyHiddenInFileTest.kt) | 337 | 52 | 验证层级树的可见性图标以源文件（CMO3 网格或 PSD 图层）中的可见性为初始状态，单击、菜单与拖动均可一次显示隐藏项。 | HierarchyHiddenInFileTest | - |
 | [`HierarchyRelationIndexTest.kt`](../src/test/kotlin/io/github/psd2live/ui/views/HierarchyRelationIndexTest.kt) | 249 | 17 | 验证层级关系索引对遮罩、反向遮罩、胶合、深度拆分、切片、变形影响及原生骨骼的索引与高亮。 | HierarchyRelationIndexTest | added header KDoc |
 | [`HistoryTreeCompressionTest.kt`](../src/test/kotlin/io/github/psd2live/ui/views/HistoryTreeCompressionTest.kt) | 91 | 6 | 验证历史树紧凑分组对线性版本合并、分叉拆分、完整视图保留及布局计算的行为。 | HistoryTreeCompressionTest | moved class KDoc to file header |
 | [`MaterialUsageBadgeTest.kt`](../src/test/kotlin/io/github/psd2live/ui/views/MaterialUsageBadgeTest.kt) | 24 | 6 | 验证材质使用预览条目对共享图层、待生成几何图层与未知图层的展示。 | MaterialUsageBadgeTest | added header KDoc |
@@ -3237,7 +3238,7 @@ Total indexed files: **2588** (machine-readable table: [`code-index.csv`](code-i
 
 | File | Lines | Imports | Summary | Key Symbols | Cleanup / Refactor Hints |
 | --- | ---: | ---: | --- | --- | --- |
-| [`PSD2LiveState.kt`](../src/main/kotlin/io/github/psd2live/ui/state/viewmodel/PSD2LiveState.kt) | 1122 | 23 | 定义 PSD2Live 不可变 UI 状态快照、画布视图与聚焦模式、工作区预设、日志条目及导出提示等核心状态模型。 | PSD2LiveState, TabViewOptions, CanvasModeSession, CanvasWindowState, EditorWorkspace, WorkspacePreset, AppLogEntry, CanvasFocusMode, MeshWireframeScope | added file-level KDoc header / PSD2LiveState 字段较多且包含部分与 document/project 投影相关的衍生逻辑，可按领域（如导出、画布、历史）进一步内聚分组。 |
+| [`PSD2LiveState.kt`](../src/main/kotlin/io/github/psd2live/ui/state/viewmodel/PSD2LiveState.kt) | 1124 | 23 | 定义 PSD2Live 不可变 UI 状态快照、画布视图与聚焦模式、工作区预设、日志条目及导出提示等核心状态模型。 | PSD2LiveState, TabViewOptions, CanvasModeSession, CanvasWindowState, EditorWorkspace, WorkspacePreset, AppLogEntry, CanvasFocusMode, MeshWireframeScope | added file-level KDoc header / PSD2LiveState 字段较多且包含部分与 document/project 投影相关的衍生逻辑，可按领域（如导出、画布、历史）进一步内聚分组。 |
 | [`PSD2LiveViewModel.kt`](../src/main/kotlin/io/github/psd2live/ui/state/viewmodel/PSD2LiveViewModel.kt) | 1774 | 75 | 桌面 UI 中枢视图模型，统一协调权威工作区状态、各领域控制器、预览帧调度、历史与工程生命周期。 | PSD2LiveViewModel, SwingSession, SimulationStatus, SimulationBaking, ProjectProgress, AnimationAuthoringModal, MeshSplitOffer, LayerSplitDecision, DepthSplitOffer, MeshFillStrokeOffer | added 1-line KDoc header / 1772行接近1800行门禁，虽已按控制器委托但仍含大量转发方法与跨文件*Impl委托 |
 | [`PreviewPoseMath.kt`](../src/main/kotlin/io/github/psd2live/ui/state/viewmodel/PreviewPoseMath.kt) | 195 | 16 | 提供预览姿态参数合并、软件帧/布局动画预览判定及烘焙任务执行工具函数。 | mergeUnlockedParameterValues, parameterValuesForPreview, parameterValuesAfterPreviewFrame, POINTER_POSE_PARAMETERS, parameterValuesAfterSoftwareFrame, LayoutAnimationPresentation, showsLayoutAnimationPreview, sameLayoutAnimationInputs, previewFrameMatchesState, executeWorkspaceBakeOperation | added KDoc header |
 | [`StateChangeLog.kt`](../src/main/kotlin/io/github/psd2live/ui/state/viewmodel/StateChangeLog.kt) | 75 | 3 | 根据工作区状态与历史快照变化生成并去重应用日志条目。 | stateChangeLogEntries, withChangeLog, historyLogEntries | added KDoc header |
