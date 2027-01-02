@@ -34,7 +34,7 @@ internal fun vtubeStudioIcon(ir: RigIR, notices: List<ExportNotice>): ByteArray?
 	val pose = PoseGeometry(
 		// Convert world positions to canvas pixels (y down).
 		geometry.worldPositions.entries.associate { (id, xy) -> id to FloatArray(xy.size) { if (it % 2 == 0) xy[it] else -xy[it] } },
-		geometry.opacity, geometry.drawOrder,
+		geometry.opacity, geometry.drawOrder, inactive = geometry.inactive,
 	)
 	val rasterizer = SoftwareRasterizer(drawableRig)
 	val colors = IrColors(drawableRig)

@@ -22,7 +22,11 @@ public class IrPartRenderState(
 	public val screenColor: Rgb,
 )
 
-/** Computed render state for one parameter pose in Y-down-negated world space (matching Cubism/editor). */
+/**
+ * Computed render state for one parameter pose in Y-down-negated world space (matching Cubism/editor). [inactive] are
+ * the meshes and slices whose part is out of its key range: they have positions but neither draw nor mask. Those out
+ * of their own range or their deformers' have none.
+ */
 public class IrDeformedGeometry(
 	public val worldPositions: Map<String, FloatArray>,
 	public val drawOrder: Map<String, Float>,
@@ -31,6 +35,7 @@ public class IrDeformedGeometry(
 	public val screenColor: Map<String, Rgb> = emptyMap(),
 	public val partDrawOrders: Map<String, Float> = emptyMap(),
 	public val partCompositeStates: Map<String, IrPartRenderState> = emptyMap(),
+	public val inactive: Set<String> = emptySet(),
 )
 
 private fun deformMeshWorldFromCorners(
@@ -76,6 +81,7 @@ public object IrDeformationEvaluator : GeometryEvaluator {
 					drawOrder = geometry.drawOrder,
 					multiplyColor = geometry.multiplyColor.mapValues { (_, c) -> floatArrayOf(c.red, c.green, c.blue) },
 					screenColor = geometry.screenColor.mapValues { (_, c) -> floatArrayOf(c.red, c.green, c.blue) },
+					inactive = geometry.inactive,
 				)
 			}
 
@@ -119,7 +125,7 @@ public object IrDeformationEvaluator : GeometryEvaluator {
 		val multiplyColors = HashMap<String, Rgb>()
 		val screenColors = HashMap<String, Rgb>()
 		val hostParentWorlds = if (ir.surfaceSlices.isEmpty()) null else HashMap<String, IrDeformerWorld?>(ir.meshes.size)
-		val hostInactive = if (ir.surfaceSlices.isEmpty()) null else HashSet<String>()
+		val inactive = HashSet<String>()
 
 		for (mesh in ir.meshes) {
 			val base = mesh.geometry?.positions?.shared() ?: continue
@@ -130,7 +136,7 @@ public object IrDeformationEvaluator : GeometryEvaluator {
 			hostParentWorlds?.put(mesh.id, parentWorld)
 			val meshInactive = (mesh.id in inactiveMeshesFromParts) ||
 				(mesh.parent != null && mesh.parent in inactiveTransforms)
-			if (meshInactive) hostInactive?.add(mesh.id)
+			if (meshInactive) inactive.add(mesh.id)
 
 			val blend = meshBlendState(mesh, paramValue, defaultValue)
 			val resolvedInfluences = resolveIrInfluences(mesh.influences, deformerWorlds, boneSkins, paramValue, defaultValue, inactiveTransforms)
@@ -183,8 +189,8 @@ public object IrDeformationEvaluator : GeometryEvaluator {
 
 		for (slice in ir.surfaceSlices) {
 			val hostVerts = worldPositions[slice.meshId] ?: continue
-			val sliceInactive = (hostInactive != null && slice.meshId in hostInactive) ||
-				(slice.part != null && slice.part in inactiveParts)
+			val sliceInactive = slice.meshId in inactive || (slice.part != null && slice.part in inactiveParts)
+			if (sliceInactive) inactive.add(slice.id)
 			var drawOrder = slice.channels.scalarAt(Channel.DRAW_ORDER, slice.drawOrder, paramValue, overrides?.get(slice.id to Channel.DRAW_ORDER))
 			var opacity = slice.channels.scalarAt(Channel.OPACITY, slice.opacity, paramValue, overrides?.get(slice.id to Channel.OPACITY))
 			var multiplyColor = slice.channels.colorAt(Channel.MULTIPLY_COLOR, slice.multiply, paramValue, overrides?.get(slice.id to Channel.MULTIPLY_COLOR))
@@ -292,6 +298,6 @@ public object IrDeformationEvaluator : GeometryEvaluator {
 		}
 		blendGroupStates(ir.renderRoot)
 
-		return IrDeformedGeometry(worldPositions, drawOrders, opacities, multiplyColors, screenColors, partDrawOrders, partCompositeStates)
+		return IrDeformedGeometry(worldPositions, drawOrders, opacities, multiplyColors, screenColors, partDrawOrders, partCompositeStates, inactive)
 	}
 }

@@ -40,6 +40,7 @@ public class NativeGeometryEvaluator(private val runtime: P2lRuntime) : Geometry
 					ids.indices.associate { ids[it] to rig.drawOrder(it) },
 					multiply,
 					screen,
+					ids.indices.filter(rig::isInactive).mapTo(HashSet()) { ids[it] },
 				)
 			}
 
