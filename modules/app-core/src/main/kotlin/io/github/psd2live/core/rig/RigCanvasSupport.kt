@@ -7,6 +7,7 @@ import io.github.psd2live.document.*
 import io.github.psd2live.document.Bounds
 import io.github.psd2live.document.CanvasViewport
 import io.github.psd2live.core.RigPreviewModel
+import io.github.psd2live.rig.eval.renderOrder
 import io.github.psd2live.rig.model.RigDeformationEvaluator
 import io.github.psd2live.rig.model.RigDeformedGeometry
 import io.github.psd2live.rig.model.RigRenderPlanComposite
@@ -22,6 +23,7 @@ import io.github.psd2live.rig.model.DrawableId
 import io.github.psd2live.rig.model.DrawableMesh
 import io.github.psd2live.rig.model.InfluenceSource
 import io.github.psd2live.rig.model.ParameterId
+import io.github.psd2live.rig.model.PartId
 import io.github.psd2live.rig.model.PuppetModel
 import io.github.psd2live.rig.model.RenderGroup
 import io.github.psd2live.rig.model.visibleDrawableIds
@@ -842,6 +844,14 @@ object RigCanvasSupport {
 		?: drawable.drawOrder
 
 	/**
+	 * The drawables of [puppet] as the painters draw them, back to front. Draw orders alone do not tell: of equal ones the
+	 * later drawable is in front, and a part that groups the draw orders of what it holds moves as one.
+	 */
+	fun paintOrder(puppet: PuppetModel, partDrawOrders: Map<PartId, Float>, drawOrder: (Drawable) -> Float): List<DrawableId> =
+		if (hasRenderGroups(puppet)) renderOrder(puppet.renderRoot, puppet.drawables.associate { it.id to drawOrder(it) }, partDrawOrders)
+		else puppet.drawables.sortedBy(drawOrder).map { it.id }
+
+	/**
 	 * The layers under a point, front-most first.
 	 *
 	 * The order is the render order, not a guess at importance: the part drawn last is the one the
@@ -857,7 +867,7 @@ object RigCanvasSupport {
 		geometry: RigDeformedGeometry? = null,
 		drawOrderOverrides: Map<String, Float> = emptyMap(),
 	): List<String> {
-		val candidates = model.rig.puppet.drawables.asSequence()
+		val candidates = model.rig.puppet.drawables
 			.mapNotNull { drawable ->
 				val bounds = drawableBounds[drawable.id.raw] ?: return@mapNotNull null
 				if (canvasX !in bounds.left..bounds.right || canvasY !in bounds.top..bounds.bottom) return@mapNotNull null
@@ -874,14 +884,12 @@ object RigCanvasSupport {
 					}
 				}
 
-				layerId to displayOrder(model, drawable, geometry, drawOrderOverrides)
+				layerId to drawable.id
 			}
-			.sortedByDescending { it.second }
-			.map { it.first }
-			.distinct()
-			.toList()
-
-		return candidates
+		if (candidates.size < 2) return candidates.map { it.first }
+		val places = paintOrder(model.rig.puppet, geometry?.partDrawOrders.orEmpty()) { displayOrder(model, it, geometry, drawOrderOverrides) }
+			.withIndex().associate { (place, id) -> id to place }
+		return candidates.sortedByDescending { places[it.second] ?: -1 }.map { it.first }.distinct()
 	}
 
 	/**

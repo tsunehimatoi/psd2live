@@ -1,10 +1,12 @@
 /** Verifies that canvases and default renders show the meshes of an imported CMO3, which have no source layer. */
 package io.github.psd2live.application
 
+import androidx.compose.ui.geometry.Offset
 import io.github.psd2live.application.atlas.WorkspaceTextureEdit
 import io.github.psd2live.codec.image.PngCodec
 import io.github.psd2live.core.RigCanvasSupport
 import io.github.psd2live.core.import.Cmo3ImportMode
+import io.github.psd2live.document.CanvasViewport
 import io.github.psd2live.document.art.RasterImage
 import io.github.psd2live.project.MutationAuthor
 import io.github.psd2live.render.ArtworkDrawList
@@ -79,6 +81,13 @@ class ImportedMeshVisibilityTest {
 		assertEquals(false, vm.state.value.previewModel === before, "the edit published no new model")
 		assertEquals(setOf("Back", "Face"), vm.state.value.selectedLayerIds)
 		assertEquals("Face", vm.state.value.selectedLayerId)
+	}
+
+	/** All meshes share one draw order, as in most Cubism models: the tree, which lists the front first, decides. */
+	@Test
+	fun aClickTakesTheImportedMeshInFront() = imported { vm, _ ->
+		val viewport = CanvasViewport(1.0, 0.0, 0.0, 64f, 64f)
+		assertEquals(listOf("Face", "Nose"), onEdt { vm.canvasEditor.layerCandidates(Offset(44f, 44f), viewport) })
 	}
 
 	@Test
