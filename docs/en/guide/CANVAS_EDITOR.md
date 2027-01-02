@@ -55,6 +55,8 @@ Editable points and lines look consistent across all modes, with fixed color mea
 
 Point shapes indicate object type: circles for mesh vertices, squares for Warp control points, diamonds for Glue points. Only directly clickable points are drawn. The bottom-right display bar's mesh toggle draws only mesh wireframes (colored per part), never points; the mesh or Warp currently being edited is drawn directly by the canvas rather than duplicated by the display bar.
 
+Clipping masks cut artwork on the edit canvas as they do in the preview and the export. A hidden mask still cuts; a mask outside the key range of its shape, deformer, or part cuts nothing, so artwork clipped only by it is not drawn (with an inverted mask, it is drawn whole). Masks in guide parts do not cut, because runtime exports leave those parts out by default. To see artwork whole, choose **View → Ignore clipping masks**: it applies to the selection, or to everything when nothing is selected, and changes only this canvas. While it is on, its button stays in the bottom-right display bar.
+
 ## Deformation and Keyforms
 
 Unbound objects edit their base shape; bound objects edit the active parameter combination. When targeting a Warp deformer, the mode bar switches between **Vertex** (edit grid vertices) and **Bezier** (drag only cyan anchor points and amber handles while the dense grid dims and becomes non-editable); this toggle is hidden for other object types. Set the target parameter values in the Parameters panel before moving control points, and check both the object's own axes and inherited parent motion so you don't confuse parent pose with direct binding.
