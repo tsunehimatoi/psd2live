@@ -61,11 +61,16 @@ internal class SkiaRigPainter(
         tintLayerIds: Set<String>? = null,
         tintColor: Int = 0,
         tintAlpha: Float = HOVER_TINT_STRENGTH,
+        showUnmasked: Boolean = false,
         sources: SourcePixelImages? = null,
-    ) = paint(canvas, model, geometry, viewport, ArtworkDrawList.build(model, geometry, ArtworkOptions(
+    ) = paint(canvas, model, geometry, viewport, ArtworkOptions(
         alpha, visibleLayerIds, drawOrderOverrides, dimUnselected, highlightedLayerIds, dimmedAlphaMultiplier,
-        tintLayerIds, tintColor, tintAlpha,
-    )), sources, drawOrderOverrides)
+        tintLayerIds, tintColor, tintAlpha, showUnmasked,
+    ), sources)
+
+    fun paint(canvas: Canvas, model: RigPreviewModel, geometry: RigDeformedGeometry, viewport: CanvasViewport, options: ArtworkOptions,
+              sources: SourcePixelImages? = null) =
+        paint(canvas, model, geometry, viewport, ArtworkDrawList.build(model, geometry, options), sources, options.drawOrderOverrides)
 
     /**
      * Draws [draws], the list the GPU renderer draws too, so the two paths cannot disagree about what shows.
@@ -192,7 +197,7 @@ internal class SkiaRigPainter(
                                 val state = geometry.partCompositeStates[node.partId]
                                 val opacity = (state?.opacity ?: composite.opacity).coerceIn(0f, 1f)
                                 if (opacity <= 0.001f) continue
-                                val masks = geometry.masksInEffect(composite.maskedBy, composite.invertMask, byId) ?: continue
+                                val masks = ArtworkDrawList.groupMasks(node, drawsById, byId, geometry) ?: continue
                                 val region = groupBounds(node.children) ?: continue
                                 val multiply = state?.multiplyColor ?: composite.multiplyColor
                                 val screen = state?.screenColor ?: composite.screenColor

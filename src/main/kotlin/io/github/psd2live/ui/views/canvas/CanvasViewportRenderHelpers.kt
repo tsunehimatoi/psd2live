@@ -140,7 +140,6 @@ internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawFadedRigGhost(
 	height: Int,
 	options: ArtworkOptions,
 	editingPainter: io.github.psd2live.ui.SkiaRigPainter?,
-	drawOrderOverrides: Map<String, Float>,
 	alpha: Float,
 	tint: Color? = null,
 ) {
@@ -162,14 +161,7 @@ internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawFadedRigGhost(
 				val canvas = target.skiaCanvas
 				val saved = canvas.saveLayer(org.jetbrains.skia.Rect.makeWH(width.toFloat(), height.toFloat()), fade)
 				try {
-					editingPainter.paint(
-						canvas,
-						model,
-						geometry,
-						viewport,
-						visibleLayerIds = options.visibleLayerIds,
-						drawOrderOverrides = drawOrderOverrides,
-					)
+					editingPainter.paint(canvas, model, geometry, viewport, options)
 				} finally {
 					canvas.restoreToCount(saved)
 				}

@@ -25,6 +25,7 @@ import io.github.psd2live.rig.model.RigRenderPlanNode
  * @property alphaBlend  Alpha blend with what is under the mesh.
  * @property multiply    Multiply colour, applied to the texels' straight colour before [screen].
  * @property screen      Screen colour.
+ * @property unmasked    Shown whole at the user's wish, so the groups around it drop their masks too.
  */
 internal class ArtworkDraw(
 	val drawableId: DrawableId,
@@ -39,6 +40,7 @@ internal class ArtworkDraw(
 	val alphaBlend: AlphaBlendMode = AlphaBlendMode.Over,
 	val multiply: ColorRgb = ColorRgb.MultiplyIdentity,
 	val screen: ColorRgb = ColorRgb.ScreenIdentity,
+	val unmasked: Boolean = false,
 ) {
 	/**
 	 * Whether premultiplied fixed-function blending draws the mesh exactly: normal over, and the pre-5.3 add and
@@ -66,6 +68,8 @@ data class ArtworkOptions(
 	val tintLayerIds: Set<String>? = null,
 	val tintColor: Int = 0,
 	val tintAlpha: Float = HOVER_TINT_STRENGTH,
+	/** The [highlightedLayerIds], or everything without them, draw whole: no mask clips them or the groups they are in. */
+	val showUnmasked: Boolean = false,
 )
 
 internal object ArtworkDrawList {
@@ -100,16 +104,35 @@ internal object ArtworkDrawList {
 			val page = pageByDrawableId[drawable.id.raw] ?: drawable.texturePage
 			val tinted = options.tintColor != 0 && options.tintLayerIds != null &&
 				((layerId != null && layerId in options.tintLayerIds) || drawable.id.raw in options.tintLayerIds)
-			val masks = if (drawable.maskedBy.isEmpty()) emptyList()
+			val unmasked = options.showUnmasked && highlighted
+			val masks = if (drawable.maskedBy.isEmpty() || unmasked) emptyList()
 				else geometry.masksInEffect(drawable.maskedBy, drawable.invertMask, byId) ?: continue
 			val maskPages = if (masks.isEmpty()) EMPTY_INT_ARRAY
 				else IntArray(masks.size) { pageByDrawableId[masks[it].raw] ?: byId.getValue(masks[it]).texturePage }
 			out += ArtworkDraw(drawable.id, page, opacity, if (tinted) options.tintColor else 0, options.tintAlpha, masks, maskPages,
 				invertMask = masks.isNotEmpty() && drawable.invertMask, blendMode = drawable.blendMode, alphaBlend = drawable.alphaBlendMode,
 				multiply = geometry.multiplyColor[drawable.id] ?: ColorRgb.MultiplyIdentity,
-				screen = geometry.screenColor[drawable.id] ?: ColorRgb.ScreenIdentity)
+				screen = geometry.screenColor[drawable.id] ?: ColorRgb.ScreenIdentity, unmasked = unmasked)
 		}
 		return out
+	}
+
+	/** What the group of [node] is drawn through, as [RigDeformedGeometry.masksInEffect] has it. */
+	fun groupMasks(
+		node: RigRenderPlanComposite,
+		drawsById: Map<DrawableId, ArtworkDraw>,
+		drawablesById: Map<DrawableId, Drawable>,
+		geometry: RigDeformedGeometry,
+	): List<DrawableId>? {
+		fun showsUnmasked(nodes: List<RigRenderPlanNode>): Boolean = nodes.any {
+			when (it) {
+				is RigRenderPlanDrawable -> drawsById[it.id]?.unmasked == true
+				is RigRenderPlanComposite -> showsUnmasked(it.children)
+			}
+		}
+		val composite = node.composite
+		return if (showsUnmasked(node.children)) emptyList()
+			else geometry.masksInEffect(composite.maskedBy, composite.invertMask, drawablesById)
 	}
 
 	/**
@@ -139,7 +162,7 @@ internal object ArtworkDrawList {
 					if (children.isEmpty()) continue
 					val multiply = state?.multiplyColor ?: composite.multiplyColor
 					val screen = state?.screenColor ?: composite.screenColor
-					val masks = geometry.masksInEffect(composite.maskedBy, composite.invertMask, drawablesById) ?: continue
+					val masks = groupMasks(node, drawsById, drawablesById, geometry) ?: continue
 					val maskPages = IntArray(masks.size) {
 						pageByDrawableId[masks[it].raw] ?: drawablesById.getValue(masks[it]).texturePage
 					}

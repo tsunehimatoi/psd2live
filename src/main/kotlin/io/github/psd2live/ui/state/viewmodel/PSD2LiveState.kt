@@ -191,6 +191,8 @@ data class TabViewOptions(
 	val referenceLayersOver: Boolean = false,
 	/** Edit canvases tint each layer by its texture pixels per canvas unit, as the atlas heatmap does. */
 	val densityHeatmap: Boolean = false,
+	/** Edit canvases draw the selection, or everything without one, whole: no clipping mask cuts it. */
+	val showUnmasked: Boolean = false,
 	/** How a preview canvas shows a running reference simulation against the baked export. */
 	val simulationView: SimulationView = SimulationView.REFERENCE,
 	/** Edit canvases' grid, guides and onion skin. */

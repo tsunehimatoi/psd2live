@@ -358,11 +358,7 @@ internal fun CanvasViewOptionsBar(
 	fun apply(updated: TabViewOptions) {
 		onOptionsChange(updated.normalized())
 	}
-	fun shown(entry: CanvasRailEntry) = entry in pins && content.shows(entry) && when (entry) {
-		// A path's width and hardness are drawn on the paths, so they come with them.
-		CanvasRailEntry.PATH_WIDTH, CanvasRailEntry.PATH_HARDNESS -> options.showDeformPaths
-		else -> true
-	}
+	fun shown(entry: CanvasRailEntry) = railShows(entry, pins, options, content)
 	val display = CanvasRailEntry.entries.filter { it !in RAIL_FOCUS_AND_AIDS && shown(it) }
 	val focus = shown(CanvasRailEntry.SELECTED_ONLY)
 	if (display.isEmpty() && !focus && aids == null && interactiveOverlays == null) return
@@ -441,6 +437,16 @@ internal fun CanvasViewOptionsBar(
 	}
 }
 
+/** Whether the rail carries [entry]: what the user pinned, while the canvas has something for it to show. */
+internal fun railShows(entry: CanvasRailEntry, pins: Set<CanvasRailEntry>, options: TabViewOptions, content: CanvasViewContent): Boolean =
+	content.shows(entry) && when (entry) {
+		// A path's width and hardness are drawn on the paths, so they come with them.
+		CanvasRailEntry.PATH_WIDTH, CanvasRailEntry.PATH_HARDNESS -> entry in pins && options.showDeformPaths
+		// Artwork shown without its masks differs from the export, so the way back is in sight while it is on.
+		CanvasRailEntry.UNMASKED -> entry in pins || options.showUnmasked
+		else -> entry in pins
+	}
+
 /** The rail's own groups after the display toggles: the selection focus, then the grid and guides. */
 private val RAIL_FOCUS_AND_AIDS = setOf(CanvasRailEntry.SELECTED_ONLY, CanvasRailEntry.GRID, CanvasRailEntry.GUIDES)
 
@@ -477,6 +483,8 @@ internal fun canvasViewToggle(
 			{ IconReferenceImage(tint = it) }) { o.copy(referenceLayersOver = !o.referenceLayersOver) }
 		CanvasRailEntry.DENSITY -> CanvasViewToggle(tr("canvas.visibility.density"), o.densityHeatmap,
 			{ io.github.psd2live.ui.views.texture.IconHeatmap() }) { o.copy(densityHeatmap = !o.densityHeatmap) }
+		CanvasRailEntry.UNMASKED -> CanvasViewToggle(tr("canvas.visibility.unmasked"), o.showUnmasked,
+			{ IconUnmasked(tint = it) }) { o.copy(showUnmasked = !o.showUnmasked) }
 		CanvasRailEntry.MESH -> {
 			val editMode = inEditMode == true
 			val checked = if (isEditCanvas) o.effectiveShowMesh(editMode) else o.showMesh
@@ -582,6 +590,7 @@ internal fun CanvasViewMenuItems(
 	if (edit && content.reference) Entry(CanvasRailEntry.REFERENCE)
 	if (edit && content.referenceLayers) Entry(CanvasRailEntry.REFERENCE_LAYERS_OVER)
 	if (edit) Entry(CanvasRailEntry.DENSITY)
+	if (edit && content.masks) Entry(CanvasRailEntry.UNMASKED)
 	Entry(CanvasRailEntry.MESH)
 	if (edit) {
 		AppMenuItem(
@@ -857,6 +866,18 @@ internal fun IconPixelSource(source: Boolean, tint: Color, modifier: Modifier) =
 		if ((x + y) % 2 == 0) fillBox(2.4f + x * side, 2.4f + y * side, side, side, 0f)
 	}
 	box(2.4f, 2.4f, 13.2f, 13.2f, 0.6f, ICON_FINE)
+}
+
+/** Artwork without its masks: the clipping arrow, struck out. */
+@Composable
+internal fun IconUnmasked(tint: Color) = GridIcon(Modifier.size(14.dp), tint) {
+	outline(path {
+		m(4f, 3.5f)
+		l(4f, 11.5f)
+		l(13.5f, 11.5f)
+	})
+	chevron(14f, 11.5f, 1f, 0f, length = 3.2f)
+	line(4.5f, 15f, 15f, 3.5f, width = ICON_FINE)
 }
 
 /** Skin weights: a bone over a wash that fades from it. */

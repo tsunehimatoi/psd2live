@@ -162,6 +162,32 @@ class CanvasMaskEffectTest {
 		}
 	}
 
+	@Test fun showingWithoutMasksFollowsTheSelectionAndReachesTheGroupsAroundIt() {
+		for (case in listOf(cases.first(), cases.first { !it.covers })) for (grouped in listOf(false, true)) for (inverted in listOf(false, true)) {
+			val model = model(case, grouped, inverted)
+			val geometry = RigCanvasSupport.evaluateExact(model)
+			val masked = if (inverted) !case.covers to true else case.covers to false
+			for ((selection, whole) in listOf(null to true, setOf("body") to true, setOf("mask") to false)) {
+				val what = "mask ${case.name}, grouped: $grouped, inverted: $inverted, selected: $selection"
+				val expected = if (whole) true to true else masked
+				val plan = ArtworkDrawList.buildPlan(model, geometry, ArtworkOptions(showUnmasked = true, highlightedLayerIds = selection))
+				val body = plan.draws.firstOrNull { it.drawableId.raw == "body" }
+				val group = plan.nodes.filterIsInstance<ArtworkNode.Group>().singleOrNull()
+				if (whole) {
+					assertEquals(emptyList(), assertNotNull(body, what).maskIds, what)
+					if (grouped) assertEquals(emptyList(), assertNotNull(group, what).maskIds, what)
+				}
+				val shown = SkiaRigPainter(model.atlas, mipmaps = false).use { painter ->
+					Surface.makeRasterN32Premul(side, side).use { surface ->
+						painter.paint(surface.canvas, model, geometry, viewport, highlightedLayerIds = selection, showUnmasked = true)
+						surface.makeImageSnapshot().use { Bitmap.makeFromImage(it).use { bitmap -> bitmap.shown() } }
+					}
+				}
+				assertEquals(expected, shown, what)
+			}
+		}
+	}
+
 	/** The pose the native runtime gives [model]. */
 	private fun runtimePose(model: RigPreviewModel, what: String): RigDeformedGeometry {
 		NativePreview.evaluate(model, emptyMap())
