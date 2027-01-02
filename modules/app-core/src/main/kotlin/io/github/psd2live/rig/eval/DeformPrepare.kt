@@ -9,6 +9,7 @@ import io.github.psd2live.rig.model.colorAt
 import io.github.psd2live.rig.model.gridCorners
 import io.github.psd2live.rig.model.scalarAt
 import io.github.psd2live.rig.model.scalarOrNull
+import io.github.psd2live.rig.model.ChannelGrids
 import io.github.psd2live.rig.model.ChannelValue
 import io.github.psd2live.rig.model.ColorRgb
 import io.github.psd2live.rig.model.DEFAULT_DRAW_ORDER
@@ -81,6 +82,56 @@ class PoseDeformInputs(
 	/** Resolved surface slices sharing their host mesh's deformed vertex buffer. */
 	val slices: List<SliceDeformInputs> = emptyList(),
 )
+
+private data class ResolvedChannels(val drawOrder: Float, val opacity: Float, val multiplyColor: ColorRgb, val screenColor: ColorRgb)
+
+private fun addWeightedColor(base: ColorRgb, target: ColorRgb, reference: ColorRgb, weight: Float): ColorRgb =
+	ColorRgb(
+		base.red + weight * (target.red - reference.red),
+		base.green + weight * (target.green - reference.green),
+		base.blue + weight * (target.blue - reference.blue),
+	)
+
+private fun resolveEntityChannels(
+	ownerId: DrawableId, channelGrids: ChannelGrids,
+	staticDrawOrder: Float, staticOpacity: Float, staticMultiply: ColorRgb, staticScreen: ColorRgb,
+	paramValue: (ParameterId) -> Float, overrides: Map<KeyableTarget, ChannelValue>?,
+	hasBlend: Boolean, refOrder: Float, refOpacity: Float, refMultiply: ColorRgb, refScreen: ColorRgb,
+	forEachBlend: ((Float, Float, Float, ColorRgb, ColorRgb) -> Unit) -> Unit, parentWorld: DeformerWorld?, inactive: Boolean,
+): ResolvedChannels {
+	val owner = KeyformOwner.Drawable(ownerId)
+	var drawOrder = channelGrids.scalarAt(FormChannel.DRAW_ORDER, staticDrawOrder, paramValue, overrides?.get(KeyableTarget(owner, FormChannel.DRAW_ORDER)))
+	var opacity = channelGrids.scalarAt(FormChannel.OPACITY, staticOpacity, paramValue, overrides?.get(KeyableTarget(owner, FormChannel.OPACITY)))
+	var multiplyColor = channelGrids.colorAt(FormChannel.MULTIPLY_COLOR, staticMultiply, paramValue, overrides?.get(KeyableTarget(owner, FormChannel.MULTIPLY_COLOR)))
+	var screenColor = channelGrids.colorAt(FormChannel.SCREEN_COLOR, staticScreen, paramValue, overrides?.get(KeyableTarget(owner, FormChannel.SCREEN_COLOR)))
+	// Blend shapes: additive deltas; clamp to [0,1] only after summing so neighbours do not bias each other.
+	if (hasBlend) {
+		forEachBlend { weight, fOrder, fOpacity, fMul, fScr ->
+			drawOrder += weight * (fOrder - refOrder)
+			opacity += weight * (fOpacity - refOpacity)
+			multiplyColor = addWeightedColor(multiplyColor, fMul, refMultiply, weight)
+			screenColor = addWeightedColor(screenColor, fScr, refScreen, weight)
+		}
+		opacity = opacity.coerceIn(0f, 1f)
+	}
+	opacity = opacity.coerceAtLeast(0f)
+	multiplyColor = multiplyColor.coerceToUnit()
+	screenColor = screenColor.coerceToUnit()
+	parentWorld?.let { world ->
+		opacity = (opacity * world.accumulatedOpacity).coerceIn(0f, 1f)
+		multiplyColor = ColorRgb(
+			(multiplyColor.red * world.accumulatedMultiplyColor.red).coerceIn(0f, 1f),
+			(multiplyColor.green * world.accumulatedMultiplyColor.green).coerceIn(0f, 1f),
+			(multiplyColor.blue * world.accumulatedMultiplyColor.blue).coerceIn(0f, 1f),
+		)
+		screenColor = ColorRgb(
+			screenCompose(screenColor.red, world.accumulatedScreenColor.red).coerceIn(0f, 1f),
+			screenCompose(screenColor.green, world.accumulatedScreenColor.green).coerceIn(0f, 1f),
+			screenCompose(screenColor.blue, world.accumulatedScreenColor.blue).coerceIn(0f, 1f),
+		)
+	}
+	return ResolvedChannels(drawOrder, if (inactive) 0f else opacity.coerceIn(0f, 1f), multiplyColor, screenColor)
+}
 
 private fun normalizeParameterValue(param: Parameter, raw: Float): Float =
 	normalizeParameterScalar(param.min, param.max, param.default, param.repeat, raw)
@@ -204,163 +255,43 @@ fun preparePose(
 		if (drawableInactive) hostInactive?.add(drawable.id)
 		val blend = meshBlendState(drawable, paramValue, defaultValue)
 		val resolvedInfluences = resolveInfluences(drawable.influences, transformWorlds, boneSkins, paramValue, defaultValue, inactiveTransforms)
-		// Each channel resolves against its own track and falls back to the drawable's static; a channel
-		// out of range never hides, which is the geometry grid's decision alone (corners == null above).
-		val drawableOwner = KeyformOwner.Drawable(drawable.id)
-		var drawOrder =
-			drawable.channelGrids.scalarAt(
-				FormChannel.DRAW_ORDER,
-				drawable.drawOrder,
-				paramValue,
-				overrides?.get(KeyableTarget(drawableOwner, FormChannel.DRAW_ORDER)),
-			)
-		var opacity =
-			drawable.channelGrids.scalarAt(
-				FormChannel.OPACITY,
-				drawable.opacity,
-				paramValue,
-				overrides?.get(KeyableTarget(drawableOwner, FormChannel.OPACITY)),
-			)
-		var multiplyColor =
-			drawable.channelGrids.colorAt(
-				FormChannel.MULTIPLY_COLOR,
-				drawable.multiplyColor,
-				paramValue,
-				overrides?.get(KeyableTarget(drawableOwner, FormChannel.MULTIPLY_COLOR)),
-			)
-		var screenColor =
-			drawable.channelGrids.colorAt(
-				FormChannel.SCREEN_COLOR,
-				drawable.screenColor,
-				paramValue,
-				overrides?.get(KeyableTarget(drawableOwner, FormChannel.SCREEN_COLOR)),
-			)
-		// Blend shapes: additive deltas on every channel the record carries, not just the scalars.  Each
-		// contribution's form holds its stored delta plus the grid-at-default reference (added at import),
-		// so subtracting that reference back out here recovers the delta exactly.  Opacity and the colours
-		// clamp to [0,1] only AFTER summing - clamping per contribution would bias a record whose
-		// neighbours pull the other way.  Draw order is left unrounded (the Umamo C++ Runtime rounds
-		// (int)(0.001+v) at sort time; Umamo sorts floats - MOC3.md §5.6).
-		if (blend != null) {
-			for (contribution in blend.contributions) {
-				val form = contribution.form
-				drawOrder += contribution.weight * (form.drawOrder - blend.referenceDrawOrder)
-				opacity += contribution.weight * (form.opacity - blend.referenceOpacity)
-				multiplyColor =
-					ColorRgb(
-						multiplyColor.red + contribution.weight * (form.multiplyColor.red - blend.referenceMultiplyColor.red),
-						multiplyColor.green +
-							contribution.weight * (form.multiplyColor.green - blend.referenceMultiplyColor.green),
-						multiplyColor.blue +
-							contribution.weight * (form.multiplyColor.blue - blend.referenceMultiplyColor.blue),
-					)
-				screenColor =
-					ColorRgb(
-						screenColor.red + contribution.weight * (form.screenColor.red - blend.referenceScreenColor.red),
-						screenColor.green + contribution.weight * (form.screenColor.green - blend.referenceScreenColor.green),
-						screenColor.blue + contribution.weight * (form.screenColor.blue - blend.referenceScreenColor.blue),
-					)
-			}
-			opacity = opacity.coerceIn(0f, 1f)
-		}
-		opacity = opacity.coerceAtLeast(0f)
-		multiplyColor = multiplyColor.coerceToUnit()
-		screenColor = screenColor.coerceToUnit()
-		parentWorld?.let { world ->
-			opacity = (opacity * world.accumulatedOpacity).coerceIn(0f, 1f)
-			multiplyColor =
-				ColorRgb(
-					(multiplyColor.red * world.accumulatedMultiplyColor.red).coerceIn(0f, 1f),
-					(multiplyColor.green * world.accumulatedMultiplyColor.green).coerceIn(0f, 1f),
-					(multiplyColor.blue * world.accumulatedMultiplyColor.blue).coerceIn(0f, 1f),
-				)
-			screenColor =
-				ColorRgb(
-					screenCompose(screenColor.red, world.accumulatedScreenColor.red).coerceIn(0f, 1f),
-					screenCompose(screenColor.green, world.accumulatedScreenColor.green).coerceIn(0f, 1f),
-					screenCompose(screenColor.blue, world.accumulatedScreenColor.blue).coerceIn(0f, 1f),
-				)
-		}
-		opacity = if (drawableInactive) 0f else opacity.coerceIn(0f, 1f)
+		// Each channel resolves against its own track and falls back to the drawable's static.
+		val ch = resolveEntityChannels(
+			drawable.id, drawable.channelGrids, drawable.drawOrder, drawable.opacity, drawable.multiplyColor, drawable.screenColor,
+			paramValue, overrides, blend != null,
+			blend?.referenceDrawOrder ?: 0f, blend?.referenceOpacity ?: 0f,
+			blend?.referenceMultiplyColor ?: ColorRgb.MultiplyIdentity, blend?.referenceScreenColor ?: ColorRgb.ScreenIdentity,
+			{ emit -> if (blend != null) for (c in blend.contributions) emit(c.weight, c.form.drawOrder, c.form.opacity, c.form.multiplyColor, c.form.screenColor) },
+			parentWorld, drawableInactive,
+		)
 		drawables.add(
 			DrawableDeformInputs(
-				drawableId = drawable.id,
-				corners = corners,
-				parentWorld = parentWorld,
-				isParented = parentDeformerId != null,
-				drawOrder = drawOrder,
-				opacity = opacity,
-				multiplyColor = multiplyColor,
-				screenColor = screenColor,
-				blend = blend,
-				influences = resolvedInfluences,
+				drawable.id, corners, parentWorld, parentDeformerId != null,
+				ch.drawOrder, ch.opacity, ch.multiplyColor, ch.screenColor, blend, resolvedInfluences,
 			),
 		)
 	}
 	val slices = if (evalModel.surfaceSlices.isEmpty()) emptyList() else ArrayList<SliceDeformInputs>(evalModel.surfaceSlices.size).also { out ->
 		for (slice in evalModel.surfaceSlices) {
-			val sliceOwner = KeyformOwner.Drawable(slice.id)
-			var drawOrder = slice.channelGrids.scalarAt(
-				FormChannel.DRAW_ORDER, slice.drawOrder, paramValue,
-				overrides?.get(KeyableTarget(sliceOwner, FormChannel.DRAW_ORDER)),
-			)
-			var opacity = slice.channelGrids.scalarAt(
-				FormChannel.OPACITY, slice.opacity, paramValue,
-				overrides?.get(KeyableTarget(sliceOwner, FormChannel.OPACITY)),
-			)
-			var multiplyColor = slice.channelGrids.colorAt(
-				FormChannel.MULTIPLY_COLOR, slice.multiplyColor, paramValue,
-				overrides?.get(KeyableTarget(sliceOwner, FormChannel.MULTIPLY_COLOR)),
-			)
-			var screenColor = slice.channelGrids.colorAt(
-				FormChannel.SCREEN_COLOR, slice.screenColor, paramValue,
-				overrides?.get(KeyableTarget(sliceOwner, FormChannel.SCREEN_COLOR)),
-			)
-			if (slice.blendShapes.isNotEmpty()) {
-				val refOrder = slice.channelGrids.scalarAt(FormChannel.DRAW_ORDER, slice.drawOrder, defaultValue)
-				val refOpacity = slice.channelGrids.scalarAt(FormChannel.OPACITY, slice.opacity, defaultValue)
-				val refMul = slice.channelGrids.colorAt(FormChannel.MULTIPLY_COLOR, slice.multiplyColor, defaultValue)
-				val refScr = slice.channelGrids.colorAt(FormChannel.SCREEN_COLOR, slice.screenColor, defaultValue)
-				for (binding in slice.blendShapes) {
-					val active = activeBlendKeys(binding, paramValue(binding.parameterId), limitMultiplier(binding.limits, paramValue))
-					for (key in active) {
-						val form = binding.forms[key.keyIndex] ?: continue
-						drawOrder += key.weight * (form.drawOrder - refOrder)
-						opacity += key.weight * (form.opacity - refOpacity)
-						multiplyColor = ColorRgb(
-							multiplyColor.red + key.weight * (form.multiplyColor.red - refMul.red),
-							multiplyColor.green + key.weight * (form.multiplyColor.green - refMul.green),
-							multiplyColor.blue + key.weight * (form.multiplyColor.blue - refMul.blue),
-						)
-						screenColor = ColorRgb(
-							screenColor.red + key.weight * (form.screenColor.red - refScr.red),
-							screenColor.green + key.weight * (form.screenColor.green - refScr.green),
-							screenColor.blue + key.weight * (form.screenColor.blue - refScr.blue),
-						)
+			val hasBlend = slice.blendShapes.isNotEmpty()
+			val sliceInactive = (hostInactive != null && slice.meshId in hostInactive) || (slice.partId != null && slice.partId in inactiveParts)
+			val ch = resolveEntityChannels(
+				slice.id, slice.channelGrids, slice.drawOrder, slice.opacity, slice.multiplyColor, slice.screenColor,
+				paramValue, overrides, hasBlend,
+				if (hasBlend) slice.channelGrids.scalarAt(FormChannel.DRAW_ORDER, slice.drawOrder, defaultValue) else 0f,
+				if (hasBlend) slice.channelGrids.scalarAt(FormChannel.OPACITY, slice.opacity, defaultValue) else 0f,
+				if (hasBlend) slice.channelGrids.colorAt(FormChannel.MULTIPLY_COLOR, slice.multiplyColor, defaultValue) else ColorRgb.MultiplyIdentity,
+				if (hasBlend) slice.channelGrids.colorAt(FormChannel.SCREEN_COLOR, slice.screenColor, defaultValue) else ColorRgb.ScreenIdentity,
+				{ emit ->
+					for (binding in slice.blendShapes) {
+						for (key in activeBlendKeys(binding, paramValue(binding.parameterId), limitMultiplier(binding.limits, paramValue))) {
+							binding.forms[key.keyIndex]?.let { form -> emit(key.weight, form.drawOrder, form.opacity, form.multiplyColor, form.screenColor) }
+						}
 					}
-				}
-				opacity = opacity.coerceIn(0f, 1f)
-			}
-			opacity = opacity.coerceAtLeast(0f)
-			multiplyColor = multiplyColor.coerceToUnit()
-			screenColor = screenColor.coerceToUnit()
-			hostParentWorlds?.get(slice.meshId)?.let { world ->
-				opacity = (opacity * world.accumulatedOpacity).coerceIn(0f, 1f)
-				multiplyColor = ColorRgb(
-					(multiplyColor.red * world.accumulatedMultiplyColor.red).coerceIn(0f, 1f),
-					(multiplyColor.green * world.accumulatedMultiplyColor.green).coerceIn(0f, 1f),
-					(multiplyColor.blue * world.accumulatedMultiplyColor.blue).coerceIn(0f, 1f),
-				)
-				screenColor = ColorRgb(
-					screenCompose(screenColor.red, world.accumulatedScreenColor.red).coerceIn(0f, 1f),
-					screenCompose(screenColor.green, world.accumulatedScreenColor.green).coerceIn(0f, 1f),
-					screenCompose(screenColor.blue, world.accumulatedScreenColor.blue).coerceIn(0f, 1f),
-				)
-			}
-			val sliceInactive = (hostInactive != null && slice.meshId in hostInactive) ||
-				(slice.partId != null && slice.partId in inactiveParts)
-			opacity = if (sliceInactive) 0f else opacity.coerceIn(0f, 1f)
-			out.add(SliceDeformInputs(slice.id, slice.meshId, drawOrder, opacity, multiplyColor, screenColor))
+				},
+				hostParentWorlds?.get(slice.meshId), sliceInactive,
+			)
+			out.add(SliceDeformInputs(slice.id, slice.meshId, ch.drawOrder, ch.opacity, ch.multiplyColor, ch.screenColor))
 		}
 	}
 	// Blend each group's (animated) part draw order, so the renderer can position whole groups per

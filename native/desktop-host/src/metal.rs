@@ -1,6 +1,10 @@
 //! macOS / iOS Metal Skiko window interop probe and standalone zero-copy GPU editor overlay renderer.
 
-use crate::overlay::{lower_overlay_commands, OverlayOp, OverlayScratch};
+use crate::overlay::{OverlayOp, OverlayScratch};
+use crate::overlay_common::{
+    floats_as_bytes, indices_as_bytes, lru_evict_if_full, once_flag, validate_and_lower,
+    PROGRAM_LINE, PROGRAM_POINT, PROGRAM_SOLID,
+};
 use std::collections::HashMap;
 use std::ffi::{c_char, c_void, CStr};
 use std::mem::transmute;
@@ -303,12 +307,10 @@ impl Drop for SharedPage {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct PipelineKey {
-    program: u8, // 0=solid, 1=line, 2=point
+    program: u8, // PROGRAM_SOLID / PROGRAM_LINE / PROGRAM_POINT
     pixel_format: NSUInteger,
     color_write: bool,
 }
-
-const MAX_CACHED_STENCILS: usize = 8;
 
 pub struct MetalOverlay {
     device: Id,
@@ -568,8 +570,8 @@ impl MetalOverlay {
             transmute(objc_msgSend as *const ());
 
         let (vs, fs) = match key.program {
-            0 => (self.fn_solid_vs, self.fn_solid_fs),
-            1 => (self.fn_line_vs, self.fn_line_fs),
+            PROGRAM_SOLID => (self.fn_solid_vs, self.fn_solid_fs),
+            PROGRAM_LINE => (self.fn_line_vs, self.fn_line_fs),
             _ => (self.fn_point_vs, self.fn_point_fs),
         };
         let desc = new_f(cls(c"MTLRenderPipelineDescriptor"), sel(c"new"));
@@ -634,14 +636,8 @@ impl MetalOverlay {
             return Some(*tex);
         }
 
-        if self.stencil_cache.len() >= MAX_CACHED_STENCILS {
-            if let Some((&evict_key, _)) =
-                self.stencil_cache.iter().min_by_key(|(_, (_, s))| *s)
-            {
-                if let Some((old_tex, _)) = self.stencil_cache.remove(&evict_key) {
-                    release_obj(old_tex);
-                }
-            }
+        if let Some((old_tex, _)) = lru_evict_if_full(&mut self.stencil_cache, |(_, s)| *s) {
+            release_obj(old_tex);
         }
 
         let new_f: unsafe extern "C" fn(Class, Sel) -> Id = transmute(objc_msgSend as *const ());
@@ -773,21 +769,17 @@ impl MetalOverlay {
         transform: [f32; 4],
         commands: &[u32],
     ) -> bool {
-        if native_target_handle == 0
-            || target_capacity_w == 0
-            || target_capacity_h == 0
-            || logical_w == 0
-            || logical_h == 0
-            || logical_w > target_capacity_w
-            || logical_h > target_capacity_h
-        {
-            return false;
-        }
-        if !lower_overlay_commands(commands, &mut self.scratch, &mut self.ops) {
-            return false;
-        }
-        if self.ops.is_empty() {
-            return true;
+        if let Some(early) = validate_and_lower(
+            native_target_handle,
+            target_capacity_w,
+            target_capacity_h,
+            logical_w,
+            logical_h,
+            commands,
+            &mut self.scratch,
+            &mut self.ops,
+        ) {
+            return early;
         }
 
         let _pool = AutoreleasePool::new();
@@ -901,6 +893,13 @@ impl MetalOverlay {
                 return false;
             }
 
+            let scratch = std::mem::take(&mut self.scratch);
+            let mut ok = true;
+            let set_uniform_bytes = |enc: Id, ptr: *const c_void, len: NSUInteger| {
+                set_bytes(enc, sel(c"setVertexBytes:length:atIndex:"), ptr, len, 1);
+                set_bytes(enc, sel(c"setFragmentBytes:length:atIndex:"), ptr, len, 1);
+            };
+            let target_size = [logical_w as f32, logical_h as f32];
             let ops_len = self.ops.len();
             for op_idx in 0..ops_len {
                 let op = self.ops[op_idx];
@@ -909,7 +908,8 @@ impl MetalOverlay {
                         call0(encoder, sel(c"endEncoding"));
                         encoder = open_pass();
                         if encoder.is_null() {
-                            return false;
+                            ok = false;
+                            break;
                         }
                     }
                     OverlayOp::DrawLines {
@@ -922,14 +922,11 @@ impl MetalOverlay {
                         if seg_count == 0 {
                             continue;
                         }
-                        let seg_bytes = std::slice::from_raw_parts(
-                            self.scratch.floats[seg_offset..].as_ptr() as *const u8,
-                            seg_count * 16,
-                        );
+                        let seg_bytes = floats_as_bytes(&scratch.floats, seg_offset, seg_count * 4);
                         let (Some((sb, so)), Some(pso)) = (
                             self.alloc_upload_bytes(seg_bytes),
                             self.pipeline_for(PipelineKey {
-                                program: 1,
+                                program: PROGRAM_LINE,
                                 pixel_format,
                                 color_write: true,
                             }),
@@ -938,9 +935,9 @@ impl MetalOverlay {
                         };
                         let uni = LineUniforms {
                             transform,
-                            target_size: [logical_w as f32, logical_h as f32],
+                            target_size,
                             width_px,
-                            once_flag: if once_stencil { 1.0 } else { 0.0 },
+                            once_flag: once_flag(once_stencil),
                             color_premul,
                         };
                         set_id(encoder, sel(c"setRenderPipelineState:"), pso);
@@ -955,19 +952,10 @@ impl MetalOverlay {
                         );
                         set_u32(encoder, sel(c"setStencilReferenceValue:"), 0);
                         set_buf(encoder, sel(c"setVertexBuffer:offset:atIndex:"), sb, so, 0);
-                        set_bytes(
+                        set_uniform_bytes(
                             encoder,
-                            sel(c"setVertexBytes:length:atIndex:"),
                             &uni as *const _ as *const c_void,
                             std::mem::size_of::<LineUniforms>(),
-                            1,
-                        );
-                        set_bytes(
-                            encoder,
-                            sel(c"setFragmentBytes:length:atIndex:"),
-                            &uni as *const _ as *const c_void,
-                            std::mem::size_of::<LineUniforms>(),
-                            1,
                         );
                         draw_instanced(
                             encoder,
@@ -990,14 +978,11 @@ impl MetalOverlay {
                         if pt_count == 0 {
                             continue;
                         }
-                        let pt_bytes = std::slice::from_raw_parts(
-                            self.scratch.floats[pt_offset..].as_ptr() as *const u8,
-                            pt_count * 8,
-                        );
+                        let pt_bytes = floats_as_bytes(&scratch.floats, pt_offset, pt_count * 2);
                         let (Some((pb, po)), Some(pso)) = (
                             self.alloc_upload_bytes(pt_bytes),
                             self.pipeline_for(PipelineKey {
-                                program: 2,
+                                program: PROGRAM_POINT,
                                 pixel_format,
                                 color_write: true,
                             }),
@@ -1006,12 +991,12 @@ impl MetalOverlay {
                         };
                         let uni = PointUniforms {
                             transform,
-                            target_size: [logical_w as f32, logical_h as f32],
+                            target_size,
                             radius_px,
                             ring_px,
                             fill_premul,
                             stroke_premul,
-                            once_flag: if once_stencil { 1.0 } else { 0.0 },
+                            once_flag: once_flag(once_stencil),
                             _pad: [0.0; 3],
                         };
                         set_id(encoder, sel(c"setRenderPipelineState:"), pso);
@@ -1026,19 +1011,10 @@ impl MetalOverlay {
                         );
                         set_u32(encoder, sel(c"setStencilReferenceValue:"), 0);
                         set_buf(encoder, sel(c"setVertexBuffer:offset:atIndex:"), pb, po, 0);
-                        set_bytes(
+                        set_uniform_bytes(
                             encoder,
-                            sel(c"setVertexBytes:length:atIndex:"),
                             &uni as *const _ as *const c_void,
                             std::mem::size_of::<PointUniforms>(),
-                            1,
-                        );
-                        set_bytes(
-                            encoder,
-                            sel(c"setFragmentBytes:length:atIndex:"),
-                            &uni as *const _ as *const c_void,
-                            std::mem::size_of::<PointUniforms>(),
-                            1,
                         );
                         draw_instanced(
                             encoder,
@@ -1054,123 +1030,58 @@ impl MetalOverlay {
                         pos_len,
                         idx_offset,
                         idx_len,
-                    } => {
-                        if pos_len == 0 || idx_len == 0 {
-                            continue;
-                        }
-                        let pos_bytes = std::slice::from_raw_parts(
-                            self.scratch.floats[pos_offset..].as_ptr() as *const u8,
-                            pos_len * 4,
-                        );
-                        let idx_bytes = std::slice::from_raw_parts(
-                            self.scratch.indices[idx_offset..].as_ptr() as *const u8,
-                            idx_len * 4,
-                        );
-                        let (Some((pb, po)), Some((ib, io)), Some(pso)) = (
-                            self.alloc_upload_bytes(pos_bytes),
-                            self.alloc_upload_bytes(idx_bytes),
-                            self.pipeline_for(PipelineKey {
-                                program: 0,
-                                pixel_format,
-                                color_write: false,
-                            }),
-                        ) else {
-                            continue;
-                        };
-                        let uni = SolidUniforms {
-                            transform,
-                            target_size: [logical_w as f32, logical_h as f32],
-                            _pad0: [0.0; 2],
-                            solid_rgba: [0.0; 4],
-                        };
-                        set_id(encoder, sel(c"setRenderPipelineState:"), pso);
-                        set_id(
-                            encoder,
-                            sel(c"setDepthStencilState:"),
-                            self.stencil_invert_eo,
-                        );
-                        set_u32(encoder, sel(c"setStencilReferenceValue:"), 0);
-                        set_buf(encoder, sel(c"setVertexBuffer:offset:atIndex:"), pb, po, 0);
-                        set_bytes(
-                            encoder,
-                            sel(c"setVertexBytes:length:atIndex:"),
-                            &uni as *const _ as *const c_void,
-                            std::mem::size_of::<SolidUniforms>(),
-                            1,
-                        );
-                        set_bytes(
-                            encoder,
-                            sel(c"setFragmentBytes:length:atIndex:"),
-                            &uni as *const _ as *const c_void,
-                            std::mem::size_of::<SolidUniforms>(),
-                            1,
-                        );
-                        draw_indexed(
-                            encoder,
-                            sel(c"drawIndexedPrimitives:indexCount:indexType:indexBuffer:indexBufferOffset:"),
-                            MTL_PRIMITIVE_TYPE_TRIANGLE,
-                            idx_len,
-                            MTL_INDEX_TYPE_UINT32,
-                            ib,
-                            io,
-                        );
                     }
-                    OverlayOp::FillCoverEvenOdd {
+                    | OverlayOp::FillCoverEvenOdd {
                         pos_offset,
                         pos_len,
                         idx_offset,
                         idx_len,
-                        color_premul,
+                        ..
                     } => {
                         if pos_len == 0 || idx_len == 0 {
                             continue;
                         }
-                        let pos_bytes = std::slice::from_raw_parts(
-                            self.scratch.floats[pos_offset..].as_ptr() as *const u8,
-                            pos_len * 4,
-                        );
-                        let idx_bytes = std::slice::from_raw_parts(
-                            self.scratch.indices[idx_offset..].as_ptr() as *const u8,
-                            idx_len * 4,
-                        );
+                        let (cover, solid_rgba) = match op {
+                            OverlayOp::FillCoverEvenOdd { color_premul, .. } => {
+                                (true, color_premul)
+                            }
+                            _ => (false, [0.0; 4]),
+                        };
+                        let pos_bytes = floats_as_bytes(&scratch.floats, pos_offset, pos_len);
+                        let idx_bytes = indices_as_bytes(&scratch.indices, idx_offset, idx_len);
                         let (Some((pb, po)), Some((ib, io)), Some(pso)) = (
                             self.alloc_upload_bytes(pos_bytes),
                             self.alloc_upload_bytes(idx_bytes),
                             self.pipeline_for(PipelineKey {
-                                program: 0,
+                                program: PROGRAM_SOLID,
                                 pixel_format,
-                                color_write: true,
+                                color_write: cover,
                             }),
                         ) else {
                             continue;
                         };
                         let uni = SolidUniforms {
                             transform,
-                            target_size: [logical_w as f32, logical_h as f32],
+                            target_size,
                             _pad0: [0.0; 2],
-                            solid_rgba: color_premul,
+                            solid_rgba,
                         };
                         set_id(encoder, sel(c"setRenderPipelineState:"), pso);
                         set_id(
                             encoder,
                             sel(c"setDepthStencilState:"),
-                            self.stencil_cover_eo,
+                            if cover {
+                                self.stencil_cover_eo
+                            } else {
+                                self.stencil_invert_eo
+                            },
                         );
                         set_u32(encoder, sel(c"setStencilReferenceValue:"), 0);
                         set_buf(encoder, sel(c"setVertexBuffer:offset:atIndex:"), pb, po, 0);
-                        set_bytes(
+                        set_uniform_bytes(
                             encoder,
-                            sel(c"setVertexBytes:length:atIndex:"),
                             &uni as *const _ as *const c_void,
                             std::mem::size_of::<SolidUniforms>(),
-                            1,
-                        );
-                        set_bytes(
-                            encoder,
-                            sel(c"setFragmentBytes:length:atIndex:"),
-                            &uni as *const _ as *const c_void,
-                            std::mem::size_of::<SolidUniforms>(),
-                            1,
                         );
                         draw_indexed(
                             encoder,
@@ -1183,6 +1094,10 @@ impl MetalOverlay {
                         );
                     }
                 }
+            }
+            self.scratch = scratch;
+            if !ok {
+                return false;
             }
 
             call0(encoder, sel(c"endEncoding"));

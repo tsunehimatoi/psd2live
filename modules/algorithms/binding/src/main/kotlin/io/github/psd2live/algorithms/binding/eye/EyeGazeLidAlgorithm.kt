@@ -1,10 +1,36 @@
 /** Computes per-eye gaze-lid coupling shapes and independent iris gaze carrier bindings. */
 package io.github.psd2live.algorithms.binding
 
-import io.github.psd2live.core.modifier.*
+import io.github.psd2live.core.modifier.ModifierAlgorithmContext
+import io.github.psd2live.core.modifier.ModifierEvaluationInput
+import io.github.psd2live.core.modifier.ModifierFieldChange
+import io.github.psd2live.core.modifier.ModifierModelChanges
+import io.github.psd2live.core.modifier.ModifierObjectChanges
+import io.github.psd2live.core.modifier.ModifierObjectUpdate
+import io.github.psd2live.core.modifier.ModifierParameterGroups
+import io.github.psd2live.core.modifier.ReadingModifierAlgorithmPlugin
+import io.github.psd2live.core.modifier.RigModifierInstance
 import io.github.psd2live.format.eval.meshSpaceMapping
-import io.github.psd2live.format.model.*
-import kotlinx.serialization.json.*
+import io.github.psd2live.format.model.BlendBinding
+import io.github.psd2live.format.model.Deformer
+import io.github.psd2live.format.model.Floats
+import io.github.psd2live.format.model.KeyAxis
+import io.github.psd2live.format.model.LatticeShape
+import io.github.psd2live.format.model.Mesh
+import io.github.psd2live.format.model.MeshShape
+import io.github.psd2live.format.model.MetaRigLandmarks
+import io.github.psd2live.format.model.Parameter
+import io.github.psd2live.format.model.ParameterLink
+import io.github.psd2live.format.model.Rgb
+import io.github.psd2live.format.model.RigIR
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.float
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 
 /** Computes shared and per-eye gaze from captured lid artwork and the fitted iris carriers. */
 class EyeGazeLidAlgorithm : ReadingModifierAlgorithmPlugin {
@@ -12,20 +38,12 @@ class EyeGazeLidAlgorithm : ReadingModifierAlgorithmPlugin {
         require(instance.version == VERSION && instance.targets.all { it.kind == "mesh" })
         val captured = EyeSmileInputs.decode(sourceContext(input.context), checkpoint)
         val source = captured.measurements
-        val scaffold = instance.config.getValue("scaffold")
-        val targets = instance.targets.toSet()
-        require(source.targets.keys.all { ModifierTarget("mesh", it) in targets })
-        require(input.providers("rig.scaffold").any {
-            it.instanceId == scaffold.jsonPrimitive.content && it.version == 2 && it.targets.containsAll(targets)
-        }) { "Lid gaze v2 requires a version 2 source scaffold" }
-        val fitted = requireNotNull(input.providers("eye/fitted").singleOrNull {
-            it.instanceId == instance.config.getValue("base").jsonPrimitive.content && it.targets.containsAll(targets)
-        }) { "Missing fitted eye provider" }
-        require(fitted.version in 1..4) { "Lid gaze v2 requires fitted eyes v1..v4" }
-        val preceding = input.upstream.filter { it.config["scaffold"] == scaffold && it.targets.any(targets::contains) }
-        require(preceding.none { it.capability == TYPE }) {
-            "Lid gaze v2 cannot replace an earlier gaze binding on the same mesh"
-        }
+        val scope = resolveEyeModifierScope(
+            input, instance, source.targets.keys, TYPE, "Lid gaze v2",
+            "Lid gaze v2 cannot replace an earlier gaze binding on the same mesh",
+        )
+        val fitted = scope.fitted
+        val preceding = scope.preceding
         val hasPrecedingCoupled = preceding.any { it.capability in coupled }
 
         val landmarks = BindingLandmarks.of(input)
@@ -38,57 +56,31 @@ class EyeGazeLidAlgorithm : ReadingModifierAlgorithmPlugin {
         val artwork = EyeArtworkFitting.fit(captured.art, source.artworkStamps, fits, source.corrections) { x, y ->
             alignment?.point(x, y) ?: (x to y)
         }
-        val motions = HashMap<EyeOptions, FittedEyeMotion>()
-        fun motion(options: EyeOptions) = motions.getOrPut(options) {
-            FittedEyeMotion(fits.mapValues { (side, fit) ->
-                EyeRig(fit.copy(artwork = artwork[side]), knob(values, "lowerShare", 5f, 0f..50f),
-                    knob(values, "roundness", 100f, 40f..160f), knob(values, "lashSquash", 60f, 20f..100f),
-                    options.smileArc, options.smilePush, options.wideLift)
-            }, options)
-        }
+        val motion = eyeMotionFactory(values, fits, artwork)
 
         val declared = parameters(source.parameterNames)
         val declaredIds = declared.mapTo(hashSetOf()) { it.id }
         val live = input.parameters
         val lids = instance.targets.mapNotNull { target ->
             checkpoint()
-            val material = source.targets[target.id] ?: return@mapNotNull null
-            val layer = captured.art.layerForTarget(target.id)
-            val lid = EyeModules.meshOf(layer.tag, layer.role) ?: return@mapNotNull null
-            val frame = material.frame.let { Bounds(it.left, it.top, it.right, it.bottom) }
-            val side = Side.valueOf(layer.side)
-            val mesh = requireNotNull(input.mesh(target.id)) { "Missing fitted lid: ${target.id}" }
-            val branch = input.parentsOfMesh(target.id)
-            val loweredCarrier = mesh.parent != material.parent
-            require(!loweredCarrier || (mesh.parent != null && (material.parent == null || branch.any { it.id == material.parent }))) {
-                "Lid gaze v2 cannot migrate a fitted lid carrier: ${target.id}"
-            }
-            val rigPositions = IncomingRigMesh.rigPositionsThroughCarrier(input, mesh, frame, material.parent, branch, checkpoint)
-            val wide = preceding.lastOrNull { it.capability == "eye.wide" && target in it.targets }
-            val smile = preceding.lastOrNull { it.capability == "eye.smile" && target in it.targets }
-            val wideValues = wide?.config?.get("values")?.jsonObject.orEmpty()
-            val smileValues = smile?.config?.get("values")?.jsonObject.orEmpty()
+            val lidTarget = resolveEyeLidTarget(input, captured, target, "Lid gaze v2", checkpoint)
+                ?: return@mapNotNull null
+            val (material, layer, lid, frame, side, mesh, branch, loweredCarrier, rigPositions) = lidTarget
             val emotion = preceding.lastOrNull { it.capability == "eye.emotion" && target in it.targets }
             val emotionValues = emotion?.config?.get("values")?.jsonObject.orEmpty()
-            val lidOptions = options.copy(
-                emotion = emotion != null, emotionStrength = knob(emotionValues, "strength", 100f, 0f..200f),
-                wide = wide != null, wideLift = knob(wideValues, "lift", 10f, 0f..80f),
-                smile = smile != null, smileArc = .12f * knob(smileValues, "arch", 100f, 0f..200f),
-                smilePush = knob(smileValues, "push", 50f, 0f..100f),
+            val lidOptions = applyPrecedingEyeOptions(
+                options.copy(emotion = emotion != null, emotionStrength = knob(emotionValues, "strength", 100f, 0f..200f)),
+                preceding, target,
             )
             val motion = motion(lidOptions)
             fun shapes(options: EyeOptions): List<BlendBinding<MeshShape>> =
                 EyeModifierSupport.lidShapes(side, lid, layer.id, rigPositions, frame, motion, options)
             val gaze = shapes(lidOptions)
             if (gaze.isEmpty()) return@mapNotNull null
-            if (!loweredCarrier) {
-                val expected = if (side == Side.NONE) EyeModules.pairedLidGrid(lid, layer.id, rigPositions, frame, motion)
-                else EyeModules.lidGrid(lid, side, rigPositions, frame, motion.rigs.getValue(side), motion.options, layer.id)
-                require(mesh.offsets == expected || (expected != null &&
-                    expected.axes.all { axis -> mesh.offsets?.axes?.any { it.parameter == axis.parameter } == true })) {
-                    "Lid gaze v2 cannot migrate edited or lowered lid geometry: ${target.id}"
-                }
-            }
+            if (!loweredCarrier) requireEyeLidGridUnchanged(
+                mesh, side, lid, layer.id, rigPositions, frame, motion,
+                "Lid gaze v2 cannot migrate edited or lowered lid geometry: ${target.id}",
+            )
             val previousShapes = neutralized(shapes(lidOptions.copy(gaze = false)), mesh, live)
             if (!loweredCarrier && !hasPrecedingCoupled && shapesMatch(previousShapes, mesh.shapes)) {
                 mesh to mesh.copy(shapes = neutralized(gaze, mesh, live))
@@ -141,23 +133,18 @@ class EyeGazeLidAlgorithm : ReadingModifierAlgorithmPlugin {
         val updates = lids.mapNotNull { (before, after) ->
             ModifierObjectUpdate(before, after).takeIf { before != after }
         }
-        val additions = finalizedDeclared.filter { parameter ->
-            val existing = input.parameter(parameter.id)
-            require(existing == null || existing.copy(name = parameter.name) == parameter) {
-                "Incompatible lid gaze parameter: ${parameter.id}"
-            }
-            existing == null
+        val additions = requireCompatibleParameterAdditions(input, finalizedDeclared) {
+            "Incompatible lid gaze parameter: ${it.id}"
         }
-        val tree = input.parameterTree
-        val folder = ParameterNode.Group(ModifierParameterGroups.resolveId(instance, ModifierParameterGroups.EYES),
-            source.folderName, true,
-            (eyeParameterIds + smileIds + declared.map { it.id } + emotionIds).map { ParameterNode.Param(it) })
-        val updatedTree = BindingMerge.appendTree(RigIR(input.canvas, live, parameterTree = tree), listOf(folder), additions.mapTo(hashSetOf()) { it.id },
-            instance.outputAliases.keys.any { it.startsWith("parameter-folder:") })
+        val treeChange = appendParameterTreeGroupChange(
+            input, instance, ModifierParameterGroups.EYES, source.folderName,
+            eyeParameterIds + smileIds + declared.map { it.id } + emotionIds,
+            additions.mapTo(hashSetOf()) { it.id },
+        )
         return ModifierModelChanges(parameters = ModifierObjectChanges(added = additions),
             meshes = ModifierObjectChanges(updated = updates), deformers = ModifierObjectChanges(
                 updated = carrierUpdates),
-            parameterTree = updatedTree.takeIf { it != tree }?.let { ModifierFieldChange(tree, it) },
+            parameterTree = treeChange,
             parameterLinks = desiredLinks.takeIf { it != links }?.let { ModifierFieldChange(links, it) })
     }
 

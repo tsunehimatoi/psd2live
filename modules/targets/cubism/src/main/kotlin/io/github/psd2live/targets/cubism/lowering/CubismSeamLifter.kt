@@ -85,27 +85,6 @@ internal object CubismSeamLifter {
 			}
 		}
 
-		fun mergeInto(
-			target: MutableMap<TermKey, TermMeta>,
-			key: TermKey,
-			deltaWeight: Float,
-			groupId: String?,
-			order: Int,
-		) {
-			if (abs(deltaWeight) < WEIGHT_EPS) return
-			val prev = target[key]
-			if (prev == null) {
-				target[key] = TermMeta(deltaWeight, groupId, order)
-			} else {
-				val nextWeight = prev.weight + deltaWeight
-				if (abs(nextWeight) < WEIGHT_EPS) {
-					target.remove(key)
-				} else {
-					target[key] = TermMeta(nextWeight, prev.groupId ?: groupId, if (prev.order >= 0) prev.order else order)
-				}
-			}
-		}
-
 		for ((seamIndex, seam) in seams.withIndex()) {
 			val meshA = meshById[seam.meshA] ?: continue
 			val meshB = meshById[seam.meshB] ?: continue
@@ -150,32 +129,13 @@ internal object CubismSeamLifter {
 					val next = LinkedHashMap<TermKey, TermMeta>()
 					if (dynamicChannelId < 0) {
 						val f = weight * staticIntensity
-						val invF = 1f - f
-						for ((k, meta) in selfSnap) {
-							mergeInto(next, k, meta.weight * invF, meta.groupId, meta.order)
-						}
-						for ((k, meta) in otherSnap) {
-							val g = meta.groupId ?: groupId
-							val o = if (meta.order >= 0) meta.order else seamIndex
-							mergeInto(next, k, meta.weight * f, g, o)
-						}
+						mergeTerms(next, selfSnap, 1f - f, -1, null, -1)
+						mergeTerms(next, otherSnap, f, -1, groupId, seamIndex)
 					} else {
 						// P_next = P_self + w * I * P_other - w * I * P_self
-						for ((k, meta) in selfSnap) {
-							mergeInto(next, k, meta.weight, meta.groupId, meta.order)
-						}
-						for ((k, meta) in otherSnap) {
-							val nextCh = (k.channelIds + dynamicChannelId).sorted()
-							val g = meta.groupId ?: groupId
-							val o = if (meta.order >= 0) meta.order else seamIndex
-							mergeInto(next, TermKey(k.originMesh, k.originVertex, nextCh), meta.weight * weight, g, o)
-						}
-						for ((k, meta) in selfSnap) {
-							val nextCh = (k.channelIds + dynamicChannelId).sorted()
-							val g = meta.groupId ?: groupId
-							val o = if (meta.order >= 0) meta.order else seamIndex
-							mergeInto(next, TermKey(k.originMesh, k.originVertex, nextCh), -meta.weight * weight, g, o)
-						}
+						mergeTerms(next, selfSnap, 1f, -1, null, -1)
+						mergeTerms(next, otherSnap, weight, dynamicChannelId, groupId, seamIndex)
+						mergeTerms(next, selfSnap, -weight, dynamicChannelId, groupId, seamIndex)
 					}
 					state.getOrPut(targetMesh) { HashMap() }[targetVertex] = next
 				}
@@ -288,52 +248,77 @@ internal object CubismSeamLifter {
 		return layers
 	}
 
+	private fun mergeInto(
+		target: MutableMap<TermKey, TermMeta>,
+		key: TermKey,
+		deltaWeight: Float,
+		groupId: String?,
+		order: Int,
+	) {
+		if (abs(deltaWeight) < WEIGHT_EPS) return
+		val prev = target[key]
+		if (prev == null) {
+			target[key] = TermMeta(deltaWeight, groupId, order)
+		} else {
+			val nextWeight = prev.weight + deltaWeight
+			if (abs(nextWeight) < WEIGHT_EPS) {
+				target.remove(key)
+			} else {
+				target[key] = TermMeta(nextWeight, prev.groupId ?: groupId, if (prev.order >= 0) prev.order else order)
+			}
+		}
+	}
+
+	private fun mergeTerms(
+		target: MutableMap<TermKey, TermMeta>,
+		snap: Map<TermKey, TermMeta>,
+		scale: Float,
+		dynamicChannelId: Int,
+		fallbackGroupId: String?,
+		fallbackOrder: Int,
+	) {
+		for ((k, meta) in snap) {
+			val key = if (dynamicChannelId >= 0) TermKey(k.originMesh, k.originVertex, (k.channelIds + dynamicChannelId).sorted()) else k
+			val g = if (fallbackGroupId != null) meta.groupId ?: fallbackGroupId else meta.groupId
+			val o = if (fallbackOrder >= 0 && meta.order < 0) fallbackOrder else meta.order
+			mergeInto(target, key, meta.weight * scale, g, o)
+		}
+	}
+
+	private fun sliceDeltas(srcDeltas: FloatArray, originVertices: IntArray, nonZero: BooleanArray): Floats {
+		val out = FloatArray(originVertices.size * 2)
+		for (i in originVertices.indices) {
+			val srcIdx = originVertices[i] * 2
+			if (srcIdx + 1 < srcDeltas.size) {
+				val dx = srcDeltas[srcIdx]
+				val dy = srcDeltas[srcIdx + 1]
+				out[i * 2] = dx
+				out[i * 2 + 1] = dy
+				if (dx != 0f || dy != 0f) nonZero[0] = true
+			}
+		}
+		return Floats.wrap(out)
+	}
+
 	private fun sliceOffsets(grid: KeyGrid<MeshOffsets>?, originVertices: IntArray): KeyGrid<MeshOffsets>? {
 		if (grid == null || originVertices.isEmpty()) return null
-		var anyNonZero = false
+		val nonZero = BooleanArray(1)
 		val slicedCells = ArrayList<KeyCell<MeshOffsets>>(grid.cells.size)
 		for (cell in grid.cells) {
-			val srcDeltas = cell.form.deltas.shared()
-			val out = FloatArray(originVertices.size * 2)
-			for (i in originVertices.indices) {
-				val srcIdx = originVertices[i] * 2
-				if (srcIdx + 1 < srcDeltas.size) {
-					val dx = srcDeltas[srcIdx]
-					val dy = srcDeltas[srcIdx + 1]
-					out[i * 2] = dx
-					out[i * 2 + 1] = dy
-					if (dx != 0f || dy != 0f) anyNonZero = true
-				}
-			}
-			slicedCells.add(KeyCell(cell.coordinate, MeshOffsets(Floats.wrap(out))))
+			slicedCells.add(KeyCell(cell.coordinate, MeshOffsets(sliceDeltas(cell.form.deltas.shared(), originVertices, nonZero))))
 		}
-		return if (anyNonZero) KeyGrid(grid.axes, slicedCells) else null
+		return if (nonZero[0]) KeyGrid(grid.axes, slicedCells) else null
 	}
 
 	private fun sliceShapes(bindings: List<BlendBinding<MeshShape>>, originVertices: IntArray): List<BlendBinding<MeshShape>> {
 		if (bindings.isEmpty() || originVertices.isEmpty()) return emptyList()
 		val result = ArrayList<BlendBinding<MeshShape>>()
 		for (binding in bindings) {
-			var anyNonZero = false
+			val nonZero = BooleanArray(1)
 			val slicedShapes = binding.shapes.map { shape ->
-				if (shape == null) null
-				else {
-					val srcDeltas = shape.deltas.shared()
-					val out = FloatArray(originVertices.size * 2)
-					for (i in originVertices.indices) {
-						val srcIdx = originVertices[i] * 2
-						if (srcIdx + 1 < srcDeltas.size) {
-							val dx = srcDeltas[srcIdx]
-							val dy = srcDeltas[srcIdx + 1]
-							out[i * 2] = dx
-							out[i * 2 + 1] = dy
-							if (dx != 0f || dy != 0f) anyNonZero = true
-						}
-					}
-					shape.copy(deltas = Floats.wrap(out))
-				}
+				shape?.copy(deltas = sliceDeltas(shape.deltas.shared(), originVertices, nonZero))
 			}
-			if (anyNonZero) {
+			if (nonZero[0]) {
 				result.add(binding.copy(shapes = slicedShapes))
 			}
 		}

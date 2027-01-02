@@ -1,14 +1,15 @@
 //! `eye-wide` modifier handler computing residual widening geometry and opacity channels.
 
 use super::context::{
-    build_rigs, eye_wide_geometry, eye_wide_opacity, fits_and_artwork, knob, last_preceding,
-    ok_objects, provider_matches_cap, run_geometry_residual, target_ids,
+    build_rigs, check_target_inputs, decode_mesh, defaults_map, eye_wide_geometry,
+    eye_wide_opacity, fitted_eye_knobs, fits_and_artwork, has_preceding_cap, knob, last_preceding,
+    ok_objects, parse_eye_targets_and_config, provider_values, run_geometry_residual,
     validate_scaffold_and_fitted,
 };
 use crate::eye_rig::{decode_eye_inputs, open_param, EyeOptions, FittedEyeMotion, Side};
 use crate::rig_ir::{
-    decode_object_frame, decode_object_mesh, encode_object_frame, encode_object_mesh, grid_ref,
-    residual_channel_grid, set_channel, ChannelValue, ObjectCache, CHANNEL_OPACITY,
+    decode_object_frame, encode_object_frame, encode_object_mesh, grid_ref, residual_channel_grid,
+    set_channel, ChannelValue, ObjectCache, CHANNEL_OPACITY,
 };
 use psd2live_plugin_sdk::{Json, Request, Response};
 use std::collections::{HashMap, HashSet};
@@ -21,24 +22,11 @@ pub fn handle_eye_wide(req: &Request, cache: &ObjectCache) -> Response {
 }
 
 fn eye_wide_impl(req: &Request, cache: &ObjectCache) -> Result<Response, String> {
-    if req.header.get("version").and_then(Json::as_i64) != Some(2) {
-        return Err("Unsupported eye.wide version".into());
-    }
-    let targets = target_ids(req)?;
+    let (targets, config, scaffold, scaffold_id, base_id) =
+        parse_eye_targets_and_config(req, "eye.wide", "Missing base")?;
     let target_set: HashSet<&str> = targets.iter().map(String::as_str).collect();
-    let config = req.config();
-    let scaffold = config.get("scaffold").ok_or("Missing scaffold")?;
-    let scaffold_id = scaffold.as_str().ok_or("Invalid scaffold")?;
-    let base_id = config
-        .get("base")
-        .and_then(Json::as_str)
-        .ok_or("Missing base")?;
     let inputs = decode_eye_inputs(req, false)?;
-    for tid in inputs.targets.keys() {
-        if !target_set.contains(tid.as_str()) {
-            return Err("Target mismatch in eye.wide inputs".into());
-        }
-    }
+    check_target_inputs(&inputs, &target_set, "Target mismatch in eye.wide inputs")?;
     let upstream_json = req.context_upstream();
     let upstream = upstream_json
         .as_ref()
@@ -55,10 +43,10 @@ fn eye_wide_impl(req: &Request, cache: &ObjectCache) -> Result<Response, String>
         "Missing fitted eye provider",
         None,
     )?;
-    if preceding
-        .iter()
-        .any(|p| provider_matches_cap(p, "eye.wide", Some("psd2live.native.core/eye-wide")))
-    {
+    if has_preceding_cap(
+        &preceding,
+        &[("eye.wide", Some("psd2live.native.core/eye-wide"))],
+    ) {
         return Err("Eye widening v2 cannot replace an earlier widening on the same mesh".into());
     }
     let coupled = [
@@ -68,21 +56,12 @@ fn eye_wide_impl(req: &Request, cache: &ObjectCache) -> Result<Response, String>
         ("brow.lid-coupling", Some("psd2live.native.core/brow-lid-coupling")),
         ("mouth.cheek-lid", None),
     ];
-    if preceding
-        .iter()
-        .any(|p| coupled.iter().any(|(c, a)| provider_matches_cap(p, c, *a)))
-    {
+    if has_preceding_cap(&preceding, &coupled) {
         return Err("Eye widening v2 cannot lower coupled lid, highlight or brow bindings".into());
     }
-    let fitted_values = fitted
-        .get("config")
-        .and_then(|c| c.get("values"))
-        .unwrap_or(&Json::Null);
     let wide_values = config.get("values").unwrap_or(&Json::Null);
     let lift = knob(wide_values, "lift", 10.0, 0.0, 80.0)?;
-    let lower = knob(fitted_values, "lowerShare", 5.0, 0.0, 50.0)?;
-    let roundness = knob(fitted_values, "roundness", 100.0, 40.0, 160.0)?;
-    let squash = knob(fitted_values, "lashSquash", 60.0, 20.0, 100.0)?;
+    let (lower, roundness, squash) = fitted_eye_knobs(fitted)?;
 
     let (fits, artwork) = fits_and_artwork(&inputs);
     if fits.is_empty()
@@ -113,11 +92,7 @@ fn eye_wide_impl(req: &Request, cache: &ObjectCache) -> Result<Response, String>
             frame_changed = true;
         }
     }
-    let live_defaults: HashMap<String, f32> = frame
-        .parameters
-        .iter()
-        .map(|p| (p.id.clone(), p.default))
-        .collect();
+    let live_defaults = defaults_map(&frame.parameters);
 
     let mut out_objects: Vec<(String, Vec<u8>)> = Vec::new();
     if frame_changed {
@@ -135,10 +110,7 @@ fn eye_wide_impl(req: &Request, cache: &ObjectCache) -> Result<Response, String>
             Some("psd2live.native.core/eye-smile"),
             tid,
         );
-        let smile_vals = smile_prov
-            .and_then(|p| p.get("config"))
-            .and_then(|c| c.get("values"))
-            .unwrap_or(&Json::Null);
+        let smile_vals = provider_values(smile_prov);
         let has_lid_fade = last_preceding(
             &preceding,
             "eye.lid-fade",
@@ -177,9 +149,7 @@ fn eye_wide_impl(req: &Request, cache: &ObjectCache) -> Result<Response, String>
             .topology
             .get(&material.layer)
             .ok_or_else(|| format!("Missing topology for {}", material.layer))?;
-        let mut mesh = cache
-            .get(&format!("mesh:{tid}"))
-            .and_then(|b| decode_object_mesh(b).map_err(|e| e.to_string()))?;
+        let mut mesh = decode_mesh(cache, tid)?;
 
         let before = eye_wide_geometry(layer, material, &raw.positions, motion, &prior, &inputs);
         let after = eye_wide_geometry(layer, material, &raw.positions, motion, &widened, &inputs);

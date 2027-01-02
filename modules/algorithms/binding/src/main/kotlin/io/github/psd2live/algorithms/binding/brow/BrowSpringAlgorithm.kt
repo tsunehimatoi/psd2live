@@ -1,12 +1,27 @@
 /** Adds overshoot spring shapes and physics pendulums to fitted brow meshes. */
 package io.github.psd2live.algorithms.binding
 
-import io.github.psd2live.core.modifier.*
+import io.github.psd2live.core.modifier.ModifierEvaluationInput
+import io.github.psd2live.core.modifier.ModifierModelChanges
+import io.github.psd2live.core.modifier.ModifierObjectChanges
+import io.github.psd2live.core.modifier.ModifierObjectUpdate
+import io.github.psd2live.core.modifier.ModifierParameterGroups
+import io.github.psd2live.core.modifier.ModifierTarget
+import io.github.psd2live.core.modifier.ReadingModifierAlgorithmPlugin
+import io.github.psd2live.core.modifier.RigModifierInstance
 import io.github.psd2live.format.eval.VertexSource
 import io.github.psd2live.format.eval.colorAt
 import io.github.psd2live.format.eval.scalarAt
-import io.github.psd2live.format.model.*
-import kotlinx.serialization.json.*
+import io.github.psd2live.format.model.Channel
+import io.github.psd2live.format.model.Floats
+import io.github.psd2live.format.model.Mesh
+import io.github.psd2live.format.model.MeshShape
+import io.github.psd2live.format.model.Parameter
+import io.github.psd2live.format.model.RigIR
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.jsonPrimitive
 
 /** Adds the fitted brow's own overshoot shapes and pendulums to the live binding. */
 class BrowSpringAlgorithm : ReadingModifierAlgorithmPlugin {
@@ -16,12 +31,12 @@ class BrowSpringAlgorithm : ReadingModifierAlgorithmPlugin {
         require(source.targets.keys.all { ModifierTarget("mesh", it) in instance.targets })
         val scaffold = instance.config.getValue("scaffold")
         val base = instance.config.getValue("base").jsonPrimitive.content
-        require(input.providers("rig.scaffold").any {
-            it.instanceId == scaffold.jsonPrimitive.content && it.version == 2 && it.targets.containsAll(instance.targets)
-        }) { "Brow spring v2 requires a shared v2 scaffold" }
-        val fitted = requireNotNull(input.providers("brow/fitted").singleOrNull {
-            it.instanceId == base && it.version in 1..2 && it.targets.containsAll(instance.targets) && it.config["scaffold"] == scaffold
-        }) { "Brow spring v2 requires a compatible fitted brow provider" }
+        input.requireScaffoldV2(scaffold.jsonPrimitive.content, instance.targets) {
+            "Brow spring v2 requires a shared v2 scaffold"
+        }
+        val fitted = input.requireCompatibleProvider("brow/fitted", base, instance.targets, versions = 1..2, scaffold = scaffold) {
+            "Brow spring v2 requires a compatible fitted brow provider"
+        }
         if (source.eyeProvider != null) require(input.providers("eye/fitted").any {
             it.instanceId == source.eyeProvider && it.version >= 1 && it.config["scaffold"] == scaffold
         }) { "Brow spring v2 requires its captured fitted eyes" }
@@ -31,28 +46,20 @@ class BrowSpringAlgorithm : ReadingModifierAlgorithmPlugin {
                     it.config["base"] == JsonPrimitive(base) && it.targets.containsAll(instance.targets)
             }) { "Brow spring v2 requires its captured brow shape" }
         }
-        val declared = parameters(source)
-        val reused = declared.mapNotNull { parameter ->
-            input.parameter(parameter.id)?.also {
-                require(it.copy(name = parameter.name) == parameter) { "Incompatible brow spring parameter ${parameter.id}" }
-            }
+        val (added, reused) = requireCompatibleParameters(input, parameters(source)) {
+            "Incompatible brow spring parameter ${it.id}"
         }
-        val added = declared.filter { next -> reused.none { it.id == next.id } }
-        val lift = value(fitted.config, "lift", 45f, .2f..1f)
-        val strength = shape?.let { value(it.config, "strength", 100f, 0f..2f) } ?: 1f
+        val lift = value(fitted.config, "lift", 45f, 20f..100f)
+        val strength = shape?.let { value(it.config, "strength", 100f, 0f..200f) } ?: 1f
         val options = BrowOptions(shape = shape != null, shapeStrength = strength, spring = true)
         val updates = source.targets.map { (id, target) ->
             checkpoint()
             val mesh = requireNotNull(input.mesh(id))
             ModifierObjectUpdate(mesh, bind(input, mesh, target, lift, options, checkpoint))
         }
-        val tree = if (added.isEmpty()) null else {
-            val before = input.parameterTree
-            val id = ModifierParameterGroups.resolveId(instance, ModifierParameterGroups.PHYSICS)
-            ModifierParameterGroups.appendToFolder(
-                before, input.parameters.map { it.id }, added.map { it.id }, id, source.group,
-            ).takeIf { it != before }?.let { ModifierFieldChange(before, it) }
-        }
+        val tree = if (added.isEmpty()) null else appendParameterFolderChange(
+            input, instance, added.map { it.id }, ModifierParameterGroups.PHYSICS, source.group,
+        )
         val physics = if (instance.config["physicsEnabled"]?.jsonPrimitive?.boolean == false) ModifierObjectChanges()
         else BrowSpringPhysics.changes(input.physics, instance, (input.parameters + added).mapTo(hashSetOf()) { it.id }, source.physicsNames)
         return ModifierModelChanges(parameters = ModifierObjectChanges(added = added, reused = reused),
@@ -124,9 +131,7 @@ class BrowSpringAlgorithm : ReadingModifierAlgorithmPlugin {
     }
 
     private fun value(config: JsonObject, key: String, default: Float, range: ClosedFloatingPointRange<Float>): Float =
-        ((config["values"]?.jsonObject?.get(key)?.jsonPrimitive?.float ?: default) / 100f).also {
-            require(it in range) { "Invalid fitted brow $key" }
-        }
+        config.valuePercent(key, default, range) { "Invalid fitted brow $key" }
 
     companion object {
         const val TYPE = "brow.spring"

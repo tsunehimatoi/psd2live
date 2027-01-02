@@ -1,11 +1,26 @@
 /** Modifier plugin adding physics-driven arm swing shapes to hanging-arm lattices. */
 package io.github.psd2live.algorithms.binding
 
-import io.github.psd2live.algorithms.physics.PhysicsGroups
-import io.github.psd2live.algorithms.physics.RigPhysicsEdit
-import io.github.psd2live.core.modifier.*
-import io.github.psd2live.format.model.*
-import kotlinx.serialization.json.*
+import io.github.psd2live.core.modifier.ModifierAlgorithmContext
+import io.github.psd2live.core.modifier.ModifierEvaluationInput
+import io.github.psd2live.core.modifier.ModifierModelChanges
+import io.github.psd2live.core.modifier.ModifierObjectChanges
+import io.github.psd2live.core.modifier.ModifierObjectUpdate
+import io.github.psd2live.core.modifier.ModifierParameterGroups
+import io.github.psd2live.core.modifier.ModifierUpstreamCapability
+import io.github.psd2live.core.modifier.ReadingModifierAlgorithmPlugin
+import io.github.psd2live.core.modifier.RigModifierInstance
+import io.github.psd2live.format.model.Deformer
+import io.github.psd2live.format.model.Floats
+import io.github.psd2live.format.model.Parameter
+import io.github.psd2live.format.model.PhysicsGroup
+import io.github.psd2live.format.model.Rgb
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 /** Adds arm swing to the existing hanging-arm lattices. Body pose grids remain upstream. */
 class ArmSwingAlgorithm : ReadingModifierAlgorithmPlugin {
@@ -15,11 +30,8 @@ class ArmSwingAlgorithm : ReadingModifierAlgorithmPlugin {
         require(context["schema"] == JsonPrimitive(SCHEMA) && input.context.resources.isEmpty())
         val dependencies = instance.config.getValue("dependencies").jsonObject
         require(dependencies.keys == setOf("body/legacy", "face/legacy"))
-        fun upstream(capability: String, id: String): ModifierUpstreamCapability {
-            return requireNotNull(input.providers(capability).singleOrNull {
-                it.instanceId == id && it.targets.containsAll(instance.targets)
-            }) { "Missing arm swing provider: $capability" }
-        }
+        fun upstream(capability: String, id: String): ModifierUpstreamCapability =
+            input.requireProvider(capability, id, instance.targets) { "Missing arm swing provider: $capability" }
         val scaffoldId = instance.config.getValue("scaffold").jsonPrimitive.content
         val scaffold = upstream("rig.scaffold", scaffoldId)
         require(scaffold.type == "rig.scaffold" && scaffold.version == 2 && scaffold.targets.toSet() == instance.targets.toSet()) {
@@ -46,8 +58,7 @@ class ArmSwingAlgorithm : ReadingModifierAlgorithmPlugin {
         val skinned = context["skeleton_targets"]?.jsonArray.orEmpty().map { it.jsonPrimitive.content }.toSet()
         require(targets.keys.containsAll(skinned))
         val eligible = targets - skinned
-        val provider = RigModifierInstance(scaffoldId, scaffold.type, scaffold.version, scaffold.targets,
-            config = scaffold.config, outputAliases = scaffold.outputAliases, plugin = scaffold.plugin)
+        val provider = scaffold.toInstance(scaffoldId)
         val updates = mutableListOf<ModifierObjectUpdate<Deformer>>()
         for ((id, frame) in source.branches.armFrames) {
             checkpoint()
@@ -82,42 +93,24 @@ class ArmSwingAlgorithm : ReadingModifierAlgorithmPlugin {
         }
         val definitions = definitions(context, source)
         val added = definitions.filter { input.parameter(it.id) == null }
-        val tree = input.parameterTree
-        val folderId = ModifierParameterGroups.resolveId(instance, ModifierParameterGroups.PHYSICS)
-        val nextTree = ModifierParameterGroups.appendToFolder(tree, input.parameters.map { it.id }, added.map { it.id },
-            folderId, context.getValue("folder").jsonPrimitive.content)
+        val treeChange = appendParameterFolderChange(
+            input, instance, added.map { it.id }, ModifierParameterGroups.PHYSICS, context.getValue("folder").jsonPrimitive.content,
+        )
         return ModifierModelChanges(parameters = ModifierObjectChanges(added = added),
             deformers = ModifierObjectChanges(updated = updates), physicsGroups = physics(input, instance, added, context),
-            parameterTree = nextTree.takeIf { it != tree }?.let { ModifierFieldChange(tree, it) })
+            parameterTree = treeChange)
     }
 
     private fun physics(input: ModifierEvaluationInput, instance: RigModifierInstance, added: List<Parameter>, context: JsonObject): ModifierObjectChanges<PhysicsGroup> {
-        if (instance.config["physicsEnabled"]?.jsonPrimitive?.boolean == false) return ModifierObjectChanges()
         val available = (input.parameters + added).mapTo(hashSetOf()) { it.id }
         val names = context.getValue("physics_names").jsonObject
         val rules = ArmSwingMotion.physics(available) { names.getValue(it).jsonPrimitive.content }
-        val overrides = instance.config["physics"]?.jsonObject.orEmpty()
-        require(overrides.keys.all { slot -> rules.any { it.id == slot } }) { "Unknown or unavailable arm physics slot" }
-        if (rules.isEmpty()) return ModifierObjectChanges()
-        val existing = input.physics.groups
-        val additions = mutableListOf<PhysicsGroup>()
-        val reused = mutableListOf<PhysicsGroup>()
-        for (rule in rules) {
-            val edit = overrides[rule.id]?.jsonObject?.let(RigPhysicsEdit::fromJson) ?: rule
-            require(edit.inputs.isNotEmpty() && edit.outputs.isNotEmpty() && edit.parameters.all { it in available } &&
-                edit.inputs.none { it.parameter in edit.outputParameters }) { "Invalid arm physics slot: ${rule.id}" }
-            val group = PhysicsGroups.fromSetting(edit.copy(id = instance.outputId("physics:${rule.id}")))
-            val compatible = (existing + additions).firstOrNull { it.copy(id = group.id, name = group.name) == group }
-            if (compatible != null) {
-                if (compatible in existing && compatible !in reused) reused += compatible
-            } else {
-                require((existing + additions).none { it.id == group.id || it.outputs.any { output -> output.parameter in edit.outputParameters } }) {
-                    "Conflicting arm physics slot: ${rule.id}"
-                }
-                additions += group
-            }
-        }
-        return ModifierObjectChanges(added = additions, reused = reused)
+        return mergePhysicsEditSlots(
+            input, instance, rules, available,
+            unknownSlotMessage = { "Unknown or unavailable arm physics slot" },
+            invalidSlotMessage = { "Invalid arm physics slot: ${it.id}" },
+            conflictSlotMessage = { rule, _ -> "Conflicting arm physics slot: ${rule.id}" },
+        )
     }
 
     companion object {

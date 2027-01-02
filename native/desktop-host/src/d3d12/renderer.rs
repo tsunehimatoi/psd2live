@@ -22,7 +22,13 @@ use super::{
     DXGI_SAMPLE_DESC, GUID, HRESULT, IID_ID3D12_COMMAND_ALLOCATOR, IID_ID3D12_FENCE,
     IID_ID3D12_GRAPHICS_COMMAND_LIST, IID_ID3D12_RESOURCE,
 };
-use crate::overlay::{lower_overlay_commands, OverlayOp, OverlayScratch};
+use crate::overlay::{OverlayOp, OverlayScratch};
+use crate::overlay_common::{
+    floats_as_bytes, indices_as_bytes, lru_evict_if_full, once_flag, validate_and_lower,
+    PROGRAM_LINE, PROGRAM_POINT, PROGRAM_SOLID,
+};
+
+const _: () = assert!(MAX_CACHED_STENCILS == crate::overlay_common::MAX_CACHED_STENCILS);
 use std::collections::{HashMap, VecDeque};
 use std::ffi::c_void;
 use std::ptr;
@@ -509,18 +515,10 @@ impl D3d12Overlay {
             return Some(self.dsv_handle(slot));
         }
 
-        if self.stencil_cache.len() >= MAX_CACHED_STENCILS {
-            if let Some((&evict_key, _)) = self
-                .stencil_cache
-                .iter()
-                .min_by_key(|(_, v)| v.last_used)
-            {
-                if let Some(old) = self.stencil_cache.remove(&evict_key) {
-                    let fv = self.pending_retire_fence();
-                    self.retired.push((fv, old.ds_res));
-                    self.retired_dsvs.push((fv, old.dsv_slot));
-                }
-            }
+        if let Some(old) = lru_evict_if_full(&mut self.stencil_cache, |v| v.last_used) {
+            let fv = self.pending_retire_fence();
+            self.retired.push((fv, old.ds_res));
+            self.retired_dsvs.push((fv, old.dsv_slot));
         }
 
         let hp = D3D12_HEAP_PROPERTIES {
@@ -664,21 +662,17 @@ impl D3d12Overlay {
         transform: [f32; 4],
         commands: &[u32],
     ) -> bool {
-        if native_target_handle == 0
-            || target_capacity_w == 0
-            || target_capacity_h == 0
-            || logical_w == 0
-            || logical_h == 0
-            || logical_w > target_capacity_w
-            || logical_h > target_capacity_h
-        {
-            return false;
-        }
-        if !lower_overlay_commands(commands, &mut self.scratch, &mut self.ops) {
-            return false;
-        }
-        if self.ops.is_empty() {
-            return true;
+        if let Some(early) = validate_and_lower(
+            native_target_handle,
+            target_capacity_w,
+            target_capacity_h,
+            logical_w,
+            logical_h,
+            commands,
+            &mut self.scratch,
+            &mut self.ops,
+        ) {
+            return early;
         }
 
         let rtv_format = if native_format > 0 {
@@ -807,6 +801,8 @@ impl D3d12Overlay {
             };
             set_sc(self.cmd_list, 1, &sc);
 
+            let scratch = std::mem::take(&mut self.scratch);
+            let target_size = [logical_w as f32, logical_h as f32];
             let ops_len = self.ops.len();
             for op_idx in 0..ops_len {
                 let op = self.ops[op_idx];
@@ -832,16 +828,13 @@ impl D3d12Overlay {
                         if seg_count == 0 {
                             continue;
                         }
-                        let seg_bytes = std::slice::from_raw_parts(
-                            self.scratch.floats[seg_offset..].as_ptr() as *const u8,
-                            seg_count * 16,
-                        );
+                        let seg_bytes = floats_as_bytes(&scratch.floats, seg_offset, seg_count * 4);
                         let Some(vb_va) = self.upload_slice(seg_bytes, 16) else {
                             continue;
                         };
                         let st_code = if once_stencil { 3 } else { 0 };
                         let Some(pso) = self.pso_for(PsoKey {
-                            program: 1,
+                            program: PROGRAM_LINE,
                             rtv_format,
                             stencil: st_code,
                             color_write: true,
@@ -850,9 +843,9 @@ impl D3d12Overlay {
                         };
                         let uni = LineUniforms {
                             transform,
-                            target_size: [logical_w as f32, logical_h as f32],
+                            target_size,
                             width_px,
-                            once_flag: if once_stencil { 1.0 } else { 0.0 },
+                            once_flag: once_flag(once_stencil),
                             color_premul,
                         };
                         let Some(cbv_va) = self.upload_cbv(&uni) else { continue };
@@ -882,16 +875,13 @@ impl D3d12Overlay {
                         if pt_count == 0 {
                             continue;
                         }
-                        let pt_bytes = std::slice::from_raw_parts(
-                            self.scratch.floats[pt_offset..].as_ptr() as *const u8,
-                            pt_count * 8,
-                        );
+                        let pt_bytes = floats_as_bytes(&scratch.floats, pt_offset, pt_count * 2);
                         let Some(vb_va) = self.upload_slice(pt_bytes, 16) else {
                             continue;
                         };
                         let st_code = if once_stencil { 3 } else { 0 };
                         let Some(pso) = self.pso_for(PsoKey {
-                            program: 2,
+                            program: PROGRAM_POINT,
                             rtv_format,
                             stencil: st_code,
                             color_write: true,
@@ -900,12 +890,12 @@ impl D3d12Overlay {
                         };
                         let uni = PointUniforms {
                             transform,
-                            target_size: [logical_w as f32, logical_h as f32],
+                            target_size,
                             radius_px,
                             ring_px,
                             fill_premul,
                             stroke_premul,
-                            once_flag: if once_stencil { 1.0 } else { 0.0 },
+                            once_flag: once_flag(once_stencil),
                             _pad: [0.0; 3],
                         };
                         let Some(cbv_va) = self.upload_cbv(&uni) else { continue };
@@ -928,75 +918,25 @@ impl D3d12Overlay {
                         pos_len,
                         idx_offset,
                         idx_len,
-                    } => {
-                        if pos_len == 0 || idx_len == 0 {
-                            continue;
-                        }
-                        let pos_bytes = std::slice::from_raw_parts(
-                            self.scratch.floats[pos_offset..].as_ptr() as *const u8,
-                            pos_len * 4,
-                        );
-                        let idx_bytes = std::slice::from_raw_parts(
-                            self.scratch.indices[idx_offset..].as_ptr() as *const u8,
-                            idx_len * 4,
-                        );
-                        let (Some(p_va), Some(i_va)) = (
-                            self.upload_slice(pos_bytes, 16),
-                            self.upload_slice(idx_bytes, 16),
-                        ) else {
-                            continue;
-                        };
-                        let Some(pso) = self.pso_for(PsoKey {
-                            program: 0,
-                            rtv_format,
-                            stencil: 1,
-                            color_write: false,
-                        }) else {
-                            continue;
-                        };
-                        let uni = SolidUniforms {
-                            transform,
-                            target_size: [logical_w as f32, logical_h as f32],
-                            _pad0: [0.0; 2],
-                            solid_rgba: [0.0; 4],
-                        };
-                        let Some(cbv_va) = self.upload_cbv(&uni) else { continue };
-                        set_pso(self.cmd_list, pso);
-                        set_topo(self.cmd_list, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-                        set_st_ref(self.cmd_list, 0);
-                        set_root_cbv(self.cmd_list, 0, cbv_va);
-                        let vbv = D3D12_VERTEX_BUFFER_VIEW {
-                            BufferLocation: p_va,
-                            SizeInBytes: pos_bytes.len() as u32,
-                            StrideInBytes: 8,
-                        };
-                        let ibv = D3D12_INDEX_BUFFER_VIEW {
-                            BufferLocation: i_va,
-                            SizeInBytes: idx_bytes.len() as u32,
-                            Format: DXGI_FORMAT_R32_UINT,
-                        };
-                        set_vb(self.cmd_list, 0, 1, &vbv);
-                        set_ib(self.cmd_list, &ibv);
-                        draw_idx(self.cmd_list, idx_len as u32, 1, 0, 0, 0);
                     }
-                    OverlayOp::FillCoverEvenOdd {
+                    | OverlayOp::FillCoverEvenOdd {
                         pos_offset,
                         pos_len,
                         idx_offset,
                         idx_len,
-                        color_premul,
+                        ..
                     } => {
                         if pos_len == 0 || idx_len == 0 {
                             continue;
                         }
-                        let pos_bytes = std::slice::from_raw_parts(
-                            self.scratch.floats[pos_offset..].as_ptr() as *const u8,
-                            pos_len * 4,
-                        );
-                        let idx_bytes = std::slice::from_raw_parts(
-                            self.scratch.indices[idx_offset..].as_ptr() as *const u8,
-                            idx_len * 4,
-                        );
+                        let (cover, solid_rgba) = match op {
+                            OverlayOp::FillCoverEvenOdd { color_premul, .. } => {
+                                (true, color_premul)
+                            }
+                            _ => (false, [0.0; 4]),
+                        };
+                        let pos_bytes = floats_as_bytes(&scratch.floats, pos_offset, pos_len);
+                        let idx_bytes = indices_as_bytes(&scratch.indices, idx_offset, idx_len);
                         let (Some(p_va), Some(i_va)) = (
                             self.upload_slice(pos_bytes, 16),
                             self.upload_slice(idx_bytes, 16),
@@ -1004,18 +944,18 @@ impl D3d12Overlay {
                             continue;
                         };
                         let Some(pso) = self.pso_for(PsoKey {
-                            program: 0,
+                            program: PROGRAM_SOLID,
                             rtv_format,
-                            stencil: 2,
-                            color_write: true,
+                            stencil: if cover { 2 } else { 1 },
+                            color_write: cover,
                         }) else {
                             continue;
                         };
                         let uni = SolidUniforms {
                             transform,
-                            target_size: [logical_w as f32, logical_h as f32],
+                            target_size,
                             _pad0: [0.0; 2],
-                            solid_rgba: color_premul,
+                            solid_rgba,
                         };
                         let Some(cbv_va) = self.upload_cbv(&uni) else { continue };
                         set_pso(self.cmd_list, pso);
@@ -1038,6 +978,7 @@ impl D3d12Overlay {
                     }
                 }
             }
+            self.scratch = scratch;
 
             self.emit_barrier(target_res, D3D12_RESOURCE_STATE_RENDER_TARGET, ext_state);
             let fv = self.submit_cmd_list(alloc_idx);

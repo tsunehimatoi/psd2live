@@ -273,7 +273,6 @@ public class EvaluationGraph private constructor(
 	private fun evaluateDeformers(values: FloatArray, rig: CompiledRig) {
 		val cornerIdx = rig.cornerIndicesScratch
 		val cornerWeights = rig.cornerWeightsScratch
-		val colorScratch = rig.colorScratch
 		val probeScratch = rig.probeScratch
 		val blendKeys = rig.blendKeyIndicesScratch
 		val blendWeights = rig.blendWeightsScratch
@@ -314,26 +313,10 @@ public class EvaluationGraph private constructor(
 						}
 					}
 
-					val opCh = d.opacityChannel
-					var opacity = if (opCh != null) opCh.sampleOrStatic(d.staticOpacity, values, cornerIdx, cornerWeights) else d.staticOpacity
-					if (d.multiplyChannel != null) {
-						d.multiplyChannel.sampleInto(d.staticMultiplyR, d.staticMultiplyG, d.staticMultiplyB, values, cornerIdx, cornerWeights, colorScratch, 0)
-					} else {
-						colorScratch[0] = d.staticMultiplyR; colorScratch[1] = d.staticMultiplyG; colorScratch[2] = d.staticMultiplyB
-					}
-					var multR = colorScratch[0]; var multG = colorScratch[1]; var multB = colorScratch[2]
-					if (d.screenChannel != null) {
-						d.screenChannel.sampleInto(d.staticScreenR, d.staticScreenG, d.staticScreenB, values, cornerIdx, cornerWeights, colorScratch, 0)
-					} else {
-						colorScratch[0] = d.staticScreenR; colorScratch[1] = d.staticScreenG; colorScratch[2] = d.staticScreenB
-					}
-					var scrR = colorScratch[0]; var scrG = colorScratch[1]; var scrB = colorScratch[2]
-
+					sampleDeformerChannels(d, dIdx, values, rig)
+					var bOp = 0f; var bMR = 0f; var bMG = 0f; var bMB = 0f; var bSR = 0f; var bSG = 0f; var bSB = 0f
+					var contributed = false
 					if (d.blendBindings.isNotEmpty()) {
-						var blendOp = 0f
-						var blendMR = 0f; var blendMG = 0f; var blendMB = 0f
-						var blendSR = 0f; var blendSG = 0f; var blendSB = 0f
-						var contributed = false
 						val refPts = d.refLatticePoints
 						for (bi in d.blendBindings.indices) {
 							val b = d.blendBindings[bi]
@@ -346,44 +329,18 @@ public class EvaluationGraph private constructor(
 								val pts = b.points[ki]
 								if (pts != null && refPts != null) {
 									val nFloats = minOf(cpFloatCount, minOf(pts.size, refPts.size))
-									for (k in 0 until nFloats) {
-										cp[cpOffset + k] += w * (pts[k] - refPts[k])
-									}
+									for (k in 0 until nFloats) cp[cpOffset + k] += w * (pts[k] - refPts[k])
 								}
 								contributed = true
-								blendOp += w * (b.opacities[ki] - d.refOpacity)
-								blendMR += w * (b.multiplyR[ki] - d.refMultiplyR)
-								blendMG += w * (b.multiplyG[ki] - d.refMultiplyG)
-								blendMB += w * (b.multiplyB[ki] - d.refMultiplyB)
-								blendSR += w * (b.screenR[ki] - d.refScreenR)
-								blendSG += w * (b.screenG[ki] - d.refScreenG)
-								blendSB += w * (b.screenB[ki] - d.refScreenB)
+								bOp += w * (b.opacities[ki] - d.refOpacity)
+								bMR += w * (b.multiplyR[ki] - d.refMultiplyR); bMG += w * (b.multiplyG[ki] - d.refMultiplyG); bMB += w * (b.multiplyB[ki] - d.refMultiplyB)
+								bSR += w * (b.screenR[ki] - d.refScreenR); bSG += w * (b.screenG[ki] - d.refScreenG); bSB += w * (b.screenB[ki] - d.refScreenB)
 							}
 						}
-						if (contributed) {
-							opacity = (opacity + blendOp).coerceIn(0f, 1f)
-							multR = (multR + blendMR).coerceIn(0f, 1f)
-							multG = (multG + blendMG).coerceIn(0f, 1f)
-							multB = (multB + blendMB).coerceIn(0f, 1f)
-							scrR = (scrR + blendSR).coerceIn(0f, 1f)
-							scrG = (scrG + blendSG).coerceIn(0f, 1f)
-							scrB = (scrB + blendSB).coerceIn(0f, 1f)
-						} else {
-							opacity = opacity.coerceIn(0f, 1f)
-						}
-					} else {
-						opacity = opacity.coerceAtLeast(0f)
 					}
+					finalizeDeformerChannels(rig, dIdx, parentIdx, d.blendBindings.isNotEmpty(), contributed, bOp, bMR, bMG, bMB, bSR, bSG, bSB)
 
 					if (parentIdx >= 0) {
-						opacity *= rig.deformerOpacity[parentIdx]
-						multR = (multR.coerceIn(0f, 1f) * rig.deformerMultiplyR[parentIdx]).coerceIn(0f, 1f)
-						multG = (multG.coerceIn(0f, 1f) * rig.deformerMultiplyG[parentIdx]).coerceIn(0f, 1f)
-						multB = (multB.coerceIn(0f, 1f) * rig.deformerMultiplyB[parentIdx]).coerceIn(0f, 1f)
-						scrR = screenCompose(scrR.coerceIn(0f, 1f), rig.deformerScreenR[parentIdx]).coerceIn(0f, 1f)
-						scrG = screenCompose(scrG.coerceIn(0f, 1f), rig.deformerScreenG[parentIdx]).coerceIn(0f, 1f)
-						scrB = screenCompose(scrB.coerceIn(0f, 1f), rig.deformerScreenB[parentIdx]).coerceIn(0f, 1f)
-
 						val ptCount = rig.warpCpCount[dIdx]
 						for (pi in 0 until ptCount) {
 							val idx = cpOffset + pi * 2
@@ -391,14 +348,8 @@ public class EvaluationGraph private constructor(
 						}
 						rig.deformerAccY[dIdx] = rig.deformerAccY[parentIdx]
 					} else {
-						multR = multR.coerceIn(0f, 1f); multG = multG.coerceIn(0f, 1f); multB = multB.coerceIn(0f, 1f)
-						scrR = scrR.coerceIn(0f, 1f); scrG = scrG.coerceIn(0f, 1f); scrB = scrB.coerceIn(0f, 1f)
 						rig.deformerAccY[dIdx] = 1f
 					}
-
-					rig.deformerOpacity[dIdx] = opacity
-					rig.deformerMultiplyR[dIdx] = multR; rig.deformerMultiplyG[dIdx] = multG; rig.deformerMultiplyB[dIdx] = multB
-					rig.deformerScreenR[dIdx] = scrR; rig.deformerScreenG[dIdx] = scrG; rig.deformerScreenB[dIdx] = scrB
 				}
 
 				is CompiledRig.CompiledDeformer.Rotation -> {
@@ -430,26 +381,10 @@ public class EvaluationGraph private constructor(
 						angleAccum += w * pivAngle[cs]
 					}
 
-					val opCh = d.opacityChannel
-					var opacity = if (opCh != null) opCh.sampleOrStatic(d.staticOpacity, values, cornerIdx, cornerWeights) else d.staticOpacity
-					if (d.multiplyChannel != null) {
-						d.multiplyChannel.sampleInto(d.staticMultiplyR, d.staticMultiplyG, d.staticMultiplyB, values, cornerIdx, cornerWeights, colorScratch, 0)
-					} else {
-						colorScratch[0] = d.staticMultiplyR; colorScratch[1] = d.staticMultiplyG; colorScratch[2] = d.staticMultiplyB
-					}
-					var multR = colorScratch[0]; var multG = colorScratch[1]; var multB = colorScratch[2]
-					if (d.screenChannel != null) {
-						d.screenChannel.sampleInto(d.staticScreenR, d.staticScreenG, d.staticScreenB, values, cornerIdx, cornerWeights, colorScratch, 0)
-					} else {
-						colorScratch[0] = d.staticScreenR; colorScratch[1] = d.staticScreenG; colorScratch[2] = d.staticScreenB
-					}
-					var scrR = colorScratch[0]; var scrG = colorScratch[1]; var scrB = colorScratch[2]
-
+					sampleDeformerChannels(d, dIdx, values, rig)
+					var bOp = 0f; var bMR = 0f; var bMG = 0f; var bMB = 0f; var bSR = 0f; var bSG = 0f; var bSB = 0f
+					var contributed = false
 					if (d.blendBindings.isNotEmpty()) {
-						var blendOp = 0f
-						var blendMR = 0f; var blendMG = 0f; var blendMB = 0f
-						var blendSR = 0f; var blendSG = 0f; var blendSB = 0f
-						var contributed = false
 						for (bi in d.blendBindings.indices) {
 							val b = d.blendBindings[bi]
 							val lim = evaluateLimitMultiplier(b.limits, values)
@@ -463,29 +398,13 @@ public class EvaluationGraph private constructor(
 								angleAccum += w * (b.angles[ki] - d.refPivotAngle)
 								scaleAccum += w * (b.scales[ki] - d.refPivotScale)
 								contributed = true
-								blendOp += w * (b.opacities[ki] - d.refOpacity)
-								blendMR += w * (b.multiplyR[ki] - d.refMultiplyR)
-								blendMG += w * (b.multiplyG[ki] - d.refMultiplyG)
-								blendMB += w * (b.multiplyB[ki] - d.refMultiplyB)
-								blendSR += w * (b.screenR[ki] - d.refScreenR)
-								blendSG += w * (b.screenG[ki] - d.refScreenG)
-								blendSB += w * (b.screenB[ki] - d.refScreenB)
+								bOp += w * (b.opacities[ki] - d.refOpacity)
+								bMR += w * (b.multiplyR[ki] - d.refMultiplyR); bMG += w * (b.multiplyG[ki] - d.refMultiplyG); bMB += w * (b.multiplyB[ki] - d.refMultiplyB)
+								bSR += w * (b.screenR[ki] - d.refScreenR); bSG += w * (b.screenG[ki] - d.refScreenG); bSB += w * (b.screenB[ki] - d.refScreenB)
 							}
 						}
-						if (contributed) {
-							opacity = (opacity + blendOp).coerceIn(0f, 1f)
-							multR = (multR + blendMR).coerceIn(0f, 1f)
-							multG = (multG + blendMG).coerceIn(0f, 1f)
-							multB = (multB + blendMB).coerceIn(0f, 1f)
-							scrR = (scrR + blendSR).coerceIn(0f, 1f)
-							scrG = (scrG + blendSG).coerceIn(0f, 1f)
-							scrB = (scrB + blendSB).coerceIn(0f, 1f)
-						} else {
-							opacity = opacity.coerceIn(0f, 1f)
-						}
-					} else {
-						opacity = opacity.coerceAtLeast(0f)
 					}
+					finalizeDeformerChannels(rig, dIdx, parentIdx, d.blendBindings.isNotEmpty(), contributed, bOp, bMR, bMG, bMB, bSR, bSG, bSB, clampScreenGB = false)
 
 					val fxCh = d.flipXChannel
 					val fyCh = d.flipYChannel
@@ -502,20 +421,10 @@ public class EvaluationGraph private constructor(
 					val worldOriginY: Float
 					val worldAngle: Float
 					if (parentIdx < 0) {
-						multR = multR.coerceIn(0f, 1f); multG = multG.coerceIn(0f, 1f); multB = multB.coerceIn(0f, 1f)
-						scrR = scrR.coerceIn(0f, 1f); scrG = scrG.coerceIn(0f, 1f); scrB = scrB.coerceIn(0f, 1f)
 						worldOriginX = originX
 						worldOriginY = originY
 						worldAngle = angleDegrees
 					} else {
-						opacity *= rig.deformerOpacity[parentIdx]
-						multR = (multR.coerceIn(0f, 1f) * rig.deformerMultiplyR[parentIdx]).coerceIn(0f, 1f)
-						multG = (multG.coerceIn(0f, 1f) * rig.deformerMultiplyG[parentIdx]).coerceIn(0f, 1f)
-						multB = (multB.coerceIn(0f, 1f) * rig.deformerMultiplyB[parentIdx]).coerceIn(0f, 1f)
-						scrR = screenCompose(scrR.coerceIn(0f, 1f), rig.deformerScreenR[parentIdx]).coerceIn(0f, 1f)
-						scrG = screenCompose(scrG, rig.deformerScreenG[parentIdx]).coerceIn(0f, 1f)
-						scrB = screenCompose(scrB, rig.deformerScreenB[parentIdx]).coerceIn(0f, 1f)
-
 						rig.applyDeformerWorld(parentIdx, originX, originY, probeScratch, 0)
 						val worldPosX = probeScratch[0]
 						val worldPosY = probeScratch[1]
@@ -537,9 +446,6 @@ public class EvaluationGraph private constructor(
 						}
 					}
 
-					rig.deformerOpacity[dIdx] = opacity
-					rig.deformerMultiplyR[dIdx] = multR; rig.deformerMultiplyG[dIdx] = multG; rig.deformerMultiplyB[dIdx] = multB
-					rig.deformerScreenR[dIdx] = scrR; rig.deformerScreenG[dIdx] = scrG; rig.deformerScreenB[dIdx] = scrB
 					rig.deformerAccY[dIdx] = scale
 					rig.rotWorldAngle[dIdx] = worldAngle
 					writeRotationXform(
@@ -615,21 +521,11 @@ public class EvaluationGraph private constructor(
 				offsets.add(null, 1f)
 			}
 
-			val doCh = m.drawOrderChannel
-			val opCh = m.opacityChannel
-			var drawOrder = if (doCh != null) doCh.sampleOrStatic(m.staticDrawOrder, values, cornerIdx, cornerWeights) else m.staticDrawOrder
-			var opacity = if (opCh != null) opCh.sampleOrStatic(m.staticOpacity, values, cornerIdx, cornerWeights) else m.staticOpacity
-			if (m.multiplyChannel != null) {
-				m.multiplyChannel.sampleInto(m.staticMultiplyR, m.staticMultiplyG, m.staticMultiplyB, values, cornerIdx, cornerWeights, colorScratch, 0)
-			} else {
-				colorScratch[0] = m.staticMultiplyR; colorScratch[1] = m.staticMultiplyG; colorScratch[2] = m.staticMultiplyB
-			}
+			var drawOrder = sampleScalar(m.drawOrderChannel, m.staticDrawOrder, values, cornerIdx, cornerWeights)
+			var opacity = sampleScalar(m.opacityChannel, m.staticOpacity, values, cornerIdx, cornerWeights)
+			sampleColorInto(m.multiplyChannel, m.staticMultiplyR, m.staticMultiplyG, m.staticMultiplyB, values, cornerIdx, cornerWeights, colorScratch)
 			var multR = colorScratch[0]; var multG = colorScratch[1]; var multB = colorScratch[2]
-			if (m.screenChannel != null) {
-				m.screenChannel.sampleInto(m.staticScreenR, m.staticScreenG, m.staticScreenB, values, cornerIdx, cornerWeights, colorScratch, 0)
-			} else {
-				colorScratch[0] = m.staticScreenR; colorScratch[1] = m.staticScreenG; colorScratch[2] = m.staticScreenB
-			}
+			sampleColorInto(m.screenChannel, m.staticScreenR, m.staticScreenG, m.staticScreenB, values, cornerIdx, cornerWeights, colorScratch)
 			var scrR = colorScratch[0]; var scrG = colorScratch[1]; var scrB = colorScratch[2]
 
 			if (m.blendBindings.isNotEmpty()) {
@@ -737,8 +633,7 @@ public class EvaluationGraph private constructor(
 			val mB = g.meshBIndex
 			if (mA < 0 || mB < 0 || !rig.meshPoseActive[mA] || !rig.meshPoseActive[mB]) continue
 
-			val intCh = g.intensityChannel
-			val intensity = if (intCh != null) intCh.sampleOrStatic(g.staticIntensity, values, cornerIdx, cornerWeights) else g.staticIntensity
+			val intensity = sampleScalar(g.intensityChannel, g.staticIntensity, values, cornerIdx, cornerWeights)
 			val baseA = rig.meshVertexOffset[mA] * 2
 			val countA = rig.meshVertexCount[mA] * 2
 			val baseB = rig.meshVertexOffset[mB] * 2
@@ -820,21 +715,11 @@ public class EvaluationGraph private constructor(
 	) {
 		val pIdx = group.partIndex
 		if (group.isIsolated && pIdx >= 0) {
-			val opCh = group.opacityChannel
-			rig.partOpacity[pIdx] = if (opCh != null) opCh.sampleOrStatic(group.staticOpacity, values, cornerIdx, cornerWeights)
-				else group.staticOpacity
-			if (group.multiplyChannel != null) {
-				group.multiplyChannel.sampleInto(group.staticMultiplyR, group.staticMultiplyG, group.staticMultiplyB, values, cornerIdx, cornerWeights, colorScratch, 0)
-				rig.partMultiplyR[pIdx] = colorScratch[0]; rig.partMultiplyG[pIdx] = colorScratch[1]; rig.partMultiplyB[pIdx] = colorScratch[2]
-			} else {
-				rig.partMultiplyR[pIdx] = group.staticMultiplyR; rig.partMultiplyG[pIdx] = group.staticMultiplyG; rig.partMultiplyB[pIdx] = group.staticMultiplyB
-			}
-			if (group.screenChannel != null) {
-				group.screenChannel.sampleInto(group.staticScreenR, group.staticScreenG, group.staticScreenB, values, cornerIdx, cornerWeights, colorScratch, 0)
-				rig.partScreenR[pIdx] = colorScratch[0]; rig.partScreenG[pIdx] = colorScratch[1]; rig.partScreenB[pIdx] = colorScratch[2]
-			} else {
-				rig.partScreenR[pIdx] = group.staticScreenR; rig.partScreenG[pIdx] = group.staticScreenG; rig.partScreenB[pIdx] = group.staticScreenB
-			}
+			rig.partOpacity[pIdx] = sampleScalar(group.opacityChannel, group.staticOpacity, values, cornerIdx, cornerWeights)
+			sampleColorInto(group.multiplyChannel, group.staticMultiplyR, group.staticMultiplyG, group.staticMultiplyB, values, cornerIdx, cornerWeights, colorScratch)
+			rig.partMultiplyR[pIdx] = colorScratch[0]; rig.partMultiplyG[pIdx] = colorScratch[1]; rig.partMultiplyB[pIdx] = colorScratch[2]
+			sampleColorInto(group.screenChannel, group.staticScreenR, group.staticScreenG, group.staticScreenB, values, cornerIdx, cornerWeights, colorScratch)
+			rig.partScreenR[pIdx] = colorScratch[0]; rig.partScreenG[pIdx] = colorScratch[1]; rig.partScreenB[pIdx] = colorScratch[2]
 		}
 
 		val cCount = group.childIsGroup.size
@@ -883,6 +768,65 @@ public class EvaluationGraph private constructor(
 				emitSortedRenderGroup(cg, values, rig, cornerIdx, cornerWeights, colorScratch)
 			}
 		}
+	}
+
+	private fun sampleScalar(channel: CompiledScalarChannel?, fallback: Float, values: FloatArray, cornerIdx: IntArray, cornerWeights: FloatArray): Float =
+		channel?.sampleOrStatic(fallback, values, cornerIdx, cornerWeights) ?: fallback
+
+	private fun sampleColorInto(
+		channel: CompiledColorChannel?,
+		staticR: Float, staticG: Float, staticB: Float,
+		values: FloatArray, cornerIdx: IntArray, cornerWeights: FloatArray, out: FloatArray,
+	) {
+		if (channel != null) channel.sampleInto(staticR, staticG, staticB, values, cornerIdx, cornerWeights, out, 0)
+		else { out[0] = staticR; out[1] = staticG; out[2] = staticB }
+	}
+
+	private fun sampleDeformerChannels(d: CompiledRig.CompiledDeformer, dIdx: Int, values: FloatArray, rig: CompiledRig) {
+		val cornerIdx = rig.cornerIndicesScratch
+		val cornerWeights = rig.cornerWeightsScratch
+		val colorScratch = rig.colorScratch
+		rig.deformerOpacity[dIdx] = sampleScalar(d.opacityChannel, d.staticOpacity, values, cornerIdx, cornerWeights)
+		sampleColorInto(d.multiplyChannel, d.staticMultiplyR, d.staticMultiplyG, d.staticMultiplyB, values, cornerIdx, cornerWeights, colorScratch)
+		rig.deformerMultiplyR[dIdx] = colorScratch[0]; rig.deformerMultiplyG[dIdx] = colorScratch[1]; rig.deformerMultiplyB[dIdx] = colorScratch[2]
+		sampleColorInto(d.screenChannel, d.staticScreenR, d.staticScreenG, d.staticScreenB, values, cornerIdx, cornerWeights, colorScratch)
+		rig.deformerScreenR[dIdx] = colorScratch[0]; rig.deformerScreenG[dIdx] = colorScratch[1]; rig.deformerScreenB[dIdx] = colorScratch[2]
+	}
+
+	private fun finalizeDeformerChannels(
+		rig: CompiledRig, dIdx: Int, parentIdx: Int, hasBindings: Boolean, contributed: Boolean,
+		blendOp: Float, blendMR: Float, blendMG: Float, blendMB: Float,
+		blendSR: Float, blendSG: Float, blendSB: Float, clampScreenGB: Boolean = true,
+	) {
+		var opacity = rig.deformerOpacity[dIdx]
+		var multR = rig.deformerMultiplyR[dIdx]; var multG = rig.deformerMultiplyG[dIdx]; var multB = rig.deformerMultiplyB[dIdx]
+		var scrR = rig.deformerScreenR[dIdx]; var scrG = rig.deformerScreenG[dIdx]; var scrB = rig.deformerScreenB[dIdx]
+		if (hasBindings) {
+			if (contributed) {
+				opacity = (opacity + blendOp).coerceIn(0f, 1f)
+				multR = (multR + blendMR).coerceIn(0f, 1f); multG = (multG + blendMG).coerceIn(0f, 1f); multB = (multB + blendMB).coerceIn(0f, 1f)
+				scrR = (scrR + blendSR).coerceIn(0f, 1f); scrG = (scrG + blendSG).coerceIn(0f, 1f); scrB = (scrB + blendSB).coerceIn(0f, 1f)
+			} else {
+				opacity = opacity.coerceIn(0f, 1f)
+			}
+		} else {
+			opacity = opacity.coerceAtLeast(0f)
+		}
+		if (parentIdx >= 0) {
+			opacity *= rig.deformerOpacity[parentIdx]
+			multR = (multR.coerceIn(0f, 1f) * rig.deformerMultiplyR[parentIdx]).coerceIn(0f, 1f)
+			multG = (multG.coerceIn(0f, 1f) * rig.deformerMultiplyG[parentIdx]).coerceIn(0f, 1f)
+			multB = (multB.coerceIn(0f, 1f) * rig.deformerMultiplyB[parentIdx]).coerceIn(0f, 1f)
+			scrR = screenCompose(scrR.coerceIn(0f, 1f), rig.deformerScreenR[parentIdx]).coerceIn(0f, 1f)
+			scrG = screenCompose(if (clampScreenGB) scrG.coerceIn(0f, 1f) else scrG, rig.deformerScreenG[parentIdx]).coerceIn(0f, 1f)
+			scrB = screenCompose(if (clampScreenGB) scrB.coerceIn(0f, 1f) else scrB, rig.deformerScreenB[parentIdx]).coerceIn(0f, 1f)
+		} else {
+			multR = multR.coerceIn(0f, 1f); multG = multG.coerceIn(0f, 1f); multB = multB.coerceIn(0f, 1f)
+			scrR = scrR.coerceIn(0f, 1f); scrG = scrG.coerceIn(0f, 1f); scrB = scrB.coerceIn(0f, 1f)
+		}
+		rig.deformerOpacity[dIdx] = opacity
+		rig.deformerMultiplyR[dIdx] = multR; rig.deformerMultiplyG[dIdx] = multG; rig.deformerMultiplyB[dIdx] = multB
+		rig.deformerScreenR[dIdx] = scrR; rig.deformerScreenG[dIdx] = scrG; rig.deformerScreenB[dIdx] = scrB
 	}
 
 	public class Builder(public val parameterSlots: ParameterSlotTable) {

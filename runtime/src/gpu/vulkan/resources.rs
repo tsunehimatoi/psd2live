@@ -550,15 +550,39 @@ impl VulkanBackend {
         }
     }
 
-    pub(super) unsafe fn destroy_buffer_alloc(&mut self, buf: &mut VkBufferAlloc) {
+    /// Unmaps a dedicated (non-slab) host-visible buffer and optionally frees its handle.
+    /// Slab-backed buffers remain persistently mapped for the lifetime of the slab.
+    #[inline]
+    pub(super) unsafe fn release_staging_buffer(&mut self, buf: &mut VkBufferAlloc, unmap_only: bool) {
         if buf.mem.slab.is_none() && buf.mem.memory != 0 && !buf.mapped.is_null() {
             (self.dev_fns.unmap_memory)(self.device, buf.mem.memory);
         }
         buf.mapped = ptr::null_mut();
-        let b = std::mem::replace(&mut buf.buffer, 0);
-        let m = std::mem::take(&mut buf.mem);
-        buf.capacity = 0;
-        self.destroy_buffer_handle(b, m);
+        if !unmap_only {
+            let b = std::mem::replace(&mut buf.buffer, 0);
+            let m = std::mem::take(&mut buf.mem);
+            buf.capacity = 0;
+            self.destroy_buffer_handle(b, m);
+        }
+    }
+
+    /// Destroys a one-shot upload/readback command buffer, its fence, and optionally its staging buffer.
+    #[inline]
+    pub(super) unsafe fn release_upload_cmd(
+        &mut self,
+        cmd: VkCommandBuffer,
+        fence: VkFence,
+        staging: Option<&mut VkBufferAlloc>,
+    ) {
+        (self.dev_fns.destroy_fence)(self.device, fence, ptr::null());
+        (self.dev_fns.free_command_buffers)(self.device, self.upload_pool, 1, &cmd);
+        if let Some(buf) = staging {
+            self.destroy_buffer_alloc(buf);
+        }
+    }
+
+    pub(super) unsafe fn destroy_buffer_alloc(&mut self, buf: &mut VkBufferAlloc) {
+        self.release_staging_buffer(buf, false);
     }
 
     pub(super) unsafe fn create_image_alloc(
@@ -725,8 +749,7 @@ impl VulkanBackend {
         while let Some(up) = self.pending_uploads.pop_front() {
             let st = (self.dev_fns.get_fence_status)(self.device, up.fence);
             if self.check_vk(st) {
-                (self.dev_fns.destroy_fence)(self.device, up.fence, ptr::null());
-                (self.dev_fns.free_command_buffers)(self.device, self.upload_pool, 1, &up.cmd_buf);
+                self.release_upload_cmd(up.cmd_buf, up.fence, None);
                 self.destroy_buffer_handle(up.staging_buf, up.staging_mem);
             } else {
                 remaining.push_back(up);
@@ -775,12 +798,7 @@ impl VulkanBackend {
     }
 
     pub(super) fn retire_buffer_alloc(&mut self, mut buf: VkBufferAlloc, seq: u64) {
-        if buf.mem.slab.is_none() && buf.mem.memory != 0 && !buf.mapped.is_null() {
-            unsafe {
-                (self.dev_fns.unmap_memory)(self.device, buf.mem.memory);
-            }
-        }
-        buf.mapped = ptr::null_mut();
+        unsafe { self.release_staging_buffer(&mut buf, true) };
         if buf.buffer != 0 || buf.mem.is_valid() {
             self.retired
                 .push_back((seq, RetiredResource::Buffer(buf.buffer, buf.mem)));
@@ -806,8 +824,7 @@ impl VulkanBackend {
         for up in uploads.drain(..) {
             let wr = (self.dev_fns.wait_for_fences)(self.device, 1, &up.fence, VK_TRUE, u64::MAX);
             let _ = self.check_vk(wr);
-            (self.dev_fns.destroy_fence)(self.device, up.fence, ptr::null());
-            (self.dev_fns.free_command_buffers)(self.device, self.upload_pool, 1, &up.cmd_buf);
+            self.release_upload_cmd(up.cmd_buf, up.fence, None);
             self.destroy_buffer_handle(up.staging_buf, up.staging_mem);
         }
         let mut old_bufs: Vec<(VkBuffer, HostMemHandle)> = Vec::new();
@@ -914,11 +931,7 @@ impl VulkanBackend {
                 dst.fill(0);
             }
         }
-        // Unmap dedicated staging buffer before retiring/transferring (slab buffers remain persistently mapped).
-        if staging.mem.slab.is_none() && staging.mem.memory != 0 && !staging.mapped.is_null() {
-            (self.dev_fns.unmap_memory)(self.device, staging.mem.memory);
-        }
-        staging.mapped = ptr::null_mut();
+        self.release_staging_buffer(&mut staging, true);
 
         let Some((cmd, fence)) = self.alloc_upload_cmd_and_fence() else {
             self.destroy_buffer_alloc(&mut staging);
@@ -973,9 +986,7 @@ impl VulkanBackend {
 
         let er = (self.dev_fns.end_command_buffer)(cmd);
         if !self.check_vk(er) {
-            (self.dev_fns.destroy_fence)(self.device, fence, ptr::null());
-            (self.dev_fns.free_command_buffers)(self.device, self.upload_pool, 1, &cmd);
-            self.destroy_buffer_alloc(&mut staging);
+            self.release_upload_cmd(cmd, fence, Some(&mut staging));
             return false;
         }
         let si = VkSubmitInfo {
@@ -991,9 +1002,7 @@ impl VulkanBackend {
         };
         let sr = (self.dev_fns.queue_submit)(self.queue, 1, &si, fence);
         if !self.check_vk(sr) {
-            (self.dev_fns.destroy_fence)(self.device, fence, ptr::null());
-            (self.dev_fns.free_command_buffers)(self.device, self.upload_pool, 1, &cmd);
-            self.destroy_buffer_alloc(&mut staging);
+            self.release_upload_cmd(cmd, fence, Some(&mut staging));
             return false;
         }
 
@@ -1015,9 +1024,7 @@ impl VulkanBackend {
                 });
                 return false;
             }
-            (self.dev_fns.destroy_fence)(self.device, fence, ptr::null());
-            (self.dev_fns.free_command_buffers)(self.device, self.upload_pool, 1, &cmd);
-            self.destroy_buffer_alloc(&mut staging);
+            self.release_upload_cmd(cmd, fence, Some(&mut staging));
             self.recompute_completed_seq();
         } else {
             self.pending_uploads.push_back(PendingUpload {
@@ -1221,10 +1228,7 @@ impl VulkanBackend {
             } else {
                 dst.copy_from_slice(&bgra_premul[..byte_len]);
             }
-            if staging.mem.slab.is_none() && staging.mem.memory != 0 && !staging.mapped.is_null() {
-                (self.dev_fns.unmap_memory)(self.device, staging.mem.memory);
-            }
-            staging.mapped = ptr::null_mut();
+            self.release_staging_buffer(&mut staging, true);
 
             let Some((cmd, fence)) = self.alloc_upload_cmd_and_fence() else {
                 self.destroy_buffer_alloc(&mut staging);
@@ -1277,9 +1281,7 @@ impl VulkanBackend {
             );
             let er = (self.dev_fns.end_command_buffer)(cmd);
             if !self.check_vk(er) {
-                (self.dev_fns.destroy_fence)(self.device, fence, ptr::null());
-                (self.dev_fns.free_command_buffers)(self.device, self.upload_pool, 1, &cmd);
-                self.destroy_buffer_alloc(&mut staging);
+                self.release_upload_cmd(cmd, fence, Some(&mut staging));
                 return false;
             }
             let si = VkSubmitInfo {
@@ -1295,9 +1297,7 @@ impl VulkanBackend {
             };
             let sr = (self.dev_fns.queue_submit)(self.queue, 1, &si, fence);
             if !self.check_vk(sr) {
-                (self.dev_fns.destroy_fence)(self.device, fence, ptr::null());
-                (self.dev_fns.free_command_buffers)(self.device, self.upload_pool, 1, &cmd);
-                self.destroy_buffer_alloc(&mut staging);
+                self.release_upload_cmd(cmd, fence, Some(&mut staging));
                 return false;
             }
             let seq = self.next_seq;
@@ -1828,8 +1828,7 @@ impl VulkanBackend {
 
             let er = (self.dev_fns.end_command_buffer)(cmd);
             if !self.check_vk(er) {
-                (self.dev_fns.destroy_fence)(self.device, fence, ptr::null());
-                (self.dev_fns.free_command_buffers)(self.device, self.upload_pool, 1, &cmd);
+                self.release_upload_cmd(cmd, fence, None);
                 return false;
             }
             let si = VkSubmitInfo {
@@ -1845,8 +1844,7 @@ impl VulkanBackend {
             };
             let sr = (self.dev_fns.queue_submit)(self.queue, 1, &si, fence);
             if !self.check_vk(sr) {
-                (self.dev_fns.destroy_fence)(self.device, fence, ptr::null());
-                (self.dev_fns.free_command_buffers)(self.device, self.upload_pool, 1, &cmd);
+                self.release_upload_cmd(cmd, fence, None);
                 return false;
             }
 
@@ -1857,13 +1855,7 @@ impl VulkanBackend {
             if !self.check_vk(wr) {
                 // Keep in-flight fence/cmd/readback buffer alive until GPU drains or Drop runs.
                 let mut detached = std::mem::take(&mut self.readback_buf);
-                if detached.mem.slab.is_none()
-                    && detached.mem.memory != 0
-                    && !detached.mapped.is_null()
-                {
-                    (self.dev_fns.unmap_memory)(self.device, detached.mem.memory);
-                }
-                detached.mapped = ptr::null_mut();
+                self.release_staging_buffer(&mut detached, true);
                 let seq = self.next_seq;
                 self.next_seq += 1;
                 self.pending_uploads.push_back(PendingUpload {
@@ -1875,8 +1867,7 @@ impl VulkanBackend {
                 });
                 return false;
             }
-            (self.dev_fns.destroy_fence)(self.device, fence, ptr::null());
-            (self.dev_fns.free_command_buffers)(self.device, self.upload_pool, 1, &cmd);
+            self.release_upload_cmd(cmd, fence, None);
 
             let src = std::slice::from_raw_parts(rb_mapped, byte_len);
             out_rgba_premul[..byte_len].copy_from_slice(src);

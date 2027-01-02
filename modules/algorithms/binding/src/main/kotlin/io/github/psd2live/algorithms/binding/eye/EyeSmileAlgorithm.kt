@@ -1,10 +1,24 @@
 /** Reading modifier plugin that adds smile keys to fitted eye lids and closed lines. */
 package io.github.psd2live.algorithms.binding
 
-import io.github.psd2live.core.modifier.*
+import io.github.psd2live.core.modifier.ModifierEvaluationInput
+import io.github.psd2live.core.modifier.ModifierModelChanges
+import io.github.psd2live.core.modifier.ModifierObjectChanges
+import io.github.psd2live.core.modifier.ModifierObjectUpdate
+import io.github.psd2live.core.modifier.ModifierParameterGroups
+import io.github.psd2live.core.modifier.ModifierSourceLayer
+import io.github.psd2live.core.modifier.ReadingModifierAlgorithmPlugin
+import io.github.psd2live.core.modifier.RigModifierInstance
 import io.github.psd2live.format.eval.VertexSource
-import io.github.psd2live.format.model.*
-import kotlinx.serialization.json.*
+import io.github.psd2live.format.model.Floats
+import io.github.psd2live.format.model.KeyGrid
+import io.github.psd2live.format.model.MeshOffsets
+import io.github.psd2live.format.model.Parameter
+import io.github.psd2live.format.model.RigIR
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.float
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 /** Adds smile keys to fitted lids in their captured source frame. */
 class EyeSmileAlgorithm : ReadingModifierAlgorithmPlugin {
@@ -12,22 +26,13 @@ class EyeSmileAlgorithm : ReadingModifierAlgorithmPlugin {
         require(instance.version == VERSION && instance.targets.all { it.kind == "mesh" })
         val captured = EyeSmileInputs.decode(input.context, checkpoint)
         val source = captured.measurements
-        val scaffold = instance.config.getValue("scaffold")
-        val targets = instance.targets.toSet()
-        require(source.targets.keys.all { ModifierTarget("mesh", it) in targets })
-        require(input.providers("rig.scaffold").any {
-            it.instanceId == scaffold.jsonPrimitive.content && it.version == 2 && it.targets.containsAll(targets)
-        }) { "Eye smile v2 requires a version 2 source scaffold" }
-        val fitted = requireNotNull(input.providers("eye/fitted").singleOrNull {
-            it.instanceId == instance.config.getValue("base").jsonPrimitive.content && it.targets.containsAll(targets)
-        }) { "Missing fitted eye provider" }
-        require(fitted.version in 1..4) { "Eye smile v2 requires fitted eyes v1..v4" }
-        val preceding = input.upstream.filter { it.config["scaffold"] == scaffold && it.targets.any(targets::contains) }
-        require(preceding.none { it.capability == TYPE }) { "Eye smile v2 cannot replace an earlier smile on the same mesh" }
+        val scope = resolveEyeModifierScope(
+            input, instance, source.targets.keys, TYPE, "Eye smile v2",
+            "Eye smile v2 cannot replace an earlier smile on the same mesh",
+        )
+        val fitted = scope.fitted
+        val preceding = scope.preceding
         val values = fitted.config["values"]?.jsonObject.orEmpty()
-        val lower = knob(values, "lowerShare", 5f, 0f..50f)
-        val roundness = knob(values, "roundness", 100f, 40f..160f)
-        val lashSquash = knob(values, "lashSquash", 60f, 20f..100f)
         val smileValues = instance.config["values"]?.jsonObject.orEmpty()
         val arch = .12f * knob(smileValues, "arch", 100f, 0f..200f)
         val push = knob(smileValues, "push", 50f, 0f..100f)
@@ -41,13 +46,7 @@ class EyeSmileAlgorithm : ReadingModifierAlgorithmPlugin {
         }
         if (fits.isEmpty() || captured.art.layers.none { it.tag == "EYELASH" }) return ModifierModelChanges()
         val artwork = EyeArtworkFitting.fit(captured.art, source.artworkStamps, fits, source.corrections, align)
-        val rigs = HashMap<EyeOptions, FittedEyeMotion>()
-        fun motion(options: EyeOptions) = rigs.getOrPut(options) {
-            FittedEyeMotion(fits.mapValues { (side, fit) ->
-                EyeRig(fit.copy(artwork = artwork[side]), lower, roundness, lashSquash,
-                    options.smileArc, options.smilePush, options.wideLift)
-            }, options)
-        }
+        val motion = eyeMotionFactory(values, fits, artwork)
 
         val declared = parameters(source.parameterNames)
         val declaredById = declared.associateBy { it.id }
@@ -102,22 +101,16 @@ class EyeSmileAlgorithm : ReadingModifierAlgorithmPlugin {
             val merged = GeometryResidual.geometry(current, projection(before), projection(afterOffsets), mesh.id, vertices, vertices, checkpoint)
             ModifierObjectUpdate(mesh, mesh.copy(offsets = merged)).takeIf { it.before != it.after }
         }
-        val live = input.parameters
-        val additions = declared.filter { parameter ->
-            val existing = input.parameter(parameter.id)
-            require(existing == null || existing.copy(name = parameter.name) == parameter) {
-                "Incompatible eye smile parameter: ${parameter.id}"
-            }
-            existing == null
+        val additions = requireCompatibleParameterAdditions(input, declared) {
+            "Incompatible eye smile parameter: ${it.id}"
         }
-        val tree = input.parameterTree
-        val folder = ParameterNode.Group(ModifierParameterGroups.resolveId(instance, ModifierParameterGroups.EYES), source.folderName, true,
-            (eyeParameterIds + declared.map { it.id }).map { ParameterNode.Param(it) })
-        val updatedTree = BindingMerge.appendTree(RigIR(input.canvas, live, parameterTree = tree), listOf(folder), additions.mapTo(hashSetOf()) { it.id },
-            instance.outputAliases.keys.any { it.startsWith("parameter-folder:") })
+        val treeChange = appendParameterTreeGroupChange(
+            input, instance, ModifierParameterGroups.EYES, source.folderName,
+            eyeParameterIds + declared.map { it.id }, additions.mapTo(hashSetOf()) { it.id },
+        )
         return ModifierModelChanges(parameters = ModifierObjectChanges(added = additions),
             meshes = ModifierObjectChanges(updated = updates),
-            parameterTree = updatedTree.takeIf { it != tree }?.let { ModifierFieldChange(tree, it) })
+            parameterTree = treeChange)
     }
 
     private fun grid(layer: ModifierSourceLayer, positions: FloatArray, frame: Bounds,

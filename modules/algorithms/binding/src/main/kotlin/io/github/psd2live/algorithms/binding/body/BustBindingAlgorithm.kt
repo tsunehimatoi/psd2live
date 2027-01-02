@@ -1,10 +1,26 @@
 /** Modifier plugin applying chest bounce blend shapes and physics groups to torso meshes. */
 package io.github.psd2live.algorithms.binding
 
-import io.github.psd2live.core.modifier.*
+import io.github.psd2live.core.modifier.ModifierEvaluationInput
+import io.github.psd2live.core.modifier.ModifierModelChanges
+import io.github.psd2live.core.modifier.ModifierObjectChanges
+import io.github.psd2live.core.modifier.ModifierObjectUpdate
+import io.github.psd2live.core.modifier.ModifierParameterGroups
+import io.github.psd2live.core.modifier.ReadingModifierAlgorithmPlugin
+import io.github.psd2live.core.modifier.RigModifierInstance
 import io.github.psd2live.format.eval.VertexSource
-import io.github.psd2live.format.model.*
-import kotlinx.serialization.json.*
+import io.github.psd2live.format.model.Authoring
+import io.github.psd2live.format.model.BlendBinding
+import io.github.psd2live.format.model.Floats
+import io.github.psd2live.format.model.MeshShape
+import io.github.psd2live.format.model.Parameter
+import io.github.psd2live.format.model.PhysicsGroup
+import io.github.psd2live.format.model.RigIR
+import io.github.psd2live.format.model.Textures
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.float
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 /** Computes chest-only shapes in the neutral scaffold branch and adds their residual to the authored mesh. */
 class BustBindingAlgorithm : ReadingModifierAlgorithmPlugin {
@@ -70,13 +86,12 @@ class BustBindingAlgorithm : ReadingModifierAlgorithmPlugin {
                 ModifierObjectUpdate(original, changed).takeIf { original != changed }
             }
         }
-        val tree = input.parameterTree
-        val groupId = ModifierParameterGroups.resolveId(instance, GROUP)
-        val nextTree = ModifierParameterGroups.appendToFolder(tree, input.parameters.map { it.id }, added.map { it.id },
-            groupId, source.names.folder)
+        val treeChange = appendParameterFolderChange(
+            input, instance, added.map { it.id }, GROUP, source.names.folder,
+        )
         val physics = physicsChanges(input, instance, source, parameters.mapTo(hashSetOf()) { it.id })
         return ModifierModelChanges(parameters = ModifierObjectChanges(added = added), meshes = ModifierObjectChanges(updated = updates),
-            physicsGroups = physics, parameterTree = nextTree.takeIf { it != tree }?.let { ModifierFieldChange(tree, it) })
+            physicsGroups = physics, parameterTree = treeChange)
     }
 
     private fun physicsChanges(input: ModifierEvaluationInput, instance: RigModifierInstance, source: BustBindingInputs,

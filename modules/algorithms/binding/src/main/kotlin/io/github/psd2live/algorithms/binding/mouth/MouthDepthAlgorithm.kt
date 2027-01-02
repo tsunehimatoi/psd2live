@@ -1,12 +1,31 @@
 /** Modifier plugin applying depth parallax and opening-dependent shading to interior mouth meshes. */
 package io.github.psd2live.algorithms.binding
 
-import io.github.psd2live.core.modifier.*
+import io.github.psd2live.core.modifier.ModifierAlgorithmContext
+import io.github.psd2live.core.modifier.ModifierEvaluationInput
+import io.github.psd2live.core.modifier.ModifierModelChanges
+import io.github.psd2live.core.modifier.ModifierObjectChanges
+import io.github.psd2live.core.modifier.ModifierObjectUpdate
+import io.github.psd2live.core.modifier.ModifierTarget
+import io.github.psd2live.core.modifier.ReadingModifierAlgorithmPlugin
+import io.github.psd2live.core.modifier.RigModifierInstance
 import io.github.psd2live.format.eval.colorAt
 import io.github.psd2live.format.eval.meshGridDefaultDeltas
 import io.github.psd2live.format.eval.scalarAt
-import io.github.psd2live.format.model.*
-import kotlinx.serialization.json.*
+import io.github.psd2live.format.model.Channel
+import io.github.psd2live.format.model.ChannelValue
+import io.github.psd2live.format.model.Floats
+import io.github.psd2live.format.model.Ints
+import io.github.psd2live.format.model.KeyAxis
+import io.github.psd2live.format.model.KeyCell
+import io.github.psd2live.format.model.KeyGrid
+import io.github.psd2live.format.model.Mesh
+import io.github.psd2live.format.model.MeshShape
+import io.github.psd2live.format.model.Rgb
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.float
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 /** Applies depth parallax and opening-dependent shading to the existing interior mouth meshes. */
 class MouthDepthAlgorithm : ReadingModifierAlgorithmPlugin {
@@ -16,14 +35,14 @@ class MouthDepthAlgorithm : ReadingModifierAlgorithmPlugin {
         require(context.values.getValue("schema").jsonPrimitive.content == "mouth-depth/1")
         val scaffold = instance.config.getValue("scaffold").jsonPrimitive.content
         val base = instance.config.getValue("base").jsonPrimitive.content
-        val structure = requireNotNull(input.providers("rig.scaffold").singleOrNull {
-            it.instanceId == scaffold && it.version == 2 && it.targets.containsAll(instance.targets)
-        }) { "Mouth interior depth v2 requires a shared v2 scaffold" }
-        require(input.providers("mouth/fitted").any {
-            it.instanceId == base && it.version in 1..2 && it.targets.containsAll(instance.targets)
-        }) { "Mouth interior depth v2 requires a compatible fitted mouth" }
+        val structure = input.requireScaffoldV2(scaffold, instance.targets) {
+            "Mouth interior depth v2 requires a shared v2 scaffold"
+        }
+        require(input.hasCompatibleProvider("mouth/fitted", base, instance.targets, 1..2)) {
+            "Mouth interior depth v2 requires a compatible fitted mouth"
+        }
         val face = instance.config.getValue("dependencies").jsonObject.getValue("face/legacy").jsonPrimitive.content
-        require(input.providers("face/legacy").any { it.instanceId == face && it.targets.containsAll(instance.targets) }) {
+        require(input.hasCompatibleProvider("face/legacy", face, instance.targets)) {
             "Mouth interior depth v2 requires a bound head provider"
         }
         val measurements = MouthFittedInputs.decode(ModifierAlgorithmContext(
@@ -38,8 +57,7 @@ class MouthDepthAlgorithm : ReadingModifierAlgorithmPlugin {
         val source = BindingLandmarks.resolveMouthSource(measurements.source, capturedAperture, landmarks)
             ?: return ModifierModelChanges()
         val mouth = source.copy(options = source.options.copy(depth = true, depthAmount = amount / 100f)).rig()
-        val scaffoldInstance = RigModifierInstance(scaffold, structure.type, structure.version, structure.targets,
-            config = structure.config, outputAliases = structure.outputAliases, plugin = structure.plugin)
+        val scaffoldInstance = structure.toInstance(scaffold)
         val targets = context.values.getValue("interior").jsonObject
         require(targets.keys == measurements.layers.keys && targets.keys == vertices.targets.keys)
         val updates = targets.mapNotNull { (id, descriptor) ->

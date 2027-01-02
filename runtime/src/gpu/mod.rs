@@ -29,6 +29,9 @@ pub mod vulkan;
 ))]
 mod driver_turn;
 
+#[cfg(test)]
+mod d3d_test_support;
+
 mod types;
 #[cfg(p2l_has_gpu_backend)]
 mod engine;

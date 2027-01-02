@@ -6,7 +6,10 @@
 //! FBOs (which only have `GL_COLOR_ATTACHMENT0` and get paired with an internal overlay FBO +
 //! cached `GL_DEPTH24_STENCIL8` renderbuffer without mutating the caller's FBO).
 
-use crate::overlay::{lower_overlay_commands, OverlayOp, OverlayScratch};
+use crate::overlay::{OverlayOp, OverlayScratch};
+use crate::overlay_common::{
+    floats_as_bytes, indices_as_bytes, lru_evict_if_full, once_flag, validate_and_lower,
+};
 use std::collections::HashMap;
 use std::ffi::{c_char, c_void, CStr};
 use std::marker::PhantomData;
@@ -895,7 +898,48 @@ unsafe fn link_program(gl: &GlFns, vs_src: &str, fs_src: &str) -> Result<GLuint,
     Ok(prog)
 }
 
-const MAX_CACHED_STENCILS: usize = 8;
+unsafe fn detach_color_attachment(gl: &GlFns, color_type: GLenum) {
+    if color_type == GL_TEXTURE {
+        (gl.glFramebufferTexture2D)(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
+    } else {
+        (gl.glFramebufferRenderbuffer)(
+            GL_DRAW_FRAMEBUFFER,
+            GL_COLOR_ATTACHMENT0,
+            GL_RENDERBUFFER,
+            0,
+        );
+    }
+}
+
+unsafe fn clear_stencil_and_scissor(gl: &GlFns, logical_w: u32, logical_h: u32) {
+    (gl.glDisable)(GL_SCISSOR_TEST);
+    (gl.glStencilMask)(0xFF);
+    (gl.glClearStencil)(0);
+    (gl.glClear)(GL_STENCIL_BUFFER_BIT);
+    (gl.glEnable)(GL_SCISSOR_TEST);
+    (gl.glScissor)(0, 0, logical_w as GLsizei, logical_h as GLsizei);
+}
+
+unsafe fn upload_stream_buffer(gl: &GlFns, target: GLenum, buf: GLuint, bytes: &[u8]) {
+    (gl.glBindBuffer)(target, buf);
+    (gl.glBufferData)(
+        target,
+        bytes.len() as GLsizeiptr,
+        bytes.as_ptr().cast(),
+        GL_STREAM_DRAW,
+    );
+}
+
+unsafe fn apply_once_stencil(gl: &GlFns, once_stencil: bool) {
+    if once_stencil {
+        (gl.glEnable)(GL_STENCIL_TEST);
+        (gl.glStencilFunc)(GL_EQUAL, 0, 0xFF);
+        (gl.glStencilMask)(0xFF);
+        (gl.glStencilOp)(GL_KEEP, GL_KEEP, GL_INCR);
+    } else {
+        (gl.glDisable)(GL_STENCIL_TEST);
+    }
+}
 
 pub struct OpenGlOverlay {
     gl: GlFns,
@@ -1302,14 +1346,8 @@ impl OpenGlOverlay {
             return Some(*rbo);
         }
 
-        if self.stencil_cache.len() >= MAX_CACHED_STENCILS {
-            if let Some((&evict_key, _)) =
-                self.stencil_cache.iter().min_by_key(|(_, (_, s))| *s)
-            {
-                if let Some((old_rbo, _)) = self.stencil_cache.remove(&evict_key) {
-                    (self.gl.glDeleteRenderbuffers)(1, &old_rbo);
-                }
-            }
+        if let Some((old_rbo, _)) = lru_evict_if_full(&mut self.stencil_cache, |(_, s)| *s) {
+            (self.gl.glDeleteRenderbuffers)(1, &old_rbo);
         }
 
         let mut rbo: GLuint = 0;
@@ -1348,21 +1386,17 @@ impl OpenGlOverlay {
         let Ok(fbo_id) = u32::try_from(native_target_handle) else {
             return false;
         };
-        if fbo_id == 0
-            || target_capacity_w == 0
-            || target_capacity_h == 0
-            || logical_w == 0
-            || logical_h == 0
-            || logical_w > target_capacity_w
-            || logical_h > target_capacity_h
-        {
-            return false;
-        }
-        if !lower_overlay_commands(commands, &mut self.scratch, &mut self.ops) {
-            return false;
-        }
-        if self.ops.is_empty() {
-            return true;
+        if let Some(early) = validate_and_lower(
+            fbo_id as u64,
+            target_capacity_w,
+            target_capacity_h,
+            logical_w,
+            logical_h,
+            commands,
+            &mut self.scratch,
+            &mut self.ops,
+        ) {
+            return early;
         }
 
         unsafe {
@@ -1440,22 +1474,7 @@ impl OpenGlOverlay {
                 if (self.gl.glCheckFramebufferStatus)(GL_DRAW_FRAMEBUFFER)
                     != GL_FRAMEBUFFER_COMPLETE
                 {
-                    if col_type as GLenum == GL_TEXTURE {
-                        (self.gl.glFramebufferTexture2D)(
-                            GL_DRAW_FRAMEBUFFER,
-                            GL_COLOR_ATTACHMENT0,
-                            GL_TEXTURE_2D,
-                            0,
-                            0,
-                        );
-                    } else {
-                        (self.gl.glFramebufferRenderbuffer)(
-                            GL_DRAW_FRAMEBUFFER,
-                            GL_COLOR_ATTACHMENT0,
-                            GL_RENDERBUFFER,
-                            0,
-                        );
-                    }
+                    detach_color_attachment(&self.gl, col_type as GLenum);
                     return false;
                 }
                 used_internal_fbo = true;
@@ -1470,13 +1489,7 @@ impl OpenGlOverlay {
             (gl.glViewport)(0, 0, logical_w as GLsizei, logical_h as GLsizei);
 
             // Clear stencil ONLY (NEVER color - LoadOp = Load!).
-            (gl.glDisable)(GL_SCISSOR_TEST);
-            (gl.glStencilMask)(0xFF);
-            (gl.glClearStencil)(0);
-            (gl.glClear)(GL_STENCIL_BUFFER_BIT);
-
-            (gl.glEnable)(GL_SCISSOR_TEST);
-            (gl.glScissor)(0, 0, logical_w as GLsizei, logical_h as GLsizei);
+            clear_stencil_and_scissor(gl, logical_w, logical_h);
 
             (gl.glEnable)(GL_BLEND);
             (gl.glBlendEquationSeparate)(GL_FUNC_ADD, GL_FUNC_ADD);
@@ -1490,12 +1503,7 @@ impl OpenGlOverlay {
             for &op in &self.ops {
                 match op {
                     OverlayOp::ClearStencil => {
-                        (gl.glDisable)(GL_SCISSOR_TEST);
-                        (gl.glStencilMask)(0xFF);
-                        (gl.glClearStencil)(0);
-                        (gl.glClear)(GL_STENCIL_BUFFER_BIT);
-                        (gl.glEnable)(GL_SCISSOR_TEST);
-                        (gl.glScissor)(0, 0, logical_w as GLsizei, logical_h as GLsizei);
+                        clear_stencil_and_scissor(gl, logical_w, logical_h);
                     }
                     OverlayOp::DrawLines {
                         seg_offset,
@@ -1507,24 +1515,12 @@ impl OpenGlOverlay {
                         if seg_count == 0 {
                             continue;
                         }
-                        let seg_slice = &self.scratch.floats[seg_offset..seg_offset + seg_count * 4];
+                        let seg_bytes =
+                            floats_as_bytes(&self.scratch.floats, seg_offset, seg_count * 4);
                         (gl.glBindVertexArray)(self.vao_line);
-                        (gl.glBindBuffer)(GL_ARRAY_BUFFER, self.line_vbo);
-                        (gl.glBufferData)(
-                            GL_ARRAY_BUFFER,
-                            std::mem::size_of_val(seg_slice) as GLsizeiptr,
-                            seg_slice.as_ptr() as *const c_void,
-                            GL_STREAM_DRAW,
-                        );
+                        upload_stream_buffer(gl, GL_ARRAY_BUFFER, self.line_vbo, seg_bytes);
                         (gl.glColorMask)(1, 1, 1, 1);
-                        if once_stencil {
-                            (gl.glEnable)(GL_STENCIL_TEST);
-                            (gl.glStencilFunc)(GL_EQUAL, 0, 0xFF);
-                            (gl.glStencilMask)(0xFF);
-                            (gl.glStencilOp)(GL_KEEP, GL_KEEP, GL_INCR);
-                        } else {
-                            (gl.glDisable)(GL_STENCIL_TEST);
-                        }
+                        apply_once_stencil(gl, once_stencil);
                         let pl = &self.prog_line;
                         (gl.glUseProgram)(pl.prog);
                         (gl.glUniform4f)(
@@ -1536,7 +1532,7 @@ impl OpenGlOverlay {
                         );
                         (gl.glUniform2f)(pl.u_target_size, logical_w as f32, logical_h as f32);
                         (gl.glUniform1f)(pl.u_width_px, width_px);
-                        (gl.glUniform1f)(pl.u_once_flag, if once_stencil { 1.0 } else { 0.0 });
+                        (gl.glUniform1f)(pl.u_once_flag, once_flag(once_stencil));
                         (gl.glUniform4f)(
                             pl.u_color_premul,
                             color_premul[0],
@@ -1558,24 +1554,12 @@ impl OpenGlOverlay {
                         if pt_count == 0 {
                             continue;
                         }
-                        let pt_slice = &self.scratch.floats[pt_offset..pt_offset + pt_count * 2];
+                        let pt_bytes =
+                            floats_as_bytes(&self.scratch.floats, pt_offset, pt_count * 2);
                         (gl.glBindVertexArray)(self.vao_point);
-                        (gl.glBindBuffer)(GL_ARRAY_BUFFER, self.point_vbo);
-                        (gl.glBufferData)(
-                            GL_ARRAY_BUFFER,
-                            std::mem::size_of_val(pt_slice) as GLsizeiptr,
-                            pt_slice.as_ptr() as *const c_void,
-                            GL_STREAM_DRAW,
-                        );
+                        upload_stream_buffer(gl, GL_ARRAY_BUFFER, self.point_vbo, pt_bytes);
                         (gl.glColorMask)(1, 1, 1, 1);
-                        if once_stencil {
-                            (gl.glEnable)(GL_STENCIL_TEST);
-                            (gl.glStencilFunc)(GL_EQUAL, 0, 0xFF);
-                            (gl.glStencilMask)(0xFF);
-                            (gl.glStencilOp)(GL_KEEP, GL_KEEP, GL_INCR);
-                        } else {
-                            (gl.glDisable)(GL_STENCIL_TEST);
-                        }
+                        apply_once_stencil(gl, once_stencil);
                         let pp = &self.prog_point;
                         (gl.glUseProgram)(pp.prog);
                         (gl.glUniform4f)(
@@ -1588,7 +1572,7 @@ impl OpenGlOverlay {
                         (gl.glUniform2f)(pp.u_target_size, logical_w as f32, logical_h as f32);
                         (gl.glUniform1f)(pp.u_radius_px, radius_px);
                         (gl.glUniform1f)(pp.u_ring_px, ring_px);
-                        (gl.glUniform1f)(pp.u_once_flag, if once_stencil { 1.0 } else { 0.0 });
+                        (gl.glUniform1f)(pp.u_once_flag, once_flag(once_stencil));
                         (gl.glUniform4f)(
                             pp.u_fill_premul,
                             fill_premul[0],
@@ -1610,82 +1594,43 @@ impl OpenGlOverlay {
                         pos_len,
                         idx_offset,
                         idx_len,
-                    } => {
-                        if pos_len == 0 || idx_len == 0 {
-                            continue;
-                        }
-                        let pos_slice = &self.scratch.floats[pos_offset..pos_offset + pos_len];
-                        let idx_slice = &self.scratch.indices[idx_offset..idx_offset + idx_len];
-                        (gl.glBindVertexArray)(self.vao_solid);
-                        (gl.glBindBuffer)(GL_ARRAY_BUFFER, self.solid_pos_vbo);
-                        (gl.glBufferData)(
-                            GL_ARRAY_BUFFER,
-                            std::mem::size_of_val(pos_slice) as GLsizeiptr,
-                            pos_slice.as_ptr() as *const c_void,
-                            GL_STREAM_DRAW,
-                        );
-                        (gl.glBindBuffer)(GL_ELEMENT_ARRAY_BUFFER, self.solid_idx_ibo);
-                        (gl.glBufferData)(
-                            GL_ELEMENT_ARRAY_BUFFER,
-                            std::mem::size_of_val(idx_slice) as GLsizeiptr,
-                            idx_slice.as_ptr() as *const c_void,
-                            GL_STREAM_DRAW,
-                        );
-                        (gl.glColorMask)(0, 0, 0, 0);
-                        (gl.glEnable)(GL_STENCIL_TEST);
-                        (gl.glStencilFunc)(GL_ALWAYS, 0, 0xFF);
-                        (gl.glStencilMask)(0xFF);
-                        (gl.glStencilOp)(GL_KEEP, GL_KEEP, GL_INVERT);
-                        let ps = &self.prog_solid;
-                        (gl.glUseProgram)(ps.prog);
-                        (gl.glUniform4f)(
-                            ps.u_transform,
-                            transform[0],
-                            transform[1],
-                            transform[2],
-                            transform[3],
-                        );
-                        (gl.glUniform2f)(ps.u_target_size, logical_w as f32, logical_h as f32);
-                        (gl.glUniform4f)(ps.u_solid_rgba, 0.0, 0.0, 0.0, 0.0);
-                        (gl.glDrawElements)(
-                            GL_TRIANGLES,
-                            idx_len as GLsizei,
-                            GL_UNSIGNED_INT,
-                            ptr::null(),
-                        );
                     }
-                    OverlayOp::FillCoverEvenOdd {
+                    | OverlayOp::FillCoverEvenOdd {
                         pos_offset,
                         pos_len,
                         idx_offset,
                         idx_len,
-                        color_premul,
+                        ..
                     } => {
                         if pos_len == 0 || idx_len == 0 {
                             continue;
                         }
-                        let pos_slice = &self.scratch.floats[pos_offset..pos_offset + pos_len];
-                        let idx_slice = &self.scratch.indices[idx_offset..idx_offset + idx_len];
+                        let (cover, color) = match op {
+                            OverlayOp::FillCoverEvenOdd { color_premul, .. } => (true, color_premul),
+                            _ => (false, [0.0; 4]),
+                        };
+                        let pos_bytes = floats_as_bytes(&self.scratch.floats, pos_offset, pos_len);
+                        let idx_bytes =
+                            indices_as_bytes(&self.scratch.indices, idx_offset, idx_len);
                         (gl.glBindVertexArray)(self.vao_solid);
-                        (gl.glBindBuffer)(GL_ARRAY_BUFFER, self.solid_pos_vbo);
-                        (gl.glBufferData)(
-                            GL_ARRAY_BUFFER,
-                            std::mem::size_of_val(pos_slice) as GLsizeiptr,
-                            pos_slice.as_ptr() as *const c_void,
-                            GL_STREAM_DRAW,
-                        );
-                        (gl.glBindBuffer)(GL_ELEMENT_ARRAY_BUFFER, self.solid_idx_ibo);
-                        (gl.glBufferData)(
+                        upload_stream_buffer(gl, GL_ARRAY_BUFFER, self.solid_pos_vbo, pos_bytes);
+                        upload_stream_buffer(
+                            gl,
                             GL_ELEMENT_ARRAY_BUFFER,
-                            std::mem::size_of_val(idx_slice) as GLsizeiptr,
-                            idx_slice.as_ptr() as *const c_void,
-                            GL_STREAM_DRAW,
+                            self.solid_idx_ibo,
+                            idx_bytes,
                         );
-                        (gl.glColorMask)(1, 1, 1, 1);
+                        let m = if cover { 1 } else { 0 };
+                        (gl.glColorMask)(m, m, m, m);
                         (gl.glEnable)(GL_STENCIL_TEST);
-                        (gl.glStencilFunc)(GL_NOTEQUAL, 0, 0xFF);
                         (gl.glStencilMask)(0xFF);
-                        (gl.glStencilOp)(GL_ZERO, GL_ZERO, GL_ZERO);
+                        if cover {
+                            (gl.glStencilFunc)(GL_NOTEQUAL, 0, 0xFF);
+                            (gl.glStencilOp)(GL_ZERO, GL_ZERO, GL_ZERO);
+                        } else {
+                            (gl.glStencilFunc)(GL_ALWAYS, 0, 0xFF);
+                            (gl.glStencilOp)(GL_KEEP, GL_KEEP, GL_INVERT);
+                        }
                         let ps = &self.prog_solid;
                         (gl.glUseProgram)(ps.prog);
                         (gl.glUniform4f)(
@@ -1696,13 +1641,7 @@ impl OpenGlOverlay {
                             transform[3],
                         );
                         (gl.glUniform2f)(ps.u_target_size, logical_w as f32, logical_h as f32);
-                        (gl.glUniform4f)(
-                            ps.u_solid_rgba,
-                            color_premul[0],
-                            color_premul[1],
-                            color_premul[2],
-                            color_premul[3],
-                        );
+                        (gl.glUniform4f)(ps.u_solid_rgba, color[0], color[1], color[2], color[3]);
                         (gl.glDrawElements)(
                             GL_TRIANGLES,
                             idx_len as GLsizei,
@@ -1715,22 +1654,7 @@ impl OpenGlOverlay {
 
             // Detach caller's color attachment from internal `overlay_fbo` so we never hold a dangling ref.
             if used_internal_fbo {
-                if attached_color_type == GL_TEXTURE {
-                    (gl.glFramebufferTexture2D)(
-                        GL_DRAW_FRAMEBUFFER,
-                        GL_COLOR_ATTACHMENT0,
-                        GL_TEXTURE_2D,
-                        0,
-                        0,
-                    );
-                } else {
-                    (gl.glFramebufferRenderbuffer)(
-                        GL_DRAW_FRAMEBUFFER,
-                        GL_COLOR_ATTACHMENT0,
-                        GL_RENDERBUFFER,
-                        0,
-                    );
-                }
+                detach_color_attachment(gl, attached_color_type);
             }
             true
         }

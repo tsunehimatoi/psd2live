@@ -9,15 +9,12 @@ import io.github.psd2live.core.modifier.ModifierAlgorithmPlugin
 import io.github.psd2live.core.modifier.ModifierEvaluationInput
 import io.github.psd2live.core.modifier.ModifierModelChanges
 import io.github.psd2live.core.modifier.ModifierRasterOutput
-import io.github.psd2live.core.modifier.ModifierUpstreamCapability
 import io.github.psd2live.core.modifier.ReadingModifierAlgorithmPlugin
 import io.github.psd2live.core.modifier.RigModifierInstance
 import io.github.psd2live.format.model.RigIR
 import kotlinx.serialization.json.booleanOrNull
-import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.put
 
 /**
  * Unified mouth part plugin (`mode: fitted | legacy`) combining base mouth fitting/binding and
@@ -36,26 +33,12 @@ class MouthPartAlgorithm : ChangingModifierAlgorithmPlugin {
             ?: "fitted")
         require(mode == "fitted" || mode == "legacy") { "Unsupported mouth mode: $mode" }
 
-        val scaffold = instance.config.getValue("scaffold").jsonPrimitive.content
         val baseType = if (mode == "fitted") "mouth/fitted" else MouthLegacyAlgorithm.TYPE
         val baseVersion = if (mode == "fitted") 2 else MouthLegacyAlgorithm.VERSION
-        val baseConfig = buildJsonObject {
-            put("scaffold", scaffold)
-            instance.config["tuning"]?.let { put("tuning", it) }
-            instance.config["values"]?.let { put("values", it) }
-        }
-        val baseInstance = RigModifierInstance(
-            id = instance.id,
-            type = baseType,
-            version = baseVersion,
-            targets = instance.targets,
-            config = baseConfig,
-            outputAliases = instance.outputAliases,
-            plugin = instance.plugin,
-        )
-        val baseValues = context.values["base_context"]?.jsonObject ?: context.values
+        val baseConfig = partBaseConfig(instance, "tuning", "values")
+        val baseInstance = partBaseInstance(instance, baseType, baseVersion, baseConfig)
         val upstream = context.upstream.toMutableList()
-        val baseContext = ModifierAlgorithmContext(baseValues, context.resources.filterKeys { !it.startsWith("sub:") }, upstream)
+        val baseContext = partBaseContext(context, upstream)
 
         var current = ModifierAlgorithmStages.stage("part mouth base: $baseType") {
             if (mode == "fitted") {
@@ -65,14 +48,7 @@ class MouthPartAlgorithm : ChangingModifierAlgorithmPlugin {
             }
         }.apply(input, checkpoint)
 
-        upstream += ModifierUpstreamCapability(
-            capability = baseType,
-            type = baseType,
-            version = baseVersion,
-            targets = baseInstance.targets,
-            instanceId = baseInstance.id,
-            config = baseConfig,
-        )
+        upstream += partUpstreamCapability(baseInstance, baseType, baseType, baseVersion, baseConfig)
 
         val subContexts = context.values["sub_contexts"]?.jsonObject
         val subConfigs = context.values["sub_configs"]?.jsonObject
@@ -81,15 +57,8 @@ class MouthPartAlgorithm : ChangingModifierAlgorithmPlugin {
 
         for (feature in subFeatures) {
             if (instance.config[feature.configFlag]?.jsonPrimitive?.booleanOrNull != true) continue
-            val subContextObj = requireNotNull(subContexts?.get(feature.type)?.jsonObject) { "${instance.id}: missing enabled sub-context ${feature.type}" }
+            val subCtx = partSubContext(instance, context, subContexts, feature.type, upstream)
             val subInstance = ModifierPartConfig.child(instance.copy(type = TYPE), feature.type, feature.version, upstream, subConfigs?.get(feature.type)?.jsonObject)
-            val subTargets = subInstance.targets
-            val subConfig = subInstance.config
-            val subPrefix = "sub:${feature.type}:"
-            val subResources = context.resources
-                .filterKeys { it.startsWith(subPrefix) }
-                .mapKeys { it.key.removePrefix(subPrefix) }
-            val subCtx = ModifierAlgorithmContext(subContextObj, subResources, upstream)
             val stepChanges = ModifierAlgorithmStages.stage("part mouth sub: ${feature.type}") {
                 when (val plugin = feature.plugin) {
                     is ReadingModifierAlgorithmPlugin -> plugin.changes(ModifierEvaluationInput(current, subCtx), subInstance.copy(version = feature.version), checkpoint)
@@ -114,14 +83,7 @@ class MouthPartAlgorithm : ChangingModifierAlgorithmPlugin {
             if (stepChanges.rasters.isNotEmpty()) {
                 current = current.copy(meshes = current.meshes + stepChanges.rasters.map { it.mesh })
             }
-            upstream += ModifierUpstreamCapability(
-                capability = feature.type,
-                type = feature.type,
-                version = feature.version,
-                targets = subTargets,
-                instanceId = subInstance.id,
-                config = subConfig,
-            )
+            upstream += partUpstreamCapability(subInstance, feature.type, feature.type, feature.version)
         }
 
         if (rasterIds.isNotEmpty()) {

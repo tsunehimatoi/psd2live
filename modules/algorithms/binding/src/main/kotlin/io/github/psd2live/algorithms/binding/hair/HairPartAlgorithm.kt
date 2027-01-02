@@ -6,10 +6,7 @@ import io.github.psd2live.core.modifier.ModifierAlgorithmContext
 import io.github.psd2live.core.modifier.ModifierModelChanges
 import io.github.psd2live.core.modifier.RigModifierInstance
 import io.github.psd2live.format.model.RigIR
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.put
 
 /**
  * Unified hair part plugin (`mode: chains | legacy`) combining `hair/chains` and `hair/legacy`.
@@ -26,27 +23,10 @@ class HairPartAlgorithm : ChangingModifierAlgorithmPlugin {
             ?: "chains"
         require(mode == "chains" || mode == "legacy") { "Unsupported hair mode: $mode" }
 
-        val scaffold = instance.config.getValue("scaffold").jsonPrimitive.content
         val baseType = if (mode == "chains") "hair/chains" else "hair/legacy"
-        val baseConfig = buildJsonObject {
-            put("scaffold", scaffold)
-            instance.config["dependencies"]?.let { put("dependencies", it) }
-            instance.config["tuning"]?.let { put("tuning", it) }
-            instance.config["values"]?.let { put("values", it) }
-            instance.config["physics"]?.let { put("physics", it) }
-            instance.config["physicsEnabled"]?.let { put("physicsEnabled", it) }
-        }
-        val baseInstance = RigModifierInstance(
-            id = instance.id,
-            type = baseType,
-            version = 1,
-            targets = instance.targets,
-            config = baseConfig,
-            outputAliases = instance.outputAliases,
-            plugin = instance.plugin,
-        )
-        val baseValues = context.values["base_context"]?.jsonObject ?: context.values
-        val baseContext = ModifierAlgorithmContext(baseValues, context.resources, context.upstream)
+        val baseConfig = partBaseConfig(instance, "dependencies", "tuning", "values", "physics", "physicsEnabled")
+        val baseInstance = partBaseInstance(instance, baseType, 1, baseConfig)
+        val baseContext = partBaseContext(context, context.upstream, filterSubPrefix = false)
         return if (mode == "chains") {
             HairChainsAlgorithm().changes(input, baseInstance, baseContext, checkpoint)
         } else {

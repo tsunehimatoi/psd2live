@@ -2,40 +2,19 @@
 
 use super::sys::*;
 use super::*;
+use crate::gpu::d3d_test_support::{
+    assert_pixels_near, group_scene_cmds, push_begin_group, push_leaf, quad_pos, solid_rgba,
+    sync_quad_pair, upload_parity_textures, upload_tex_pair, QUAD_IDX_CCW, QUAD_IDX_CW, UNIT_UVS,
+};
 use crate::gpu::{
     software::SoftwareBackend, CullMode, FrameScratch, GpuBackend, GpuEngine, HwBlend, LowOp,
     MaskSampling, MeshShaderMode, PassTarget, StencilMode, TriSource, BACKEND_D3D11,
-    CMD_BEGIN_GROUP, CMD_DRAW_LEAF, CMD_END_GROUP, CMD_TEXTURE_QUAD, FILTER_ANISO_4X,
-    FILTER_NEAREST, FILTER_TRILINEAR, LEAF_FLAG_CULL_BACKFACES, LEAF_FLAG_INVERT_MASK,
-    PIXEL_RGBA8_PREMUL, PIXEL_RGBA8_STRAIGHT, QUAD_FLAG_NEAREST_MAG,
+    CMD_END_GROUP, CMD_TEXTURE_QUAD, FILTER_ANISO_4X, FILTER_NEAREST, FILTER_TRILINEAR,
+    LEAF_FLAG_CULL_BACKFACES, LEAF_FLAG_INVERT_MASK, PIXEL_RGBA8_PREMUL, PIXEL_RGBA8_STRAIGHT,
+    QUAD_FLAG_NEAREST_MAG,
 };
 use std::ffi::{c_void, CStr};
 use std::ptr;
-
-fn push_leaf(
-    words: &mut Vec<u32>,
-    mesh_id: u32,
-    texture_id: u32,
-    blend_mode: u32,
-    flags: u32,
-    opacity: f32,
-    masks: &[(u32, u32)],
-) {
-    words.push(CMD_DRAW_LEAF);
-    words.push(mesh_id);
-    words.push(texture_id);
-    words.push(blend_mode);
-    words.push(0); // alpha_mode = Over
-    words.push(flags);
-    words.push(opacity.to_bits());
-    words.extend_from_slice(&[1.0f32.to_bits(); 3]);
-    words.extend_from_slice(&[0.0f32.to_bits(); 3]);
-    words.push(masks.len() as u32);
-    for &(mm, mt) in masks {
-        words.push(mm);
-        words.push(mt);
-    }
-}
 
 #[test]
 fn d3d11_standalone_masks_groups_lines_points_msaa_ssaa_and_software_parity() {
@@ -50,49 +29,13 @@ fn d3d11_standalone_masks_groups_lines_points_msaa_ssaa_and_software_parity() {
     let mut d3d = GpuEngine::new(backend);
     let mut sw = GpuEngine::new(SoftwareBackend::new());
 
-    let mut red = vec![0u8; 16 * 16 * 4];
-    let mut blue = vec![0u8; 16 * 16 * 4];
-    let mut mask = vec![0u8; 16 * 16 * 4];
-    for i in 0..(16 * 16) {
-        red[i * 4..i * 4 + 4].copy_from_slice(&[220, 40, 60, 255]);
-        blue[i * 4..i * 4 + 4].copy_from_slice(&[40, 120, 240, 255]);
-        let x = i % 16;
-        let a = if x < 8 { 255 } else { 0 };
-        mask[i * 4..i * 4 + 4].copy_from_slice(&[255, 255, 255, a]);
-    }
-
-    let d3d_red = d3d
-        .upload_texture(Some(&red), 16, 16, PIXEL_RGBA8_STRAIGHT, true, FILTER_TRILINEAR)
-        .unwrap();
-    let d3d_blue = d3d
-        .upload_texture(Some(&blue), 16, 16, PIXEL_RGBA8_STRAIGHT, true, FILTER_TRILINEAR)
-        .unwrap();
-    let d3d_mask = d3d
-        .upload_texture(Some(&mask), 16, 16, PIXEL_RGBA8_STRAIGHT, false, FILTER_NEAREST)
-        .unwrap();
-    let sw_red = sw
-        .upload_texture(Some(&red), 16, 16, PIXEL_RGBA8_STRAIGHT, true, FILTER_TRILINEAR)
-        .unwrap();
-    let sw_blue = sw
-        .upload_texture(Some(&blue), 16, 16, PIXEL_RGBA8_STRAIGHT, true, FILTER_TRILINEAR)
-        .unwrap();
-    let sw_mask = sw
-        .upload_texture(Some(&mask), 16, 16, PIXEL_RGBA8_STRAIGHT, false, FILTER_NEAREST)
-        .unwrap();
-
-    // Sub-rect texture update
-    let patch = [220u8, 40, 60, 255].repeat(16);
-    assert!(d3d.update_texture(d3d_red, 0, 0, 4, 4, &patch, PIXEL_RGBA8_STRAIGHT));
-    assert!(sw.update_texture(sw_red, 0, 0, 4, 4, &patch, PIXEL_RGBA8_STRAIGHT));
+    let ((d3d_red, d3d_blue, d3d_mask), (sw_red, sw_blue, sw_mask)) =
+        upload_parity_textures(&mut d3d, &mut sw);
     assert!(d3d.backend.set_texture_filtering(d3d_red, FILTER_ANISO_4X));
 
-    let uvs = [0.0f32, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0];
-    let idx = [0u32, 2, 1, 1, 2, 3];
-    let full_pos = [0.0f32, 0.0, 64.0, 0.0, 0.0, 64.0, 64.0, 64.0];
-    assert!(d3d.sync_mesh(1, Some(&full_pos), Some(&uvs), Some(&idx)));
-    assert!(d3d.sync_mesh(2, Some(&full_pos), Some(&uvs), Some(&idx)));
-    assert!(sw.sync_mesh(1, Some(&full_pos), Some(&uvs), Some(&idx)));
-    assert!(sw.sync_mesh(2, Some(&full_pos), Some(&uvs), Some(&idx)));
+    let full_pos = quad_pos(0.0, 0.0, 64.0, 64.0);
+    sync_quad_pair(&mut d3d, &mut sw, 1, Some(&full_pos), Some(&UNIT_UVS), Some(&QUAD_IDX_CCW));
+    sync_quad_pair(&mut d3d, &mut sw, 2, Some(&full_pos), Some(&UNIT_UVS), Some(&QUAD_IDX_CCW));
 
     let mut d3d_tgt = d3d.backend.create_target().unwrap();
     let mut sw_tgt = sw.backend.create_target().unwrap();
@@ -100,18 +43,8 @@ fn d3d11_standalone_masks_groups_lines_points_msaa_ssaa_and_software_parity() {
     let configs = [(64u32, 64u32, 0u32, 1u32), (64, 64, 4, 1), (64, 64, 0, 2), (96, 80, 0, 1)];
     for (step, &(w, h, samples, scale)) in configs.iter().enumerate() {
         let dx = (step * 2) as f32;
-        let moving_pos = [
-            8.0 + dx,
-            8.0,
-            48.0 + dx,
-            8.0,
-            8.0 + dx,
-            48.0,
-            48.0 + dx,
-            48.0,
-        ];
-        assert!(d3d.sync_mesh(2, Some(&moving_pos), None, None));
-        assert!(sw.sync_mesh(2, Some(&moving_pos), None, None));
+        let moving_pos = quad_pos(8.0 + dx, 8.0, 48.0 + dx, 48.0);
+        sync_quad_pair(&mut d3d, &mut sw, 2, Some(&moving_pos), None, None);
 
         let info = d3d
             .backend
@@ -123,26 +56,8 @@ fn d3d11_standalone_masks_groups_lines_points_msaa_ssaa_and_software_parity() {
             .backend
             .ensure_target(&mut sw_tgt, w, h, 0, info.effective_scale);
 
-        let build_cmds = |t_red: u32, t_blue: u32, t_mask: u32| {
-            let mut cmds = Vec::new();
-            push_leaf(&mut cmds, 1, t_red, 0, 0, 1.0, &[]);
-            cmds.push(CMD_BEGIN_GROUP);
-            cmds.push(10); // Screen blend (isolated offscreen composite pass)
-            cmds.push(0);
-            cmds.push(0);
-            cmds.push(0.85f32.to_bits());
-            cmds.extend_from_slice(&[1.0f32.to_bits(); 3]);
-            cmds.extend_from_slice(&[0.0f32.to_bits(); 3]);
-            cmds.push(1);
-            cmds.push(1);
-            cmds.push(t_mask);
-            push_leaf(&mut cmds, 2, t_blue, 0, 0, 1.0, &[]);
-            cmds.push(CMD_END_GROUP);
-            cmds
-        };
-
-        let d3d_cmds = build_cmds(d3d_red, d3d_blue, d3d_mask);
-        let sw_cmds = build_cmds(sw_red, sw_blue, sw_mask);
+        let d3d_cmds = group_scene_cmds((1, d3d_red), (2, d3d_blue), 10, 0, 0.85, &[(1, d3d_mask)], 0, &[]);
+        let sw_cmds = group_scene_cmds((1, sw_red), (2, sw_blue), 10, 0, 0.85, &[(1, sw_mask)], 0, &[]);
         assert!(d3d.draw_canvas_scene(
             &mut d3d_tgt,
             info.effective_scale,
@@ -165,19 +80,14 @@ fn d3d11_standalone_masks_groups_lines_points_msaa_ssaa_and_software_parity() {
         assert!(d3d.backend.read_target_pixels(&mut d3d_tgt, w, h, &mut d3d_px));
         assert!(sw.backend.read_target_pixels(&mut sw_tgt, w, h, &mut sw_px));
 
-        // Check masked inside-left (20, 20), masked-out right (44, 20), backdrop (2, 2).
-        for &(px, py) in &[(20usize, 20usize), (44, 20), (2, 2)] {
-            let off = (py * (w as usize) + px) * 4;
-            for c in 0..4 {
-                let diff = (d3d_px[off + c] as i32 - sw_px[off + c] as i32).abs();
-                assert!(
-                    diff <= 3,
-                    "step {step} ({w}x{h} s={samples} sc={scale}) pixel ({px},{py}) ch {c} mismatch: d3d11={} sw={}",
-                    d3d_px[off + c],
-                    sw_px[off + c]
-                );
-            }
-        }
+        assert_pixels_near(
+            &d3d_px,
+            &sw_px,
+            w as usize,
+            &[(20, 20), (44, 20), (2, 2)],
+            3,
+            &format!("step {step} ({w}x{h} s={samples} sc={scale})"),
+        );
     }
 
     // Exercise clipped TextureQuad (stencil write/test)
@@ -242,48 +152,20 @@ fn d3d11_shared_host_device_zero_copy_srv_and_msaa_composite() {
         let mut d3d = GpuEngine::new(backend);
         let mut sw = GpuEngine::new(SoftwareBackend::new());
 
-        let red = [200u8, 50, 70, 255].repeat(64);
-        let blue = [50u8, 140, 230, 255].repeat(64);
-        let d3d_red = d3d
-            .upload_texture(Some(&red), 8, 8, PIXEL_RGBA8_STRAIGHT, false, FILTER_TRILINEAR)
-            .unwrap();
-        let d3d_blue = d3d
-            .upload_texture(Some(&blue), 8, 8, PIXEL_RGBA8_STRAIGHT, false, FILTER_TRILINEAR)
-            .unwrap();
-        let sw_red = sw
-            .upload_texture(Some(&red), 8, 8, PIXEL_RGBA8_STRAIGHT, false, FILTER_TRILINEAR)
-            .unwrap();
-        let sw_blue = sw
-            .upload_texture(Some(&blue), 8, 8, PIXEL_RGBA8_STRAIGHT, false, FILTER_TRILINEAR)
-            .unwrap();
+        let red = solid_rgba(8, 8, [200, 50, 70, 255]);
+        let blue = solid_rgba(8, 8, [50, 140, 230, 255]);
+        let (d3d_red, sw_red) = upload_tex_pair(&mut d3d, &mut sw, &red, 8, 8, false, FILTER_TRILINEAR);
+        let (d3d_blue, sw_blue) = upload_tex_pair(&mut d3d, &mut sw, &blue, 8, 8, false, FILTER_TRILINEAR);
 
-        let uvs = [0.0f32, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0];
-        let idx = [0u32, 2, 1, 1, 2, 3];
-        let pos = [-10.0f32, -10.0, 220.0, -10.0, -10.0, 220.0, 220.0, 220.0];
-        assert!(d3d.sync_mesh(1, Some(&pos), Some(&uvs), Some(&idx)));
-        assert!(sw.sync_mesh(1, Some(&pos), Some(&uvs), Some(&idx)));
+        let pos = quad_pos(-10.0, -10.0, 220.0, 220.0);
+        sync_quad_pair(&mut d3d, &mut sw, 1, Some(&pos), Some(&UNIT_UVS), Some(&QUAD_IDX_CCW));
 
         let mut d3d_large = d3d.backend.create_target().unwrap();
         let mut d3d_small = d3d.backend.create_target().unwrap();
         let mut sw_small = sw.backend.create_target().unwrap();
 
         let _ = d3d.backend.ensure_target(&mut d3d_large, 190, 150, 4, 1).unwrap();
-        let build_cmds = |t_red: u32, t_blue: u32| {
-            let mut cmds = Vec::new();
-            push_leaf(&mut cmds, 1, t_red, 0, 0, 1.0, &[]);
-            cmds.push(CMD_BEGIN_GROUP);
-            cmds.push(10); // Screen
-            cmds.push(0);
-            cmds.push(0);
-            cmds.push(0.75f32.to_bits());
-            cmds.extend_from_slice(&[1.0f32.to_bits(); 3]);
-            cmds.extend_from_slice(&[0.0f32.to_bits(); 3]);
-            cmds.push(0);
-            push_leaf(&mut cmds, 1, t_blue, 0, 0, 1.0, &[]);
-            cmds.push(CMD_END_GROUP);
-            cmds
-        };
-        let cmds = build_cmds(d3d_red, d3d_blue);
+        let cmds = group_scene_cmds((1, d3d_red), (1, d3d_blue), 10, 0, 0.75, &[], 0, &[]);
         assert!(d3d.draw_canvas_scene(
             &mut d3d_large,
             1,
@@ -319,7 +201,7 @@ fn d3d11_shared_host_device_zero_copy_srv_and_msaa_composite() {
             [1.0, 0.0, 1.0, 0.0],
             &cmds,
         ));
-        let sw_cmds = build_cmds(sw_red, sw_blue);
+        let sw_cmds = group_scene_cmds((1, sw_red), (1, sw_blue), 10, 0, 0.75, &[], 0, &[]);
         assert!(sw.draw_canvas_scene(
             &mut sw_small,
             1,
@@ -333,16 +215,7 @@ fn d3d11_shared_host_device_zero_copy_srv_and_msaa_composite() {
         let mut sw_px = vec![0u8; 113 * 97 * 4];
         assert!(d3d.backend.read_target_pixels(&mut d3d_small, 113, 97, &mut d3d_px));
         assert!(sw.backend.read_target_pixels(&mut sw_small, 113, 97, &mut sw_px));
-        let off = (48 * 113 + 56) * 4;
-        for c in 0..4 {
-            let diff = (d3d_px[off + c] as i32 - sw_px[off + c] as i32).abs();
-            assert!(
-                diff <= 3,
-                "shared MSAA CompositeLayer mismatch ch {c}: d3d11={} sw={}",
-                d3d_px[off + c],
-                sw_px[off + c]
-            );
-        }
+        assert_pixels_near(&d3d_px, &sw_px, 113, &[(56, 48)], 3, "shared MSAA CompositeLayer");
 
         d3d.backend.destroy_target(d3d_large);
         d3d.backend.destroy_target(d3d_small);
@@ -359,34 +232,16 @@ fn d3d11_w3c_blends_and_inverted_mask_match_software() {
     let mut d3d = GpuEngine::new(backend);
     let mut sw = GpuEngine::new(SoftwareBackend::new());
 
-    let dst_px = [180u8, 110, 60, 210].repeat(16);
-    let src_px = [70u8, 190, 230, 180].repeat(16);
-    let mask_px = [255u8, 255, 255, 160].repeat(16);
+    let dst_px = solid_rgba(4, 4, [180, 110, 60, 210]);
+    let src_px = solid_rgba(4, 4, [70, 190, 230, 180]);
+    let mask_px = solid_rgba(4, 4, [255, 255, 255, 160]);
 
-    let d3d_dst = d3d
-        .upload_texture(Some(&dst_px), 4, 4, PIXEL_RGBA8_STRAIGHT, false, FILTER_NEAREST)
-        .unwrap();
-    let d3d_src = d3d
-        .upload_texture(Some(&src_px), 4, 4, PIXEL_RGBA8_STRAIGHT, false, FILTER_NEAREST)
-        .unwrap();
-    let d3d_mask = d3d
-        .upload_texture(Some(&mask_px), 4, 4, PIXEL_RGBA8_STRAIGHT, false, FILTER_NEAREST)
-        .unwrap();
-    let sw_dst = sw
-        .upload_texture(Some(&dst_px), 4, 4, PIXEL_RGBA8_STRAIGHT, false, FILTER_NEAREST)
-        .unwrap();
-    let sw_src = sw
-        .upload_texture(Some(&src_px), 4, 4, PIXEL_RGBA8_STRAIGHT, false, FILTER_NEAREST)
-        .unwrap();
-    let sw_mask = sw
-        .upload_texture(Some(&mask_px), 4, 4, PIXEL_RGBA8_STRAIGHT, false, FILTER_NEAREST)
-        .unwrap();
+    let (d3d_dst, sw_dst) = upload_tex_pair(&mut d3d, &mut sw, &dst_px, 4, 4, false, FILTER_NEAREST);
+    let (d3d_src, sw_src) = upload_tex_pair(&mut d3d, &mut sw, &src_px, 4, 4, false, FILTER_NEAREST);
+    let (d3d_mask, sw_mask) = upload_tex_pair(&mut d3d, &mut sw, &mask_px, 4, 4, false, FILTER_NEAREST);
 
-    let pos = [0.0f32, 0.0, 16.0, 0.0, 0.0, 16.0, 16.0, 16.0];
-    let uvs = [0.0f32, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0];
-    let idx = [0u32, 2, 1, 1, 2, 3];
-    assert!(d3d.sync_mesh(1, Some(&pos), Some(&uvs), Some(&idx)));
-    assert!(sw.sync_mesh(1, Some(&pos), Some(&uvs), Some(&idx)));
+    let pos = quad_pos(0.0, 0.0, 16.0, 16.0);
+    sync_quad_pair(&mut d3d, &mut sw, 1, Some(&pos), Some(&UNIT_UVS), Some(&QUAD_IDX_CCW));
 
     let mut d3d_tgt = d3d.backend.create_target().unwrap();
     let mut sw_tgt = sw.backend.create_target().unwrap();
@@ -414,37 +269,38 @@ fn d3d11_w3c_blends_and_inverted_mask_match_software() {
         (12, 3),
         (14, 4),
     ] {
-        let build = |td: u32, ts: u32, tm: u32| {
-            let mut cmds = Vec::new();
-            push_leaf(&mut cmds, 1, td, 0, 0, 1.0, &[]);
-            cmds.push(CMD_BEGIN_GROUP);
-            cmds.push(color_mode);
-            cmds.push(alpha_mode);
-            cmds.push(0);
-            cmds.push(0.9f32.to_bits());
-            cmds.extend_from_slice(&[1.0f32.to_bits(); 3]);
-            cmds.extend_from_slice(&[0.0f32.to_bits(); 3]);
-            cmds.push(0);
-            push_leaf(&mut cmds, 1, ts, 0, LEAF_FLAG_INVERT_MASK, 1.0, &[(1, tm)]);
-            cmds.push(CMD_END_GROUP);
-            cmds
-        };
-        let d_cmds = build(d3d_dst, d3d_src, d3d_mask);
-        let s_cmds = build(sw_dst, sw_src, sw_mask);
+        let d_cmds = group_scene_cmds(
+            (1, d3d_dst),
+            (1, d3d_src),
+            color_mode,
+            alpha_mode,
+            0.9,
+            &[],
+            LEAF_FLAG_INVERT_MASK,
+            &[(1, d3d_mask)],
+        );
+        let s_cmds = group_scene_cmds(
+            (1, sw_dst),
+            (1, sw_src),
+            color_mode,
+            alpha_mode,
+            0.9,
+            &[],
+            LEAF_FLAG_INVERT_MASK,
+            &[(1, sw_mask)],
+        );
         assert!(d3d.draw_canvas_scene(&mut d3d_tgt, 1, 16, 16, [1.0, 0.0, 1.0, 0.0], &d_cmds));
         assert!(sw.draw_canvas_scene(&mut sw_tgt, 1, 16, 16, [1.0, 0.0, 1.0, 0.0], &s_cmds));
         assert!(d3d.backend.read_target_pixels(&mut d3d_tgt, 16, 16, &mut d3d_out));
         assert!(sw.backend.read_target_pixels(&mut sw_tgt, 16, 16, &mut sw_out));
-        let off = (8 * 16 + 8) * 4;
-        for c in 0..4 {
-            let diff = (d3d_out[off + c] as i32 - sw_out[off + c] as i32).abs();
-            assert!(
-                diff <= 3,
-                "blend ({color_mode},{alpha_mode}) ch {c} mismatch: d3d11={} sw={}",
-                d3d_out[off + c],
-                sw_out[off + c]
-            );
-        }
+        assert_pixels_near(
+            &d3d_out,
+            &sw_out,
+            16,
+            &[(8, 8)],
+            3,
+            &format!("blend ({color_mode},{alpha_mode})"),
+        );
     }
 
     d3d.backend.destroy_target(d3d_tgt);
@@ -474,34 +330,18 @@ fn d3d11_direct_hw_blends_culling_dynamic_surface_and_partial_clear_match_softwa
         }
     }
 
-    let d3d_base = d3d
-        .upload_texture(Some(&base_rgba), 4, 4, PIXEL_RGBA8_STRAIGHT, false, FILTER_NEAREST)
-        .unwrap();
-    let d3d_top = d3d
-        .upload_texture(Some(&top_rgba), 4, 4, PIXEL_RGBA8_STRAIGHT, false, FILTER_NEAREST)
-        .unwrap();
+    let (d3d_base, sw_base) = upload_tex_pair(&mut d3d, &mut sw, &base_rgba, 4, 4, false, FILTER_NEAREST);
+    let (d3d_top, sw_top) = upload_tex_pair(&mut d3d, &mut sw, &top_rgba, 4, 4, false, FILTER_NEAREST);
     let d3d_surf = d3d
         .upload_texture(Some(&surf_bgra), 4, 4, PIXEL_BGRA8_PREMUL, false, FILTER_BILINEAR)
-        .unwrap();
-
-    let sw_base = sw
-        .upload_texture(Some(&base_rgba), 4, 4, PIXEL_RGBA8_STRAIGHT, false, FILTER_NEAREST)
-        .unwrap();
-    let sw_top = sw
-        .upload_texture(Some(&top_rgba), 4, 4, PIXEL_RGBA8_STRAIGHT, false, FILTER_NEAREST)
         .unwrap();
     let sw_surf = sw
         .upload_texture(Some(&surf_bgra), 4, 4, PIXEL_BGRA8_PREMUL, false, FILTER_BILINEAR)
         .unwrap();
 
-    let pos = [0.0f32, 0.0, 32.0, 0.0, 0.0, 32.0, 32.0, 32.0];
-    let uvs = [0.0f32, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0];
-    let idx_ccw = [0u32, 2, 1, 1, 2, 3];
-    let idx_cw = [0u32, 1, 2, 1, 3, 2];
-    assert!(d3d.sync_mesh(1, Some(&pos), Some(&uvs), Some(&idx_ccw)));
-    assert!(d3d.sync_mesh(2, Some(&pos), Some(&uvs), Some(&idx_cw)));
-    assert!(sw.sync_mesh(1, Some(&pos), Some(&uvs), Some(&idx_ccw)));
-    assert!(sw.sync_mesh(2, Some(&pos), Some(&uvs), Some(&idx_cw)));
+    let pos = quad_pos(0.0, 0.0, 32.0, 32.0);
+    sync_quad_pair(&mut d3d, &mut sw, 1, Some(&pos), Some(&UNIT_UVS), Some(&QUAD_IDX_CCW));
+    sync_quad_pair(&mut d3d, &mut sw, 2, Some(&pos), Some(&UNIT_UVS), Some(&QUAD_IDX_CW));
 
     let mut d3d_tgt = d3d.backend.create_target().unwrap();
     let mut sw_tgt = sw.backend.create_target().unwrap();
@@ -526,11 +366,7 @@ fn d3d11_direct_hw_blends_culling_dynamic_surface_and_partial_clear_match_softwa
     let mut sw_px = vec![0u8; 32 * 32 * 4];
     assert!(d3d.backend.read_target_pixels(&mut d3d_tgt, 32, 32, &mut d3d_px));
     assert!(sw.backend.read_target_pixels(&mut sw_tgt, 32, 32, &mut sw_px));
-    let off = (16 * 32 + 16) * 4;
-    for c in 0..4 {
-        let diff = (d3d_px[off + c] as i32 - sw_px[off + c] as i32).abs();
-        assert!(diff <= 3, "hw blend/cull ch {c} mismatch: d3d11={} sw={}", d3d_px[off + c], sw_px[off + c]);
-    }
+    assert_pixels_near(&d3d_px, &sw_px, 32, &[(16, 16)], 3, "hw blend/cull");
 
     // Direct LowOp test: DynamicSurface with homography + flip_y + partial scissor BeginPass clear
     let scratch = FrameScratch::default();
@@ -582,18 +418,9 @@ fn d3d11_direct_hw_blends_culling_dynamic_surface_and_partial_clear_match_softwa
     assert_eq!(&sw_px[center_off..center_off + 4], &[0, 0, 0, 0]);
     // Border (4, 4) and (28, 4) must still have DynamicSurface pixels matching software!
     for &(px, py) in &[(4usize, 4usize), (28, 4), (4, 28)] {
-        let p_off = (py * 32 + px) * 4;
-        assert!(d3d_px[p_off + 3] > 200, "border ({px},{py}) should not be cleared");
-        for c in 0..4 {
-            let diff = (d3d_px[p_off + c] as i32 - sw_px[p_off + c] as i32).abs();
-            assert!(
-                diff <= 4,
-                "DynamicSurface border ({px},{py}) ch {c} mismatch: d3d11={} sw={}",
-                d3d_px[p_off + c],
-                sw_px[p_off + c]
-            );
-        }
+        assert!(d3d_px[(py * 32 + px) * 4 + 3] > 200, "border ({px},{py}) should not be cleared");
     }
+    assert_pixels_near(&d3d_px, &sw_px, 32, &[(4, 4), (28, 4), (4, 28)], 4, "DynamicSurface border");
 
     d3d.backend.destroy_target(d3d_tgt);
     sw.backend.destroy_target(sw_tgt);
@@ -1125,23 +952,16 @@ fn d3d11_nested_isolated_groups_match_software() {
     let mut d3d = GpuEngine::new(backend);
     let mut sw = GpuEngine::new(SoftwareBackend::new());
 
-    let base_px = [40u8, 60, 90, 255].repeat(16);
-    let outer_px = [210u8, 80, 60, 200].repeat(16);
-    let inner_px = [60u8, 180, 220, 190].repeat(16);
+    let base_px = solid_rgba(4, 4, [40, 60, 90, 255]);
+    let outer_px = solid_rgba(4, 4, [210, 80, 60, 200]);
+    let inner_px = solid_rgba(4, 4, [60, 180, 220, 190]);
 
-    let d3d_base = d3d.upload_texture(Some(&base_px), 4, 4, PIXEL_RGBA8_STRAIGHT, false, FILTER_NEAREST).unwrap();
-    let d3d_outer = d3d.upload_texture(Some(&outer_px), 4, 4, PIXEL_RGBA8_STRAIGHT, false, FILTER_NEAREST).unwrap();
-    let d3d_inner = d3d.upload_texture(Some(&inner_px), 4, 4, PIXEL_RGBA8_STRAIGHT, false, FILTER_NEAREST).unwrap();
+    let (d3d_base, sw_base) = upload_tex_pair(&mut d3d, &mut sw, &base_px, 4, 4, false, FILTER_NEAREST);
+    let (d3d_outer, sw_outer) = upload_tex_pair(&mut d3d, &mut sw, &outer_px, 4, 4, false, FILTER_NEAREST);
+    let (d3d_inner, sw_inner) = upload_tex_pair(&mut d3d, &mut sw, &inner_px, 4, 4, false, FILTER_NEAREST);
 
-    let sw_base = sw.upload_texture(Some(&base_px), 4, 4, PIXEL_RGBA8_STRAIGHT, false, FILTER_NEAREST).unwrap();
-    let sw_outer = sw.upload_texture(Some(&outer_px), 4, 4, PIXEL_RGBA8_STRAIGHT, false, FILTER_NEAREST).unwrap();
-    let sw_inner = sw.upload_texture(Some(&inner_px), 4, 4, PIXEL_RGBA8_STRAIGHT, false, FILTER_NEAREST).unwrap();
-
-    let pos = [0.0f32, 0.0, 64.0, 0.0, 0.0, 64.0, 64.0, 64.0];
-    let uvs = [0.0f32, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0];
-    let idx = [0u32, 2, 1, 1, 2, 3];
-    assert!(d3d.sync_mesh(1, Some(&pos), Some(&uvs), Some(&idx)));
-    assert!(sw.sync_mesh(1, Some(&pos), Some(&uvs), Some(&idx)));
+    let pos = quad_pos(0.0, 0.0, 64.0, 64.0);
+    sync_quad_pair(&mut d3d, &mut sw, 1, Some(&pos), Some(&UNIT_UVS), Some(&QUAD_IDX_CCW));
 
     let mut d3d_tgt = d3d.backend.create_target().unwrap();
     let mut sw_tgt = sw.backend.create_target().unwrap();
@@ -1152,25 +972,9 @@ fn d3d11_nested_isolated_groups_match_software() {
     let build = |tb: u32, to: u32, ti: u32| {
         let mut cmds = Vec::new();
         push_leaf(&mut cmds, 1, tb, 0, 0, 1.0, &[]);
-        // Outer isolated group (Layer 0, Screen blend)
-        cmds.push(CMD_BEGIN_GROUP);
-        cmds.push(10); // Screen
-        cmds.push(0);
-        cmds.push(0);
-        cmds.push(0.9f32.to_bits());
-        cmds.extend_from_slice(&[1.0f32.to_bits(); 3]);
-        cmds.extend_from_slice(&[0.0f32.to_bits(); 3]);
-        cmds.push(0);
+        push_begin_group(&mut cmds, 10, 0, 0.9, &[]); // Screen
         push_leaf(&mut cmds, 1, to, 0, 0, 1.0, &[]);
-        // Inner isolated group (Layer 1, Overlay blend -> composites into Layer 0!)
-        cmds.push(CMD_BEGIN_GROUP);
-        cmds.push(12); // Overlay
-        cmds.push(0);
-        cmds.push(0);
-        cmds.push(0.8f32.to_bits());
-        cmds.extend_from_slice(&[1.0f32.to_bits(); 3]);
-        cmds.extend_from_slice(&[0.0f32.to_bits(); 3]);
-        cmds.push(0);
+        push_begin_group(&mut cmds, 12, 0, 0.8, &[]); // Overlay
         push_leaf(&mut cmds, 1, ti, 0, 0, 1.0, &[]);
         cmds.push(CMD_END_GROUP);
         cmds.push(CMD_END_GROUP);
@@ -1187,18 +991,7 @@ fn d3d11_nested_isolated_groups_match_software() {
     assert!(d3d.backend.read_target_pixels(&mut d3d_tgt, 64, 64, &mut d3d_px));
     assert!(sw.backend.read_target_pixels(&mut sw_tgt, 64, 64, &mut sw_px));
 
-    for &(px, py) in &[(4usize, 4usize), (32, 32), (12, 12), (22, 22)] {
-        let off = (py * 64 + px) * 4;
-        for c in 0..4 {
-            let diff = (d3d_px[off + c] as i32 - sw_px[off + c] as i32).abs();
-            assert!(
-                diff <= 4,
-                "nested group ({px},{py}) ch {c} mismatch: d3d11={} sw={}",
-                d3d_px[off + c],
-                sw_px[off + c]
-            );
-        }
-    }
+    assert_pixels_near(&d3d_px, &sw_px, 64, &[(4, 4), (32, 32), (12, 12), (22, 22)], 4, "nested group");
 
     // Verify `CompositeLayer` self-composite and Mask-destination guards do not fail or corrupt state.
     let scratch = FrameScratch::default();
@@ -1246,26 +1039,19 @@ fn d3d11_cull_front_cw_front_and_edge_cases() {
     let mut d3d = GpuEngine::new(backend);
     let mut sw = GpuEngine::new(SoftwareBackend::new());
 
-    let green = [30u8, 220, 60, 255].repeat(16);
-    let red = [230u8, 40, 40, 255].repeat(16);
-    let d3d_green = d3d.upload_texture(Some(&green), 4, 4, PIXEL_RGBA8_STRAIGHT, false, FILTER_NEAREST).unwrap();
-    let d3d_red = d3d.upload_texture(Some(&red), 4, 4, PIXEL_RGBA8_STRAIGHT, false, FILTER_NEAREST).unwrap();
-    let sw_green = sw.upload_texture(Some(&green), 4, 4, PIXEL_RGBA8_STRAIGHT, false, FILTER_NEAREST).unwrap();
-    let sw_red = sw.upload_texture(Some(&red), 4, 4, PIXEL_RGBA8_STRAIGHT, false, FILTER_NEAREST).unwrap();
+    let green = solid_rgba(4, 4, [30, 220, 60, 255]);
+    let red = solid_rgba(4, 4, [230, 40, 40, 255]);
+    let (d3d_green, sw_green) = upload_tex_pair(&mut d3d, &mut sw, &green, 4, 4, false, FILTER_NEAREST);
+    let (d3d_red, sw_red) = upload_tex_pair(&mut d3d, &mut sw, &red, 4, 4, false, FILTER_NEAREST);
 
     // `update_texture` integer overflow must return false cleanly without panicking.
     let dummy_px = [0u8; 4];
     assert!(!d3d.backend.update_texture(d3d_green, u32::MAX, 0, 1, 1, &dummy_px));
     assert!(!d3d.backend.update_texture(d3d_green, 0, u32::MAX, 1, 1, &dummy_px));
 
-    let pos = [0.0f32, 0.0, 32.0, 0.0, 0.0, 32.0, 32.0, 32.0];
-    let uvs = [0.0f32, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0];
-    let idx_ccw = [0u32, 2, 1, 1, 2, 3];
-    let idx_cw = [0u32, 1, 2, 1, 3, 2];
-    assert!(d3d.sync_mesh(1, Some(&pos), Some(&uvs), Some(&idx_ccw)));
-    assert!(d3d.sync_mesh(2, Some(&pos), Some(&uvs), Some(&idx_cw)));
-    assert!(sw.sync_mesh(1, Some(&pos), Some(&uvs), Some(&idx_ccw)));
-    assert!(sw.sync_mesh(2, Some(&pos), Some(&uvs), Some(&idx_cw)));
+    let pos = quad_pos(0.0, 0.0, 32.0, 32.0);
+    sync_quad_pair(&mut d3d, &mut sw, 1, Some(&pos), Some(&UNIT_UVS), Some(&QUAD_IDX_CCW));
+    sync_quad_pair(&mut d3d, &mut sw, 2, Some(&pos), Some(&UNIT_UVS), Some(&QUAD_IDX_CW));
 
     let mut d3d_tgt = d3d.backend.create_target().unwrap();
     let mut sw_tgt = sw.backend.create_target().unwrap();

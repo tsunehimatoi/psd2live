@@ -1,22 +1,20 @@
 //! `eye-aftershock` modifier handler adding blink bounce physics and eyelid blend shapes.
 
 use super::context::{
-    append_folder_tree, approx_eq_slice, build_rigs, check_neutral_world,
-    compute_lid_or_paired_grid, compute_lid_shapes, expected_grid_matches, fits_and_artwork, knob,
-    last_preceding, neutralized_shapes, obj_get, ok_objects, original_positions,
-    provider_matches_cap, rest_channels, scale_shapes_for_lowered_carrier, target_ids,
-    validate_scaffold_and_fitted,
+    append_folder_tree, apply_preceding_eye_options, build_rigs, check_target_inputs,
+    collect_added_parameters, compute_lid_shapes, decode_mesh, defaults_map, fitted_eye_knobs,
+    fits_and_artwork, has_preceding_cap, knob, neutralized_shapes, obj_get, ok_objects,
+    parse_eye_targets_and_config, rest_channels, scale_shapes_for_lowered_carrier,
+    validate_captured_lid_mesh, validate_scaffold_and_fitted,
 };
 use crate::eye_rig::{decode_eye_inputs_from, mesh_of, EyeOptions, FittedEyeMotion, Side};
 use crate::rig_ir::{
-    decode_object_frame, decode_object_mesh, encode_object_frame, encode_object_mesh, Deformer,
-    ObjectCache, Parameter, PhysicsGroup, PhysicsInput, PhysicsNormalization, PhysicsOutput,
-    PhysicsSegment,
+    decode_object_frame, encode_object_frame, encode_object_mesh, ObjectCache, Parameter,
+    PhysicsGroup, PhysicsInput, PhysicsNormalization, PhysicsOutput, PhysicsSegment,
 };
-use crate::space::collect_deformer_branch;
 use crate::{output_id, standard_folder_id};
 use psd2live_plugin_sdk::{Json, Request, Response};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 pub fn handle_eye_aftershock(req: &Request, cache: &ObjectCache) -> Response {
     match eye_aftershock_impl(req, cache) {
@@ -26,9 +24,8 @@ pub fn handle_eye_aftershock(req: &Request, cache: &ObjectCache) -> Response {
 }
 
 fn eye_aftershock_impl(req: &Request, cache: &ObjectCache) -> Result<Response, String> {
-    if req.header.get("version").and_then(Json::as_i64) != Some(2) {
-        return Err("Unsupported eye.aftershock version".into());
-    }
+    let (targets, config, scaffold, scaffold_id, base_id) =
+        parse_eye_targets_and_config(req, "eye.aftershock", "Missing base")?;
     let ctx = req.context_values().ok_or("Missing eye.aftershock context")?;
     if ctx.get("schema").and_then(Json::as_str) != Some("eye-aftershock/1") {
         return Err("Unsupported blink aftershock input schema".into());
@@ -46,21 +43,8 @@ fn eye_aftershock_impl(req: &Request, cache: &ObjectCache) -> Result<Response, S
         .filter_map(|v| v.as_str().map(String::from))
         .collect();
     let inputs = decode_eye_inputs_from(source_ctx, req, true)?;
-
-    let targets = target_ids(req)?;
     let target_set: HashSet<&str> = targets.iter().map(String::as_str).collect();
-    let config = req.config();
-    let scaffold = config.get("scaffold").ok_or("Missing scaffold")?;
-    let scaffold_id = scaffold.as_str().ok_or("Invalid scaffold")?;
-    let base_id = config
-        .get("base")
-        .and_then(Json::as_str)
-        .ok_or("Missing base")?;
-    for tid in inputs.targets.keys() {
-        if !target_set.contains(tid.as_str()) {
-            return Err("Target mismatch in eye.aftershock inputs".into());
-        }
-    }
+    check_target_inputs(&inputs, &target_set, "Target mismatch in eye.aftershock inputs")?;
     let upstream_json = req.context_upstream();
     let upstream = upstream_json
         .as_ref()
@@ -77,13 +61,13 @@ fn eye_aftershock_impl(req: &Request, cache: &ObjectCache) -> Result<Response, S
         "Missing fitted eye provider",
         Some("Blink aftershock v2 requires fitted eyes v1..v4"),
     )?;
-    if preceding.iter().any(|p| {
-        provider_matches_cap(
-            p,
+    if has_preceding_cap(
+        &preceding,
+        &[(
             "eye.aftershock",
             Some("psd2live.native.core/eye-aftershock"),
-        )
-    }) {
+        )],
+    ) {
         return Err("Blink aftershock v2 cannot replace an earlier aftershock on the same mesh".into());
     }
     let coupled = [
@@ -92,10 +76,7 @@ fn eye_aftershock_impl(req: &Request, cache: &ObjectCache) -> Result<Response, S
         ("brow.lid-coupling", Some("psd2live.native.core/brow-lid-coupling")),
         ("mouth.cheek-lid", None),
     ];
-    if preceding
-        .iter()
-        .any(|p| coupled.iter().any(|(c, a)| provider_matches_cap(p, c, *a)))
-    {
+    if has_preceding_cap(&preceding, &coupled) {
         return Err("Blink aftershock v2 cannot compose with preceding coupled lid bindings".into());
     }
 
@@ -103,13 +84,7 @@ fn eye_aftershock_impl(req: &Request, cache: &ObjectCache) -> Result<Response, S
     if fits.is_empty() || inputs.layers.iter().all(|l| l.tag != "EYELASH") {
         return Ok(ok_objects(Vec::new()));
     }
-    let fitted_values = fitted
-        .get("config")
-        .and_then(|c| c.get("values"))
-        .unwrap_or(&Json::Null);
-    let lower = knob(fitted_values, "lowerShare", 5.0, 0.0, 50.0)?;
-    let roundness = knob(fitted_values, "roundness", 100.0, 40.0, 160.0)?;
-    let squash = knob(fitted_values, "lashSquash", 60.0, 20.0, 100.0)?;
+    let (lower, roundness, squash) = fitted_eye_knobs(fitted)?;
     let softness = knob(config.get("values").unwrap_or(&Json::Null), "softness", 100.0, 0.0, 200.0)?;
 
     let declared: Vec<Parameter> = [(Side::LEFT, "L"), (Side::RIGHT, "R")]
@@ -138,24 +113,9 @@ fn eye_aftershock_impl(req: &Request, cache: &ObjectCache) -> Result<Response, S
     let frame_bytes = cache.get("frame")?;
     let mut frame = decode_object_frame(frame_bytes).map_err(|e| e.to_string())?;
     let live_params = frame.parameters.clone();
-    let live_defaults: HashMap<String, f32> = live_params
-        .iter()
-        .map(|p| (p.id.clone(), p.default))
-        .collect();
-    let mut added_params = Vec::new();
-    let mut added_ids = HashSet::new();
-    for p in &declared {
-        if let Some(existing) = frame.parameters.iter().find(|e| e.id == p.id) {
-            let mut cmp = existing.clone();
-            cmp.name = p.name.clone();
-            if &cmp != p {
-                return Err(format!("Incompatible blink aftershock parameter: {}", p.id));
-            }
-        } else {
-            added_params.push(p.clone());
-            added_ids.insert(p.id.clone());
-        }
-    }
+    let live_defaults = defaults_map(&live_params);
+    let (added_params, added_ids) =
+        collect_added_parameters(&frame, declared.iter().cloned(), "blink aftershock")?;
 
     let mut out_objects: Vec<(String, Vec<u8>)> = Vec::new();
     for tid in &targets {
@@ -171,43 +131,16 @@ fn eye_aftershock_impl(req: &Request, cache: &ObjectCache) -> Result<Response, S
             .get(&material.layer)
             .ok_or_else(|| format!("Missing topology for {}", material.layer))?;
         let side = Side::from_str(&layer.side)?;
-        let wide_prov = last_preceding(
-            &preceding,
-            "eye.wide",
-            Some("psd2live.native.core/eye-wide"),
-            tid,
-        );
-        let smile_prov = last_preceding(
-            &preceding,
-            "eye.smile",
-            Some("psd2live.native.core/eye-smile"),
-            tid,
-        );
-        let wide_vals = wide_prov
-            .and_then(|p| p.get("config"))
-            .and_then(|c| c.get("values"))
-            .unwrap_or(&Json::Null);
-        let smile_vals = smile_prov
-            .and_then(|p| p.get("config"))
-            .and_then(|c| c.get("values"))
-            .unwrap_or(&Json::Null);
-
         let mut opts = EyeOptions::defaults();
         opts.aftershock = true;
         opts.softness = softness;
-        opts.wide = wide_prov.is_some();
-        opts.wide_lift = knob(wide_vals, "lift", 10.0, 0.0, 80.0)?;
-        opts.smile = smile_prov.is_some();
-        opts.smile_arc = 0.12 * knob(smile_vals, "arch", 100.0, 0.0, 200.0)?;
-        opts.smile_push = knob(smile_vals, "push", 50.0, 0.0, 100.0)?;
+        apply_preceding_eye_options(&mut opts, &preceding, tid, false, false)?;
 
         let motion = FittedEyeMotion {
             rigs: build_rigs(&fits, &artwork, lower, roundness, squash, &opts),
             options: opts,
         };
-        let mut mesh = cache
-            .get(&format!("mesh:{tid}"))
-            .and_then(|b| decode_object_mesh(b).map_err(|e| e.to_string()))?;
+        let mut mesh = decode_mesh(cache, tid)?;
         let (r_ord, r_op, r_mul, r_scr) = rest_channels(&mesh, &live_params, true);
         let mut base_opts = EyeOptions::defaults();
         base_opts.aftershock = true;
@@ -225,61 +158,22 @@ fn eye_aftershock_impl(req: &Request, cache: &ObjectCache) -> Result<Response, S
         if shapes.is_empty() {
             continue;
         }
-        let branch = collect_deformer_branch(mesh.parent.as_deref(), cache)?;
-        let lowered_carrier = mesh.parent.as_deref() != material.parent.as_deref();
-        if lowered_carrier {
-            let parent_ok = branch
-                .first()
-                .is_some_and(|d| match d {
-                    Deformer::Warp { parent, .. } | Deformer::Rotation { parent, .. } => {
-                        parent.as_deref() == material.parent.as_deref()
-                    }
-                });
-            if !parent_ok {
-                return Err(format!(
-                    "Blink aftershock v2 cannot migrate a fitted lid carrier: {tid}"
-                ));
-            }
-        }
-        let geom = mesh
-            .geometry
-            .as_ref()
-            .ok_or_else(|| format!("Missing mesh geometry: {tid}"))?;
-        if !lowered_carrier {
-            let original =
-                original_positions(&raw.positions, material.parent.as_deref(), material.frame);
-            if !approx_eq_slice(&geom.positions, &original, 1e-4)
-                || geom.uvs != raw.uvs
-                || geom.indices != raw.indices
-            {
-                return Err(format!(
-                    "Blink aftershock v2 requires the captured lid topology and positions: {tid}"
-                ));
-            }
-            let expected = compute_lid_or_paired_grid(
-                lid,
-                side,
-                &layer.id,
-                &raw.positions,
-                material.frame,
-                &motion,
-            );
-            if !expected_grid_matches(&mesh.offsets, &expected) {
-                return Err(format!(
-                    "Blink aftershock v2 cannot migrate edited or lowered lid geometry: {tid}"
-                ));
-            }
-        } else if geom.positions.len() != raw.positions.len()
-            || geom.uvs != raw.uvs
-            || geom.indices != raw.indices
-        {
-            return Err(format!(
-                "Blink aftershock v2 requires the captured lid topology and positions: {tid}"
-            ));
-        }
-
-        let mapping =
-            check_neutral_world(&mesh, &branch, &live_defaults, &raw.positions, &inputs, tid)?;
+        let (lowered_carrier, mapping) = validate_captured_lid_mesh(
+            &mesh,
+            material.parent.as_deref(),
+            material.frame,
+            raw,
+            lid,
+            side,
+            &layer.id,
+            &motion,
+            cache,
+            &live_defaults,
+            &inputs,
+            tid,
+            "Blink aftershock v2",
+            true,
+        )?;
         let scaled_shapes = if !lowered_carrier {
             shapes
         } else {

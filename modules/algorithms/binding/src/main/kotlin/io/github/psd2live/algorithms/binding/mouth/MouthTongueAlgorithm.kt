@@ -1,11 +1,34 @@
 /** Adds tongue-out blend shapes and protruding companion meshes to a captured fitted mouth. */
 package io.github.psd2live.algorithms.binding
 
-import io.github.psd2live.core.modifier.*
+import io.github.psd2live.core.modifier.ModifierAlgorithmContext
+import io.github.psd2live.core.modifier.ModifierEvaluationInput
+import io.github.psd2live.core.modifier.ModifierFieldChange
+import io.github.psd2live.core.modifier.ModifierModelChanges
+import io.github.psd2live.core.modifier.ModifierObjectChanges
+import io.github.psd2live.core.modifier.ModifierObjectUpdate
+import io.github.psd2live.core.modifier.ModifierParameterGroups
+import io.github.psd2live.core.modifier.ModifierTarget
+import io.github.psd2live.core.modifier.ReadingModifierAlgorithmPlugin
+import io.github.psd2live.core.modifier.RigModifierInstance
 import io.github.psd2live.format.eval.colorAt
 import io.github.psd2live.format.eval.scalarAt
-import io.github.psd2live.format.model.*
-import kotlinx.serialization.json.*
+import io.github.psd2live.format.model.Channel
+import io.github.psd2live.format.model.ChildRef
+import io.github.psd2live.format.model.Floats
+import io.github.psd2live.format.model.Mesh
+import io.github.psd2live.format.model.MeshShape
+import io.github.psd2live.format.model.Parameter
+import io.github.psd2live.format.model.Part
+import io.github.psd2live.format.model.RenderGroup
+import io.github.psd2live.format.model.RenderMesh
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 
 /** Adds tongue-out forms to the captured fitted mouth, using original source vertices. */
 class MouthTongueAlgorithm : ReadingModifierAlgorithmPlugin {
@@ -14,19 +37,15 @@ class MouthTongueAlgorithm : ReadingModifierAlgorithmPlugin {
         val scaffold = instance.config.getValue("scaffold").jsonPrimitive.content
         val base = instance.config.getValue("base").jsonPrimitive.content
         val capture = instance.config.getValue("dependencies").jsonObject.getValue("mouth.capture").jsonPrimitive.content
-        val structure = requireNotNull(input.providers("rig.scaffold").singleOrNull {
-            it.instanceId == scaffold && it.version == 2 && it.targets.containsAll(instance.targets)
-        }) { "Mouth tongue v2 requires a shared v2 scaffold" }
-        fun compatible(capability: String, id: String) = input.providers(capability).any {
-            it.instanceId == id && it.version in 1..2 && it.targets.containsAll(instance.targets) &&
-                it.config["scaffold"] == JsonPrimitive(scaffold) &&
-                (capability != "mouth.capture" || it.config["base"] == JsonPrimitive(base))
+        val structure = input.requireScaffoldV2(scaffold, instance.targets) {
+            "Mouth tongue v2 requires a shared v2 scaffold"
         }
-        require(compatible("mouth/fitted", base) && compatible("mouth.capture", capture)) {
-            "Mouth tongue v2 requires compatible fitted mouth and capture providers"
-        }
-        val scaffoldInstance = RigModifierInstance(scaffold, structure.type, structure.version, structure.targets,
-            config = structure.config, outputAliases = structure.outputAliases, plugin = structure.plugin)
+        val scaffoldJson = JsonPrimitive(scaffold)
+        require(
+            input.hasCompatibleProvider("mouth/fitted", base, instance.targets, 1..2, scaffoldJson) &&
+                input.hasCompatibleProvider("mouth.capture", capture, instance.targets, 1..2, scaffoldJson, JsonPrimitive(base)),
+        ) { "Mouth tongue v2 requires compatible fitted mouth and capture providers" }
+        val scaffoldInstance = structure.toInstance(scaffold)
         val context = input.context
         val declared = parameter(context)
         val captured = MouthFittedInputs.decode(ModifierAlgorithmContext(context.values.getValue("source").jsonObject,
@@ -51,8 +70,6 @@ class MouthTongueAlgorithm : ReadingModifierAlgorithmPlugin {
             live.any { it.id == MouthRig.MOUTH_X && it.blend }) { "Missing fitted mouth capture axes" }
         val additions = if (existing == null) listOf(declared) else emptyList()
         val meshes = captured.layers.keys.map { requireNotNull(input.mesh(it)) }
-        val tree = input.parameterTree
-        val model = RigIR(input.canvas, live, meshes = meshes, parameterTree = tree)
         val defaults = live.associate { it.id to it.default }
         val rest: (String) -> Float = { id -> defaults[id] ?: if (id in eyeOpen) 1f else 0f }
         val activeIds = (live + additions).mapTo(hashSetOf()) { it.id }
@@ -80,24 +97,15 @@ class MouthTongueAlgorithm : ReadingModifierAlgorithmPlugin {
             val material = raw.getValue(target.canonical)
             val frame = layer.frame
             val geometry = requireNotNull(mesh.geometry)
-            val rawPositions = mouthLayerPositions(material.rigPositions, frame, target.parent, checkpoint)
             val parent = target.parent?.let { ScaffoldBinding.deformerId(scaffoldInstance, id, it) }
-            val directParent = BindingWrap.isDirectParent(mesh.parent, parent)
-            val matchesSource = directParent &&
-                geometry == MeshGeometry(Floats.wrap(rawPositions), Floats.wrap(material.atlasUvs), Ints.wrap(material.triangles))
             require(mesh.shapes.none { it.parameter == MouthRig.TONGUE_OUT } &&
                 mesh.shapes.any { it.parameter == MouthRig.MOUTH_X }) {
                 "Mouth tongue v2 requires the captured mesh without existing tongue tracks: $id"
             }
-            val points = when {
-                matchesSource -> material.rigPositions
-                directParent && geometry.uvs == Floats.wrap(material.atlasUvs) ->
-                    mouthRigPointsFromLocal(geometry.positions, frame, target.parent != null, checkpoint)
-                BindingWrap.hasAncestor(input, mesh.parent, parent) && geometry.uvs == Floats.wrap(material.atlasUvs) ->
-                    IncomingRigMesh.rigPositionsThroughCarrier(input, mesh, frame, parent, checkpoint = checkpoint)
-                else -> mouthSourcePoints(material, geometry, checkpoint)
-            }
-            val positions = if (matchesSource) rawPositions else mouthLayerPositions(points, frame, target.parent, checkpoint)
+            val resolved = resolveMouthSourceGeometry(input, mesh, geometry, material, frame, target.parent, parent, checkpoint)
+            val points = resolved.points
+            val positions = resolved.positions
+            val directParent = resolved.directParent
             val role = follows.getValue(id)
             if (mouth.fit.layered != null && role == MouthRig.Follow.TONGUE && id in tips && lowerOrder != null && mesh.opacity > 0f) {
                 // Reuse the layered-mouth companion: clipped inside at rest, with an
@@ -154,14 +162,14 @@ class MouthTongueAlgorithm : ReadingModifierAlgorithmPlugin {
         }
         val ribbonUpdates = mouthOutlineRibbonUpdates(input, live, context, mouth, setOf(MouthRig.TONGUE_OUT), rest, checkpoint)
         val (partUpdates, rootChildrenChange, renderRootChange) = placeTongueCopies(input, ownerToCopy)
-        val folder = ParameterNode.Group(ModifierParameterGroups.resolveId(instance, ModifierParameterGroups.MOUTH),
-            context.values.getValue("folder").jsonPrimitive.content, true, listOf(ParameterNode.Param(MouthRig.TONGUE_OUT)))
-        val updatedTree = BindingMerge.appendTree(model, listOf(folder), additions.mapTo(hashSetOf()) { it.id },
-            instance.outputAliases.keys.any { it.startsWith("parameter-folder:") })
+        val treeChange = appendParameterTreeGroupChange(
+            input, instance, ModifierParameterGroups.MOUTH, context.values.getValue("folder").jsonPrimitive.content,
+            listOf(MouthRig.TONGUE_OUT), additions.mapTo(hashSetOf()) { it.id },
+        )
         return ModifierModelChanges(parameters = ModifierObjectChanges(added = additions),
             parts = ModifierObjectChanges(updated = partUpdates),
             meshes = ModifierObjectChanges(added = copies, updated = updates + ribbonUpdates),
-            parameterTree = updatedTree.takeIf { it != tree }?.let { ModifierFieldChange(tree, it) },
+            parameterTree = treeChange,
             rootChildren = rootChildrenChange,
             renderRoot = renderRootChange)
     }

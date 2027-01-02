@@ -1,11 +1,30 @@
 /** Adds vowel parameters and additive vowel shape tracks to a fitted mouth binding. */
 package io.github.psd2live.algorithms.binding
 
-import io.github.psd2live.core.modifier.*
+import io.github.psd2live.core.modifier.ModifierAlgorithmContext
+import io.github.psd2live.core.modifier.ModifierEvaluationInput
+import io.github.psd2live.core.modifier.ModifierModelChanges
+import io.github.psd2live.core.modifier.ModifierObjectChanges
+import io.github.psd2live.core.modifier.ModifierObjectUpdate
+import io.github.psd2live.core.modifier.ModifierParameterGroups
+import io.github.psd2live.core.modifier.ModifierTarget
+import io.github.psd2live.core.modifier.ReadingModifierAlgorithmPlugin
+import io.github.psd2live.core.modifier.RigModifierInstance
 import io.github.psd2live.format.eval.colorAt
 import io.github.psd2live.format.eval.scalarAt
-import io.github.psd2live.format.model.*
-import kotlinx.serialization.json.*
+import io.github.psd2live.format.model.Channel
+import io.github.psd2live.format.model.Floats
+import io.github.psd2live.format.model.MeshShape
+import io.github.psd2live.format.model.Parameter
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 
 /** Adds only the vowel parameters and the fitted mouth's additive vowel tracks. */
 class MouthVowelAlgorithm : ReadingModifierAlgorithmPlugin {
@@ -13,16 +32,14 @@ class MouthVowelAlgorithm : ReadingModifierAlgorithmPlugin {
         require(instance.version == VERSION && instance.targets.all { it.kind == "mesh" })
         val scaffold = instance.config.getValue("scaffold").jsonPrimitive.content
         val base = instance.config.getValue("base").jsonPrimitive.content
-        val scaffoldProvider = requireNotNull(input.providers("rig.scaffold").singleOrNull {
-            it.instanceId == scaffold && it.version == 2 && it.targets.containsAll(instance.targets)
-        }) { "Mouth vowel v2 requires a shared v2 scaffold" }
-        require(input.providers("mouth/fitted").any {
-            it.instanceId == base && it.version in 1..2 && it.targets.containsAll(instance.targets) &&
-                it.config["scaffold"] == JsonPrimitive(scaffold)
-        }) { "Mouth vowel v2 requires a compatible fitted mouth provider" }
+        val scaffoldProvider = input.requireScaffoldV2(scaffold, instance.targets) {
+            "Mouth vowel v2 requires a shared v2 scaffold"
+        }
+        require(input.hasCompatibleProvider("mouth/fitted", base, instance.targets, 1..2, JsonPrimitive(scaffold))) {
+            "Mouth vowel v2 requires a compatible fitted mouth provider"
+        }
 
-        val structure = RigModifierInstance(scaffold, scaffoldProvider.type, scaffoldProvider.version, scaffoldProvider.targets,
-            config = scaffoldProvider.config, outputAliases = scaffoldProvider.outputAliases, plugin = scaffoldProvider.plugin)
+        val structure = scaffoldProvider.toInstance(scaffold)
         val context = input.context
         val captured = MouthFittedInputs.decode(ModifierAlgorithmContext(context.values.getValue("source").jsonObject,
             context.resources, context.upstream))
@@ -41,12 +58,8 @@ class MouthVowelAlgorithm : ReadingModifierAlgorithmPlugin {
         val live = input.parameters
         val declared = parameters(context)
         val byParameter = live.associateBy { it.id }
-        val additions = declared.filter { parameter ->
-            val existing = byParameter[parameter.id]
-            require(existing == null || existing.copy(name = parameter.name) == parameter) {
-                "Incompatible vowel parameter ${parameter.id}"
-            }
-            existing == null
+        val additions = requireCompatibleParameterAdditions(input, declared) {
+            "Incompatible vowel parameter ${it.id}"
         }
         val open = requireNotNull(input.parameter("ParamMouthOpenY"))
         require(!open.blend && open.default == 0f)
@@ -64,19 +77,10 @@ class MouthVowelAlgorithm : ReadingModifierAlgorithmPlugin {
                 "Mouth vowel v2 requires a mesh without existing vowel tracks: $id"
             }
             val frame = layer.frame
-            val rawPositions = mouthLayerPositions(material.rigPositions, frame, target.parent, checkpoint)
-            val directParent = BindingWrap.isDirectParent(mesh.parent, parent)
-            val matchesSource = directParent &&
-                geometry == MeshGeometry(Floats.wrap(rawPositions), Floats.wrap(material.atlasUvs), Ints.wrap(material.triangles))
-            val points = when {
-                matchesSource -> material.rigPositions
-                directParent && geometry.uvs == Floats.wrap(material.atlasUvs) ->
-                    mouthRigPointsFromLocal(geometry.positions, frame, target.parent != null, checkpoint)
-                BindingWrap.hasAncestor(input, mesh.parent, parent) && geometry.uvs == Floats.wrap(material.atlasUvs) ->
-                    IncomingRigMesh.rigPositionsThroughCarrier(input, mesh, frame, parent, checkpoint = checkpoint)
-                else -> mouthSourcePoints(material, geometry, checkpoint)
-            }
-            val positions = if (matchesSource) rawPositions else mouthLayerPositions(points, frame, target.parent, checkpoint)
+            val resolved = resolveMouthSourceGeometry(input, mesh, geometry, material, frame, target.parent, parent, checkpoint)
+            val points = resolved.points
+            val positions = resolved.positions
+            val matchesSource = resolved.matchesSource
             val follow = follows.getValue(id).jsonPrimitive.contentOrNull
             val role = follow?.let(MouthRig.Follow::valueOf)
             val closed = layer.tag == "MOUTH_CLOSE"
@@ -109,15 +113,13 @@ class MouthVowelAlgorithm : ReadingModifierAlgorithmPlugin {
             ModifierObjectUpdate(mesh, mesh.copy(shapes = mesh.shapes + projected))
         }
         val ribbonUpdates = mouthOutlineRibbonUpdates(input, live + additions, context, mouth, vowelIds, rest, checkpoint)
-        val tree = input.parameterTree
-        val parameterView = RigIR(input.canvas, live, parameterTree = tree)
-        val folder = ParameterNode.Group(ModifierParameterGroups.resolveId(instance, ModifierParameterGroups.MOUTH),
-            context.values.getValue("folder").jsonPrimitive.content, true, declared.map { ParameterNode.Param(it.id) })
-        val updatedTree = BindingMerge.appendTree(parameterView, listOf(folder), additions.mapTo(hashSetOf()) { it.id },
-            instance.outputAliases.keys.any { it.startsWith("parameter-folder:") })
+        val treeChange = appendParameterTreeGroupChange(
+            input, instance, ModifierParameterGroups.MOUTH, context.values.getValue("folder").jsonPrimitive.content,
+            declared.map { it.id }, additions.mapTo(hashSetOf()) { it.id },
+        )
         return ModifierModelChanges(parameters = ModifierObjectChanges(added = additions),
             meshes = ModifierObjectChanges(updated = updates + ribbonUpdates),
-            parameterTree = updatedTree.takeIf { it != tree }?.let { ModifierFieldChange(tree, it) })
+            parameterTree = treeChange)
     }
 
     companion object {

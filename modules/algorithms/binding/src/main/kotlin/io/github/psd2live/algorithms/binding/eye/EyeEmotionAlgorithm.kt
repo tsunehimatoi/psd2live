@@ -1,10 +1,25 @@
 /** Computes emotion and squint additive lid blend shapes from captured fitted eye artwork. */
 package io.github.psd2live.algorithms.binding
 
-import io.github.psd2live.core.modifier.*
+import io.github.psd2live.core.modifier.ModifierAlgorithmContext
+import io.github.psd2live.core.modifier.ModifierEvaluationInput
+import io.github.psd2live.core.modifier.ModifierModelChanges
+import io.github.psd2live.core.modifier.ModifierObjectChanges
+import io.github.psd2live.core.modifier.ModifierObjectUpdate
+import io.github.psd2live.core.modifier.ModifierParameterGroups
+import io.github.psd2live.core.modifier.ReadingModifierAlgorithmPlugin
+import io.github.psd2live.core.modifier.RigModifierInstance
 import io.github.psd2live.format.eval.meshSpaceMapping
-import io.github.psd2live.format.model.*
-import kotlinx.serialization.json.*
+import io.github.psd2live.format.model.BlendBinding
+import io.github.psd2live.format.model.Floats
+import io.github.psd2live.format.model.Mesh
+import io.github.psd2live.format.model.MeshShape
+import io.github.psd2live.format.model.MetaRigLandmarks
+import io.github.psd2live.format.model.Parameter
+import io.github.psd2live.format.model.RigIR
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 /** Computes the emotion and squint lid shapes from the captured fitted-eye artwork. */
 class EyeEmotionAlgorithm : ReadingModifierAlgorithmPlugin {
@@ -12,20 +27,12 @@ class EyeEmotionAlgorithm : ReadingModifierAlgorithmPlugin {
         require(instance.version == VERSION && instance.targets.all { it.kind == "mesh" })
         val captured = EyeSmileInputs.decode(input.context, checkpoint)
         val source = captured.measurements
-        val scaffold = instance.config.getValue("scaffold")
-        val targets = instance.targets.toSet()
-        require(source.targets.keys.all { ModifierTarget("mesh", it) in targets })
-        require(input.providers("rig.scaffold").any {
-            it.instanceId == scaffold.jsonPrimitive.content && it.version == 2 && it.targets.containsAll(targets)
-        }) { "Eye emotion v2 requires a version 2 source scaffold" }
-        val fitted = requireNotNull(input.providers("eye/fitted").singleOrNull {
-            it.instanceId == instance.config.getValue("base").jsonPrimitive.content && it.targets.containsAll(targets)
-        }) { "Missing fitted eye provider" }
-        require(fitted.version in 1..4) { "Eye emotion v2 requires fitted eyes v1..v4" }
-        val preceding = input.upstream.filter { it.config["scaffold"] == scaffold && it.targets.any(targets::contains) }
-        require(preceding.none { it.capability == TYPE }) {
-            "Eye emotion v2 cannot replace an earlier emotion on the same mesh"
-        }
+        val scope = resolveEyeModifierScope(
+            input, instance, source.targets.keys, TYPE, "Eye emotion v2",
+            "Eye emotion v2 cannot replace an earlier emotion on the same mesh",
+        )
+        val fitted = scope.fitted
+        val preceding = scope.preceding
         val hasPrecedingCoupled = preceding.any { it.capability in coupled }
 
         val landmarks = BindingLandmarks.of(input)
@@ -38,56 +45,30 @@ class EyeEmotionAlgorithm : ReadingModifierAlgorithmPlugin {
         val artwork = EyeArtworkFitting.fit(captured.art, source.artworkStamps, fits, source.corrections) { x, y ->
             alignment?.point(x, y) ?: (x to y)
         }
-        val motions = HashMap<EyeOptions, FittedEyeMotion>()
-        fun motion(options: EyeOptions) = motions.getOrPut(options) {
-            FittedEyeMotion(fits.mapValues { (side, fit) ->
-                EyeRig(fit.copy(artwork = artwork[side]), knob(values, "lowerShare", 5f, 0f..50f),
-                    knob(values, "roundness", 100f, 40f..160f), knob(values, "lashSquash", 60f, 20f..100f),
-                    options.smileArc, options.smilePush, options.wideLift)
-            }, options)
-        }
+        val motion = eyeMotionFactory(values, fits, artwork)
 
         val declared = parameters(source.parameterNames, fits.keys)
         val live = input.parameters
         val updates = instance.targets.mapNotNull { target ->
             checkpoint()
-            val material = source.targets[target.id] ?: return@mapNotNull null
-            val layer = captured.art.layerForTarget(target.id)
-            val lid = EyeModules.meshOf(layer.tag, layer.role) ?: return@mapNotNull null
-            val frame = material.frame.let { Bounds(it.left, it.top, it.right, it.bottom) }
-            val side = Side.valueOf(layer.side)
-            val mesh = requireNotNull(input.mesh(target.id)) { "Missing fitted lid: ${target.id}" }
-            val branch = input.parentsOfMesh(target.id)
-            val loweredCarrier = mesh.parent != material.parent
-            require(!loweredCarrier || (mesh.parent != null && (material.parent == null || branch.any { it.id == material.parent }))) {
-                "Eye emotion v2 cannot migrate a fitted lid carrier: ${target.id}"
-            }
-            val rigPositions = IncomingRigMesh.rigPositionsThroughCarrier(input, mesh, frame, material.parent, branch, checkpoint)
-            val wide = preceding.lastOrNull { it.capability == "eye.wide" && target in it.targets }
-            val smile = preceding.lastOrNull { it.capability == "eye.smile" && target in it.targets }
-            val wideValues = wide?.config?.get("values")?.jsonObject.orEmpty()
-            val smileValues = smile?.config?.get("values")?.jsonObject.orEmpty()
+            val lidTarget = resolveEyeLidTarget(input, captured, target, "Eye emotion v2", checkpoint)
+                ?: return@mapNotNull null
+            val (material, layer, lid, frame, side, mesh, branch, loweredCarrier, rigPositions) = lidTarget
             val aftershock = preceding.lastOrNull { it.capability == "eye.aftershock" && target in it.targets }
             val aftershockValues = aftershock?.config?.get("values")?.jsonObject.orEmpty()
-            val lidOptions = options.copy(
-                aftershock = aftershock != null, softness = knob(aftershockValues, "softness", 100f, 0f..200f),
-                wide = wide != null, wideLift = knob(wideValues, "lift", 10f, 0f..80f),
-                smile = smile != null, smileArc = .12f * knob(smileValues, "arch", 100f, 0f..200f),
-                smilePush = knob(smileValues, "push", 50f, 0f..100f),
+            val lidOptions = applyPrecedingEyeOptions(
+                options.copy(aftershock = aftershock != null, softness = knob(aftershockValues, "softness", 100f, 0f..200f)),
+                preceding, target,
             )
             val motion = motion(lidOptions)
             fun shapes(options: EyeOptions): List<BlendBinding<MeshShape>> =
                 EyeModifierSupport.lidShapes(side, lid, layer.id, rigPositions, frame, motion, options)
             val bindings = shapes(lidOptions)
             if (bindings.isEmpty()) return@mapNotNull null
-            if (!loweredCarrier) {
-                val expected = if (side == Side.NONE) EyeModules.pairedLidGrid(lid, layer.id, rigPositions, frame, motion)
-                else EyeModules.lidGrid(lid, side, rigPositions, frame, motion.rigs.getValue(side), motion.options, layer.id)
-                require(mesh.offsets == expected || (expected != null &&
-                    expected.axes.all { axis -> mesh.offsets?.axes?.any { it.parameter == axis.parameter } == true })) {
-                    "Eye emotion v2 cannot migrate edited or lowered lid geometry: ${target.id}"
-                }
-            }
+            if (!loweredCarrier) requireEyeLidGridUnchanged(
+                mesh, side, lid, layer.id, rigPositions, frame, motion,
+                "Eye emotion v2 cannot migrate edited or lowered lid geometry: ${target.id}",
+            )
             val previous = neutralized(shapes(lidOptions.copy(emotion = false)), mesh, live)
             if (!loweredCarrier && !hasPrecedingCoupled && previous == mesh.shapes) {
                 mesh to neutralized(bindings, mesh, live)
@@ -107,26 +88,19 @@ class EyeEmotionAlgorithm : ReadingModifierAlgorithmPlugin {
             }
         }
 
-        val additions = declared.filter { parameter ->
-            val existing = input.parameter(parameter.id)
-            require(existing == null || existing.copy(name = parameter.name) == parameter) {
-                "Incompatible eye emotion parameter: ${parameter.id}"
-            }
-            existing == null
+        val additions = requireCompatibleParameterAdditions(input, declared) {
+            "Incompatible eye emotion parameter: ${it.id}"
         }
         val meshes = updates.map { (mesh, shapes) ->
             ModifierObjectUpdate(mesh, mesh.copy(shapes = shapes))
         }
-        val tree = input.parameterTree
-        val folder = ParameterNode.Group(ModifierParameterGroups.resolveId(instance, ModifierParameterGroups.EYES),
-            source.folderName, true, (eyeParameterIds + declared.map { it.id }).map {
-                ParameterNode.Param(it)
-            })
-        val updatedTree = BindingMerge.appendTree(RigIR(input.canvas, live, parameterTree = tree), listOf(folder), additions.mapTo(hashSetOf()) { it.id },
-            instance.outputAliases.keys.any { it.startsWith("parameter-folder:") })
+        val treeChange = appendParameterTreeGroupChange(
+            input, instance, ModifierParameterGroups.EYES, source.folderName,
+            eyeParameterIds + declared.map { it.id }, additions.mapTo(hashSetOf()) { it.id },
+        )
         return ModifierModelChanges(parameters = ModifierObjectChanges(added = additions),
             meshes = ModifierObjectChanges(updated = meshes),
-            parameterTree = updatedTree.takeIf { it != tree }?.let { ModifierFieldChange(tree, it) })
+            parameterTree = treeChange)
     }
 
     private fun neutralized(shapes: List<BlendBinding<MeshShape>>, mesh: Mesh,

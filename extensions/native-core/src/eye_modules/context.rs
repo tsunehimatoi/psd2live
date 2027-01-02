@@ -6,11 +6,12 @@ use crate::eye_rig::{
     EyeOptions, EyeRig, FittedEyeMotion, Side,
 };
 use crate::rig_ir::{
-    objects_response, BlendBinding, ChannelValue, Deformer, GroupLabel, KeyCell, KeyGrid, Mesh,
-    MeshShape, ObjectCache, Parameter, ParameterNode, Rgb, RigIR, CHANNEL_DRAW_ORDER,
-    CHANNEL_MULTIPLY_COLOR, CHANNEL_OPACITY, CHANNEL_SCREEN_COLOR,
+    decode_object_mesh, objects_response, BlendBinding, ChannelValue, Deformer, GroupLabel,
+    KeyCell, KeyGrid, Mesh, MeshShape, ObjectCache, Parameter, ParameterNode, Rgb, RigIR,
+    CHANNEL_DRAW_ORDER, CHANNEL_MULTIPLY_COLOR, CHANNEL_OPACITY, CHANNEL_SCREEN_COLOR,
 };
 use crate::space::{collect_deformer_branch, geometry_residual, DrawableSpaceMapping};
+use crate::output_id;
 use psd2live_plugin_sdk::{Json, Request, Response};
 use std::collections::{HashMap, HashSet};
 
@@ -22,15 +23,252 @@ pub(super) fn obj_get<'a>(entries: &'a [(String, Json)], key: &str) -> Option<&'
     entries.iter().find(|(k, _)| k == key).map(|(_, v)| v)
 }
 
+pub(super) fn defaults_map(parameters: &[Parameter]) -> HashMap<String, f32> {
+    parameters
+        .iter()
+        .map(|p| (p.id.clone(), p.default))
+        .collect()
+}
+
+pub(super) fn decode_mesh(cache: &ObjectCache, tid: &str) -> Result<Mesh, String> {
+    cache
+        .get(&format!("mesh:{tid}"))
+        .and_then(|b| decode_object_mesh(b).map_err(|e| e.to_string()))
+}
+
+pub(super) fn provider_values<'a>(prov: Option<&'a Json>) -> &'a Json {
+    prov.and_then(|p| p.get("config"))
+        .and_then(|c| c.get("values"))
+        .unwrap_or(&Json::Null)
+}
+
+pub(super) fn has_preceding_cap(preceding: &[&Json], caps: &[(&str, Option<&str>)]) -> bool {
+    preceding
+        .iter()
+        .any(|p| caps.iter().any(|(c, a)| provider_matches_cap(p, c, *a)))
+}
+
+pub(super) fn parse_eye_targets_and_config<'a>(
+    req: &'a Request,
+    cap: &str,
+    base_err: &str,
+) -> Result<(Vec<String>, &'a Json, &'a Json, &'a str, &'a str), String> {
+    if req.header.get("version").and_then(Json::as_i64) != Some(2) {
+        return Err(format!("Unsupported {cap} version"));
+    }
+    let targets = target_ids(req)?;
+    let config = req.config();
+    let scaffold = config.get("scaffold").ok_or("Missing scaffold")?;
+    let scaffold_id = scaffold.as_str().ok_or("Invalid scaffold")?;
+    let base_id = config.get("base").and_then(Json::as_str).ok_or(base_err)?;
+    Ok((targets, config, scaffold, scaffold_id, base_id))
+}
+
+pub(super) fn check_target_inputs(
+    inputs: &DecodedEyeInputs,
+    target_set: &HashSet<&str>,
+    err: &str,
+) -> Result<(), String> {
+    if inputs
+        .targets
+        .keys()
+        .any(|tid| !target_set.contains(tid.as_str()))
+    {
+        return Err(err.into());
+    }
+    Ok(())
+}
+
+pub(super) fn fitted_eye_knobs(fitted: &Json) -> Result<(f32, f32, f32), String> {
+    let vals = provider_values(Some(fitted));
+    Ok((
+        knob(vals, "lowerShare", 5.0, 0.0, 50.0)?,
+        knob(vals, "roundness", 100.0, 40.0, 160.0)?,
+        knob(vals, "lashSquash", 60.0, 20.0, 100.0)?,
+    ))
+}
+
+pub(super) fn apply_preceding_eye_options(
+    opts: &mut EyeOptions,
+    preceding: &[&Json],
+    tid: &str,
+    include_emotion: bool,
+    include_aftershock: bool,
+) -> Result<(), String> {
+    let wide_prov = last_preceding(
+        preceding,
+        "eye.wide",
+        Some("psd2live.native.core/eye-wide"),
+        tid,
+    );
+    let smile_prov = last_preceding(
+        preceding,
+        "eye.smile",
+        Some("psd2live.native.core/eye-smile"),
+        tid,
+    );
+    opts.wide = wide_prov.is_some();
+    opts.wide_lift = knob(provider_values(wide_prov), "lift", 10.0, 0.0, 80.0)?;
+    opts.smile = smile_prov.is_some();
+    let smile_vals = provider_values(smile_prov);
+    opts.smile_arc = 0.12 * knob(smile_vals, "arch", 100.0, 0.0, 200.0)?;
+    opts.smile_push = knob(smile_vals, "push", 50.0, 0.0, 100.0)?;
+    if include_emotion {
+        let emo_prov = last_preceding(
+            preceding,
+            "eye.emotion",
+            Some("psd2live.native.core/eye-emotion"),
+            tid,
+        );
+        opts.emotion = emo_prov.is_some();
+        opts.emotion_strength = knob(provider_values(emo_prov), "strength", 100.0, 0.0, 200.0)?;
+    }
+    if include_aftershock {
+        let after_prov = last_preceding(
+            preceding,
+            "eye.aftershock",
+            Some("psd2live.native.core/eye-aftershock"),
+            tid,
+        );
+        opts.aftershock = after_prov.is_some();
+        opts.softness = knob(provider_values(after_prov), "softness", 100.0, 0.0, 200.0)?;
+    }
+    Ok(())
+}
+
+pub(super) fn collect_added_parameters(
+    frame: &RigIR,
+    declared: impl IntoIterator<Item = Parameter>,
+    label: &str,
+) -> Result<(Vec<Parameter>, HashSet<String>), String> {
+    let mut added_params = Vec::new();
+    let mut added_ids = HashSet::new();
+    for p in declared {
+        if let Some(existing) = frame.parameters.iter().find(|e| e.id == p.id) {
+            let mut cmp = existing.clone();
+            cmp.name = p.name.clone();
+            if cmp != p {
+                return Err(format!("Incompatible {label} parameter: {}", p.id));
+            }
+        } else {
+            added_ids.insert(p.id.clone());
+            added_params.push(p);
+        }
+    }
+    Ok((added_params, added_ids))
+}
+
+pub(super) fn deformer_id(d: &Deformer) -> &str {
+    match d {
+        Deformer::Warp { id, .. } | Deformer::Rotation { id, .. } => id.as_str(),
+    }
+}
+
+pub(super) fn remap_added_carriers(
+    req: &Request,
+    added: &[Deformer],
+) -> (HashMap<String, String>, Vec<Deformer>) {
+    let mut remap: HashMap<String, String> = HashMap::with_capacity(added.len());
+    for c in added {
+        let orig_id = deformer_id(c);
+        remap.insert(
+            orig_id.to_string(),
+            output_id(req, &format!("shared/deformer:{orig_id}")),
+        );
+    }
+    let remapped = added
+        .iter()
+        .map(|c| {
+            let mut r = c.clone();
+            match &mut r {
+                Deformer::Warp { id, parent, .. } | Deformer::Rotation { id, parent, .. } => {
+                    *id = remap[id.as_str()].clone();
+                    if let Some(p) = parent {
+                        if let Some(np) = remap.get(p.as_str()) {
+                            *p = np.clone();
+                        }
+                    }
+                }
+            }
+            r
+        })
+        .collect();
+    (remap, remapped)
+}
+
+pub(super) fn validate_captured_lid_mesh(
+    mesh: &Mesh,
+    material_parent: Option<&str>,
+    material_frame: Bounds,
+    raw: &crate::rig_ir::MeshGeometry,
+    lid: crate::eye_rig::EyeMesh,
+    side: Side,
+    layer_id: &str,
+    motion: &FittedEyeMotion,
+    cache: &ObjectCache,
+    live_defaults: &HashMap<String, f32>,
+    inputs: &DecodedEyeInputs,
+    tid: &str,
+    label: &str,
+    allow_lowered_carrier: bool,
+) -> Result<(bool, DrawableSpaceMapping), String> {
+    let branch = collect_deformer_branch(mesh.parent.as_deref(), cache)?;
+    let lowered_carrier = mesh.parent.as_deref() != material_parent;
+    if lowered_carrier
+        && (!allow_lowered_carrier
+            || !branch.first().is_some_and(|d| match d {
+                Deformer::Warp { parent, .. } | Deformer::Rotation { parent, .. } => {
+                    parent.as_deref() == material_parent
+                }
+            }))
+    {
+        return Err(format!("{label} cannot migrate a fitted lid carrier: {tid}"));
+    }
+    let geom = mesh
+        .geometry
+        .as_ref()
+        .ok_or_else(|| format!("Missing mesh geometry: {tid}"))?;
+    if !lowered_carrier {
+        let original = original_positions(&raw.positions, material_parent, material_frame);
+        if !approx_eq_slice(&geom.positions, &original, 1e-4)
+            || geom.uvs != raw.uvs
+            || geom.indices != raw.indices
+        {
+            return Err(format!(
+                "{label} requires the captured lid topology and positions: {tid}"
+            ));
+        }
+        let expected = compute_lid_or_paired_grid(
+            lid,
+            side,
+            layer_id,
+            &raw.positions,
+            material_frame,
+            motion,
+        );
+        if !expected_grid_matches(&mesh.offsets, &expected) {
+            return Err(format!(
+                "{label} cannot migrate edited or lowered lid geometry: {tid}"
+            ));
+        }
+    } else if geom.positions.len() != raw.positions.len()
+        || geom.uvs != raw.uvs
+        || geom.indices != raw.indices
+    {
+        return Err(format!(
+            "{label} requires the captured lid topology and positions: {tid}"
+        ));
+    }
+    let mapping = check_neutral_world(mesh, &branch, live_defaults, &raw.positions, inputs, tid)?;
+    Ok((lowered_carrier, mapping))
+}
+
 pub(super) fn rest_channels(
     mesh: &Mesh,
     parameters: &[Parameter],
     open_rest_is_one: bool,
 ) -> (f32, f32, Rgb, Rgb) {
-    let defaults: HashMap<String, f32> = parameters
-        .iter()
-        .map(|p| (p.id.clone(), p.default))
-        .collect();
+    let defaults = defaults_map(parameters);
     let order = crate::rig_ir::eval_scalar_channel(
         &mesh.channels,
         CHANNEL_DRAW_ORDER,
@@ -326,103 +564,29 @@ pub(super) fn neutralized_shapes(
     parameters: &[Parameter],
     open_rest_is_one: bool,
 ) -> Vec<BlendBinding<MeshShape>> {
-    let mut defaults: HashMap<String, f32> = parameters
-        .iter()
-        .map(|p| (p.id.clone(), p.default))
-        .collect();
-    let order = crate::rig_ir::eval_scalar_channel(
-        &mesh.channels,
-        CHANNEL_DRAW_ORDER,
-        mesh.draw_order,
-        &defaults,
-    );
-    if open_rest_is_one {
-        let rest: HashMap<String, f32> = [
-            ("ParamEyeLOpen".to_string(), 1.0),
-            ("ParamEyeROpen".to_string(), 1.0),
-        ]
+    let (order, opacity, multiply, screen) = rest_channels(mesh, parameters, open_rest_is_one);
+    shapes
         .into_iter()
-        .collect();
-        let opacity =
-            crate::rig_ir::eval_scalar_channel(&mesh.channels, CHANNEL_OPACITY, mesh.opacity, &rest);
-        let multiply = crate::rig_ir::eval_color_channel(
-            &mesh.channels,
-            CHANNEL_MULTIPLY_COLOR,
-            &mesh.multiply,
-            &rest,
-        );
-        let screen = crate::rig_ir::eval_color_channel(
-            &mesh.channels,
-            CHANNEL_SCREEN_COLOR,
-            &mesh.screen,
-            &rest,
-        );
-        shapes
-            .into_iter()
-            .map(|b| BlendBinding {
-                parameter: b.parameter,
-                keys: b.keys,
-                neutral_index: b.neutral_index,
-                limits: b.limits,
-                shapes: b
-                    .shapes
-                    .into_iter()
-                    .map(|f| {
-                        f.map(|s| MeshShape {
-                            deltas: s.deltas,
-                            draw_order: order,
-                            opacity,
-                            multiply: multiply.clone(),
-                            screen: screen.clone(),
-                        })
+        .map(|b| BlendBinding {
+            parameter: b.parameter,
+            keys: b.keys,
+            neutral_index: b.neutral_index,
+            limits: b.limits,
+            shapes: b
+                .shapes
+                .into_iter()
+                .map(|f| {
+                    f.map(|s| MeshShape {
+                        deltas: s.deltas,
+                        draw_order: order,
+                        opacity,
+                        multiply: multiply.clone(),
+                        screen: screen.clone(),
                     })
-                    .collect(),
-            })
-            .collect()
-    } else {
-        let opacity = crate::rig_ir::eval_scalar_channel(
-            &mesh.channels,
-            CHANNEL_OPACITY,
-            mesh.opacity,
-            &defaults,
-        );
-        let multiply = crate::rig_ir::eval_color_channel(
-            &mesh.channels,
-            CHANNEL_MULTIPLY_COLOR,
-            &mesh.multiply,
-            &defaults,
-        );
-        let screen = crate::rig_ir::eval_color_channel(
-            &mesh.channels,
-            CHANNEL_SCREEN_COLOR,
-            &mesh.screen,
-            &defaults,
-        );
-        // keep defaults mutable-free warning quiet
-        let _ = &mut defaults;
-        shapes
-            .into_iter()
-            .map(|b| BlendBinding {
-                parameter: b.parameter,
-                keys: b.keys,
-                neutral_index: b.neutral_index,
-                limits: b.limits,
-                shapes: b
-                    .shapes
-                    .into_iter()
-                    .map(|f| {
-                        f.map(|s| MeshShape {
-                            deltas: s.deltas,
-                            draw_order: order,
-                            opacity,
-                            multiply: multiply.clone(),
-                            screen: screen.clone(),
-                        })
-                    })
-                    .collect(),
-            })
-            .collect()
-    }
+                })
+                .collect(),
+        })
+        .collect()
 }
 
 pub(super) fn shapes_match(a: &[BlendBinding<MeshShape>], b: &[BlendBinding<MeshShape>]) -> bool {

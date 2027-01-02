@@ -1,17 +1,37 @@
 /** Computes blink aftershock lid shapes and physics pendulums from fitted eye artwork. */
 package io.github.psd2live.algorithms.binding
 
-import io.github.psd2live.algorithms.physics.PhysicsGroups
 import io.github.psd2live.algorithms.physics.PhysicsInput
 import io.github.psd2live.algorithms.physics.PhysicsNormalization
 import io.github.psd2live.algorithms.physics.PhysicsOutput
 import io.github.psd2live.algorithms.physics.PhysicsSegment
 import io.github.psd2live.algorithms.physics.PhysicsSourceType
 import io.github.psd2live.algorithms.physics.RigPhysicsEdit
-import io.github.psd2live.core.modifier.*
+import io.github.psd2live.core.modifier.ModifierAlgorithmContext
+import io.github.psd2live.core.modifier.ModifierEvaluationInput
+import io.github.psd2live.core.modifier.ModifierModelChanges
+import io.github.psd2live.core.modifier.ModifierObjectChanges
+import io.github.psd2live.core.modifier.ModifierObjectUpdate
+import io.github.psd2live.core.modifier.ModifierParameterGroups
+import io.github.psd2live.core.modifier.ReadingModifierAlgorithmPlugin
+import io.github.psd2live.core.modifier.RigModifierInstance
 import io.github.psd2live.format.eval.meshSpaceMapping
-import io.github.psd2live.format.model.*
-import kotlinx.serialization.json.*
+import io.github.psd2live.format.model.BlendBinding
+import io.github.psd2live.format.model.Floats
+import io.github.psd2live.format.model.Mesh
+import io.github.psd2live.format.model.MeshShape
+import io.github.psd2live.format.model.MetaRigLandmarks
+import io.github.psd2live.format.model.Parameter
+import io.github.psd2live.format.model.PhysicsGroup
+import io.github.psd2live.format.model.RigIR
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 
 /** Computes the blink spring's lid shapes and pendulums from the captured fitted-eye artwork. */
 class EyeAftershockAlgorithm : ReadingModifierAlgorithmPlugin {
@@ -19,20 +39,12 @@ class EyeAftershockAlgorithm : ReadingModifierAlgorithmPlugin {
         require(instance.version == VERSION && instance.targets.all { it.kind == "mesh" })
         val captured = EyeSmileInputs.decode(sourceContext(input.context), checkpoint)
         val source = captured.measurements
-        val scaffold = instance.config.getValue("scaffold")
-        val targets = instance.targets.toSet()
-        require(source.targets.keys.all { ModifierTarget("mesh", it) in targets })
-        require(input.providers("rig.scaffold").any {
-            it.instanceId == scaffold.jsonPrimitive.content && it.version == 2 && it.targets.containsAll(targets)
-        }) { "Blink aftershock v2 requires a version 2 source scaffold" }
-        val fitted = requireNotNull(input.providers("eye/fitted").singleOrNull {
-            it.instanceId == instance.config.getValue("base").jsonPrimitive.content && it.targets.containsAll(targets)
-        }) { "Missing fitted eye provider" }
-        require(fitted.version in 1..4) { "Blink aftershock v2 requires fitted eyes v1..v4" }
-        val preceding = input.upstream.filter { it.config["scaffold"] == scaffold && it.targets.any(targets::contains) }
-        require(preceding.none { it.capability == TYPE }) {
-            "Blink aftershock v2 cannot replace an earlier aftershock on the same mesh"
-        }
+        val scope = resolveEyeModifierScope(
+            input, instance, source.targets.keys, TYPE, "Blink aftershock v2",
+            "Blink aftershock v2 cannot replace an earlier aftershock on the same mesh",
+        )
+        val fitted = scope.fitted
+        val preceding = scope.preceding
 
         val landmarks = BindingLandmarks.of(input)
         val alignment = BindingLandmarks.resolveAlignment(source.alignment, landmarks)
@@ -44,60 +56,26 @@ class EyeAftershockAlgorithm : ReadingModifierAlgorithmPlugin {
         val artwork = EyeArtworkFitting.fit(captured.art, source.artworkStamps, fits, source.corrections) { x, y ->
             alignment?.point(x, y) ?: (x to y)
         }
-        val motions = HashMap<EyeOptions, FittedEyeMotion>()
-        fun motion(options: EyeOptions) = motions.getOrPut(options) {
-            FittedEyeMotion(fits.mapValues { (side, fit) ->
-                EyeRig(fit.copy(artwork = artwork[side]), knob(values, "lowerShare", 5f, 0f..50f),
-                    knob(values, "roundness", 100f, 40f..160f), knob(values, "lashSquash", 60f, 20f..100f),
-                    options.smileArc, options.smilePush, options.wideLift)
-            }, options)
-        }
+        val motion = eyeMotionFactory(values, fits, artwork)
 
         val declared = parameters(source, fits.keys)
         val live = input.parameters
-        val additions = declared.filter { parameter ->
-            val existing = input.parameter(parameter.id)
-            require(existing == null || existing.copy(name = parameter.name) == parameter) {
-                "Incompatible blink aftershock parameter: ${parameter.id}"
-            }
-            existing == null
+        val additions = requireCompatibleParameterAdditions(input, declared) {
+            "Incompatible blink aftershock parameter: ${it.id}"
         }
         val updates = instance.targets.mapNotNull { target ->
             checkpoint()
-            val material = source.targets[target.id] ?: return@mapNotNull null
-            val layer = captured.art.layerForTarget(target.id)
-            val lid = EyeModules.meshOf(layer.tag, layer.role) ?: return@mapNotNull null
-            val frame = material.frame.let { Bounds(it.left, it.top, it.right, it.bottom) }
-            val side = Side.valueOf(layer.side)
-            val mesh = requireNotNull(input.mesh(target.id)) { "Missing fitted lid: ${target.id}" }
+            val lidTarget = resolveEyeLidTarget(input, captured, target, "Blink aftershock v2", checkpoint)
+                ?: return@mapNotNull null
+            val (material, layer, lid, frame, side, mesh, branch, loweredCarrier, rigPositions) = lidTarget
             requireNotNull(mesh.geometry)
-            val branch = input.parentsOfMesh(target.id)
-            val loweredCarrier = mesh.parent != material.parent
-            require(!loweredCarrier || (mesh.parent != null && (material.parent == null || branch.any { it.id == material.parent }))) {
-                "Blink aftershock v2 cannot migrate a fitted lid carrier: ${target.id}"
-            }
-            val rigPositions = IncomingRigMesh.rigPositionsThroughCarrier(
-                input, mesh, frame, material.parent, branch, checkpoint,
-            )
-            val wide = preceding.lastOrNull { it.capability == "eye.wide" && target in it.targets }
-            val smile = preceding.lastOrNull { it.capability == "eye.smile" && target in it.targets }
-            val wideValues = wide?.config?.get("values")?.jsonObject.orEmpty()
-            val smileValues = smile?.config?.get("values")?.jsonObject.orEmpty()
-            val motion = motion(options.copy(
-                wide = wide != null, wideLift = knob(wideValues, "lift", 10f, 0f..80f),
-                smile = smile != null, smileArc = .12f * knob(smileValues, "arch", 100f, 0f..200f),
-                smilePush = knob(smileValues, "push", 50f, 0f..100f),
-            ))
+            val motion = motion(applyPrecedingEyeOptions(options, preceding, target))
             val shapes = EyeModifierSupport.lidShapes(side, lid, layer.id, rigPositions, frame, motion, options)
             if (shapes.isEmpty()) return@mapNotNull null
-            if (!loweredCarrier) {
-                val expected = if (side == Side.NONE) EyeModules.pairedLidGrid(lid, layer.id, rigPositions, frame, motion)
-                else EyeModules.lidGrid(lid, side, rigPositions, frame, motion.rigs.getValue(side), motion.options, layer.id)
-                require(mesh.offsets == expected || (expected != null &&
-                    expected.axes.all { axis -> mesh.offsets?.axes?.any { it.parameter == axis.parameter } == true })) {
-                    "Blink aftershock v2 cannot migrate edited or lowered lid geometry: ${target.id}"
-                }
-            }
+            if (!loweredCarrier) requireEyeLidGridUnchanged(
+                mesh, side, lid, layer.id, rigPositions, frame, motion,
+                "Blink aftershock v2 cannot migrate edited or lowered lid geometry: ${target.id}",
+            )
             val model = RigIR(input.canvas, live, deformers = branch, meshes = listOf(mesh))
             val mapping = requireNotNull(meshSpaceMapping(model, emptyMap(), mesh.id))
             val scaledShapes = if (!loweredCarrier) shapes
@@ -106,16 +84,14 @@ class EyeAftershockAlgorithm : ReadingModifierAlgorithmPlugin {
             ModifierObjectUpdate(mesh, mesh.copy(shapes = mesh.shapes + generated))
         }
 
-        val tree = input.parameterTree
-        val folder = ParameterNode.Group(ModifierParameterGroups.resolveId(instance, ModifierParameterGroups.PHYSICS),
-            input.context.values.getValue("folder").jsonPrimitive.content, true,
-            declared.map { ParameterNode.Param(it.id) })
-        val updatedTree = BindingMerge.appendTree(RigIR(input.canvas, live, parameterTree = tree), listOf(folder), additions.mapTo(hashSetOf()) { it.id },
-            instance.outputAliases.keys.any { it.startsWith("parameter-folder:") })
+        val treeChange = appendParameterTreeGroupChange(
+            input, instance, ModifierParameterGroups.PHYSICS, input.context.values.getValue("folder").jsonPrimitive.content,
+            declared.map { it.id }, additions.mapTo(hashSetOf()) { it.id },
+        )
         val physics = physicsChanges(input, instance, (live + additions).mapTo(hashSetOf()) { it.id })
         return ModifierModelChanges(parameters = ModifierObjectChanges(added = additions),
             meshes = ModifierObjectChanges(updated = updates), physicsGroups = physics,
-            parameterTree = updatedTree.takeIf { it != tree }?.let { ModifierFieldChange(tree, it) })
+            parameterTree = treeChange)
     }
 
     private fun neutralized(shapes: List<BlendBinding<MeshShape>>, mesh: Mesh,
@@ -124,32 +100,14 @@ class EyeAftershockAlgorithm : ReadingModifierAlgorithmPlugin {
 
     private fun physicsChanges(input: ModifierEvaluationInput, instance: RigModifierInstance,
                                available: Set<String>): ModifierObjectChanges<PhysicsGroup> {
-        if (instance.config["physicsEnabled"]?.jsonPrimitive?.boolean == false) return ModifierObjectChanges()
         val names = input.context.values.getValue("physicsNames").jsonArray.map { it.jsonPrimitive.content }
-        val overrides = instance.config["physics"]?.jsonObject.orEmpty()
-        val settings = settings(names).filter { rule -> rule.parameters.all { it in available } }
-        require(overrides.keys.all { id -> settings.any { it.id == id } }) { "Unavailable blink aftershock physics slot" }
-        if (settings.isEmpty()) return ModifierObjectChanges()
-        val existing = input.physics.groups
-        val additions = mutableListOf<PhysicsGroup>()
-        val reused = mutableListOf<PhysicsGroup>()
-        for (rule in settings) {
-            val setting = overrides[rule.id]?.jsonObject?.let(RigPhysicsEdit::fromJson) ?: rule
-            require(setting.inputs.isNotEmpty() && setting.outputs.isNotEmpty() && setting.parameters.all { it in available } &&
-                setting.inputs.none { it.parameter in setting.outputParameters }) { "Invalid blink aftershock physics inputs or outputs" }
-            val group = PhysicsGroups.fromSetting(setting.copy(id = instance.outputId("physics:${rule.id}")))
-            val compatible = (existing + additions).firstOrNull { it.copy(id = group.id, name = group.name) == group }
-            if (compatible != null) {
-                if (compatible in existing && compatible !in reused) reused += compatible
-                continue
-            }
-            val outputs = group.outputs.mapTo(hashSetOf()) { it.parameter }
-            require((existing + additions).none { it.id == group.id || it.outputs.any { output -> output.parameter in outputs } }) {
-                "Conflicting blink aftershock physics group: ${group.id}"
-            }
-            additions += group
-        }
-        return ModifierObjectChanges(added = additions, reused = reused)
+        val rules = settings(names).filter { rule -> rule.parameters.all { it in available } }
+        return mergePhysicsEditSlots(
+            input, instance, rules, available,
+            unknownSlotMessage = { "Unavailable blink aftershock physics slot" },
+            invalidSlotMessage = { "Invalid blink aftershock physics inputs or outputs" },
+            conflictSlotMessage = { _, group -> "Conflicting blink aftershock physics group: ${group.id}" },
+        )
     }
 
     companion object {

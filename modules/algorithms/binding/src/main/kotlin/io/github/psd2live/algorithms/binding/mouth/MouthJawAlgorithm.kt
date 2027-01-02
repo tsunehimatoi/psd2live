@@ -1,33 +1,52 @@
 /** Modifier plugin adding local lower-face jaw drop driven by mouth openness. */
 package io.github.psd2live.algorithms.binding
 
-import io.github.psd2live.core.modifier.*
+import io.github.psd2live.core.modifier.ModifierModelChanges
+import io.github.psd2live.core.modifier.ModifierObjectChanges
+import io.github.psd2live.core.modifier.ModifierObjectUpdate
+import io.github.psd2live.core.modifier.ModifierEvaluationInput
+import io.github.psd2live.core.modifier.ModifierTarget
+import io.github.psd2live.core.modifier.ReadingModifierAlgorithmPlugin
+import io.github.psd2live.core.modifier.RigModifierInstance
 import io.github.psd2live.format.eval.colorAt
 import io.github.psd2live.format.eval.meshGridDefaultDeltas
 import io.github.psd2live.format.eval.scalarAt
-import io.github.psd2live.format.model.*
-import kotlinx.serialization.json.*
+import io.github.psd2live.format.model.BlendBinding
+import io.github.psd2live.format.model.Channel
+import io.github.psd2live.format.model.Deformer
+import io.github.psd2live.format.model.Floats
+import io.github.psd2live.format.model.Ints
+import io.github.psd2live.format.model.KeyAxis
+import io.github.psd2live.format.model.KeyCell
+import io.github.psd2live.format.model.KeyGrid
+import io.github.psd2live.format.model.MeshGeometry
+import io.github.psd2live.format.model.MeshOffsets
+import io.github.psd2live.format.model.MeshShape
+import io.github.psd2live.format.model.RigIR
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.float
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 /** Adds the fitted mouth's local lower-face drop on the existing openness axis. */
 class MouthJawAlgorithm : ReadingModifierAlgorithmPlugin {
     override fun changes(input: ModifierEvaluationInput, instance: RigModifierInstance, checkpoint: () -> Unit): ModifierModelChanges {
         val context = input.context
         require(instance.version == VERSION && context.values.getValue("schema").jsonPrimitive.content == "mouth-jaw/1")
-        val scaffold = input.providers("rig.scaffold").single {
-            it.instanceId == instance.config.getValue("scaffold").jsonPrimitive.content && it.version == 2 &&
-                it.targets.containsAll(instance.targets)
+        val scaffold = input.requireScaffoldV2(instance.config.getValue("scaffold").jsonPrimitive.content, instance.targets) {
+            "Mouth jaw v2 requires a shared v2 scaffold"
         }
-        require(input.providers("mouth/fitted").any {
-            it.instanceId == instance.config.getValue("base").jsonPrimitive.content && it.version in 1..2 &&
-                it.targets.containsAll(instance.targets)
-        }) { "Mouth jaw v2 requires a compatible fitted mouth" }
+        require(input.hasCompatibleProvider("mouth/fitted", instance.config.getValue("base").jsonPrimitive.content, instance.targets, 1..2)) {
+            "Mouth jaw v2 requires a compatible fitted mouth"
+        }
         for ((type, id) in context.values.getValue("providers").jsonObject) {
             require(type in optionalUpstream && input.providers(type).any { it.instanceId == id.jsonPrimitive.content }) {
                 "Missing source provider for mouth jaw v2: $type"
             }
         }
-        val structure = RigModifierInstance(requireNotNull(scaffold.instanceId), scaffold.type, scaffold.version, scaffold.targets,
-            config = scaffold.config, outputAliases = scaffold.outputAliases, plugin = scaffold.plugin)
+        val structure = scaffold.toInstance()
         val targets = context.values.getValue("targets").jsonObject
         val raw = ScaffoldMeshContext.decodeRawMeshes(context.resources.getValue("source_meshes"), checkpoint)
         val (capturedOriginX, capturedOriginY, capturedAxisX, capturedAxisY, capturedWidth) =

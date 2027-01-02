@@ -1,12 +1,23 @@
 /** Binds brow angle sweep, horizontal shift, and arch shapes onto fitted brows. */
 package io.github.psd2live.algorithms.binding
 
-import io.github.psd2live.core.modifier.*
+import io.github.psd2live.core.modifier.ModifierEvaluationInput
+import io.github.psd2live.core.modifier.ModifierModelChanges
+import io.github.psd2live.core.modifier.ModifierObjectChanges
+import io.github.psd2live.core.modifier.ModifierObjectUpdate
+import io.github.psd2live.core.modifier.ModifierParameterGroups
+import io.github.psd2live.core.modifier.ModifierTarget
+import io.github.psd2live.core.modifier.ReadingModifierAlgorithmPlugin
+import io.github.psd2live.core.modifier.RigModifierInstance
 import io.github.psd2live.format.eval.VertexSource
-import io.github.psd2live.format.model.*
+import io.github.psd2live.format.model.Floats
+import io.github.psd2live.format.model.KeyGrid
+import io.github.psd2live.format.model.Mesh
+import io.github.psd2live.format.model.MeshOffsets
+import io.github.psd2live.format.model.MeshShape
+import io.github.psd2live.format.model.Parameter
+import io.github.psd2live.format.model.RigIR
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.float
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
 /** Binds the angle sweep, sideways motion and arch to the fitted brow's source vertices. */
@@ -16,40 +27,31 @@ class BrowShapeAlgorithm : ReadingModifierAlgorithmPlugin {
         val source = BrowShapeInputs.decode(input.context, checkpoint)
         val scaffold = instance.config.getValue("scaffold").jsonPrimitive.content
         val base = instance.config.getValue("base").jsonPrimitive.content
-        require(input.providers("rig.scaffold").any {
-            it.instanceId == scaffold && it.version == 2 && it.targets.containsAll(instance.targets)
-        }) { "Brow shape v2 requires a shared v2 scaffold" }
-        val fitted = requireNotNull(input.providers("brow/fitted").singleOrNull {
-            it.instanceId == base && it.version in 1..2 && it.targets.containsAll(instance.targets) &&
-                it.config["scaffold"] == instance.config["scaffold"]
-        }) { "Brow shape v2 requires a compatible fitted brow provider" }
+        input.requireScaffoldV2(scaffold, instance.targets) { "Brow shape v2 requires a shared v2 scaffold" }
+        val fitted = input.requireCompatibleProvider(
+            "brow/fitted", base, instance.targets, versions = 1..2, scaffold = instance.config["scaffold"],
+        ) { "Brow shape v2 requires a compatible fitted brow provider" }
         require(source.targets.keys.all { ModifierTarget("mesh", it) in instance.targets })
         if (source.eyeProvider != null) require(input.providers("eye/fitted").any {
             it.instanceId == source.eyeProvider && it.version >= 1 && it.config["scaffold"] == instance.config["scaffold"]
         }) { "Brow shape v2 requires its captured fitted eyes" }
         if (source.names.isEmpty()) return ModifierModelChanges()
 
-        val lift = value(fitted.config, "lift", 45f, .2f..1f)
-        val strength = value(instance.config, "strength", 100f, 0f..2f)
+        val lift = value(fitted.config, "lift", 45f, 20f..100f)
+        val strength = value(instance.config, "strength", 100f, 0f..200f)
         val additions = parameters(source)
-        val existing = additions.mapNotNull { parameter ->
-            input.parameter(parameter.id)?.also {
-                require(it.copy(name = parameter.name) == parameter) { "Incompatible brow shape parameter ${parameter.id}" }
-            }
+        val (added, existing) = requireCompatibleParameters(input, additions) {
+            "Incompatible brow shape parameter ${it.id}"
         }
-        val added = additions.filter { next -> existing.none { it.id == next.id } }
         val updated = source.targets.mapNotNull { (id, target) ->
             checkpoint()
             val before = requireNotNull(input.mesh(id))
             val next = bind(input, before, target, lift, strength, added, checkpoint)
             ModifierObjectUpdate(before, next).takeIf { before != next }
         }
-        val tree = if (added.isEmpty()) null else {
-            val id = ModifierParameterGroups.resolveId(instance, ModifierParameterGroups.BROWS)
-            ModifierParameterGroups.appendToFolder(
-                input.parameterTree, input.parameters.map { it.id }, added.map { it.id }, id, source.groupName,
-            ).takeIf { it != input.parameterTree }?.let { ModifierFieldChange(input.parameterTree, it) }
-        }
+        val tree = if (added.isEmpty()) null else appendParameterFolderChange(
+            input, instance, added.map { it.id }, ModifierParameterGroups.BROWS, source.groupName,
+        )
         return ModifierModelChanges(parameters = ModifierObjectChanges(added = added, reused = existing),
             meshes = ModifierObjectChanges(updated = updated), parameterTree = tree)
     }
@@ -106,9 +108,7 @@ class BrowShapeAlgorithm : ReadingModifierAlgorithmPlugin {
     }
 
     private fun value(config: JsonObject, key: String, default: Float, range: ClosedFloatingPointRange<Float>): Float =
-        ((config["values"]?.jsonObject?.get(key)?.jsonPrimitive?.float ?: default) / 100f).also {
-            require(it in range) { "Invalid brow shape $key" }
-        }
+        config.valuePercent(key, default, range) { "Invalid brow shape $key" }
 
     companion object {
         const val TYPE = "brow.shape"

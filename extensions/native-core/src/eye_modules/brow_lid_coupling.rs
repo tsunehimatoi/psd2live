@@ -1,17 +1,17 @@
 //! `brow-lid-coupling` modifier handler linking brow parameters to eyelid blend shapes.
 
 use super::context::{
-    approx_eq_slice, build_rigs, check_neutral_world, compute_lid_shapes, fits_and_artwork, knob,
-    neutralized_shapes, obj_get, ok_objects, original_positions, preceding_for,
-    provider_has_all_targets, provider_matches_cap, rest_channels,
-    scale_shapes_for_lowered_carrier, target_ids,
+    approx_eq_slice, build_rigs, check_neutral_world, check_target_inputs, compute_lid_shapes,
+    decode_mesh, defaults_map, deformer_id, fitted_eye_knobs, fits_and_artwork, has_preceding_cap,
+    knob, neutralized_shapes, obj_get, ok_objects, original_positions,
+    parse_eye_targets_and_config, preceding_for, provider_has_all_targets, provider_matches_cap,
+    remap_added_carriers, rest_channels, scale_shapes_for_lowered_carrier,
 };
 use crate::eye_rig::{decode_eye_inputs, mesh_of, pupil_shapes, EyeOptions, FittedEyeMotion, Side};
 use crate::lowering;
-use crate::output_id;
 use crate::rig_ir::{
-    decode_object_frame, decode_object_mesh, encode_object_deformer, encode_object_mesh,
-    BlendBinding, Deformer, MeshShape, ObjectCache, RigIR,
+    decode_object_frame, encode_object_deformer, encode_object_mesh, BlendBinding, Deformer,
+    MeshShape, ObjectCache, RigIR,
 };
 use crate::space::collect_deformer_branch;
 use psd2live_plugin_sdk::{Json, Request, Response};
@@ -25,18 +25,9 @@ pub fn handle_brow_lid_coupling(req: &Request, cache: &ObjectCache) -> Response 
 }
 
 fn brow_lid_coupling_impl(req: &Request, cache: &ObjectCache) -> Result<Response, String> {
-    if req.header.get("version").and_then(Json::as_i64) != Some(2) {
-        return Err("Unsupported brow.lid-coupling version".into());
-    }
-    let targets = target_ids(req)?;
+    let (targets, config, scaffold, scaffold_id, brow_base) =
+        parse_eye_targets_and_config(req, "brow.lid-coupling", "Missing brow base")?;
     let target_set: HashSet<&str> = targets.iter().map(String::as_str).collect();
-    let config = req.config();
-    let scaffold = config.get("scaffold").ok_or("Missing scaffold")?;
-    let scaffold_id = scaffold.as_str().ok_or("Invalid scaffold")?;
-    let brow_base = config
-        .get("base")
-        .and_then(Json::as_str)
-        .ok_or("Missing brow base")?;
     let eye_base = config
         .get("dependencies")
         .and_then(|d| d.get("eye/fitted"))
@@ -84,10 +75,7 @@ fn brow_lid_coupling_impl(req: &Request, cache: &ObjectCache) -> Result<Response
         ("eye.gaze-lid", Some("psd2live.native.core/eye-gaze-lid")),
         ("mouth.cheek-lid", None),
     ];
-    if preceding
-        .iter()
-        .any(|p| unsupported.iter().any(|(c, a)| provider_matches_cap(p, c, *a)))
-    {
+    if has_preceding_cap(&preceding, &unsupported) {
         return Err(
             "Brow and lid v2 requires eye meshes without previously lowered lid coupling or depth turn"
                 .into(),
@@ -120,16 +108,11 @@ fn brow_lid_coupling_impl(req: &Request, cache: &ObjectCache) -> Result<Response
         return Err("Invalid brow_cover".into());
     }
     let inputs = decode_eye_inputs(req, false)?;
-    for tid in inputs.targets.keys() {
-        if !target_set.contains(tid.as_str()) {
-            return Err("Target mismatch in brow.lid-coupling".into());
-        }
-    }
+    check_target_inputs(&inputs, &target_set, "Target mismatch in brow.lid-coupling")?;
 
     let mut brow_meshes = Vec::new();
     for bid in &brow_ids {
-        if let Ok(b) = cache.get(&format!("mesh:{bid}")) {
-            let mut bm = decode_object_mesh(b).map_err(|e| e.to_string())?;
+        if let Ok(mut bm) = decode_mesh(cache, bid) {
             bm.shapes.clear();
             brow_meshes.push(bm);
         }
@@ -137,20 +120,10 @@ fn brow_lid_coupling_impl(req: &Request, cache: &ObjectCache) -> Result<Response
 
     let frame_bytes = cache.get("frame")?;
     let frame = decode_object_frame(frame_bytes).map_err(|e| e.to_string())?;
-    let live_defaults: HashMap<String, f32> = frame
-        .parameters
-        .iter()
-        .map(|p| (p.id.clone(), p.default))
-        .collect();
+    let live_defaults = defaults_map(&frame.parameters);
 
     let (fits, artwork) = fits_and_artwork(&inputs);
-    let eye_vals = eye_prov
-        .get("config")
-        .and_then(|c| c.get("values"))
-        .unwrap_or(&Json::Null);
-    let lower = knob(eye_vals, "lowerShare", 5.0, 0.0, 50.0)?;
-    let roundness = knob(eye_vals, "roundness", 100.0, 40.0, 160.0)?;
-    let squash = knob(eye_vals, "lashSquash", 60.0, 20.0, 100.0)?;
+    let (lower, roundness, squash) = fitted_eye_knobs(eye_prov)?;
     let strength = knob(
         config.get("values").unwrap_or(&Json::Null),
         "strength",
@@ -182,9 +155,7 @@ fn brow_lid_coupling_impl(req: &Request, cache: &ObjectCache) -> Result<Response
         let positions = &raw.positions;
         let lid = mesh_of(&layer.tag, layer.role.as_deref());
 
-        let mesh = cache
-            .get(&format!("mesh:{tid}"))
-            .and_then(|b| decode_object_mesh(b).map_err(|e| e.to_string()))?;
+        let mesh = decode_mesh(cache, tid)?;
         let (r_ord, r_op, r_mul, r_scr) = rest_channels(&mesh, &frame.parameters, false);
         let shapes: Vec<BlendBinding<MeshShape>> = if let Some(lid) = lid {
             compute_lid_shapes(
@@ -315,32 +286,10 @@ fn brow_lid_coupling_impl(req: &Request, cache: &ObjectCache) -> Result<Response
         model.meshes.extend(brow_meshes.clone());
 
         let lowered = lowering::lawful(&model, |_, _| carrier_label.to_string());
-        let added = &lowered.deformers[model.deformers.len()..];
-        let mut remap: HashMap<String, String> = HashMap::new();
-        for c in added {
-            let orig_id = match c {
-                Deformer::Warp { id, .. } | Deformer::Rotation { id, .. } => id.as_str(),
-            };
-            remap.insert(
-                orig_id.to_string(),
-                output_id(req, &format!("shared/deformer:{orig_id}")),
-            );
-        }
-        for c in added {
-            let mut remapped = c.clone();
-            match &mut remapped {
-                Deformer::Warp { id, parent, .. } | Deformer::Rotation { id, parent, .. } => {
-                    *id = remap[id.as_str()].clone();
-                    if let Some(p) = parent {
-                        if let Some(np) = remap.get(p.as_str()) {
-                            *p = np.clone();
-                        }
-                    }
-                }
-            }
-            let cid = match &remapped {
-                Deformer::Warp { id, .. } | Deformer::Rotation { id, .. } => id.clone(),
-            };
+        let (remap, remapped_carriers) =
+            remap_added_carriers(req, &lowered.deformers[model.deformers.len()..]);
+        for remapped in remapped_carriers {
+            let cid = deformer_id(&remapped).to_string();
             if let Some(existing) = carriers.get(&cid) {
                 if existing != &remapped {
                     return Err(format!("Incompatible shared eye carrier: {cid}"));

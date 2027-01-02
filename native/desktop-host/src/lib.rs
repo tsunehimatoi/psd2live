@@ -7,6 +7,7 @@
 //!    Direct3D 12, Metal, OpenGL 3.3 Core) and headless in-place Software overlay rasterizer.
 
 mod overlay;
+mod overlay_common;
 mod software;
 
 #[cfg(target_os = "windows")]

@@ -1,16 +1,17 @@
 //! `eye-smile` modifier handler applying smiling eyelid blend shapes and opacity channels.
 
 use super::context::{
-    append_folder_tree, build_rigs, compute_lid_or_paired_grid, fits_and_artwork, is_zero_offsets,
-    knob, last_preceding, ok_objects, original_positions, provider_matches_cap,
-    run_geometry_residual, target_ids, validate_scaffold_and_fitted,
+    append_folder_tree, build_rigs, check_target_inputs, collect_added_parameters,
+    compute_lid_or_paired_grid, decode_mesh, defaults_map, fitted_eye_knobs, fits_and_artwork,
+    has_preceding_cap, is_zero_offsets, knob, last_preceding, ok_objects, original_positions,
+    parse_eye_targets_and_config, provider_values, run_geometry_residual,
+    validate_scaffold_and_fitted,
 };
 use crate::eye_rig::{
     closed_line_grid, decode_eye_inputs, mesh_of, smile_param, EyeOptions, FittedEyeMotion, Side,
 };
 use crate::rig_ir::{
-    decode_object_frame, decode_object_mesh, encode_object_frame, encode_object_mesh, KeyGrid,
-    ObjectCache, Parameter,
+    decode_object_frame, encode_object_frame, encode_object_mesh, KeyGrid, ObjectCache, Parameter,
 };
 use crate::standard_folder_id;
 use psd2live_plugin_sdk::{Json, Request, Response};
@@ -24,24 +25,11 @@ pub fn handle_eye_smile(req: &Request, cache: &ObjectCache) -> Response {
 }
 
 fn eye_smile_impl(req: &Request, cache: &ObjectCache) -> Result<Response, String> {
-    if req.header.get("version").and_then(Json::as_i64) != Some(2) {
-        return Err("Unsupported eye.smile version".into());
-    }
-    let targets = target_ids(req)?;
+    let (targets, config, scaffold, scaffold_id, base_id) =
+        parse_eye_targets_and_config(req, "eye.smile", "Missing base")?;
     let target_set: HashSet<&str> = targets.iter().map(String::as_str).collect();
-    let config = req.config();
-    let scaffold = config.get("scaffold").ok_or("Missing scaffold")?;
-    let scaffold_id = scaffold.as_str().ok_or("Invalid scaffold")?;
-    let base_id = config
-        .get("base")
-        .and_then(Json::as_str)
-        .ok_or("Missing base")?;
     let inputs = decode_eye_inputs(req, true)?;
-    for tid in inputs.targets.keys() {
-        if !target_set.contains(tid.as_str()) {
-            return Err("Target mismatch in eye.smile inputs".into());
-        }
-    }
+    check_target_inputs(&inputs, &target_set, "Target mismatch in eye.smile inputs")?;
     let upstream_json = req.context_upstream();
     let upstream = upstream_json
         .as_ref()
@@ -58,10 +46,10 @@ fn eye_smile_impl(req: &Request, cache: &ObjectCache) -> Result<Response, String
         "Missing fitted eye provider",
         Some("Eye smile v2 requires fitted eyes v1..v4"),
     )?;
-    if preceding
-        .iter()
-        .any(|p| provider_matches_cap(p, "eye.smile", Some("psd2live.native.core/eye-smile")))
-    {
+    if has_preceding_cap(
+        &preceding,
+        &[("eye.smile", Some("psd2live.native.core/eye-smile"))],
+    ) {
         return Err("Eye smile v2 cannot replace an earlier smile on the same mesh".into());
     }
     let coupled = [
@@ -72,20 +60,11 @@ fn eye_smile_impl(req: &Request, cache: &ObjectCache) -> Result<Response, String
         ("brow.lid-coupling", Some("psd2live.native.core/brow-lid-coupling")),
         ("mouth.cheek-lid", None),
     ];
-    if preceding
-        .iter()
-        .any(|p| coupled.iter().any(|(c, a)| provider_matches_cap(p, c, *a)))
-    {
+    if has_preceding_cap(&preceding, &coupled) {
         return Err("Eye smile v2 cannot lower preceding coupled lid or brow bindings".into());
     }
 
-    let fitted_values = fitted
-        .get("config")
-        .and_then(|c| c.get("values"))
-        .unwrap_or(&Json::Null);
-    let lower = knob(fitted_values, "lowerShare", 5.0, 0.0, 50.0)?;
-    let roundness = knob(fitted_values, "roundness", 100.0, 40.0, 160.0)?;
-    let lash_squash = knob(fitted_values, "lashSquash", 60.0, 20.0, 100.0)?;
+    let (lower, roundness, lash_squash) = fitted_eye_knobs(fitted)?;
     let smile_values = config.get("values").unwrap_or(&Json::Null);
     let arch = 0.12 * knob(smile_values, "arch", 100.0, 0.0, 200.0)?;
     let push = knob(smile_values, "push", 50.0, 0.0, 100.0)?;
@@ -119,26 +98,10 @@ fn eye_smile_impl(req: &Request, cache: &ObjectCache) -> Result<Response, String
 
     let frame_bytes = cache.get("frame")?;
     let mut frame = decode_object_frame(frame_bytes).map_err(|e| e.to_string())?;
-    let mut added_params = Vec::new();
-    let mut added_ids = HashSet::new();
-    for p in &declared {
-        if let Some(existing) = frame.parameters.iter().find(|e| e.id == p.id) {
-            let mut cmp = existing.clone();
-            cmp.name = p.name.clone();
-            if &cmp != p {
-                return Err(format!("Incompatible eye smile parameter: {}", p.id));
-            }
-        } else {
-            added_params.push(p.clone());
-            added_ids.insert(p.id.clone());
-        }
-    }
-    frame.parameters.extend(added_params.iter().cloned());
-    let live_defaults: HashMap<String, f32> = frame
-        .parameters
-        .iter()
-        .map(|p| (p.id.clone(), p.default))
-        .collect();
+    let (added_params, added_ids) =
+        collect_added_parameters(&frame, declared.iter().cloned(), "eye smile")?;
+    frame.parameters.extend(added_params);
+    let live_defaults = defaults_map(&frame.parameters);
 
     let mut out_objects: Vec<(String, Vec<u8>)> = Vec::new();
     let mut motions: HashMap<(bool, u32, bool, u32, u32), FittedEyeMotion> = HashMap::new();
@@ -155,13 +118,9 @@ fn eye_smile_impl(req: &Request, cache: &ObjectCache) -> Result<Response, String
             Some("psd2live.native.core/eye-wide"),
             tid,
         );
-        let wide_vals = wide_prov
-            .and_then(|p| p.get("config"))
-            .and_then(|c| c.get("values"))
-            .unwrap_or(&Json::Null);
         let mut opts = EyeOptions::defaults();
         opts.wide = wide_prov.is_some();
-        opts.wide_lift = knob(wide_vals, "lift", 10.0, 0.0, 80.0)?;
+        opts.wide_lift = knob(provider_values(wide_prov), "lift", 10.0, 0.0, 80.0)?;
         let mut smile_opts = opts;
         smile_opts.smile = true;
         smile_opts.smile_arc = arch;
@@ -202,9 +161,7 @@ fn eye_smile_impl(req: &Request, cache: &ObjectCache) -> Result<Response, String
         };
         let before_grid = compute_grid(opts);
 
-        let mut mesh = cache
-            .get(&format!("mesh:{tid}"))
-            .and_then(|b| decode_object_mesh(b).map_err(|e| e.to_string()))?;
+        let mut mesh = decode_mesh(cache, tid)?;
         if mesh.parent.as_deref() != material.parent.as_deref() {
             return Err(format!("Eye smile v2 cannot migrate a fitted lid carrier: {tid}"));
         }
