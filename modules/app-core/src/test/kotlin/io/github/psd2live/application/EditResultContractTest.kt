@@ -25,7 +25,7 @@ class EditResultContractTest {
 	@Test
 	fun everyShortAnswerMayReportTheGeometryOfItsEdit() = withHost { _, operations ->
 		val missing = operations.registry.definitions().filter { it.kind == WorkspaceOperationKind.DOCUMENT }.filter { definition ->
-			val fields = (definition.jobResultSchema ?: definition.resultSchema)?.get("properties")?.jsonObject?.keys.orEmpty()
+			val fields = (definition.jobResultSchema ?: definition.resultSchema)["properties"]?.jsonObject?.keys.orEmpty()
 			"changed" in fields && "geometry_diagnostics" !in fields
 		}
 		assertEquals(emptyList(), missing.map { it.id })

@@ -414,6 +414,46 @@ class PsdGuideCameraTest {
 		}
 	}
 
+	@Test fun stationaryMovesAfterClickDragOrLayoutDoNotResurrectHover() = onEdt {
+		Preview().use { preview ->
+			// 1. Hover -> click clears hover; stationary moves and layout resize keep it null; real move restores it.
+			preview.move(Offset(80f, 80f))
+			preview.move(Offset(120f, 90f))
+			assertEquals(Offset(120f, 90f), preview.hover)
+			preview.click(Offset(120f, 90f))
+			assertEquals(listOf(Offset(120f, 90f)), preview.clicks)
+			assertNull(preview.hover)
+			preview.move(Offset(120f, 90f))
+			preview.move(Offset(120f, 90f))
+			preview.size = DpSize(360.dp, 280.dp)
+			preview.frames()
+			assertNull(preview.hover)
+			preview.move(Offset(140f, 90f))
+			assertEquals(Offset(140f, 90f), preview.hover)
+
+			// 2. After a drag, stationary moves at the release point do not resurrect hover until the pointer moves.
+			preview.press(Offset(140f, 90f))
+			preview.move(Offset(190f, 90f))
+			preview.release(Offset(190f, 90f))
+			assertNull(preview.hover)
+			preview.move(Offset(190f, 90f))
+			preview.move(Offset(190f, 90f))
+			assertNull(preview.hover)
+			preview.move(Offset(195f, 95f))
+			assertEquals(Offset(195f, 95f), preview.hover)
+
+			// 3. Clicking the overlapping bar, then entering the canvas without moving, keeps hover null until real movement.
+			preview.click(Offset(20f, 20f))
+			assertEquals(1, preview.barClicks)
+			preview.move(Offset(100f, 100f))
+			assertNull(preview.hover)
+			preview.move(Offset(100f, 100f))
+			assertNull(preview.hover)
+			preview.move(Offset(110f, 100f))
+			assertEquals(Offset(110f, 100f), preview.hover)
+		}
+	}
+
 	@Test fun canvasShortcutsGoToTheStep() = onEdt {
 		Preview().use { preview ->
 			preview.click(Offset(100f, 100f))

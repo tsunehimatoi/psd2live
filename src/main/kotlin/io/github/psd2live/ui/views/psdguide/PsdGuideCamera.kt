@@ -269,7 +269,12 @@ internal fun Modifier.guideCanvasInput(
     onMoved: () -> Unit = {},
     focus: FocusRequester = remember { FocusRequester() },
 ): Modifier {
-    val pointer = remember { object { var drag: GuideDrag? = null } }
+    val pointer = remember {
+        object {
+            var drag: GuideDrag? = null
+            var lastAt: Offset? = null
+        }
+    }
     var moving by remember { mutableStateOf(false) }
     var spaceHeld by remember { mutableStateOf(false) }
     // Without the focus the canvas misses the release of Space, and every press would go on moving the view.
@@ -279,7 +284,7 @@ internal fun Modifier.guideCanvasInput(
     fun begin(drag: GuideDrag) {
         pointer.drag = drag
         moving = drag !is GuideDrag.Click
-        if (moving) onHover(null)
+        onHover(null)
     }
 
     fun runCommand(action: ShortcutAction?): Boolean = action != null && onCommand(action)
@@ -297,9 +302,13 @@ internal fun Modifier.guideCanvasInput(
         .focusable()
         .onSizeChanged(camera::resize)
         .then(if (moving || spaceHeld) Modifier.pointerHoverIcon(MovePointer) else Modifier.handCursor(overTarget))
+        .onPointerEvent(PointerEventType.Enter) { event ->
+            pointer.lastAt = event.changes.firstOrNull()?.position
+        }
         .onPointerEvent(PointerEventType.Scroll) { event ->
             val change = event.changes.firstOrNull() ?: return@onPointerEvent
             if (change.isConsumed) return@onPointerEvent
+            pointer.lastAt = change.position
             val notch = wheelBindingOf(change.scrollDelta, event.keyboardModifiers)
             if (!runCommand(keymap.mouseCommand(notch, ShortcutScope.CANVAS))) {
                 val delta = if (change.scrollDelta.y != 0f) change.scrollDelta.y else change.scrollDelta.x
@@ -312,6 +321,7 @@ internal fun Modifier.guideCanvasInput(
         .onPointerEvent(PointerEventType.Press) { event ->
             val change = event.changes.firstOrNull() ?: return@onPointerEvent
             if (change.isConsumed) return@onPointerEvent
+            pointer.lastAt = change.position
             focus.requestFocus()
             val running = pointer.drag?.button
             if (running != null && running != event.button && event.buttons.isPressed(running.index)) {
@@ -323,7 +333,7 @@ internal fun Modifier.guideCanvasInput(
             when {
                 CanvasNavigation.pans(gesture, event.button, spaceHeld) -> begin(GuideDrag.Pan(event.button, change.position))
                 gesture == ShortcutAction.ZOOM_DRAG -> begin(GuideDrag.Zoom(event.button, change.position, change.position.y))
-                runCommand(keymap.mouseCommand(pressed, ShortcutScope.CANVAS)) -> Unit
+                runCommand(keymap.mouseCommand(pressed, ShortcutScope.CANVAS)) -> onHover(null)
                 event.button == PointerButton.Primary -> begin(GuideDrag.Click(change.position))
                 else -> return@onPointerEvent
             }
@@ -332,6 +342,8 @@ internal fun Modifier.guideCanvasInput(
         .onPointerEvent(PointerEventType.Move) { event ->
             val change = event.changes.firstOrNull() ?: return@onPointerEvent
             val at = change.position
+            val moved = at != pointer.lastAt
+            pointer.lastAt = at
             (pointer.drag as? GuideDrag.Click)?.let { click ->
                 if (change.pressed && slipped(click, change)) begin(GuideDrag.Pan(click.button, click.at))
             }
@@ -344,8 +356,9 @@ internal fun Modifier.guideCanvasInput(
                     camera.zoomAbout(drag.anchor, (at.y - drag.lastY) / ZoomDragNotch.toPx())
                     drag.lastY = at.y
                 }
-                else -> {
-                    onHover(at.takeUnless { change.pressed })
+                is GuideDrag.Click -> return@onPointerEvent
+                null -> {
+                    if (moved) onHover(at.takeUnless { change.pressed })
                     return@onPointerEvent
                 }
             }
@@ -358,11 +371,15 @@ internal fun Modifier.guideCanvasInput(
             pointer.drag = null
             moving = false
             val change = event.changes.firstOrNull() ?: return@onPointerEvent
+            pointer.lastAt = change.position
             // A press that leaves the canvas in one jump is released far away without a move in between.
             if (drag is GuideDrag.Click && !slipped(drag, change)) onClick(change.position)
             change.consume()
         }
-        .onPointerEvent(PointerEventType.Exit) { onHover(null) }
+        .onPointerEvent(PointerEventType.Exit) {
+            pointer.lastAt = null
+            onHover(null)
+        }
 }
 
 /** Hands the focus to [canvas] after a click on a control floating over it, so that the canvas's keys go on working. */

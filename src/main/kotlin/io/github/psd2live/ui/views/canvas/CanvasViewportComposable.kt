@@ -195,6 +195,7 @@ fun CanvasViewportComposable(
 	// after every pointer change instead of rendering the single frame a pause asks for. A plain
 	// AtomicLong rather than snapshot state: only the pump coroutine reads it.
 	val lastPointerActivityNanos = remember { AtomicLong(0L) }
+	val lastTrackingPos = remember { arrayOf<Offset?>(null) }
 	val pointerActivity = remember { Channel<Unit>(Channel.CONFLATED) }
 
     val renderKey = viewModel.canvasRenderKey(canvasId, mode)
@@ -225,6 +226,7 @@ fun CanvasViewportComposable(
         onDispose {
             viewModel.releaseRetainedCanvasFrame(renderKey)
             // Interaction state of the mode being left; the viewport itself stays.
+            lastTrackingPos[0] = null
             showContextMenu = false
             camera.brushAdjustButton = null
             camera.temporarySelectButton = null
@@ -1051,6 +1053,7 @@ fun CanvasViewportComposable(
 			.onSizeChanged { nextSize ->
 				if (viewSize != nextSize) {
 					viewSize = nextSize
+					lastTrackingPos[0] = null
 					camera.notifyViewportSizeChanged()
 				}
 			}
@@ -1444,6 +1447,7 @@ fun CanvasViewportComposable(
 				if (mode == CanvasMode.EDIT) editor.clearHover()
 				if (mode == CanvasMode.PREVIEW) {
 					interactiveHoverScreen = null
+					lastTrackingPos[0] = null
 					viewModel.clearPointer(renderKey)
 					// One last frame puts the pose back to neutral now that the look is gone.
 					notePointerActivity()
@@ -1594,7 +1598,8 @@ fun CanvasViewportComposable(
 						viewModel.sendInteractiveCommand(io.github.psd2live.core.PreviewInteractiveCommand.Hover(cx, cy), renderKey)
 					}
 				}
-				if (!camera.isDragging && mode == CanvasMode.PREVIEW && canvasState.mouseTrackingEnabled) {
+				if (!camera.isDragging && mode == CanvasMode.PREVIEW && canvasState.mouseTrackingEnabled && lastTrackingPos[0] != change.position) {
+					lastTrackingPos[0] = change.position
 					val normX = ((change.position.x - viewSize.width * 0.5f) / (viewSize.width * 0.5f).coerceAtLeast(1f)).coerceIn(-1f, 1f)
 					val normY = ((change.position.y - viewSize.height * 0.5f) / (viewSize.height * 0.5f).coerceAtLeast(1f)).coerceIn(-1f, 1f)
 					viewModel.updatePointer(normX, normY, renderKey)
