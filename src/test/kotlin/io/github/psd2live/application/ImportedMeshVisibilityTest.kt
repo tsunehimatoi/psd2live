@@ -1,4 +1,4 @@
-/** Verifies that canvases show the meshes of an imported CMO3, which have no source layer. */
+/** Verifies that canvases and default renders show the meshes of an imported CMO3, which have no source layer. */
 package io.github.psd2live.application
 
 import io.github.psd2live.application.atlas.WorkspaceTextureEdit
@@ -6,6 +6,7 @@ import io.github.psd2live.codec.image.PngCodec
 import io.github.psd2live.core.RigCanvasSupport
 import io.github.psd2live.core.import.Cmo3ImportMode
 import io.github.psd2live.document.art.RasterImage
+import io.github.psd2live.project.MutationAuthor
 import io.github.psd2live.render.ArtworkDrawList
 import io.github.psd2live.render.ArtworkOptions
 import io.github.psd2live.rig.model.BlendMode
@@ -28,6 +29,11 @@ import io.github.psd2live.ui.state.PSD2LiveState
 import io.github.psd2live.ui.state.PSD2LiveViewModel
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
@@ -74,6 +80,44 @@ class ImportedMeshVisibilityTest {
 		assertEquals(setOf("Back", "Face"), vm.state.value.selectedLayerIds)
 		assertEquals("Face", vm.state.value.selectedLayerId)
 	}
+
+	@Test
+	fun aRenderShowsWhatTheCanvasShowsByDefault() = imported { vm, workspace ->
+		WorkspaceOperations(workspace.host).use { operations ->
+			assertEquals(listOf("Back", "Face", "Nose"), operations.renderedByDefault(), "right after the import")
+			vm.packAtlas()
+			assertEquals(listOf("Back", "Face", "Nose"), operations.renderedByDefault(), "with its atlas packed")
+			onEdt { vm.setLayerVisibility("Nose", false) }
+			assertEquals(listOf("Back", "Face"), operations.renderedByDefault(), "one mesh hidden on the canvas")
+		}
+	}
+
+	@Test
+	fun aRenderWithoutACanvasShowsImportedMeshesByDefault() = runBlocking {
+		val file = writeModel(temp.resolve("model.cmo3"))
+		HeadlessPresentation().use { presentation ->
+			WorkspaceHost(presentation, temp.resolve("store")).use { host ->
+				presentation.attach(host)
+				host.importCmo3(file, Cmo3ImportMode.NEW, discardUnsaved = true)
+				WorkspaceOperations(host).use { operations ->
+					assertEquals(listOf("Back", "Face", "Nose"), operations.renderedByDefault(), "right after the import")
+					val job = operations.registry.invoke("atlas_pack", buildJsonObject {
+						put("shape", "mesh"); put("state", host.stateToken()); put("project_id", host.snapshot().projectId); put("request_id", "pack")
+					}, context).data.getValue("id").jsonPrimitive.content
+					val packed = operations.registry.invoke("job_wait", buildJsonObject { put("id", job); put("timeout_ms", 30_000) }, context).data
+					assertEquals("completed", packed.getValue("status").jsonPrimitive.content, packed.toString())
+					assertEquals(listOf("Back", "Face", "Nose"), operations.renderedByDefault(), "with its atlas packed")
+				}
+			}
+		}
+	}
+
+	private val context = WorkspaceOperationContext(MutationAuthor.AGENT)
+
+	private suspend fun WorkspaceOperations.renderedByDefault(): List<String> = registry.invoke("view_render_model", buildJsonObject {
+		putJsonObject("viewport") { put("mode", "canvas_rect"); put("left", 0); put("top", 0); put("width", 64); put("height", 64) }
+		put("target_long_edge", 128)
+	}, context).data.getValue("includedLayerIds").jsonArray.map { it.jsonPrimitive.content }
 
 	private fun imported(check: suspend (PSD2LiveViewModel, DesktopWorkspace) -> Unit) = runBlocking {
 		val file = writeModel(temp.resolve("model.cmo3"))

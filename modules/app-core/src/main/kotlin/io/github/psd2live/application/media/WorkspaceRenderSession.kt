@@ -63,7 +63,7 @@ class WorkspaceRenderSession(
             ViewOutline(id, PreviewRenderer.rasterImage(item.raster.width, item.raster.height, item.raster.rgba), place)
         }
         return renderModel(captured.model, captured.revision, request.copy(includeLayerIds =
-            request.includeLayerIds ?: visibleLayerIds ?: captured.document.renderVisibleLayers(captured.model)), reference = reference, outlines = outlines,
+            request.includeLayerIds ?: captured.document.defaultRenderLayers(captured.model, visibleLayerIds)), reference = reference, outlines = outlines,
             referencePins = captured.document.layout.referencePins)
     }
 
@@ -110,11 +110,22 @@ class WorkspaceRenderSession(
     }
 }
 
-private fun WorkspaceDocument.renderLayerVisible(layer: SourceLayer, model: RigPreviewModel): Boolean {
-    val id = layer.id.raw
-    val parent = id.takeIf { it.endsWith(":l") || it.endsWith(":r") }?.dropLast(2)
-    return layerVisibility[id] ?: parent?.let(layerVisibility::get) ?: model.analysis.source.isEffectivelyVisible(layer)
-}
+private fun WorkspaceDocument.setLayerVisibility(id: String): Boolean? =
+    layerVisibility[id] ?: id.takeIf { it.endsWith(":l") || it.endsWith(":r") }?.let { layerVisibility[it.dropLast(2)] }
 
+private fun WorkspaceDocument.renderLayerVisible(layer: SourceLayer, model: RigPreviewModel): Boolean =
+    setLayerVisibility(layer.id.raw) ?: model.analysis.source.isEffectivelyVisible(layer)
+
+/** The layers the document itself shows, whatever a canvas hides. */
 fun WorkspaceDocument.renderVisibleLayers(model: RigPreviewModel): Set<String> =
-    model.analysis.layers.filter { renderLayerVisible(it.source, model) }.mapTo(HashSet()) { it.source.id.raw }
+    model.analysis.layers.filter { renderLayerVisible(it.source, model) }.mapTo(HashSet()) { it.source.id.raw } +
+        model.canvasLayersWithoutSource().filter { setLayerVisibility(it.id) ?: it.sourceVisible }.map { it.id }
+
+/**
+ * What a render of [model] draws when its request names no layers: those the [canvas] shows, or without one those of
+ * [renderVisibleLayers]. A layer with no mesh, as the atlas pages of an imported model are, has nothing to draw.
+ */
+fun WorkspaceDocument.defaultRenderLayers(model: RigPreviewModel, canvas: Set<String>? = null): Set<String> {
+    val drawn = model.rig.layerIdByDrawableId.values.toHashSet()
+    return (canvas ?: renderVisibleLayers(model)).filterTo(HashSet()) { it in drawn }
+}

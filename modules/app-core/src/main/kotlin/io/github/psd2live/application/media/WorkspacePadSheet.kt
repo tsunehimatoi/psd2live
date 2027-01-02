@@ -53,7 +53,7 @@ object WorkspacePadSheet {
             require(value.isFinite() && value in parameter.min..parameter.max) { "$id is ${parameter.min}..${parameter.max}, not $value" }
         }
 
-        val included = request.includeLayerIds ?: visibleLayerIds ?: document.renderVisibleLayers(model)
+        val included = request.includeLayerIds ?: document.defaultRenderLayers(model, visibleLayerIds)
         // Reference layers, as quads or - generated - as meshes of the model.
         val references = included.filterTo(LinkedHashSet()) { it in document.layout.referenceLayerIds || it in model.referenceLayerIds }
         val modelLayers = included - references
