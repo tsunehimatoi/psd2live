@@ -46,6 +46,7 @@ docs/
 | [Workflow Guides](./guide/WORKFLOWS.md) | 6 end-to-end workflows mapped across GUI, CLI, and MCP |
 | [Glossary](./guide/GLOSSARY.md) | Unified definitions for 2D rigging, Modifier Stack, MCP, and plugins |
 | [User Guide](./guide/USER_GUIDE.md) | Written companion to the in-app tutorial, common shortcuts, workspaces, and texture workspace |
+| [Beginner Guide](./guide/BEGINNER_GUIDE.md) | Step-by-step first run from PSD to VTube Studio / web player, plus a troubleshooting checklist |
 | [Canvas Editor](./guide/CANVAS_EDITOR.md) | Mode menu, deformation, mesh topology, Glue, weights, and painting sessions |
 | [Assets & Layout](./guide/LAYOUT.md) | Asset library, place-before-generate workflow, regeneration, and semantic tags |
 | [Depth Split Tutorial](./guide/DEPTH_SPLIT.md) | Front/back occlusion for collars, necks, hair, and shoulder accessories using duplicate, Glue, and eraser cleanup |

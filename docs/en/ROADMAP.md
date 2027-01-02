@@ -97,7 +97,7 @@ See [Deformers & Parameters](spec/DEFORMER_AND_PARAMETER_SPEC.md#tool-comparison
 
 Lower the barrier for first-time users and touch devices: provide clear beginner guides and a streamlined entry point on desktop that hides complex panels and keeps only auto-generation, gesture preview, a touch-friendly depth-split wizard, facial landmark tweaking, and part correction, while delegating advanced edits to MCP—built on the same `.psd2live` projects and `WorkspaceHost` command channel.
 
-- [ ] [Next] **Beginner-friendly illustrated guides** (p2leditor · new): write four-language step-by-step "From PSD to VTube Studio / Web Player" guides for beginners alongside a common troubleshooting checklist ([#61](https://github.com/tsunehimatoi/psd2live/issues/61)).
+- [x] [Next] **Beginner-friendly illustrated guides** (p2leditor · new): write four-language step-by-step "From PSD to VTube Studio / Web Player" guides for beginners alongside a common troubleshooting checklist ([#61](https://github.com/tsunehimatoi/psd2live/issues/61)).
 - [ ] [Later] **Phase 1: Desktop minimalist mode** (p2leditor · new): toggleable minimalist view on desktop validating the four-step loop ("import & generate → gesture preview → depth-split wizard / landmark tweak → one-click export") and quick MCP connection.
 - [ ] [Later] **Phase 2: Narrow-screen & touch-only interaction** (p2leditor · new): single-layer contextual bottom bar with no right-click, hover, or shortcut dependency, large touch handles, and fast part correction.
 - [ ] [Long-term] **Phase 3: Mobile editing form factor** (p2leditor / p2lrt · new): evaluate a lightweight phone/tablet editing frontend built on the ready `p2l-runtime` mobile backends (connected to desktop `WorkspaceHost` or running trimmed locally).

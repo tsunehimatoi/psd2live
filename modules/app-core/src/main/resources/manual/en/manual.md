@@ -2251,3 +2251,26 @@ Asset Bridge connects external drawing or AI generation tools to layers in the c
 | `geometry_unsafe` | Deformation/mesh edit produced invalid or inverted geometry. | Reduce deformation amplitude, inspect cage/mesh bounds, or test with `workspace_preview_edits`. |
 | `modifier_conversion_mismatch` | `modifier(op=convert)` candidate did not match the legacy rig output. | Inspect reported diff details before retrying or editing modifiers manually. |
 | `invalid_request` / `invalid_edit` | Schema violation or domain constraint failure. | Inspect exact schema with `workspace_get_operation` and fix offending fields. |
+
+@@ beginner-guide | Beginner Guide: From PSD to VTube Studio / Web Player
+New to PSD2Live? Follow this step-by-step guide to go from a layered PSD to a model that loads in VTube Studio or the web player. See [[get-started]] and [[workflow]] for the underlying concepts.
+## Prepare your PSD
+Split and name layers so PSD2Live can recognize parts and sides: separate front/back hair, eye white/pupil/upper lash, mouth at widest open, and left/right parts with the side in the name.
+## Import
+Open the PSD on the Start page, keep **Auto-Generate with Algorithms**, choose **Stylized (Recommended)**, and click **Finish**.
+## Check
+Switch to **Preview**, play **Nod** or **Blink**, and return to **Edit** to tweak meshes.
+## Export
+Export **Cubism runtime (.moc3)** for VTube Studio (copy the whole folder into `Live2DModels`) or the **web** target for the browser player.
+## Troubleshooting
+If the PSD opens straight into Edit, re-enable **Show import wizard when importing PSD** under **Settings → Hints**. Check eye/mouth tags and left/right bindings. Keep `.model3.json`, `.moc3`, textures, and linked files together.
+@@ beginners-guide | Beginner Guide: From PSD to VTube Studio / Web Player
+See [[beginner-guide]].
+@@ getting-started-guide | Beginner Guide: From PSD to VTube Studio / Web Player
+See [[beginner-guide]].
+@@ from-psd-to-vtubestudio | Beginner Guide: From PSD to VTube Studio / Web Player
+See [[beginner-guide]].
+@@ from-psd-to-web-player | Beginner Guide: From PSD to VTube Studio / Web Player
+See [[beginner-guide]].
+@@ first-model-guide | Beginner Guide: From PSD to VTube Studio / Web Player
+See [[beginner-guide]].

@@ -7,6 +7,13 @@
 # Titles and text: manual/<language>/manual.md and tutorials.md.
 
 [manual]
++ beginner
+  - beginner-guide exclusive
+  - beginners-guide exclusive
+  - getting-started-guide exclusive
+  - from-psd-to-vtubestudio exclusive
+  - from-psd-to-web-player exclusive
+  - first-model-guide exclusive
 + new-features
   - new-feature-introduction-title different cubism=new-feature-introduction-title
 + before
