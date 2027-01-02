@@ -407,6 +407,7 @@ internal fun PSD2LiveViewModel.requestSdkFrameImpl(width: Int, height: Int, scal
 			physics = snapshot.previewPhysicsActive,
 			interactive = useInteractiveP2lrt,
 			hiddenDrawableIds = previewCanvasState.nativePreviewVisibility.hiddenDrawableIds,
+			drawableDrawOrders = previewCanvasState.nativePreviewVisibility.drawableDrawOrders,
 		),
 	)
 }

@@ -4,7 +4,7 @@
 #[cfg(all(feature = "cubism-host", any(target_arch = "wasm32", test)))]
 use super::{advance_stages, apply_pose_overrides, finish_update};
 use super::{
-    active_clips_drive_blink, evaluate, put, string_at, track_changes, update,
+    active_clips_drive_blink, evaluate, lookup_id, put, string_at, track_changes, update,
     write_all, Handle, Layer, MAX_LAYERS, MESH_COLORS_CHANGED, MESH_DRAW_ORDER_CHANGED,
     MESH_OPACITY_CHANGED, MESH_RENDER_ORDER_CHANGED, MESH_VERTICES_CHANGED,
     MESH_VISIBILITY_CHANGED, STAGE_ALL,
@@ -63,9 +63,15 @@ pub(crate) unsafe fn wasm_prepare_update(handle: *mut Handle, dt: f32, stages: u
 pub(crate) unsafe fn wasm_commit(handle: *mut Handle) {
     with_mut!(handle, (), |h| {
         if let (Some(c_data), Some(c_inst)) = (&h.model.cubism, &mut h.cubism) {
+            let draw_orders = if h.mesh_draw_order_override_count > 0 {
+                &h.mesh_draw_orders[..]
+            } else {
+                &[]
+            };
             c_inst.read_outputs(
                 c_data,
                 &h.model.rig,
+                draw_orders,
                 &mut h.evaluator.pose,
                 &mut h.render_order,
                 &mut h.render_commands,
@@ -213,6 +219,11 @@ pub unsafe extern "C" fn p2l_clip_id(handle: *const Handle, index: u32) -> *cons
 #[no_mangle]
 pub unsafe extern "C" fn p2l_clip_name(handle: *const Handle, index: u32) -> *const c_char {
     with!(handle, ptr::null(), |h| string_at(&h.model.clip_names, index))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn p2l_clip_index(handle: *const Handle, id: *const c_char) -> i32 {
+    with!(handle, -1, |h| lookup_id(&h.model.clip_id_map, &h.model.clip_ids, id))
 }
 
 /// The group a clip belongs to (such as "Idle"), empty when none.
@@ -425,6 +436,11 @@ pub unsafe extern "C" fn p2l_expression_name(handle: *const Handle, index: u32) 
     with!(handle, ptr::null(), |h| string_at(&h.model.expression_names, index))
 }
 
+#[no_mangle]
+pub unsafe extern "C" fn p2l_expression_index(handle: *const Handle, id: *const c_char) -> i32 {
+    with!(handle, -1, |h| lookup_id(&h.model.expression_id_map, &h.model.expression_ids, id))
+}
+
 /// Fades expression [index] in over the motion, fading the others out; -1 fades them all out.
 #[no_mangle]
 pub unsafe extern "C" fn p2l_expression(handle: *mut Handle, index: i32) {
@@ -448,6 +464,18 @@ pub unsafe extern "C" fn p2l_expression_remove(handle: *mut Handle, index: u32) 
 #[no_mangle]
 pub unsafe extern "C" fn p2l_set_expression_priority(handle: *mut Handle, index: u32, priority: u32) -> bool {
     with_mut!(handle, false, |h| h.expressions.set_priority(&h.model.rig, index as usize, priority))
+}
+
+/// Returns expression [index]'s current fade weight 0..1 (0 when inactive or null handle, NaN when out of range).
+#[no_mangle]
+pub unsafe extern "C" fn p2l_expression_weight(handle: *const Handle, index: u32) -> f32 {
+    with!(handle, 0.0, |h| h.expressions.weight_of(&h.model.rig, index as usize))
+}
+
+/// Returns expression [index]'s host priority (0 until set, out of range, or null handle).
+#[no_mangle]
+pub unsafe extern "C" fn p2l_expression_priority(handle: *const Handle, index: u32) -> u32 {
+    with!(handle, 0, |h| h.expressions.priority_of(index as usize))
 }
 
 /// The expressions playing (not fading out), oldest first whatever their priorities, into [out]; returns how many.
@@ -581,6 +609,11 @@ pub unsafe extern "C" fn p2l_bone_id(handle: *const Handle, index: u32) -> *cons
     with!(handle, ptr::null(), |h| string_at(&h.model.bone_ids, index))
 }
 
+#[no_mangle]
+pub unsafe extern "C" fn p2l_bone_index(handle: *const Handle, id: *const c_char) -> i32 {
+    with!(handle, -1, |h| lookup_id(&h.model.bone_id_map, &h.model.bone_ids, id))
+}
+
 /// The bone's frame at the last evaluation as a canvas-space affine map `[a, b, c, d, tx, ty]`
 /// (x' = a x + b y + tx, y' = c x + d y + ty); false when there is no such bone.
 #[no_mangle]
@@ -620,20 +653,7 @@ pub unsafe extern "C" fn p2l_graph_input_name(handle: *const Handle, index: u32)
 
 #[no_mangle]
 pub unsafe extern "C" fn p2l_graph_input_index(handle: *const Handle, name: *const c_char) -> i32 {
-    with!(handle, -1, |h| {
-        if name.is_null() {
-            return -1;
-        }
-        let Ok(name) = CStr::from_ptr(name).to_str() else { return -1 };
-        h.model
-            .rig
-            .extensions
-            .graph
-            .inputs
-            .iter()
-            .position(|(n, _)| n == name)
-            .map_or(-1, |i| i as i32)
-    })
+    with!(handle, -1, |h| lookup_id(&h.model.graph_input_name_map, &h.model.graph_input_names, name))
 }
 
 #[no_mangle]

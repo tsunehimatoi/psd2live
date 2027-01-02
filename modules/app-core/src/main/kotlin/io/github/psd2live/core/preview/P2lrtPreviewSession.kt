@@ -113,10 +113,12 @@ class P2lrtPreviewSession(
 		/** `parameterIds` by raw id and preallocated `ParameterId` keys, built once per rig instead of on every frame. */
 		var parameterIndex: Map<String, Int>? = null
 		var parameterIdObjects: Array<ParameterId>? = null
-		/** `meshIds` by raw id, built once per rig for O(1) visibility override updates. */
+		/** `meshIds` by raw id, built once per rig for O(1) visibility and draw-order override updates. */
 		var meshIndex: Map<String, Int>? = null
 		var lastHiddenDrawableIds: Set<String> = emptySet()
 		var lastHiddenMeshIndices: IntArray = IntArray(0)
+		var lastDrawOrderOverrides: Map<String, Float> = emptyMap()
+		var lastDrawOrderMeshIndices: IntArray = IntArray(0)
 		/** Cached slot mapping from incoming `ParameterFloatMap.keyArray` -> native rig parameter index (zero per-frame HashMap lookups). */
 		var lastOverrideKeyArray: Array<ParameterId>? = null
 		var lastOverrideSlots: IntArray = IntArray(0)
@@ -500,7 +502,8 @@ class P2lrtPreviewSession(
 
 		val rig = view.rig
 		val visibilityChanged = syncHiddenMeshes(view, current.shared, rig, request.hiddenDrawableIds)
-		if (visibilityChanged) {
+		val drawOrderChanged = syncDrawOrderOverrides(view, current.shared, rig, request.drawableDrawOrders)
+		if (visibilityChanged || drawOrderChanged) {
 			view.lastInputValid = false
 			view.lastPoseOverrides = null
 		}
@@ -604,6 +607,42 @@ class P2lrtPreviewSession(
 		}
 		view.lastHiddenDrawableIds = if (hiddenDrawableIds.size <= 16) HashSet(hiddenDrawableIds) else hiddenDrawableIds.toSet()
 		view.lastHiddenMeshIndices = if (count == nextIndices.size) nextIndices else nextIndices.copyOf(count)
+		return true
+	}
+
+	private fun syncDrawOrderOverrides(
+		view: View,
+		shared: SharedModel,
+		rig: P2lRuntime.Rig,
+		drawableDrawOrders: Map<String, Float>,
+	): Boolean {
+		if (drawableDrawOrders === view.lastDrawOrderOverrides ||
+			(drawableDrawOrders.isEmpty() && view.lastDrawOrderOverrides.isEmpty()) ||
+			drawableDrawOrders == view.lastDrawOrderOverrides
+		) {
+			return false
+		}
+		for (idx in view.lastDrawOrderMeshIndices) {
+			rig.setMeshDrawOrder(idx, Float.NaN)
+		}
+		if (drawableDrawOrders.isEmpty()) {
+			view.lastDrawOrderOverrides = emptyMap()
+			view.lastDrawOrderMeshIndices = IntArray(0)
+			return true
+		}
+		val indexById = view.meshIndex ?: rig.meshIds.withIndex().associate { it.value to it.index }.also { view.meshIndex = it }
+		val nextIndices = IntArray(drawableDrawOrders.size)
+		var count = 0
+		for ((rawId, order) in drawableDrawOrders) {
+			if (!order.isFinite()) continue
+			val writtenId = shared.writtenDrawableIds[rawId] ?: rawId
+			val idx = indexById[writtenId] ?: indexById[rawId] ?: continue
+			if (rig.setMeshDrawOrder(idx, order)) {
+				nextIndices[count++] = idx
+			}
+		}
+		view.lastDrawOrderOverrides = if (drawableDrawOrders.size <= 16) HashMap(drawableDrawOrders) else LinkedHashMap(drawableDrawOrders)
+		view.lastDrawOrderMeshIndices = if (count == nextIndices.size) nextIndices else nextIndices.copyOf(count)
 		return true
 	}
 

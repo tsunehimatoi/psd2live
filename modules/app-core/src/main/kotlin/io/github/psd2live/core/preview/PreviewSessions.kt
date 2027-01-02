@@ -110,6 +110,14 @@ class PreviewSessions(
 		get() = !(active == PreviewBackend.CUBISM && cubismFactory != null) &&
 			io.github.psd2live.format.eval.P2lRuntime.load()?.meshOpacitySupported == true
 
+	/**
+	 * Whether the active native preview runtime can apply per-drawable draw-order overrides directly inside the GPU rig
+	 * (`p2l_set_mesh_draw_order`, ABI 1.10+) without falling back off the composited preview hole.
+	 */
+	val supportsDrawableOrderOverride: Boolean
+		get() = !(active == PreviewBackend.CUBISM && cubismFactory != null) &&
+			io.github.psd2live.format.eval.P2lRuntime.load()?.meshDrawOrderSupported == true
+
 	/** Switches to [backend]; the next [load] or the model already loaded plays on it. */
 	fun select(backend: PreviewBackend) {
 		requested = backend

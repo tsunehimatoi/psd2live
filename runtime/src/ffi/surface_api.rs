@@ -1,7 +1,7 @@
 //! C ABI for hit areas, depth-ordered raycast/hit-testing, mesh touch policies, bounding rects,
 //! simulation colliders, and embedded dynamic surfaces.
 
-use super::{put, string_at, write_all, Handle};
+use super::{lookup_id, put, string_at, write_all, Handle};
 use crate::hit::{TOUCH_INTERACTIVE, TOUCH_OCCLUDER, TOUCH_PASSTHROUGH};
 use std::ffi::c_char;
 use std::ptr;
@@ -21,6 +21,11 @@ pub unsafe extern "C" fn p2l_hit_area_id(handle: *const Handle, index: u32) -> *
 #[no_mangle]
 pub unsafe extern "C" fn p2l_hit_area_name(handle: *const Handle, index: u32) -> *const c_char {
     with!(handle, ptr::null(), |h| string_at(&h.model.hit_area_names, index))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn p2l_hit_area_index(handle: *const Handle, id: *const c_char) -> i32 {
+    with!(handle, -1, |h| lookup_id(&h.model.hit_area_id_map, &h.model.hit_area_ids, id))
 }
 
 /// The topmost interactive hit area (by live render depth order) covering canvas point ([x], [y]) at the
@@ -239,6 +244,11 @@ pub unsafe extern "C" fn p2l_surface_count(handle: *const Handle) -> u32 {
 #[no_mangle]
 pub unsafe extern "C" fn p2l_surface_id(handle: *const Handle, index: u32) -> *const c_char {
     with!(handle, ptr::null(), |h| string_at(&h.model.surface_ids, index))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn p2l_surface_index(handle: *const Handle, id: *const c_char) -> i32 {
+    with!(handle, -1, |h| lookup_id(&h.model.surface_id_map, &h.model.surface_ids, id))
 }
 
 #[no_mangle]

@@ -110,6 +110,37 @@ class CanvasVisibilityOfTheDocumentTest {
 		assertEquals(CanvasVisibility(), legacyNormalized)
 	}
 
+	@Test
+	fun drawOrderOverridesProjectOntoNativePreviewVisibilityWithLayerPrecedenceAndFiniteFiltering() = hiddenReferenceLayer { vm, _, _ ->
+		val model = assertNotNull(vm.state.value.previewModel)
+		val drawableEntry = model.rig.ownLayerIdByDrawableId.entries.first { (dId, lId) ->
+			lId !in model.referenceLayerIds && model.rig.puppet.drawables.any { it.id.raw == dId && it.mesh != null }
+		}
+		val layerId = drawableEntry.value
+		val drawableId = drawableEntry.key
+
+		// Initially clean.
+		assertEquals(emptyMap(), vm.state.value.nativePreviewVisibility.drawableDrawOrders)
+
+		// Override by drawableId alone.
+		onEdt { vm.setStateForTest(vm.state.value.copy(drawOrderOverrides = mapOf(drawableId to 250f))) }
+		assertEquals(mapOf(drawableId to 250f), vm.state.value.nativePreviewVisibility.drawableDrawOrders)
+
+		// Override by sourceLayerId takes precedence over drawableId (matching RigCanvasSupport.displayOrder).
+		onEdt { vm.setStateForTest(vm.state.value.copy(drawOrderOverrides = mapOf(drawableId to 250f, layerId to 750f))) }
+		assertEquals(mapOf(drawableId to 750f), vm.state.value.nativePreviewVisibility.drawableDrawOrders)
+
+		// Non-finite overrides (NaN, Infinity) are filtered out and return Default when no other overrides exist.
+		onEdt { vm.setStateForTest(vm.state.value.copy(drawOrderOverrides = mapOf(layerId to Float.NaN))) }
+		assertEquals(io.github.psd2live.ui.state.NativePreviewVisibility.Default, vm.state.value.nativePreviewVisibility)
+		onEdt { vm.setStateForTest(vm.state.value.copy(drawOrderOverrides = mapOf(drawableId to Float.POSITIVE_INFINITY))) }
+		assertEquals(io.github.psd2live.ui.state.NativePreviewVisibility.Default, vm.state.value.nativePreviewVisibility)
+
+		// Clearing restores Default.
+		onEdt { vm.setStateForTest(vm.state.value.copy(drawOrderOverrides = emptyMap())) }
+		assertEquals(io.github.psd2live.ui.state.NativePreviewVisibility.Default, vm.state.value.nativePreviewVisibility)
+	}
+
 	/** A hidden reference image moved into the layer stack: its file shows the layer, the document hides it. */
 	private fun hiddenReferenceLayer(check: suspend (PSD2LiveViewModel, DesktopWorkspace, String) -> Unit) = runBlocking {
 		PSD2LiveViewModel().use { vm ->

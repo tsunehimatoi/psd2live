@@ -209,7 +209,8 @@ internal fun BoxScope.CanvasViewportArtLayer(
 		val previewDrawn = if (mode == CanvasMode.PREVIEW) previewGpu?.takeIf { it.valid() }?.let { gpu -> gpu.drain(); gpu.resources.frame(renderKey) } else null
 		val nativeVisibility = canvasState.nativePreviewVisibility
 		val nativeVisibilitySupported = !nativeVisibility.revealsDocumentHidden &&
-			(nativeVisibility.hiddenDrawableIds.isEmpty() || viewModel.previewSupportsDrawableHiding)
+			(nativeVisibility.hiddenDrawableIds.isEmpty() || viewModel.previewSupportsDrawableHiding) &&
+			(nativeVisibility.drawableDrawOrders.isEmpty() || viewModel.previewSupportsDrawOrderOverride)
 		// Path guides never paint outside the Edit tab (see 3e), so they cannot force the
 		// preview off its native SDK frame.
 		val canUseNativeSdk = mode == CanvasMode.PREVIEW &&
@@ -218,7 +219,7 @@ internal fun BoxScope.CanvasViewportArtLayer(
 			!isDimmingActive &&
 			hoveredLayerId == null && hoveredDeformerId == null &&
 			(!showSelectionBounds || !hasActiveSelection) &&
-			canvasState.drawOrderOverrides.isEmpty() && simulated == null && simulationOverlay == null &&
+			simulated == null && simulationOverlay == null &&
 			nativeFrame != null && previewDrawn != null &&
 			previewDrawn.width == w && previewDrawn.height == h
 

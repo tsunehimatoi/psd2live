@@ -19,10 +19,11 @@ use deform::{
 use plan::{split_parent_child, BoneSkinTransform, RigFingerprint};
 use std::sync::Arc as StdArc;
 
-/// A draw order as the sort key: clamped to `[0, 1000]`, plus a thousandth, floored, so nearly tied blended orders tie.
+/// A draw order as the sort key: plus a thousandth, floored, clamped to `[-1e9, 1e9]` so nearly tied blended
+/// orders tie while host draw order overrides outside `[0, 1000]` still sort cleanly.
 #[inline]
-fn order_key(value: f32) -> i64 {
-    (value.clamp(0.0, 1000.0) + 0.001).floor() as i64
+pub(crate) fn order_key(value: f32) -> i64 {
+    (value + 0.001).floor().clamp(-1.0e9, 1.0e9) as i64
 }
 
 /// Meshes back to front: each render group sorts its children by draw order (a group by its part's
@@ -331,8 +332,9 @@ pub struct Evaluator {
     dirty_meshes: Vec<bool>,
     dirty_parts: Vec<bool>,
     /// Pre-override evaluated mesh channels, restored for clean meshes so external `poses.apply` /
-    /// `apply_pose_overrides` mutations between frames never accumulate or stick.
+    /// `apply_pose_overrides` / host draw order mutations between frames never accumulate or stick.
     base_mesh_opacity: Vec<f32>,
+    base_mesh_draw_order: Vec<f32>,
     base_mesh_multiply: Vec<Rgb>,
     base_mesh_screen: Vec<Rgb>,
     part_hidden_scratch: Vec<bool>,
@@ -470,6 +472,7 @@ impl Evaluator {
             dirty_meshes,
             dirty_parts,
             base_mesh_opacity,
+            base_mesh_draw_order,
             base_mesh_multiply,
             base_mesh_screen,
             pose,
@@ -485,6 +488,7 @@ impl Evaluator {
             &mut self.dirty_meshes,
             &mut self.dirty_parts,
             &mut self.base_mesh_opacity,
+            &mut self.base_mesh_draw_order,
             &mut self.base_mesh_multiply,
             &mut self.base_mesh_screen,
             &mut self.pose,
@@ -505,6 +509,7 @@ impl Evaluator {
                 // Zero parameters changed and no live simulation overwrote vertices:
                 // restore clean pre-override mesh scalars and return immediately.
                 pose.opacity.copy_from_slice(base_mesh_opacity);
+                pose.draw_order.copy_from_slice(base_mesh_draw_order);
                 pose.multiply.copy_from_slice(base_mesh_multiply);
                 pose.screen.copy_from_slice(base_mesh_screen);
                 return pose;
@@ -667,12 +672,14 @@ impl Evaluator {
         pose.screen.resize(mesh_count, BLACK);
         pose.mesh_active.resize(mesh_count, true);
         base_mesh_opacity.resize(mesh_count, 1.0);
+        base_mesh_draw_order.resize(mesh_count, 0.0);
         base_mesh_multiply.resize(mesh_count, WHITE);
         base_mesh_screen.resize(mesh_count, BLACK);
 
         for (m, mesh) in rig.meshes.iter().enumerate() {
             if !full_eval && !dirty_meshes[m] {
                 pose.opacity[m] = base_mesh_opacity[m];
+                pose.draw_order[m] = base_mesh_draw_order[m];
                 pose.multiply[m] = base_mesh_multiply[m];
                 pose.screen[m] = base_mesh_screen[m];
                 continue;
@@ -713,13 +720,15 @@ impl Evaluator {
                 let inherited_mul = host_parent.map_or(WHITE, |p| pose.deformer_multiply[p]);
                 let inherited_scr = host_parent.map_or(BLACK, |p| pose.deformer_screen[p]);
                 let op = if active { (state.opacity.max(0.0) * inherited_op).clamp(0.0, 1.0) } else { 0.0 };
+                let draw_order = (state.draw_order.clamp(0.0, 1000.0) + 0.001).floor();
                 let mul = multiply_rgb(clamp_rgb(state.multiply), inherited_mul);
                 let scr = screen_rgb(clamp_rgb(state.screen), inherited_scr);
                 pose.opacity[m] = op;
-                pose.draw_order[m] = (state.draw_order.clamp(0.0, 1000.0) + 0.001).floor();
+                pose.draw_order[m] = draw_order;
                 pose.multiply[m] = mul;
                 pose.screen[m] = scr;
                 base_mesh_opacity[m] = op;
+                base_mesh_draw_order[m] = draw_order;
                 base_mesh_multiply[m] = mul;
                 base_mesh_screen[m] = scr;
                 continue;
@@ -762,13 +771,15 @@ impl Evaluator {
             let inherited_mul = mesh.parent.map_or(WHITE, |p| pose.deformer_multiply[p]);
             let inherited_scr = mesh.parent.map_or(BLACK, |p| pose.deformer_screen[p]);
             let op = if active { (state.opacity.max(0.0) * inherited_op).clamp(0.0, 1.0) } else { 0.0 };
+            let draw_order = (state.draw_order.clamp(0.0, 1000.0) + 0.001).floor();
             let mul = multiply_rgb(clamp_rgb(state.multiply), inherited_mul);
             let scr = screen_rgb(clamp_rgb(state.screen), inherited_scr);
             pose.opacity[m] = op;
-            pose.draw_order[m] = (state.draw_order.clamp(0.0, 1000.0) + 0.001).floor();
+            pose.draw_order[m] = draw_order;
             pose.multiply[m] = mul;
             pose.screen[m] = scr;
             base_mesh_opacity[m] = op;
+            base_mesh_draw_order[m] = draw_order;
             base_mesh_multiply[m] = mul;
             base_mesh_screen[m] = scr;
         }

@@ -7,7 +7,17 @@
 
 `runtime/`은 PSD2Live가 컴파일한 `.p2lrt` 모델을 재생(파라미터 구동 변형, 물리, 모션 클립)하는 독립 Rust 라이브러리(MIT)이며, C ABI를 통해 다른 언어와 엔진에서 호출할 수 있습니다. 편집기도 `:format-eval`(JDK 25 Foreign Function & Memory API)을 통해 동일한 라이브러리를 호출합니다.
 
-## 구성과 빌드
+## 구성과 3계층 아키텍처
+
+### 3계층 설계 개요
+
+`.p2lrt`와 `p2l-runtime`은 확장과 호스트 덮어쓰기를 비활성화할 때 핵심 평가와 비트 단위로 일치하는 3계층 설계를 따릅니다.
+
+1. **코어 동등 계층 및 부가 데이터(Cubism-equivalent Core + Sidecars)**: 파라미터, Warp/회전/블렌드 셰이프 디포머, 메시, Glue, 드로우 트리, 진자 물리(`PHYS`), 모션 클립, 절차적 동작 및 부가 청크(`EXPR`/`HITA`/`UDAT`/`POSE`/`CEXT`)를 포함합니다. 확장과 덮어쓰기를 끄면 `.moc3` 평가와 비트 단위로 일치하며, 선택형 클린룸 `cubism-host`로 동일 API에서 사용자 제공 코어의 `.moc3` 모델도 로드할 수 있습니다.
+2. **호스트 덮어쓰기 및 세밀한 제어 계층(Low-level Host Overrides)**: 호스트 오케스트레이션과 편집기 직결을 위해 단계별 갱신(`p2l_update_stages`), 파라미터 덮어쓰기(`p2l_set_parameter_override`), `Rig`/`Part`/`Mesh` 불투명도 및 색상 덮어쓰기, 메시 그리기 순서·터치 정책 덮어쓰기, 일괄 해제 및 파라미터 초기화(`p2l_clear_overrides`, `p2l_reset_parameters`), O(1) `*_index` 조회, 점유 사각형 클러스터(`p2l_occupied_rects`), 저전력 텔레메트리(`p2l_frame_telemetry`), 사용자 정의 할당자(`p2l_set_allocator`)를 제공합니다.
+3. **선택형 고급 확장 및 공통 렌더러(Optional Extensions & Renderers)**: [P2LRT_V2.md](P2LRT_V2.md)에 정의된 `H1`–`H6` 훅 위에서 네이티브 본·스키닝(`BONE`/`SKIN`), XPBD 천 시뮬레이션·충돌(`SIMS`/`COLL`/`MCOL`/`WALL`), 로직 그래프 VM(`GRPH`), 동적 외부 서피스(`SURF`)를 연결하고, CPU 소프트웨어 래스터(`p2l_render`)와 6개 네이티브 GPU 백엔드로 공통 렌더링합니다.
+
+### 구성 요소와 빌드
 
 | 구성 요소 | 위치 | 라이선스 |
 | --- | --- | --- |
@@ -53,9 +63,9 @@
 - **모션 클립**: 선형, 제한 베지어, 계단, 역계단 곡선을 지원합니다. 단일 레이어 재생은 코사인 이징 크로스페이드를 지원하며, 다중 레이어 재생은 최대 `P2L_MAX_LAYERS`(16)개 레이어와 우선순위 관리를 지원합니다.
 - **절차적 동작 및 로직 그래프**: 눈 깜빡임(`EyeBlink`, `p2l_blink_settings`, 표정으로 눈을 감을 때 자동 억제), 호흡(`Breath`), 시선 추종(`look_at`, 큰 고개 회전 시 자동 감쇠), 립싱크(`lip_sync` / `p2l_lip_sync_samples`) 및 0-할당 AOT 바이트코드·상태 머신 VM(`GRPH`)을 지원합니다. 갱신 순서는 **모션 클립 → 로직 그래프 → 표정 → 절차적 동작 → 물리 → 변형 및 실시간 시뮬레이션**입니다.
 
-## C ABI (현재 버전 1.9)
+## C ABI (현재 버전 1.10)
 
-헤더에 `P2L_ABI_VERSION_MAJOR = 1`, `P2L_ABI_VERSION_MINOR = 9`가 정의되어 있으며, 호스트는 `P2L_ABI_COMPATIBLE(p2l_abi_version())`으로 호환성을 확인합니다(총 202개 순수 C 함수 내보내기 — Skiko, 편집기 오버레이 등 데스크톱 전용 훅 미포함).
+헤더에 `P2L_ABI_VERSION_MAJOR = 1`, `P2L_ABI_VERSION_MINOR = 10`이 정의되어 있으며, 호스트는 `P2L_ABI_COMPATIBLE(p2l_abi_version())`으로 호환성을 확인합니다(총 219개 순수 C 함수 내보내기 — Skiko, 편집기 오버레이 등 데스크톱 전용 훅 미포함).
 
 - **기본 흐름(1.0)**: `p2l_rig_load` / `p2l_rig_load_ex` → 포즈 설정(`p2l_parameter_values` / `p2l_set_parameter`) → `p2l_update(dt)` 또는 `p2l_evaluate` → 정점/색상/불투명도/그리기 순서 및 텍스처 읽기(`p2l_texture_png` / `p2l_texture_info`). 표정(`p2l_expression`), 히트 테스트(`p2l_hit_test`), 사용자 데이터(`p2l_mesh_user_data`), 파츠 상호 배타 포즈(`p2l_pose_show`)를 지원합니다.
 - **ABI 1.1**: 모델과 인스턴스 분리(`p2l_model_load` 스레드 간 읽기 전용 공유 + `p2l_rig_create` 독립 핸들, 단일 핸들은 비스레드 안전), 단계별 갱신(`p2l_update_stages`), 호스트 파라미터 덮어쓰기 레이어(`p2l_set_parameter_override`), 파츠 및 격리 그룹 명령 스트림(`p2l_render_commands` / `p2l_part_*`), `PGUI` / `META` 조회.
@@ -76,6 +86,12 @@
   - **표정 우선순위**(`p2l_set_expression_priority`): 시작한 순서와 관계없이(로직 그래프가 시작한 표정 포함) 우선순위가 낮은 표정부터 높은 표정 순으로 적용하며, 우선순위가 같으면(기본값 0) 나중에 시작한 표정을 나중에 적용합니다. 우선순위는 리그별로 유지되고, 표정이 재생되는 중에 바꿔도 페이드가 처음부터 다시 시작되지 않습니다. `p2l_expressions_playing`은 기존과 같이 시작한 순서대로 반환합니다.
   - **페이드 아웃 중인 표정 다시 시작**: `p2l_expression`, `p2l_expression_add`, 로직 그래프 중 무엇으로 시작하든 남아 있는 가중치에서 이어지며, 먼저 내려가지 않고 전체 페이드 인 시간에 걸쳐 1까지 올라갑니다. 중지한 뒤 `p2l_update` 호출 없이 다시 시작하면 중지하지 않은 것처럼 계속 재생됩니다. 단, 우선순위가 같은 다른 표정이 나중에 시작되어 아직 재생 중이거나 페이드 아웃 중이면 0부터 페이드 인하며 나중에 시작된 표정 위에 적용되고, 남아 있던 부분은 원래 자리에서 계속 페이드 아웃됩니다.
   - **효력이 없는 마스크**(`p2l_mesh_changes`의 `P2L_MESH_INACTIVE`): 값이 메시 모양, 상위 디포머 또는 소속 파트의 키 범위를 벗어나거나 상위 본이 비활성화되면 그 메시는 효력을 잃고 아무것도 마스킹하지 않습니다. `p2l_render`, GPU, 웹, Godot의 결과가 같으며, 마스크를 직접 그리는 호스트는 이 메시를 제외해야 합니다. 숨겨졌거나 투명한 메시는 계속 마스크로 작동합니다. Cubism `.moc3` 모델은 이 플래그를 보고하지 않으며, 마스크는 값과 관계없이 클리핑합니다.
+- **ABI 1.10**:
+  - **메시별 불투명도 및 그리기 순서 덮어쓰기**: `p2l_set_mesh_opacity` / `p2l_mesh_host_opacity` 및 `p2l_set_mesh_draw_order` / `p2l_mesh_host_draw_order`를 추가하여 원본 키폼을 수정하지 않고 개별 메시의 불투명도나 그리기 순서를 덮어쓸 수 있습니다(`NaN`을 전달하면 덮어쓰기를 해제하고 평가 순서로 복원하며 격리 그룹 클램핑 및 변경 플래그를 유지).
+  - **덮어쓰기 일괄 해제 및 파라미터 초기화**: `p2l_clear_overrides(rig, mask)`(`P2L_OVERRIDE_PARAMETERS`, `P2L_OVERRIDE_OPACITY`, `P2L_OVERRIDE_COLORS`, `P2L_OVERRIDE_DRAW_ORDER`, `P2L_OVERRIDE_TOUCH`, `P2L_OVERRIDE_ALL` 비트 플래그)와 `p2l_reset_parameters(rig)`를 추가해 호스트 덮어쓰기를 일괄 해제하거나 모든 파라미터를 기본값으로 되돌립니다.
+  - **O(1) ID→인덱스 조회 모음**: `p2l_clip_index`, `p2l_mesh_index`, `p2l_part_index`, `p2l_bone_index`, `p2l_expression_index`, `p2l_hit_area_index`, `p2l_surface_index`를 추가하고, 기존 `p2l_parameter_index` / `p2l_graph_input_index`와 함께 지연 해시 테이블 기반 O(1) 조회로 통합했습니다(중복 시 최초 일치 유지).
+  - **호스트 색상 및 표정 상태 조회**: 활성 곱하기/스크린 색상 덮어쓰기를 확인하는 `p2l_mesh_host_colors` / `p2l_part_host_colors`와 현재 페이드 가중치 및 호스트 우선순위를 반환하는 `p2l_expression_weight` / `p2l_expression_priority`를 추가했습니다.
+  - **Unity / .NET 래퍼 확장**: `P2l.cs`의 `P2lRig`에 파라미터 덮어쓰기, 일괄 해제, O(1) 인덱스 조회, 다중 레이어 클립, 표정 가중치/우선순위, 파츠·메시 불투명도/색상/그리기 순서 덮어쓰기 및 히트 테스트 헬퍼를 추가했습니다.
 - **안전 경계**: 모든 함수는 null 핸들을 허용합니다. 내부 패닉은 FFI 경계를 넘어 전파되지 않으며, 핸들은 무효 상태로 전환되고 `p2l_rig_failure`로 원인을 보고합니다(WASM 대상 제외).
 
 ## 렌더링 아키텍처, 소프트웨어 렌더링 및 멀티 플랫폼 통합
@@ -87,12 +103,12 @@
   - **PSD2Live 번들 및 소스 캐시**: PSD2Live 데스크톱 패키지는 네이티브 `p2l_runtime`(`cubism-host` 포함)과 별도의 `psd2live_desktop_host`를 함께 내장하고, 6개 플랫폼 헤드리스 포터블 패키지는 `p2l_runtime`만 내장합니다(`psd2live_desktop_host` 미포함). 메인 저장소의 롤링 프리릴리스 `runtime-prebuilt`는 `cargo`가 없는 소스 빌드를 위해 Windows / Linux / macOS(`x86_64`·`aarch64`) 6개 타깃의 `p2l_runtime` 및 `psd2live_desktop_host` 공유 라이브러리를 제공합니다.
 - **언어 및 플랫폼 바인딩**(자세한 내용은 [`runtime/bindings/README.md`](../../../runtime/bindings/README.md) 참조):
   - **C/C++**: 헤더 파일 및 `runtime/examples/c/render_example.c`
-  - **.NET / Unity**: `bindings/csharp/P2lNative.cs`(202개 전체 P/Invoke 선언 자동 생성), `P2l.cs` 및 소프트웨어 렌더링 컴포넌트 `bindings/unity/P2LCharacter.cs`
+  - **.NET / Unity**: `bindings/csharp/P2lNative.cs`(219개 전체 P/Invoke 선언 자동 생성), `P2l.cs` 및 소프트웨어 렌더링 컴포넌트 `bindings/unity/P2LCharacter.cs`
   - **Android / iOS**: `runtime/build_android.sh`가 NDK로 `arm64-v8a` / `armeabi-v7a` / `x86_64`용 `libp2l_runtime.so`를 빌드하며, CI에서 iOS XCFramework를 함께 빌드합니다.
   - **Web**: 내보내기 대상 `web`이 `index.html`, `p2l.js`(ES 모듈 `P2LPlayer`), `p2l_runtime.wasm`(런타임 수정 후 `./gradlew :targets:web:updateWasm`으로 갱신)을 출력하며, WebGL에서 모든 혼합 모드, 마스크, 격리 그룹, 고급 모드 전환을 완전히 구현합니다.
   - **Godot 4**: `runtime/godot/`이 `P2LCharacter` 노드를 제공하며, 헤더 규칙에 따라 셰이더와 오프스크린 뷰포트로 모든 혼합 모드, 정·역 마스크, 중첩 격리 그룹을 구현합니다.
 
-### 플랫폼 및 GPU 백엔드 호환성 매트릭스(ABI 1.9)
+### 플랫폼 및 GPU 백엔드 호환성 매트릭스(ABI 1.10)
 
 | 백엔드 | Windows | Linux | macOS | Android | iOS | HarmonyOS NEXT | Web |
 | --- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |

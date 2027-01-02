@@ -91,7 +91,29 @@ impl ExpressionPlayer {
     }
 
     fn priority(&self, index: usize) -> u32 {
+        self.priority_of(index)
+    }
+
+    /// Returns the host priority set for expression [index] (0 until set or out of range).
+    pub fn priority_of(&self, index: usize) -> u32 {
         self.priorities.get(index).copied().unwrap_or(0)
+    }
+
+    /// Returns the current fade weight 0..1 of expression [index] (0 when inactive, NaN when out of range).
+    pub fn weight_of(&self, rig: &Rig, index: usize) -> f32 {
+        if index >= rig.expressions.len() {
+            return f32::NAN;
+        }
+        let mut best = 0.0f32;
+        for e in &self.entries {
+            if e.index == index {
+                let w = Self::weight(rig, e).clamp(0.0, 1.0);
+                if w > best {
+                    best = w;
+                }
+            }
+        }
+        best
     }
 
     /// The newest entry for expression [index], about to start. What is left of it goes on in the new entry, so it

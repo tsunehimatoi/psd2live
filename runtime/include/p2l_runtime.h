@@ -77,7 +77,12 @@ extern "C" {
  * Direct3D 11, and Vulkan 1.1+ GPU backends alongside iOS Metal and Android/iOS/HarmonyOS NEXT Cubism host support.
  * 1.9 adds GPU rig drawing through a full matrix, p2l_gpu_draw_rig_transform, expression priorities,
  * p2l_set_expression_priority, and P2L_MESH_INACTIVE for hosts that draw masks themselves.
- * 1.10 adds per-mesh host opacity overrides, p2l_set_mesh_opacity and p2l_mesh_host_opacity. */
+ * 1.10 adds per-mesh host opacity overrides (p2l_set_mesh_opacity, p2l_mesh_host_opacity), bulk override
+ * clearing and parameter reset (p2l_clear_overrides, P2L_OVERRIDE_*, p2l_reset_parameters), host color override
+ * readback (p2l_mesh_host_colors, p2l_part_host_colors), per-mesh host draw order overrides
+ * (p2l_set_mesh_draw_order, p2l_mesh_host_draw_order), O(1) ID-to-index lookups (p2l_clip_index, p2l_mesh_index,
+ * p2l_part_index, p2l_bone_index, p2l_expression_index, p2l_hit_area_index, p2l_surface_index), and expression
+ * state readback (p2l_expression_weight, p2l_expression_priority). */
 #define P2L_ABI_VERSION_MAJOR 1
 #define P2L_ABI_VERSION_MINOR 10
 #define P2L_ABI_VERSION ((P2L_ABI_VERSION_MAJOR << 16) | P2L_ABI_VERSION_MINOR)
@@ -168,6 +173,18 @@ void p2l_set_parameter(P2lRig *rig, uint32_t index, float value);
  * the parameter moves toward [value] by [weight] 0..1 (1 replaces). Weight 0 takes the layer off it. */
 bool p2l_set_parameter_override(P2lRig *rig, uint32_t index, float value, float weight);
 void p2l_clear_parameter_overrides(P2lRig *rig);
+/* Bulk override flags for p2l_clear_overrides (ABI 1.10). */
+#define P2L_OVERRIDE_PARAMETERS 1u
+#define P2L_OVERRIDE_OPACITY 2u
+#define P2L_OVERRIDE_COLORS 4u
+#define P2L_OVERRIDE_DRAW_ORDER 8u
+#define P2L_OVERRIDE_TOUCH 16u
+#define P2L_OVERRIDE_ALL 31u
+/* Clears the selected host overrides (parameter overrides, rig/part/mesh host opacities, part/mesh host colors,
+ * mesh host draw orders, and/or per-mesh touch policies) from the next evaluation. */
+void p2l_clear_overrides(P2lRig *rig, uint32_t mask);
+/* Resets every parameter in the host's base pose back to its default value. */
+void p2l_reset_parameters(P2lRig *rig);
 /* Parameters with a role such as "EyeBlink" or "LipSync"; returns how many there are. */
 uint32_t p2l_role_parameters(const P2lRig *rig, const char *role, uint32_t *out, uint32_t capacity);
 
@@ -214,6 +231,10 @@ float p2l_opacity(const P2lRig *rig);
  * version covers every mesh under the part without colors of its own set. */
 bool p2l_set_mesh_colors(P2lRig *rig, uint32_t index, const float *multiply, const float *screen);
 bool p2l_set_part_colors(P2lRig *rig, uint32_t index, const float *multiply, const float *screen);
+/* Host color overrides readback (ABI 1.10): true when a host override is currently set on the mesh/part,
+ * writing three floats each into non-NULL [multiply] and [screen]; false otherwise. */
+bool p2l_mesh_host_colors(const P2lRig *rig, uint32_t index, float *multiply, float *screen);
+bool p2l_part_host_colors(const P2lRig *rig, uint32_t index, float *multiply, float *screen);
 
 /* Behaviors: P2L_BLINK | P2L_BREATH | P2L_LOOK | P2L_LIP_SYNC; blinking and breathing start on. */
 #define P2L_BLINK 1u
@@ -241,6 +262,8 @@ void p2l_lip_sync(P2lRig *rig, float level);
 uint32_t p2l_clip_count(const P2lRig *rig);
 const char *p2l_clip_id(const P2lRig *rig, uint32_t index);
 const char *p2l_clip_name(const P2lRig *rig, uint32_t index);
+/* O(1) ID-to-index lookup (ABI 1.10), returning -1 when not found or on NULL arguments. */
+int32_t p2l_clip_index(const P2lRig *rig, const char *id);
 /* The group a clip belongs to, such as "Idle"; empty when none. */
 const char *p2l_clip_group(const P2lRig *rig, uint32_t index);
 /* The optional sound file path referenced by a clip in .model3.json; empty when none. */
@@ -278,6 +301,7 @@ const char *p2l_event(const P2lRig *rig, uint32_t index, uint32_t *layer, int32_
 uint32_t p2l_mesh_count(const P2lRig *rig);
 const char *p2l_mesh_id(const P2lRig *rig, uint32_t index);
 const char *p2l_mesh_name(const P2lRig *rig, uint32_t index);
+int32_t p2l_mesh_index(const P2lRig *rig, const char *id);
 uint32_t p2l_mesh_vertex_count(const P2lRig *rig, uint32_t index);
 const float *p2l_mesh_uvs(const P2lRig *rig, uint32_t index);
 const uint32_t *p2l_mesh_indices(const P2lRig *rig, uint32_t index, uint32_t *count);
@@ -320,6 +344,11 @@ float p2l_mesh_opacity(const P2lRig *rig, uint32_t index);
 float p2l_mesh_host_opacity(const P2lRig *rig, uint32_t index);
 bool p2l_set_mesh_opacity(P2lRig *rig, uint32_t index, float opacity);
 float p2l_mesh_draw_order(const P2lRig *rig, uint32_t index);
+/* Per-mesh host draw order override (ABI 1.10): finite values replace the mesh's evaluated draw order when
+ * sorting its render group from the next evaluation; non-finite (NaN) clears the override.
+ * p2l_mesh_host_draw_order returns NaN when no override is set or there is no such mesh (0 on a NULL handle). */
+float p2l_mesh_host_draw_order(const P2lRig *rig, uint32_t index);
+bool p2l_set_mesh_draw_order(P2lRig *rig, uint32_t index, float draw_order);
 void p2l_mesh_colors(const P2lRig *rig, uint32_t index, float *multiply, float *screen);
 /* Whether the mesh draws at the last evaluation (in the render order with an opacity above 0), and what changed
  * from the evaluation before, as Cubism's dynamic flags: a host uploads only what changed. All change bits are set
@@ -350,6 +379,7 @@ uint32_t p2l_render_commands(const P2lRig *rig, int32_t *out, uint32_t capacity)
 uint32_t p2l_part_count(const P2lRig *rig);
 const char *p2l_part_id(const P2lRig *rig, uint32_t index);
 const char *p2l_part_name(const P2lRig *rig, uint32_t index);
+int32_t p2l_part_index(const P2lRig *rig, const char *id);
 /* The part holding this one, or -1. */
 int32_t p2l_part_parent(const P2lRig *rig, uint32_t index);
 #define P2L_PART_VISIBLE 1u
@@ -402,6 +432,7 @@ uint32_t p2l_sim_colliders(const P2lRig *rig, float *out, uint32_t capacity);
  * [a, b, c, d, tx, ty]: x' = a x + b y + tx, y' = c x + d y + ty. */
 uint32_t p2l_bone_count(const P2lRig *rig);
 const char *p2l_bone_id(const P2lRig *rig, uint32_t index);
+int32_t p2l_bone_index(const P2lRig *rig, const char *id);
 bool p2l_bone_transform(P2lRig *rig, uint32_t index, float *out);
 
 /* Expressions: a few parameters set over the motion, faded as Cubism fades exp3 expressions. p2l_expression
@@ -413,6 +444,7 @@ bool p2l_bone_transform(P2lRig *rig, uint32_t index, float *out);
 uint32_t p2l_expression_count(const P2lRig *rig);
 const char *p2l_expression_id(const P2lRig *rig, uint32_t index);
 const char *p2l_expression_name(const P2lRig *rig, uint32_t index);
+int32_t p2l_expression_index(const P2lRig *rig, const char *id);
 void p2l_expression(P2lRig *rig, int32_t index);
 /* Several expressions at once: add fades one in with those playing, remove fades one out; the playing ones
  * (not fading out) come oldest first, whatever their priorities. */
@@ -425,11 +457,16 @@ uint32_t p2l_expressions_playing(const P2lRig *rig, uint32_t *out, uint32_t capa
  * set again, whether or not the expression plays. Setting it moves an expression that plays or fades out from
  * the next p2l_update on; its fade goes on as it was. */
 bool p2l_set_expression_priority(P2lRig *rig, uint32_t index, uint32_t priority);
+/* Expression state readback (ABI 1.10): current fade weight 0..1 (0 when inactive or NULL handle, NaN when out
+ * of range) and host priority set by p2l_set_expression_priority (0 until set or out of range). */
+float p2l_expression_weight(const P2lRig *rig, uint32_t index);
+uint32_t p2l_expression_priority(const P2lRig *rig, uint32_t index);
 /* Hit areas (e.g. "HitAreaHead", "HitAreaBody"): depth-ordered from topmost to bottommost visible mesh.
  * Meshes without a touch binding pass through to interactive meshes beneath them. */
 uint32_t p2l_hit_area_count(const P2lRig *rig);
 const char *p2l_hit_area_id(const P2lRig *rig, uint32_t index);
 const char *p2l_hit_area_name(const P2lRig *rig, uint32_t index);
+int32_t p2l_hit_area_index(const P2lRig *rig, const char *id);
 int32_t p2l_hit_test(const P2lRig *rig, float x, float y);
 /* Extended depth-ordered hit test with optional 1-bit alpha mask and occluder short-circuiting.
  * Any output pointer may be NULL. Returns true when an interactive or occluding mesh intercepted (x, y). */
@@ -481,6 +518,7 @@ bool p2l_state_machine_set_state(P2lRig *rig, uint32_t sm, uint32_t state);
  * and occlusion-aware pointer/IME coordinate bridging. */
 uint32_t p2l_surface_count(const P2lRig *rig);
 const char *p2l_surface_id(const P2lRig *rig, uint32_t index);
+int32_t p2l_surface_index(const P2lRig *rig, const char *id);
 int32_t p2l_surface_mesh(const P2lRig *rig, uint32_t index);
 int32_t p2l_mesh_surface(const P2lRig *rig, uint32_t mesh);
 bool p2l_surface_bind_texture(P2lRig *rig, uint32_t index, uint64_t native_handle, uint32_t width, uint32_t height,

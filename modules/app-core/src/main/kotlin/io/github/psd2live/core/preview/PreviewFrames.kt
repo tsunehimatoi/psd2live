@@ -63,4 +63,6 @@ data class PreviewRenderRequest(
 	val interactive: Boolean = false,
 	/** Drawable IDs temporarily hidden in this preview canvas (rendered at host opacity 0 without deactivating clip masks). */
 	val hiddenDrawableIds: Set<String> = emptySet(),
+	/** Per-drawable host draw-order overrides applied directly inside the native runtime (`p2l_set_mesh_draw_order`). */
+	val drawableDrawOrders: Map<String, Float> = emptyMap(),
 )

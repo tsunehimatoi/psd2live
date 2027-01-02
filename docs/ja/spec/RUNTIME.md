@@ -7,7 +7,17 @@
 
 `runtime/` は独立した Rust ライブラリ（MIT）であり、PSD2Live がコンパイルした `.p2lrt` モデル（パラメータ駆動変形、物理、モーションクリップ）を再生し、C ABI を通じて他言語やゲームエンジンへ提供します。エディタも `:format-eval`（JDK 25 Foreign Function & Memory API）経由で同一ライブラリを呼び出します。
 
-## 構成とビルド
+## 構成と 3 層アーキテクチャ
+
+### 3 層設計の概要
+
+`.p2lrt` と `p2l-runtime` は、拡張とホスト上書きを無効化したときにコア評価とビット単位で一致する 3 層構造を採用しています。
+
+1. **コア等価層と付随データ（Cubism-equivalent Core + Sidecars）**：パラメータ、Warp／回転／ブレンドシェイプデフォーマ、メッシュ、Glue、描画ツリー、振り子物理（`PHYS`）、モーションクリップ、プロシージャル動作、付随チャンク（`EXPR`/`HITA`/`UDAT`/`POSE`/`CEXT`）を網羅します。拡張と上書きをオフにすると `.moc3` 評価とビット単位で一致し、任意のクリーンルーム `cubism-host` により同一 API からユーザー提供コアの `.moc3` モデルも読み込めます。
+2. **ホスト上書き・細粒度制御層（Low-level Host Overrides）**：ホスト制御とエディタ直結向けに、段階更新（`p2l_update_stages`）、パラメータ上書き（`p2l_set_parameter_override`）、`Rig`/`Part`/`Mesh` の不透明度・色上書き、メッシュの描画順・タッチポリシー上書き、一括解除とパラメータリセット（`p2l_clear_overrides`、`p2l_reset_parameters`）、O(1) `*_index` 参照、占有矩形クラスタ（`p2l_occupied_rects`）、省電力テレメトリ（`p2l_frame_telemetry`）、カスタムアロケータ（`p2l_set_allocator`）を提供します。
+3. **任意高度拡張と横断レンダラ（Optional Extensions & Renderers）**：[P2LRT_V2.md](P2LRT_V2.md) の `H1`–`H6` フック上でネイティブボーン・スキニング（`BONE`/`SKIN`）、XPBD クロスシミュレーション・衝突（`SIMS`/`COLL`/`MCOL`/`WALL`）、ロジックグラフ VM（`GRPH`）、動的外部サーフェス（`SURF`）を接続し、CPU ソフトラスタ（`p2l_render`）と 6 種のネイティブ GPU バックエンドで統一描画します。
+
+### コンポーネントとビルド
 
 | 要素 | 場所 | ライセンス |
 | --- | --- | --- |
@@ -53,9 +63,9 @@
 - **モーションクリップ**：線形、制限付きベジェ、ステップ、逆ステップカーブに対応します。単層再生ではコサインイージングのクロスフェード、多層再生では最大 `P2L_MAX_LAYERS`（16）層と優先度管理に対応します。
 - **プロシージャル動作とロジックグラフ**：瞬き（`EyeBlink`、`p2l_blink_settings`。表情閉眼時は自動抑制）、呼吸（`Breath`）、視線追従（`look_at`。大角度回転時は自動減衰）、リップシンク（`lip_sync` / `p2l_lip_sync_samples`）に加え、任意のロジックグラフ VM（`GRPH`）がゼロヒープ確保で AOT バイトコードと状態遷移を実行します。更新順はモーションクリップ → ロジックグラフ → 表情 → プロシージャル動作 → 物理 → 変形・リアルタイムシミュレーションです。
 
-## C ABI（現行バージョン 1.9）
+## C ABI（現行バージョン 1.10）
 
-ヘッダで `P2L_ABI_VERSION_MAJOR = 1`、`P2L_ABI_VERSION_MINOR = 9` を定義し、ホストは `P2L_ABI_COMPATIBLE(p2l_abi_version())` で互換性を確認します（計 202 個の純粋な C 関数をエクスポートし、Skiko や編集オーバーレイ等のデスクトップ専用フックは一切含みません）。
+ヘッダで `P2L_ABI_VERSION_MAJOR = 1`、`P2L_ABI_VERSION_MINOR = 10` を定義し、ホストは `P2L_ABI_COMPATIBLE(p2l_abi_version())` で互換性を確認します（計 219 個の純粋な C 関数をエクスポートし、Skiko や編集オーバーレイ等のデスクトップ専用フックは一切含みません）。
 
 - **基本フロー（1.0）**：`p2l_rig_load` / `p2l_rig_load_ex` → ポーズ設定（`p2l_parameter_values` / `p2l_set_parameter`）→ `p2l_update(dt)` または `p2l_evaluate` → 頂点・色・不透明度・描画順・テクスチャ（`p2l_texture_png` / `p2l_texture_info`）の取得。表情（`p2l_expression`）、ヒット判定（`p2l_hit_test`）、ユーザーデータ（`p2l_mesh_user_data`）、パーツ排他ポーズ（`p2l_pose_show`）に対応。
 - **ABI 1.1**：モデルとインスタンスの分離（スレッド間読み取り共有の `p2l_model_load` ＋ 独立ハンドルの `p2l_rig_create`、単一ハンドルは非スレッドセーフ）、段階更新（`p2l_update_stages`）、ホストパラメータ上書き層（`p2l_set_parameter_override`）、パーツ・隔離グループコマンド列（`p2l_render_commands` / `p2l_part_*`）、および `PGUI` / `META` 照会。
@@ -76,6 +86,12 @@
   - **表情の優先度**（`p2l_set_expression_priority`）：開始した順序にかかわらず（ロジックグラフが開始した表情も含む）、優先度の低いものから高いものへ順に適用し、同じ優先度（既定値 0）では後から開始したものを後に適用。優先度はリグごとに保持され、表情の再生中に変更してもフェードは最初からやり直しになりません。`p2l_expressions_playing` は従来どおり開始した順に返します。
   - **フェードアウト中の表情の再開始**：`p2l_expression`、`p2l_expression_add`、ロジックグラフのいずれで開始しても、残っているウェイトから続き、いったん下がることなくフェードイン時間全体をかけて 1 まで上がります。停止と再開始の間に `p2l_update` を呼んでいなければ、停止しなかったものとして再生を続けます。ただし、同じ優先度の別の表情が後から開始され、まだ再生中またはフェードアウト中の場合は、0 からフェードインして後から開始された表情の上に適用され、残っていた分は元の位置でフェードアウトを続けます。
   - **無効状態のマスク**（`p2l_mesh_changes` の `P2L_MESH_INACTIVE`）：値がメッシュの形状、上位デフォーマ、所属パーツのいずれかのキー範囲外にあるとき、または上位ボーンが無効なとき、そのメッシュは無効状態となり、何もマスクしません。`p2l_render`・GPU・Web・Godot で結果は同じです。マスクを自前で描画するホストは、このメッシュを除外してください。非表示または透明なメッシュは引き続きマスクとして働きます。Cubism の `.moc3` モデルはこのフラグを報告せず、マスクは値にかかわらずクリップします。
+- **ABI 1.10**：
+  - **メッシュ単位の不透明度・描画順上書き**：`p2l_set_mesh_opacity` / `p2l_mesh_host_opacity` と `p2l_set_mesh_draw_order` / `p2l_mesh_host_draw_order` を追加し、元キーフォームを変更せずに単一メッシュの不透明度や描画順を上書き可能にします（`NaN` を渡すと上書きを解除して評価順へ復帰し、隔離グループ境界クランプと変更フラグを維持）。
+  - **上書きの一括解除とパラメータリセット**：`p2l_clear_overrides(rig, mask)`（`P2L_OVERRIDE_PARAMETERS`、`P2L_OVERRIDE_OPACITY`、`P2L_OVERRIDE_COLORS`、`P2L_OVERRIDE_DRAW_ORDER`、`P2L_OVERRIDE_TOUCH`、`P2L_OVERRIDE_ALL` ビットフラグ）と `p2l_reset_parameters(rig)` を追加し、ホスト上書きの一括解除と全パラメータの既定値復帰に対応します。
+  - **O(1) ID→添字ルックアップ群**：`p2l_clip_index`、`p2l_mesh_index`、`p2l_part_index`、`p2l_bone_index`、`p2l_expression_index`、`p2l_hit_area_index`、`p2l_surface_index` を追加し、既存の `p2l_parameter_index` / `p2l_graph_input_index` とあわせて遅延ハッシュ表による O(1) 検索へ統一します（重複時は先頭一致を維持）。
+  - **ホスト色・表情状態の取得**：乗算/スクリーン色上書きを読む `p2l_mesh_host_colors` / `p2l_part_host_colors` と、現在のフェード重み・ホスト優先度を読む `p2l_expression_weight` / `p2l_expression_priority` を追加します。
+  - **Unity / .NET ラッパー拡張**：`P2l.cs` の `P2lRig` にパラメータ上書き、一括解除、O(1) 添字検索、多層モーション、表情重み・優先度、パーツ／メッシュの不透明度・色・描画順上書き、ヒットテスト等のヘルパーを追加します。
 - **安全境界**：全関数が null ハンドルを安全に受け付けます。内部 panic は FFI 境界を越えず、ハンドルを失効状態にして `p2l_rig_failure` で理由を返します（WASM ターゲット除く）。
 
 ## 描画設計・ソフトウェアレンダリング・各プラットフォーム統合
@@ -87,12 +103,12 @@
   - **PSD2Live 同梱およびソースキャッシュ**：PSD2Live のデスクトップ版はネイティブ `p2l_runtime`（`cubism-host` 込み）と独立した `psd2live_desktop_host` を同梱し、6 プラットフォーム向けヘッドレスポータブル版は `p2l_runtime` のみを同梱します（`psd2live_desktop_host` は含みません）。メインリポジトリのローリングプレリリース `runtime-prebuilt` では、`cargo` 未導入のソースビルド向けに Windows / Linux / macOS（`x86_64`・`aarch64`）全 6 ターゲットの `p2l_runtime` と `psd2live_desktop_host` 共有ライブラリを自動取得用に公開しています。
 - **言語・プラットフォームバインディング**（詳細は [`runtime/bindings/README.md`](../../../runtime/bindings/README.md) 参照）：
   - **C/C++**：ヘッダと `runtime/examples/c/render_example.c`。
-  - **.NET / Unity**：`bindings/csharp/P2lNative.cs`（全 202 個の P/Invoke 宣言を自動生成）、`P2l.cs`、ソフトウェア描画コンポーネント `bindings/unity/P2LCharacter.cs`。
+  - **.NET / Unity**：`bindings/csharp/P2lNative.cs`（全 219 個の P/Invoke 宣言を自動生成）、`P2l.cs`、ソフトウェア描画コンポーネント `bindings/unity/P2LCharacter.cs`。
   - **Android / iOS**：`runtime/build_android.sh` が NDK で `arm64-v8a` / `armeabi-v7a` / `x86_64` 向け `libp2l_runtime.so` をビルドし、CI で iOS XCFramework も同期ビルドします。
   - **Web**：書き出し先 `web` が `index.html`、`p2l.js`（ES モジュール `P2LPlayer`）、`p2l_runtime.wasm` を出力（ランタイム変更後は `./gradlew :targets:web:updateWasm` で更新）。WebGL が全ブレンドモード、マスク、隔離グループ、高度モード切替を完全実装。
   - **Godot 4**：`runtime/godot/` が `P2LCharacter` ノードを提供し、ヘッダ規則に沿ってシェーダとオフスクリーンビューポートで全ブレンドモード、通常/反転マスク、入れ子隔離グループを実装。
 
-### プラットフォームと GPU バックエンド互換マトリックス（ABI 1.9）
+### プラットフォームと GPU バックエンド互換マトリックス（ABI 1.10）
 
 | バックエンド | Windows | Linux | macOS | Android | iOS | HarmonyOS NEXT | Web |
 | --- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |

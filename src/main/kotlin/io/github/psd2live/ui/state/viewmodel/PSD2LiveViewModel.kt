@@ -904,6 +904,8 @@ class PSD2LiveViewModel : AutoCloseable {
 	val previewBackend: StateFlow<PreviewBackend> = _previewBackend.asStateFlow()
 	/** Whether the active preview backend applies per-drawable visibility hiding directly inside the native GPU rig. */
 	val previewSupportsDrawableHiding: Boolean get() = sdkSession.supportsDrawableHiding
+	/** Whether the active preview backend applies per-drawable draw-order overrides directly inside the native GPU rig. */
+	val previewSupportsDrawOrderOverride: Boolean get() = sdkSession.supportsDrawableOrderOverride
 
 	internal val sdkSession: PreviewSessions = run {
         io.github.psd2live.ui.RenderPreviewBridge.install()

@@ -136,6 +136,15 @@ impl PosePlayer {
         true
     }
 
+    /// Clears every host part opacity override back to 1 without altering pose or clip opacities.
+    pub fn clear_host_opacities(&mut self) {
+        if self.host.iter().all(|&o| o == 1.0) {
+            return;
+        }
+        self.host.iter_mut().for_each(|o| *o = 1.0);
+        self.refresh();
+    }
+
     /// Sets the part opacities clips gave this update (the last for a part wins), the others back to 1.
     pub fn set_clip_opacities(&mut self, opacities: &[(usize, f32)]) {
         if opacities.is_empty() && self.clip.iter().all(|c| *c == 1.0) {

@@ -151,6 +151,9 @@ fn the_header_declares_every_exported_function_and_this_abi_version() {
         ("P2L_STAGE_POSES", STAGE_POSES), ("P2L_STAGE_PHYSICS", STAGE_PHYSICS), ("P2L_STAGE_SIM", STAGE_SIM), ("P2L_STAGE_ALL", STAGE_ALL),
         ("P2L_PARAMETER_REPEAT", PARAMETER_REPEAT), ("P2L_PARAMETER_BLEND_SHAPE", PARAMETER_BLEND_SHAPE),
         ("P2L_PART_VISIBLE", PART_VISIBLE), ("P2L_PART_SKETCH", PART_SKETCH), ("P2L_LOAD_VERIFY_CRC", LOAD_VERIFY_CRC),
+        ("P2L_OVERRIDE_PARAMETERS", OVERRIDE_PARAMETERS), ("P2L_OVERRIDE_OPACITY", OVERRIDE_OPACITY),
+        ("P2L_OVERRIDE_COLORS", OVERRIDE_COLORS), ("P2L_OVERRIDE_DRAW_ORDER", OVERRIDE_DRAW_ORDER),
+        ("P2L_OVERRIDE_TOUCH", OVERRIDE_TOUCH), ("P2L_OVERRIDE_ALL", OVERRIDE_ALL),
     ] {
         assert!(header.contains(&format!("#define {name} {value}u\n")), "{name}");
     }
@@ -1915,6 +1918,399 @@ fn a_mesh_host_opacity_override_hides_and_restores_without_deactivating_clip_mas
         assert_eq!(p2l_mesh_host_opacity(h, 1), 0.0);
         assert!(p2l_set_mesh_opacity(h, 1, 2.5));
         assert_eq!(p2l_mesh_host_opacity(h, 1), 1.0);
+        p2l_rig_free(h);
+    }
+}
+
+#[test]
+fn mesh_draw_order_override_resorts_render_lists_isolated_groups_and_restores_on_static_params() {
+    let mut m0 = mesh("back", None, vec![0.0, 0.0, 10.0, 0.0, 0.0, 10.0]);
+    m0.draw_order = 100.0;
+    let mut m1 = mesh("mid", None, vec![0.0, 0.0, 10.0, 0.0, 0.0, 10.0]);
+    m1.draw_order = 200.0;
+    let mut m2 = mesh("iso_child", None, vec![0.0, 0.0, 10.0, 0.0, 0.0, 10.0]);
+    m2.draw_order = 50.0;
+    let mut m3 = mesh("iso_peer", None, vec![0.0, 0.0, 10.0, 0.0, 0.0, 10.0]);
+    m3.draw_order = 150.0;
+    let comp = Composite {
+        blend: 0, alpha_blend: 0, masked_by: vec![], masked_by_parts: vec![], invert_mask: false, opacity: 1.0, multiply: WHITE, screen: BLACK,
+    };
+    let mut r = rig(vec![parameter("P", 0.0, 1.0, 0.0)], vec![], vec![m0, m1, m2, m3]);
+    r.parts = vec![Part {
+        id: "Iso".into(), name: "Iso".into(), visible: true, sketch: false, group_mode: 2, draw_order: 300,
+        children: vec![Child::Mesh(2), Child::Mesh(3)], channels: vec![], composite: comp.clone(), shapes: vec![],
+    }];
+    r.render.children = vec![
+        RenderNode::Mesh(0),
+        RenderNode::Mesh(1),
+        RenderNode::Group(RenderGroup {
+            part: Some(0), draw_order: 300, channels: vec![], composite: Some(comp),
+            children: vec![RenderNode::Mesh(2), RenderNode::Mesh(3)],
+        }),
+    ];
+
+    unsafe {
+        // Null-handle safety.
+        assert_eq!(p2l_mesh_host_draw_order(ptr::null(), 0), 0.0);
+        assert!(!p2l_set_mesh_draw_order(ptr::null_mut(), 0, 50.0));
+
+        let h = rig_on(r);
+        assert!(p2l_mesh_host_draw_order(h, 0).is_nan());
+        assert!(p2l_mesh_host_draw_order(h, 99).is_nan());
+        assert!(!p2l_set_mesh_draw_order(h, 99, 50.0));
+
+        let mut order = [0u32; 8];
+        let mut cmds = [0i32; 8];
+        assert_eq!(p2l_render_order(h, order.as_mut_ptr(), 8), 4);
+        assert_eq!(&order[..4], &[0, 1, 2, 3]);
+        let nc = p2l_render_commands(h, cmds.as_mut_ptr(), 8) as usize;
+        assert_eq!(&cmds[..nc], &[0, 1, -2, 2, 3, -1]);
+
+        // Override m0 past iso group (order > 1000) and swap iso children (m2 above m3).
+        assert!(p2l_set_mesh_draw_order(h, 0, 1500.0));
+        assert!(p2l_set_mesh_draw_order(h, 2, -10.0));
+        assert_eq!(p2l_mesh_host_draw_order(h, 0), 1500.0);
+        assert_eq!(p2l_mesh_host_draw_order(h, 2), -10.0);
+        p2l_evaluate(h);
+        assert_eq!(p2l_mesh_draw_order(h, 0), 1500.0);
+        assert_eq!(p2l_mesh_draw_order(h, 2), -10.0);
+        assert_eq!(p2l_render_order(h, order.as_mut_ptr(), 8), 4);
+        assert_eq!(&order[..4], &[1, 2, 3, 0]);
+        let nc = p2l_render_commands(h, cmds.as_mut_ptr(), 8) as usize;
+        assert_eq!(&cmds[..nc], &[1, -2, 2, 3, -1, 0]);
+        assert_ne!(p2l_mesh_changes(h, 0) & (MESH_DRAW_ORDER_CHANGED | MESH_RENDER_ORDER_CHANGED), 0);
+
+        // Now move m2 above m3 inside the isolated group.
+        assert!(p2l_set_mesh_draw_order(h, 2, 999.0));
+        p2l_evaluate(h);
+        assert_eq!(p2l_render_order(h, order.as_mut_ptr(), 8), 4);
+        assert_eq!(&order[..4], &[1, 3, 2, 0]);
+        let nc = p2l_render_commands(h, cmds.as_mut_ptr(), 8) as usize;
+        assert_eq!(&cmds[..nc], &[1, -2, 3, 2, -1, 0]);
+        assert_ne!(p2l_mesh_changes(h, 2) & MESH_DRAW_ORDER_CHANGED, 0);
+        assert_ne!(p2l_mesh_changes(h, 2) & MESH_RENDER_ORDER_CHANGED, 0);
+
+        // Clear with NaN on static parameters: evaluated draw order & render order must restore immediately.
+        assert!(p2l_set_mesh_draw_order(h, 0, f32::NAN));
+        assert!(p2l_set_mesh_draw_order(h, 2, f32::INFINITY));
+        assert!(p2l_mesh_host_draw_order(h, 0).is_nan());
+        assert!(p2l_mesh_host_draw_order(h, 2).is_nan());
+        p2l_evaluate(h);
+        assert_eq!(p2l_mesh_draw_order(h, 0), 100.0);
+        assert_eq!(p2l_mesh_draw_order(h, 2), 50.0);
+        assert_eq!(p2l_render_order(h, order.as_mut_ptr(), 8), 4);
+        assert_eq!(&order[..4], &[0, 1, 2, 3]);
+        assert_ne!(p2l_mesh_changes(h, 0) & MESH_DRAW_ORDER_CHANGED, 0);
+        assert_ne!(p2l_mesh_changes(h, 0) & MESH_RENDER_ORDER_CHANGED, 0);
+        assert_eq!((*h).mesh_draw_order_override_count, 0);
+
+        p2l_rig_free(h);
+    }
+}
+
+#[test]
+fn clear_overrides_bits_and_reset_parameters_work_independently_and_in_bulk() {
+    let mut m0 = mesh("M0", None, vec![0.0, 0.0, 10.0, 0.0, 0.0, 10.0]);
+    m0.draw_order = 10.0;
+    let mut m1 = mesh("M1", None, vec![0.0, 0.0, 10.0, 0.0, 0.0, 10.0]);
+    m1.draw_order = 20.0;
+    let comp = Composite {
+        blend: 0, alpha_blend: 0, masked_by: vec![], masked_by_parts: vec![], invert_mask: false, opacity: 1.0, multiply: WHITE, screen: BLACK,
+    };
+    let mut r = rig(
+        vec![parameter("P0", -1.0, 1.0, 0.25), parameter("P1", 0.0, 10.0, 5.0)],
+        vec![],
+        vec![m0, m1],
+    );
+    r.parts = vec![Part {
+        id: "Part0".into(), name: "Part0".into(), visible: true, sketch: false, group_mode: 0, draw_order: 500,
+        children: vec![Child::Mesh(0)], channels: vec![], composite: comp, shapes: vec![],
+    }];
+    r.hit_areas = vec![("Hit0".into(), "Hit0".into(), vec![0])];
+    r.render.children = vec![RenderNode::Mesh(0), RenderNode::Mesh(1)];
+
+    unsafe {
+        p2l_clear_overrides(ptr::null_mut(), OVERRIDE_ALL);
+        p2l_reset_parameters(ptr::null_mut());
+
+        let h = rig_on(r);
+        let mul = [0.2f32, 0.4, 0.6];
+        let scr = [0.1f32, 0.2, 0.3];
+        p2l_set_parameter(h, 0, -0.8);
+        p2l_set_parameter(h, 1, 9.0);
+        assert!(p2l_set_parameter_override(h, 0, 0.9, 1.0));
+        p2l_set_opacity(h, 0.5);
+        assert!(p2l_set_part_opacity(h, 0, 0.4));
+        assert!(p2l_set_mesh_opacity(h, 1, 0.3));
+        assert!(p2l_set_mesh_colors(h, 0, mul.as_ptr(), scr.as_ptr()));
+        assert!(p2l_set_part_colors(h, 0, mul.as_ptr(), ptr::null()));
+        assert!(p2l_set_mesh_draw_order(h, 0, 99.0));
+        assert!(p2l_set_mesh_touch_policy(h, 0, 2)); // OCCLUDER
+        assert!(p2l_set_mesh_touch_policy(h, 1, 1)); // INTERACTIVE
+
+        // Clear only PARAMETERS.
+        p2l_clear_overrides(h, OVERRIDE_PARAMETERS);
+        p2l_update_stages(h, 0.0, 0);
+        assert_eq!(*p2l_parameter_current(h), -0.8);
+        assert_eq!(p2l_opacity(h), 0.5);
+        assert_eq!(p2l_part_opacity(h, 0), 0.4);
+        assert_eq!(p2l_mesh_host_opacity(h, 1), 0.3);
+        assert!(p2l_mesh_host_colors(h, 0, ptr::null_mut(), ptr::null_mut()));
+        assert_eq!(p2l_mesh_host_draw_order(h, 0), 99.0);
+        assert_eq!(p2l_mesh_touch_policy(h, 0), 2);
+
+        // Clear only OPACITY.
+        p2l_clear_overrides(h, OVERRIDE_OPACITY);
+        assert_eq!(p2l_opacity(h), 1.0);
+        assert_eq!(p2l_part_opacity(h, 0), 1.0);
+        assert_eq!(p2l_mesh_host_opacity(h, 1), 1.0);
+        assert_eq!((*h).mesh_opacity_override_count, 0);
+        assert!(p2l_mesh_host_colors(h, 0, ptr::null_mut(), ptr::null_mut()));
+
+        // Clear only COLORS.
+        p2l_clear_overrides(h, OVERRIDE_COLORS);
+        assert!(!p2l_mesh_host_colors(h, 0, ptr::null_mut(), ptr::null_mut()));
+        assert!(!p2l_part_host_colors(h, 0, ptr::null_mut(), ptr::null_mut()));
+        assert_eq!((*h).color_override_count, 0);
+        assert_eq!(p2l_mesh_host_draw_order(h, 0), 99.0);
+
+        // Clear only DRAW_ORDER.
+        p2l_clear_overrides(h, OVERRIDE_DRAW_ORDER);
+        assert!(p2l_mesh_host_draw_order(h, 0).is_nan());
+        assert_eq!((*h).mesh_draw_order_override_count, 0);
+        assert_eq!(p2l_mesh_touch_policy(h, 0), 2);
+
+        // Clear only TOUCH.
+        p2l_clear_overrides(h, OVERRIDE_TOUCH);
+        assert_eq!(p2l_mesh_touch_policy(h, 0), 1); // back to default INTERACTIVE
+        assert_eq!(p2l_mesh_touch_policy(h, 1), 0); // back to default PASSTHROUGH
+
+        // Test OVERRIDE_ALL.
+        assert!(p2l_set_parameter_override(h, 1, 1.0, 1.0));
+        p2l_set_opacity(h, 0.2);
+        assert!(p2l_set_mesh_colors(h, 0, mul.as_ptr(), scr.as_ptr()));
+        assert!(p2l_set_mesh_draw_order(h, 1, 5.0));
+        assert!(p2l_set_mesh_touch_policy(h, 1, 2));
+        p2l_clear_overrides(h, OVERRIDE_ALL);
+        p2l_update_stages(h, 0.0, 0);
+        assert_eq!(*p2l_parameter_current(h).add(1), 9.0);
+        assert_eq!(p2l_opacity(h), 1.0);
+        assert!(!p2l_mesh_host_colors(h, 0, ptr::null_mut(), ptr::null_mut()));
+        assert!(p2l_mesh_host_draw_order(h, 1).is_nan());
+        assert_eq!(p2l_mesh_touch_policy(h, 1), 0);
+
+        // Reset base parameters to defaults.
+        p2l_reset_parameters(h);
+        p2l_evaluate(h);
+        assert_eq!(*p2l_parameter_values(h), 0.25);
+        assert_eq!(*p2l_parameter_values(h).add(1), 5.0);
+        assert_eq!(*p2l_parameter_current(h), 0.25);
+        assert_eq!(*p2l_parameter_current(h).add(1), 5.0);
+
+        p2l_rig_free(h);
+    }
+}
+
+#[test]
+fn host_color_readback_reports_mesh_and_part_overrides_accurately() {
+    let comp = Composite {
+        blend: 0, alpha_blend: 0, masked_by: vec![], masked_by_parts: vec![], invert_mask: false, opacity: 1.0, multiply: WHITE, screen: BLACK,
+    };
+    let mut r = triangle(None);
+    r.parts = vec![Part {
+        id: "P".into(), name: "P".into(), visible: true, sketch: false, group_mode: 0, draw_order: 500,
+        children: vec![Child::Mesh(0)], channels: vec![], composite: comp, shapes: vec![],
+    }];
+
+    unsafe {
+        assert!(!p2l_mesh_host_colors(ptr::null(), 0, ptr::null_mut(), ptr::null_mut()));
+        assert!(!p2l_part_host_colors(ptr::null(), 0, ptr::null_mut(), ptr::null_mut()));
+
+        let h = rig_on(r);
+        let mut mul_out = [0.0f32; 3];
+        let mut scr_out = [0.0f32; 3];
+        assert!(!p2l_mesh_host_colors(h, 0, mul_out.as_mut_ptr(), scr_out.as_mut_ptr()));
+        assert!(!p2l_part_host_colors(h, 0, mul_out.as_mut_ptr(), scr_out.as_mut_ptr()));
+        assert!(!p2l_mesh_host_colors(h, 5, mul_out.as_mut_ptr(), scr_out.as_mut_ptr()));
+        assert!(!p2l_part_host_colors(h, 5, mul_out.as_mut_ptr(), scr_out.as_mut_ptr()));
+
+        let mul = [0.1f32, 0.2, 0.3];
+        let scr = [0.4f32, 0.5, 0.6];
+        assert!(p2l_set_mesh_colors(h, 0, mul.as_ptr(), ptr::null()));
+        assert!(p2l_mesh_host_colors(h, 0, mul_out.as_mut_ptr(), scr_out.as_mut_ptr()));
+        assert_eq!(mul_out, mul);
+        assert_eq!(scr_out, BLACK);
+        assert!(p2l_mesh_host_colors(h, 0, ptr::null_mut(), ptr::null_mut()));
+
+        assert!(p2l_set_part_colors(h, 0, ptr::null(), scr.as_ptr()));
+        assert!(p2l_part_host_colors(h, 0, mul_out.as_mut_ptr(), scr_out.as_mut_ptr()));
+        assert_eq!(mul_out, WHITE);
+        assert_eq!(scr_out, scr);
+
+        assert!(p2l_set_mesh_colors(h, 0, ptr::null(), ptr::null()));
+        assert!(p2l_set_part_colors(h, 0, ptr::null(), ptr::null()));
+        assert!(!p2l_mesh_host_colors(h, 0, mul_out.as_mut_ptr(), scr_out.as_mut_ptr()));
+        assert!(!p2l_part_host_colors(h, 0, mul_out.as_mut_ptr(), scr_out.as_mut_ptr()));
+        p2l_rig_free(h);
+    }
+}
+
+#[test]
+fn o1_id_lookups_match_first_occurrence_and_handle_missing_and_null() {
+    let mut r = rig(
+        vec![parameter("ParamA", 0.0, 1.0, 0.0), parameter("ParamA", 0.0, 1.0, 0.0)],
+        vec![],
+        vec![
+            mesh("MeshA", None, vec![0.0, 0.0, 1.0, 0.0, 0.0, 1.0]),
+            mesh("MeshA", None, vec![0.0, 0.0, 1.0, 0.0, 0.0, 1.0]),
+            mesh("MeshB", None, vec![0.0, 0.0, 1.0, 0.0, 0.0, 1.0]),
+        ],
+    );
+    let comp = Composite {
+        blend: 0, alpha_blend: 0, masked_by: vec![], masked_by_parts: vec![], invert_mask: false, opacity: 1.0, multiply: WHITE, screen: BLACK,
+    };
+    r.clips = vec![hold("Clip0", 0.5), hold("Clip0", 1.0), hold("Clip1", 0.2)];
+    r.parts = vec![
+        Part {
+            id: "Part0".into(), name: "P0".into(), visible: true, sketch: false, group_mode: 0, draw_order: 100,
+            children: vec![], channels: vec![], composite: comp.clone(), shapes: vec![],
+        },
+        Part {
+            id: "Part1".into(), name: "P1".into(), visible: true, sketch: false, group_mode: 0, draw_order: 200,
+            children: vec![], channels: vec![], composite: comp, shapes: vec![],
+        },
+    ];
+    r.extensions.bones = vec![(0, "Bone0".into()), (1, "Bone0".into()), (2, "Bone1".into())];
+    r.expressions = vec![
+        crate::expression::Expression { id: "Expr0".into(), name: "E0".into(), fade_in: 0.5, fade_out: 0.5, parameters: vec![] },
+        crate::expression::Expression { id: "Expr1".into(), name: "E1".into(), fade_in: 0.5, fade_out: 0.5, parameters: vec![] },
+    ];
+    r.hit_areas = vec![
+        ("Hit0".into(), "H0".into(), vec![0]),
+        ("Hit0".into(), "H0dup".into(), vec![1]),
+        ("Hit1".into(), "H1".into(), vec![2]),
+    ];
+    r.extensions.graph.inputs = vec![("In0".into(), 0.0), ("In0".into(), 1.0), ("In1".into(), 0.5)];
+    r.extensions.surfaces = vec![
+        crate::surface::DynamicSurface {
+            id: "Surf0".into(),
+            mesh: 0,
+            corners_uv: [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
+        },
+        crate::surface::DynamicSurface {
+            id: "Surf1".into(),
+            mesh: 2,
+            corners_uv: [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
+        },
+    ];
+
+    let c = |s: &str| CString::new(s).unwrap();
+    unsafe {
+        let missing = c("Nope");
+        let h = rig_on(r);
+
+        assert_eq!(p2l_parameter_index(ptr::null(), c("ParamA").as_ptr()), -1);
+        assert_eq!(p2l_parameter_index(h, ptr::null()), -1);
+        assert_eq!(p2l_parameter_index(h, missing.as_ptr()), -1);
+        assert_eq!(p2l_parameter_index(h, c("ParamA").as_ptr()), 0);
+
+        assert_eq!(p2l_clip_index(ptr::null(), c("Clip0").as_ptr()), -1);
+        assert_eq!(p2l_clip_index(h, ptr::null()), -1);
+        assert_eq!(p2l_clip_index(h, missing.as_ptr()), -1);
+        assert_eq!(p2l_clip_index(h, c("Clip0").as_ptr()), 0);
+        assert_eq!(p2l_clip_index(h, c("Clip1").as_ptr()), 2);
+
+        assert_eq!(p2l_mesh_index(ptr::null(), c("MeshA").as_ptr()), -1);
+        assert_eq!(p2l_mesh_index(h, ptr::null()), -1);
+        assert_eq!(p2l_mesh_index(h, missing.as_ptr()), -1);
+        assert_eq!(p2l_mesh_index(h, c("MeshA").as_ptr()), 0);
+        assert_eq!(p2l_mesh_index(h, c("MeshB").as_ptr()), 2);
+
+        assert_eq!(p2l_part_index(ptr::null(), c("Part0").as_ptr()), -1);
+        assert_eq!(p2l_part_index(h, ptr::null()), -1);
+        assert_eq!(p2l_part_index(h, missing.as_ptr()), -1);
+        assert_eq!(p2l_part_index(h, c("Part0").as_ptr()), 0);
+        assert_eq!(p2l_part_index(h, c("Part1").as_ptr()), 1);
+
+        assert_eq!(p2l_bone_index(ptr::null(), c("Bone0").as_ptr()), -1);
+        assert_eq!(p2l_bone_index(h, ptr::null()), -1);
+        assert_eq!(p2l_bone_index(h, missing.as_ptr()), -1);
+        assert_eq!(p2l_bone_index(h, c("Bone0").as_ptr()), 0);
+        assert_eq!(p2l_bone_index(h, c("Bone1").as_ptr()), 2);
+
+        assert_eq!(p2l_expression_index(ptr::null(), c("Expr0").as_ptr()), -1);
+        assert_eq!(p2l_expression_index(h, ptr::null()), -1);
+        assert_eq!(p2l_expression_index(h, missing.as_ptr()), -1);
+        assert_eq!(p2l_expression_index(h, c("Expr0").as_ptr()), 0);
+        assert_eq!(p2l_expression_index(h, c("Expr1").as_ptr()), 1);
+
+        assert_eq!(p2l_hit_area_index(ptr::null(), c("Hit0").as_ptr()), -1);
+        assert_eq!(p2l_hit_area_index(h, ptr::null()), -1);
+        assert_eq!(p2l_hit_area_index(h, missing.as_ptr()), -1);
+        assert_eq!(p2l_hit_area_index(h, c("Hit0").as_ptr()), 0);
+        assert_eq!(p2l_hit_area_index(h, c("Hit1").as_ptr()), 2);
+
+        assert_eq!(p2l_graph_input_index(ptr::null(), c("In0").as_ptr()), -1);
+        assert_eq!(p2l_graph_input_index(h, ptr::null()), -1);
+        assert_eq!(p2l_graph_input_index(h, missing.as_ptr()), -1);
+        assert_eq!(p2l_graph_input_index(h, c("In0").as_ptr()), 0);
+        assert_eq!(p2l_graph_input_index(h, c("In1").as_ptr()), 2);
+
+        assert_eq!(p2l_surface_index(ptr::null(), c("Surf0").as_ptr()), -1);
+        assert_eq!(p2l_surface_index(h, ptr::null()), -1);
+        assert_eq!(p2l_surface_index(h, missing.as_ptr()), -1);
+        assert_eq!(p2l_surface_index(h, c("Surf0").as_ptr()), 0);
+        assert_eq!(p2l_surface_index(h, c("Surf1").as_ptr()), 1);
+
+        p2l_rig_free(h);
+    }
+}
+
+#[test]
+fn expression_weight_and_priority_readback_track_fades_and_bounds() {
+    let mut r = triangle(None);
+    r.expressions = vec![
+        crate::expression::Expression {
+            id: "Smile".into(), name: "Smile".into(), fade_in: 1.0, fade_out: 1.0,
+            parameters: vec![(0, crate::expression::Blend::Overwrite, 1.0)],
+        },
+        crate::expression::Expression {
+            id: "Blink".into(), name: "Blink".into(), fade_in: 0.5, fade_out: 0.5,
+            parameters: vec![(0, crate::expression::Blend::Overwrite, 0.0)],
+        },
+    ];
+
+    unsafe {
+        assert_eq!(p2l_expression_weight(ptr::null(), 0), 0.0);
+        assert_eq!(p2l_expression_priority(ptr::null(), 0), 0);
+
+        let h = rig_on(r);
+        assert_eq!(p2l_expression_weight(h, 0), 0.0);
+        assert!(p2l_expression_weight(h, 5).is_nan());
+        assert_eq!(p2l_expression_priority(h, 0), 0);
+        assert_eq!(p2l_expression_priority(h, 5), 0);
+
+        assert!(p2l_set_expression_priority(h, 0, 7));
+        assert_eq!(p2l_expression_priority(h, 0), 7);
+        assert_eq!(p2l_expression_priority(h, 1), 0);
+
+        assert!(p2l_expression_add(h, 0));
+        p2l_update(h, 0.5);
+        let mid = p2l_expression_weight(h, 0);
+        assert!((mid - 0.5).abs() < 1e-4, "expected mid fade ~0.5, got {mid}");
+
+        p2l_update(h, 0.6);
+        assert!((p2l_expression_weight(h, 0) - 1.0).abs() < 1e-4);
+
+        assert!(p2l_expression_remove(h, 0));
+        p2l_update(h, 0.5);
+        let out_mid = p2l_expression_weight(h, 0);
+        assert!((out_mid - 0.5).abs() < 1e-4, "expected mid fade-out ~0.5, got {out_mid}");
+
+        p2l_update(h, 0.6);
+        assert_eq!(p2l_expression_weight(h, 0), 0.0);
+        assert_eq!(p2l_expression_priority(h, 0), 7);
+
         p2l_rig_free(h);
     }
 }

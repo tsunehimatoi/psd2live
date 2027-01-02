@@ -149,10 +149,13 @@ impl CubismInstance {
 
     /// Reads deformed canvas-pixel vertices, colors, opacities, draw orders, offscreen composites and render
     /// commands out of the updated `csmModel` buffers into `pose`, `render_order` and `render_commands`.
+    /// When `mesh_draw_orders` is non-empty, finite entries replace the mesh's evaluated draw order and any
+    /// bucket containing an overridden mesh is re-sorted by `(eval::order_key, rank)`.
     pub fn read_outputs(
         &mut self,
         data: &CubismModelData,
         rig: &Rig,
+        mesh_draw_orders: &[f32],
         pose: &mut Pose,
         render_order: &mut Vec<u32>,
         render_commands: &mut Vec<i32>,
@@ -182,11 +185,17 @@ impl CubismInstance {
             pose.screen.resize(mesh_count, BLACK);
 
             let (ox, oy, ppu) = (data.origin_x, data.origin_y, data.ppu);
+            let has_draw_order_overrides = !mesh_draw_orders.is_empty();
             for m in 0..mesh_count {
                 let visible = dyn_flags.get(m).copied().unwrap_or(0) & CSM_IS_VISIBLE != 0;
                 let op = if visible { opacities.get(m).copied().unwrap_or(0.0).clamp(0.0, 1.0) } else { 0.0 };
                 pose.opacity[m] = op;
-                pose.draw_order[m] = draw_orders.get(m).copied().unwrap_or(0) as f32;
+                let base_do = draw_orders.get(m).copied().unwrap_or(0) as f32;
+                pose.draw_order[m] = if has_draw_order_overrides {
+                    mesh_draw_orders.get(m).copied().filter(|v| v.is_finite()).unwrap_or(base_do)
+                } else {
+                    base_do
+                };
                 pose.multiply[m] = mul_colors.get(m).map_or(WHITE, |c| [c[0], c[1], c[2]]);
                 pose.screen[m] = scr_colors.get(m).map_or(BLACK, |c| [c[0], c[1], c[2]]);
 
@@ -270,7 +279,18 @@ impl CubismInstance {
                     let rank = ranks.get(m).copied().unwrap_or(m as i32);
                     self.root_items.push((rank, RenderItem::Mesh(m)));
                 }
-                self.root_items.sort_by_key(|&(rank, _)| rank);
+                if has_draw_order_overrides {
+                    sort_bucket_with_overrides(
+                        &mut self.root_items,
+                        &pose.draw_order,
+                        draw_orders,
+                        mesh_draw_orders,
+                        rig,
+                        &data.offscreen_owners,
+                    );
+                } else {
+                    self.root_items.sort_by_key(|&(rank, _)| rank);
+                }
                 for &(_, item) in &self.root_items {
                     if let RenderItem::Mesh(m) = item {
                         render_order.push(m as u32);
@@ -309,9 +329,30 @@ impl CubismInstance {
                         _ => self.root_items.push((rank, RenderItem::Offscreen(o))),
                     }
                 }
-                self.root_items.sort_by_key(|&(rank, _)| rank);
-                for bucket in &mut self.offscreen_items {
-                    bucket.sort_by_key(|&(rank, _)| rank);
+                if has_draw_order_overrides {
+                    sort_bucket_with_overrides(
+                        &mut self.root_items,
+                        &pose.draw_order,
+                        draw_orders,
+                        mesh_draw_orders,
+                        rig,
+                        &data.offscreen_owners,
+                    );
+                    for bucket in &mut self.offscreen_items {
+                        sort_bucket_with_overrides(
+                            bucket,
+                            &pose.draw_order,
+                            draw_orders,
+                            mesh_draw_orders,
+                            rig,
+                            &data.offscreen_owners,
+                        );
+                    }
+                } else {
+                    self.root_items.sort_by_key(|&(rank, _)| rank);
+                    for bucket in &mut self.offscreen_items {
+                        bucket.sort_by_key(|&(rank, _)| rank);
+                    }
                 }
                 emit_items(
                     &self.root_items,
@@ -336,6 +377,7 @@ impl CubismInstance {
         rig: &Rig,
         parameters: &[f32],
         part_factors: &[f32],
+        mesh_draw_orders: &[f32],
         pose: &mut Pose,
         render_order: &mut Vec<u32>,
         render_commands: &mut Vec<i32>,
@@ -344,7 +386,71 @@ impl CubismInstance {
         unsafe {
             (data.api.update_model)(self.model_ptr);
         }
-        self.read_outputs(data, rig, pose, render_order, render_commands);
+        self.read_outputs(data, rig, mesh_draw_orders, pose, render_order, render_commands);
+    }
+}
+
+/// First sorts `items` by Cubism's native `rank`. If any `RenderItem::Mesh(m)` in this bucket carries a finite
+/// host draw order override, re-sorts the bucket by `(eval::order_key, rank)`, keeping any `Offscreen(o)`
+/// bounded between the nearest preceding and following unoverridden meshes' base draw orders.
+fn sort_bucket_with_overrides(
+    items: &mut [(i32, RenderItem)],
+    pose_draw_order: &[f32],
+    base_draw_orders: &[i32],
+    mesh_draw_orders: &[f32],
+    rig: &Rig,
+    owners: &[usize],
+) {
+    items.sort_by_key(|&(rank, _)| rank);
+    let any_override = items.iter().any(|&(_, item)| {
+        matches!(item, RenderItem::Mesh(m) if mesh_draw_orders.get(m).is_some_and(|v| v.is_finite()))
+    });
+    if !any_override {
+        return;
+    }
+    let len = items.len();
+    let mut prev_base = vec![f32::NEG_INFINITY; len];
+    let mut last = f32::NEG_INFINITY;
+    for (i, &(_, item)) in items.iter().enumerate() {
+        prev_base[i] = last;
+        if let RenderItem::Mesh(m) = item {
+            if !mesh_draw_orders.get(m).is_some_and(|v| v.is_finite()) {
+                last = base_draw_orders.get(m).copied().unwrap_or(0) as f32;
+            }
+        }
+    }
+    let mut next_base = vec![f32::INFINITY; len];
+    let mut nxt = f32::INFINITY;
+    for i in (0..len).rev() {
+        next_base[i] = nxt;
+        if let RenderItem::Mesh(m) = items[i].1 {
+            if !mesh_draw_orders.get(m).is_some_and(|v| v.is_finite()) {
+                nxt = base_draw_orders.get(m).copied().unwrap_or(0) as f32;
+            }
+        }
+    }
+    let mut keyed: Vec<(i64, i32, RenderItem)> = items
+        .iter()
+        .enumerate()
+        .map(|(i, &(rank, item))| {
+            let order = match item {
+                RenderItem::Mesh(m) => pose_draw_order.get(m).copied().unwrap_or(0.0),
+                RenderItem::Offscreen(o) => {
+                    let raw = owners
+                        .get(o)
+                        .and_then(|&p| rig.parts.get(p))
+                        .map_or(0.0, |pt| pt.draw_order as f32);
+                    let lo = prev_base[i];
+                    let hi = next_base[i];
+                    if lo <= hi { raw.clamp(lo, hi) } else { lo }
+                }
+            };
+            (crate::eval::order_key(order), rank, item)
+        })
+        .collect();
+    keyed.sort_by_key(|&(k, rank, _)| (k, rank));
+    for (dst, (_, rank, item)) in items.iter_mut().zip(keyed) {
+        *dst = (rank, item);
     }
 }
 

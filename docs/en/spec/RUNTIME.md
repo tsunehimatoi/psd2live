@@ -7,7 +7,17 @@
 
 `runtime/` is a standalone Rust library (MIT) for playing PSD2Live-compiled `.p2lrt` models (parameter-driven deformation, physics, and motion clips), exposed to other languages and engines via a C ABI. The editor invokes the exact same library through `:format-eval` (JDK 25 Foreign Function & Memory API).
 
-## Components and Build
+## Architecture and Build
+
+### Three-Tier Design Overview
+
+`.p2lrt` and `p2l-runtime` use a three-tier architecture that stays bit-identical to core evaluation when extensions and host overrides are off:
+
+1. **Cubism-equivalent Core + Sidecars**: Covers parameters, warp/rotation/blend-shape deformers, meshes, Glue, draw tree, pendulum physics (`PHYS`), motion clips, procedural behaviors, and sidecar chunks (`EXPR`/`HITA`/`UDAT`/`POSE`/`CEXT`). Bit-exact with `.moc3` evaluation when extensions and overrides are disabled; the optional clean-room `cubism-host` loads user-supplied Core `.moc3` models through the same API.
+2. **Low-level Host Overrides & Fine-grained Control**: Built for host orchestration and direct editor binding, providing staged updates (`p2l_update_stages`), parameter overrides (`p2l_set_parameter_override`), `Rig`/`Part`/`Mesh` opacity and color overrides, mesh draw-order and touch-policy overrides, bulk clearing and parameter reset (`p2l_clear_overrides`, `p2l_reset_parameters`), O(1) `*_index` lookups, occupied rect clusters (`p2l_occupied_rects`), sleep telemetry (`p2l_frame_telemetry`), and custom allocators (`p2l_set_allocator`).
+3. **Optional Advanced Extensions & Cross-cutting Renderers**: Attaches native bones and skinning (`BONE`/`SKIN`), XPBD cloth simulation and collisions (`SIMS`/`COLL`/`MCOL`/`WALL`), logic graph VM (`GRPH`), and dynamic external surfaces (`SURF`) on the `H1`–`H6` hooks defined in [P2LRT_V2.md](P2LRT_V2.md), rendered across CPU software rasterization (`p2l_render`) and 6 native GPU backends.
+
+### Components and Build
 
 | Component | Location | License |
 | --- | --- | --- |
@@ -53,9 +63,9 @@ Outputs each mesh's canvas-pixel vertices (Y-down), opacity, multiply/screen col
 - **Motion clips**: Supports linear, restricted Bezier, stepped, and inverse-stepped curves; single-layer playback with cosine crossfades, and multi-layer playback up to `P2L_MAX_LAYERS` (16) with priority management.
 - **Procedural behaviors & logic graph**: Eye blink (`EyeBlink`, `p2l_blink_settings`, automatically inhibited when expressions close eyes), breathing (`Breath`), gaze follow (`look_at`, attenuated at large head turns), and lip sync (`lip_sync` / `p2l_lip_sync_samples`); optional AOT expression graph and anti-snap state machine VM (`GRPH`) running with zero heap allocations. Update order: clips → logic graph → expressions → procedural behaviors → physics → deformation & live sim.
 
-## C ABI (Current Version 1.9)
+## C ABI (Current Version 1.10)
 
-The header defines `P2L_ABI_VERSION_MAJOR = 1` and `P2L_ABI_VERSION_MINOR = 9`; hosts check compatibility via `P2L_ABI_COMPATIBLE(p2l_abi_version())` (202 pure exported C functions total, with zero Skiko, editor overlay, or desktop-only hooks):
+The header defines `P2L_ABI_VERSION_MAJOR = 1` and `P2L_ABI_VERSION_MINOR = 10`; hosts check compatibility via `P2L_ABI_COMPATIBLE(p2l_abi_version())` (219 pure exported C functions total, with zero Skiko, editor overlay, or desktop-only hooks):
 
 - **Core flow (1.0)**: `p2l_rig_load` / `p2l_rig_load_ex` → set pose (`p2l_parameter_values` / `p2l_set_parameter`) → `p2l_update(dt)` or `p2l_evaluate` → read vertices/colors/opacity/draw order and textures (`p2l_texture_png` / `p2l_texture_info`). Supports expressions (`p2l_expression`), hit testing (`p2l_hit_test`), user data (`p2l_mesh_user_data`), and mutually exclusive poses (`p2l_pose_show`).
 - **ABI 1.1**: Model/instance split (`p2l_model_load` read-only shared across threads + `p2l_rig_create` per-instance handle; individual handles are not thread-safe), staged updates (`p2l_update_stages`), host parameter overrides (`p2l_set_parameter_override`), part and isolated-group render commands (`p2l_render_commands` / `p2l_part_*`), and `PGUI` / `META` queries.
@@ -76,6 +86,12 @@ The header defines `P2L_ABI_VERSION_MAJOR = 1` and `P2L_ABI_VERSION_MINOR = 9`; 
   - **Expression priorities** (`p2l_set_expression_priority`): expressions apply from the lowest priority to the highest in whatever order they start, including those the logic graph starts; at equal priorities (0 by default) the one started later applies later. A priority belongs to the rig and can change while the expression plays, without restarting its fade. `p2l_expressions_playing` still lists them oldest first.
   - **Starting an expression again while it fades out**: whether by `p2l_expression`, `p2l_expression_add`, or the logic graph, it goes on from the weight it has left and rises to 1 over its whole fade-in time, without sinking first; stopped and started again with no `p2l_update` between, it plays on as if it had not been stopped. If another expression of the same priority started after it and still plays or fades out, it fades in from 0 over that one instead, while what is left of it fades out in its old place.
   - **Masks out of effect** (`P2L_MESH_INACTIVE` in `p2l_mesh_changes`): a mesh is out of effect while the values are outside the key range of its shape, of a deformer above it, or of its part, or a bone above it is disabled. It masks nothing then, in `p2l_render`, on the GPU, on the web, and in Godot alike; hosts that draw masks themselves leave it out. A hidden or transparent mesh still masks. Cubism `.moc3` models never report the flag, and their masks clip whatever the values are.
+- **ABI 1.10**:
+  - **Per-mesh opacity & draw-order overrides**: Adds `p2l_set_mesh_opacity` / `p2l_mesh_host_opacity` and `p2l_set_mesh_draw_order` / `p2l_mesh_host_draw_order`, allowing hosts to override individual mesh opacity or draw order without altering source keyforms (passing `NaN` clears the override and restores evaluated order, preserving isolated-group clamping and change flags).
+  - **Bulk override clearing & parameter reset**: Adds `p2l_clear_overrides(rig, mask)` (with `P2L_OVERRIDE_PARAMETERS`, `P2L_OVERRIDE_OPACITY`, `P2L_OVERRIDE_COLORS`, `P2L_OVERRIDE_DRAW_ORDER`, `P2L_OVERRIDE_TOUCH`, and `P2L_OVERRIDE_ALL` bit flags) and `p2l_reset_parameters(rig)` to clear host overrides in bulk or reset every parameter to its default value.
+  - **O(1) ID-to-index lookup suite**: Adds `p2l_clip_index`, `p2l_mesh_index`, `p2l_part_index`, `p2l_bone_index`, `p2l_expression_index`, `p2l_hit_area_index`, and `p2l_surface_index`, and routes existing `p2l_parameter_index` / `p2l_graph_input_index` through lazy hash tables for O(1) lookups (preserving first-match semantics on duplicates).
+  - **Host color & expression state readbacks**: Adds `p2l_mesh_host_colors` / `p2l_part_host_colors` to inspect active multiply/screen overrides, plus `p2l_expression_weight` / `p2l_expression_priority` to read live fade weights and host priorities.
+  - **Expanded Unity / .NET wrapper**: `P2lRig` in `P2l.cs` adds high-level helpers for parameter overrides, bulk clearing, O(1) index lookups, multi-layer clips, expression weights/priorities, part/mesh opacity/color/draw-order overrides, and hit testing.
 - **Safety boundary**: All functions tolerate null handles; internal panics never unwind across FFI — instead the handle enters a failed state reported by `p2l_rig_failure` (except on WASM targets).
 
 ## Rendering Architecture, Software Rendering, and Platform Bindings
@@ -87,12 +103,12 @@ The header defines `P2L_ABI_VERSION_MAJOR = 1` and `P2L_ABI_VERSION_MINOR = 9`; 
   - **PSD2Live bundled & source cache**: PSD2Live desktop packages bundle native `p2l_runtime` (with `cubism-host`) alongside the separate `psd2live_desktop_host` library, while 6-platform headless portable packages bundle only `p2l_runtime` (never `psd2live_desktop_host`). The rolling `runtime-prebuilt` prerelease in the main repo publishes Windows, Linux, and macOS (`x86_64` & `aarch64`) shared libraries for both `p2l_runtime` and `psd2live_desktop_host` for source builds without `cargo`.
 - **Language and platform bindings** (see [`runtime/bindings/README.md`](../../../runtime/bindings/README.md)):
   - **C/C++**: Header and `runtime/examples/c/render_example.c`;
-  - **.NET / Unity**: `bindings/csharp/P2lNative.cs` (auto-generated with all 202 P/Invoke declarations), `P2l.cs`, and software-rendered `bindings/unity/P2LCharacter.cs`;
+  - **.NET / Unity**: `bindings/csharp/P2lNative.cs` (auto-generated with all 219 P/Invoke declarations), `P2l.cs`, and software-rendered `bindings/unity/P2LCharacter.cs`;
   - **Android / iOS**: `runtime/build_android.sh` builds `libp2l_runtime.so` for `arm64-v8a` / `armeabi-v7a` / `x86_64` via NDK, and CI builds the iOS XCFramework in parallel;
   - **Web**: Export target `web` emits `index.html`, `p2l.js` (ES module `P2LPlayer`), and `p2l_runtime.wasm` (rebuild via `./gradlew :targets:web:updateWasm` after runtime changes); WebGL implements all blend modes, masks, isolated groups, and advanced mode switching;
   - **Godot 4**: `runtime/godot/` provides `P2LCharacter`, implementing all blend modes, normal/inverted masks, and nested isolated groups via shaders and offscreen viewports.
 
-### Platform & GPU Backend Compatibility Matrix (ABI 1.9)
+### Platform & GPU Backend Compatibility Matrix (ABI 1.10)
 
 | Backend | Windows | Linux | macOS | Android | iOS | HarmonyOS NEXT | Web |
 | --- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |

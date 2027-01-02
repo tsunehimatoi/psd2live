@@ -29,6 +29,12 @@ namespace PSD2Live.Runtime
         public const uint MODEL_CUBISM = 2;
         public const uint PARAMETER_REPEAT = 1;
         public const uint PARAMETER_BLEND_SHAPE = 2;
+        public const uint OVERRIDE_PARAMETERS = 1;
+        public const uint OVERRIDE_OPACITY = 2;
+        public const uint OVERRIDE_COLORS = 4;
+        public const uint OVERRIDE_DRAW_ORDER = 8;
+        public const uint OVERRIDE_TOUCH = 16;
+        public const uint OVERRIDE_ALL = 31;
         public const uint STAGE_CLIPS = 1;
         public const uint STAGE_EXPRESSIONS = 2;
         public const uint STAGE_BEHAVIORS = 4;
@@ -189,6 +195,10 @@ namespace PSD2Live.Runtime
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         public static extern void p2l_clear_parameter_overrides(IntPtr rig);
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        public static extern void p2l_clear_overrides(IntPtr rig, uint mask);
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        public static extern void p2l_reset_parameters(IntPtr rig);
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         public static extern uint p2l_role_parameters(IntPtr rig, byte[] role, uint[] @out, uint capacity);
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         public static extern uint p2l_gui_joysticks(IntPtr rig, uint[] @out, uint capacity);
@@ -229,6 +239,12 @@ namespace PSD2Live.Runtime
         [return: MarshalAs(UnmanagedType.I1)]
         public static extern bool p2l_set_part_colors(IntPtr rig, uint index, float[] multiply, float[] screen);
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        [return: MarshalAs(UnmanagedType.I1)]
+        public static extern bool p2l_mesh_host_colors(IntPtr rig, uint index, float[] multiply, float[] screen);
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        [return: MarshalAs(UnmanagedType.I1)]
+        public static extern bool p2l_part_host_colors(IntPtr rig, uint index, float[] multiply, float[] screen);
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         public static extern void p2l_behaviors(IntPtr rig, uint flags);
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         public static extern void p2l_behavior_seed(IntPtr rig, uint seed);
@@ -250,6 +266,8 @@ namespace PSD2Live.Runtime
         public static extern IntPtr p2l_clip_id(IntPtr rig, uint index);
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         public static extern IntPtr p2l_clip_name(IntPtr rig, uint index);
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        public static extern int p2l_clip_index(IntPtr rig, byte[] id);
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         public static extern IntPtr p2l_clip_group(IntPtr rig, uint index);
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
@@ -294,6 +312,8 @@ namespace PSD2Live.Runtime
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         public static extern IntPtr p2l_mesh_name(IntPtr rig, uint index);
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        public static extern int p2l_mesh_index(IntPtr rig, byte[] id);
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         public static extern uint p2l_mesh_vertex_count(IntPtr rig, uint index);
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         public static extern IntPtr p2l_mesh_uvs(IntPtr rig, uint index);
@@ -321,6 +341,11 @@ namespace PSD2Live.Runtime
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         public static extern float p2l_mesh_draw_order(IntPtr rig, uint index);
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        public static extern float p2l_mesh_host_draw_order(IntPtr rig, uint index);
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        [return: MarshalAs(UnmanagedType.I1)]
+        public static extern bool p2l_set_mesh_draw_order(IntPtr rig, uint index, float draw_order);
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         public static extern void p2l_mesh_colors(IntPtr rig, uint index, float[] multiply, float[] screen);
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         public static extern uint p2l_mesh_changes(IntPtr rig, uint index);
@@ -334,6 +359,8 @@ namespace PSD2Live.Runtime
         public static extern IntPtr p2l_part_id(IntPtr rig, uint index);
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         public static extern IntPtr p2l_part_name(IntPtr rig, uint index);
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        public static extern int p2l_part_index(IntPtr rig, byte[] id);
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         public static extern int p2l_part_parent(IntPtr rig, uint index);
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
@@ -384,6 +411,8 @@ namespace PSD2Live.Runtime
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         public static extern IntPtr p2l_bone_id(IntPtr rig, uint index);
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        public static extern int p2l_bone_index(IntPtr rig, byte[] id);
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         [return: MarshalAs(UnmanagedType.I1)]
         public static extern bool p2l_bone_transform(IntPtr rig, uint index, float[] @out);
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
@@ -392,6 +421,8 @@ namespace PSD2Live.Runtime
         public static extern IntPtr p2l_expression_id(IntPtr rig, uint index);
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         public static extern IntPtr p2l_expression_name(IntPtr rig, uint index);
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        public static extern int p2l_expression_index(IntPtr rig, byte[] id);
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         public static extern void p2l_expression(IntPtr rig, int index);
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
@@ -406,11 +437,17 @@ namespace PSD2Live.Runtime
         [return: MarshalAs(UnmanagedType.I1)]
         public static extern bool p2l_set_expression_priority(IntPtr rig, uint index, uint priority);
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        public static extern float p2l_expression_weight(IntPtr rig, uint index);
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        public static extern uint p2l_expression_priority(IntPtr rig, uint index);
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         public static extern uint p2l_hit_area_count(IntPtr rig);
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         public static extern IntPtr p2l_hit_area_id(IntPtr rig, uint index);
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         public static extern IntPtr p2l_hit_area_name(IntPtr rig, uint index);
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        public static extern int p2l_hit_area_index(IntPtr rig, byte[] id);
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         public static extern int p2l_hit_test(IntPtr rig, float x, float y);
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
@@ -475,6 +512,8 @@ namespace PSD2Live.Runtime
         public static extern uint p2l_surface_count(IntPtr rig);
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         public static extern IntPtr p2l_surface_id(IntPtr rig, uint index);
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        public static extern int p2l_surface_index(IntPtr rig, byte[] id);
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         public static extern int p2l_surface_mesh(IntPtr rig, uint index);
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]

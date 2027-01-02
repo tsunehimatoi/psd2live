@@ -295,6 +295,21 @@ internal class P2lNativeBindings(private val lookup: SymbolLookup) {
 	private val p2lMeshChanges = optional("p2l_mesh_changes", FunctionDescriptor.of(P2L_INT, P2L_ADDRESS, P2L_INT), critical = true)
 	private val p2lMeshHostOpacity = optional("p2l_mesh_host_opacity", FunctionDescriptor.of(P2L_FLOAT, P2L_ADDRESS, P2L_INT), critical = true)
 	private val p2lSetMeshOpacity = optional("p2l_set_mesh_opacity", FunctionDescriptor.of(P2L_BYTE, P2L_ADDRESS, P2L_INT, P2L_FLOAT), critical = true)
+	private val p2lMeshHostDrawOrder = optional("p2l_mesh_host_draw_order", FunctionDescriptor.of(P2L_FLOAT, P2L_ADDRESS, P2L_INT), critical = true)
+	private val p2lSetMeshDrawOrder = optional("p2l_set_mesh_draw_order", FunctionDescriptor.of(P2L_BYTE, P2L_ADDRESS, P2L_INT, P2L_FLOAT), critical = true)
+	private val p2lMeshHostColors = optional("p2l_mesh_host_colors", FunctionDescriptor.of(P2L_BYTE, P2L_ADDRESS, P2L_INT, P2L_ADDRESS, P2L_ADDRESS))
+	private val p2lPartHostColors = optional("p2l_part_host_colors", FunctionDescriptor.of(P2L_BYTE, P2L_ADDRESS, P2L_INT, P2L_ADDRESS, P2L_ADDRESS))
+	private val p2lClearOverrides = optional("p2l_clear_overrides", FunctionDescriptor.ofVoid(P2L_ADDRESS, P2L_INT), critical = true)
+	private val p2lResetParameters = optional("p2l_reset_parameters", FunctionDescriptor.ofVoid(P2L_ADDRESS), critical = true)
+	private val p2lClipIndex = optional("p2l_clip_index", FunctionDescriptor.of(P2L_INT, P2L_ADDRESS, P2L_ADDRESS))
+	private val p2lMeshIndex = optional("p2l_mesh_index", FunctionDescriptor.of(P2L_INT, P2L_ADDRESS, P2L_ADDRESS))
+	private val p2lPartIndex = optional("p2l_part_index", FunctionDescriptor.of(P2L_INT, P2L_ADDRESS, P2L_ADDRESS))
+	private val p2lBoneIndex = optional("p2l_bone_index", FunctionDescriptor.of(P2L_INT, P2L_ADDRESS, P2L_ADDRESS))
+	private val p2lExpressionIndex = optional("p2l_expression_index", FunctionDescriptor.of(P2L_INT, P2L_ADDRESS, P2L_ADDRESS))
+	private val p2lHitAreaIndex = optional("p2l_hit_area_index", FunctionDescriptor.of(P2L_INT, P2L_ADDRESS, P2L_ADDRESS))
+	private val p2lSurfaceIndex = optional("p2l_surface_index", FunctionDescriptor.of(P2L_INT, P2L_ADDRESS, P2L_ADDRESS))
+	private val p2lExpressionWeight = optional("p2l_expression_weight", FunctionDescriptor.of(P2L_FLOAT, P2L_ADDRESS, P2L_INT), critical = true)
+	private val p2lExpressionPriority = optional("p2l_expression_priority", FunctionDescriptor.of(P2L_INT, P2L_ADDRESS, P2L_INT), critical = true)
 	private val p2lPartDrawOrder = optional("p2l_part_draw_order", FunctionDescriptor.of(P2L_FLOAT, P2L_ADDRESS, P2L_INT), critical = true)
 	private val p2lSetParameterOverride = optional("p2l_set_parameter_override", FunctionDescriptor.of(P2L_BYTE, P2L_ADDRESS, P2L_INT, P2L_FLOAT, P2L_FLOAT), critical = true)
 	private val p2lClearParameterOverrides = optional("p2l_clear_parameter_overrides", FunctionDescriptor.ofVoid(P2L_ADDRESS), critical = true)
@@ -437,6 +452,25 @@ internal class P2lNativeBindings(private val lookup: SymbolLookup) {
 	fun meshHostOpacity(rig: MemorySegment, index: Int): Float = p2lMeshHostOpacity?.let { it.invokeExact(rig, index) as Float } ?: 1f
 	fun setMeshOpacity(rig: MemorySegment, index: Int, opacity: Float): Boolean =
 		p2lSetMeshOpacity?.let { (it.invokeExact(rig, index, opacity) as Byte).toInt() != 0 } ?: false
+	fun supportsMeshDrawOrder(): Boolean = p2lSetMeshDrawOrder != null && p2lMeshHostDrawOrder != null
+	fun meshHostDrawOrder(rig: MemorySegment, index: Int): Float = p2lMeshHostDrawOrder?.let { it.invokeExact(rig, index) as Float } ?: Float.NaN
+	fun setMeshDrawOrder(rig: MemorySegment, index: Int, drawOrder: Float): Boolean =
+		p2lSetMeshDrawOrder?.let { (it.invokeExact(rig, index, drawOrder) as Byte).toInt() != 0 } ?: false
+	fun meshHostColors(rig: MemorySegment, index: Int, multiply: MemorySegment, screen: MemorySegment): Boolean =
+		p2lMeshHostColors?.let { (it.invokeExact(rig, index, multiply, screen) as Byte).toInt() != 0 } ?: false
+	fun partHostColors(rig: MemorySegment, index: Int, multiply: MemorySegment, screen: MemorySegment): Boolean =
+		p2lPartHostColors?.let { (it.invokeExact(rig, index, multiply, screen) as Byte).toInt() != 0 } ?: false
+	fun clearOverrides(rig: MemorySegment, mask: Int) { p2lClearOverrides?.invokeExact(rig, mask) }
+	fun resetParameters(rig: MemorySegment) { p2lResetParameters?.invokeExact(rig) }
+	fun clipIndex(rig: MemorySegment, id: MemorySegment): Int = p2lClipIndex?.let { it.invokeExact(rig, id) as Int } ?: -1
+	fun meshIndex(rig: MemorySegment, id: MemorySegment): Int = p2lMeshIndex?.let { it.invokeExact(rig, id) as Int } ?: -1
+	fun partIndex(rig: MemorySegment, id: MemorySegment): Int = p2lPartIndex?.let { it.invokeExact(rig, id) as Int } ?: -1
+	fun boneIndex(rig: MemorySegment, id: MemorySegment): Int = p2lBoneIndex?.let { it.invokeExact(rig, id) as Int } ?: -1
+	fun expressionIndex(rig: MemorySegment, id: MemorySegment): Int = p2lExpressionIndex?.let { it.invokeExact(rig, id) as Int } ?: -1
+	fun hitAreaIndex(rig: MemorySegment, id: MemorySegment): Int = p2lHitAreaIndex?.let { it.invokeExact(rig, id) as Int } ?: -1
+	fun surfaceIndex(rig: MemorySegment, id: MemorySegment): Int = p2lSurfaceIndex?.let { it.invokeExact(rig, id) as Int } ?: -1
+	fun expressionWeight(rig: MemorySegment, index: Int): Float = p2lExpressionWeight?.let { it.invokeExact(rig, index) as Float } ?: 0f
+	fun expressionPriority(rig: MemorySegment, index: Int): Int = p2lExpressionPriority?.let { it.invokeExact(rig, index) as Int } ?: 0
 	fun partDrawOrder(rig: MemorySegment, index: Int): Float = p2lPartDrawOrder?.let { it.invokeExact(rig, index) as Float } ?: Float.NaN
 	fun setParameterOverride(rig: MemorySegment, index: Int, value: Float, weight: Float): Boolean =
 		p2lSetParameterOverride?.let { (it.invokeExact(rig, index, value, weight) as Byte).toInt() != 0 } ?: false

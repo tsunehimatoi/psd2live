@@ -28,11 +28,12 @@ import io.github.psd2live.project.WorkspaceHistorySnapshot
 import io.github.psd2live.project.ParameterSnapshot
 import io.github.psd2live.project.HistoryAnnotation
 
-/** Native preview visibility delta between the compiled model's default visibility and the canvas's effective visibility. */
+/** Native preview visibility & draw-order delta between the compiled model's defaults and the canvas's effective state. */
 @Immutable
 data class NativePreviewVisibility(
 	val hiddenDrawableIds: Set<String> = emptySet(),
 	val revealsDocumentHidden: Boolean = false,
+	val drawableDrawOrders: Map<String, Float> = emptyMap(),
 ) {
 	companion object {
 		val Default = NativePreviewVisibility()
@@ -1072,40 +1073,63 @@ data class PSD2LiveState(
 	}
 
 	/**
-	 * Single-source-of-truth visibility projection for the native Preview runtime (`p2l_runtime` / `cubism-host`):
+	 * Single-source-of-truth visibility and draw-order projection for the native Preview runtime (`p2l_runtime` / `cubism-host`):
 	 * - [hiddenDrawableIds]: drawables normally visible in the compiled model that this canvas temporarily hides
 	 *   (applied directly on the native GPU rig via `p2l_set_mesh_opacity(idx, 0f)` at full native FPS).
 	 * - [revealsDocumentHidden]: true only when this canvas explicitly reveals a drawable that the compiled model
 	 *   itself hides (requiring the fallback painter because a 0-opacity/omitted native mesh cannot be multiplied up).
+	 * - [drawableDrawOrders]: finite per-drawable host draw-order overrides (`p2l_set_mesh_draw_order`), resolved with the
+	 *   same `ownLayerIdByDrawableId[id] -> drawOrderOverrides[id]` precedence as `RigCanvasSupport.displayOrder`.
 	 */
 	val nativePreviewVisibility: NativePreviewVisibility by lazy(LazyThreadSafetyMode.PUBLICATION) {
-		if (layerVisibility.isEmpty() && deformerVisibility.isEmpty()) return@lazy NativePreviewVisibility.Default
+		if (layerVisibility.isEmpty() && deformerVisibility.isEmpty() && drawOrderOverrides.isEmpty()) return@lazy NativePreviewVisibility.Default
 		val model = previewModel ?: return@lazy NativePreviewVisibility.Default
-		val visibleInModel = model.rig.puppet.visibleDrawableIds()
-		val visibleInCanvas = effectiveVisibleLayerIds
+		val checkVisibility = layerVisibility.isNotEmpty() || deformerVisibility.isNotEmpty()
+		val visibleInModel = if (checkVisibility) model.rig.puppet.visibleDrawableIds() else emptySet()
+		val visibleInCanvas = if (checkVisibility) effectiveVisibleLayerIds else emptySet()
 		var hidden: LinkedHashSet<String>? = null
+		var drawOrders: LinkedHashMap<String, Float>? = null
 		var revealsHidden = false
 		for (drawable in model.rig.puppet.drawables) {
 			if (drawable.mesh == null) continue
-			val layerId = model.rig.ownLayerIdByDrawableId[drawable.id.raw]
-				?: model.rig.layerIdByDrawableId[drawable.id.raw]
+			val id = drawable.id.raw
+			val layerId = model.rig.ownLayerIdByDrawableId[id]
+				?: model.rig.layerIdByDrawableId[id]
 			if (layerId != null && layerId in model.referenceLayerIds) continue
-			val modelShows = drawable.id in visibleInModel
-			val canvasShows = if (layerId != null) layerId in visibleInCanvas else modelShows
-			if (modelShows && !canvasShows) {
-				(hidden ?: LinkedHashSet<String>().also { hidden = it }).add(drawable.id.raw)
-			} else if (!modelShows && canvasShows) {
-				revealsHidden = true
+			if (checkVisibility) {
+				val modelShows = drawable.id in visibleInModel
+				val canvasShows = if (layerId != null) layerId in visibleInCanvas else modelShows
+				if (modelShows && !canvasShows) {
+					(hidden ?: LinkedHashSet<String>().also { hidden = it }).add(id)
+				} else if (!modelShows && canvasShows) {
+					revealsHidden = true
+				}
+			}
+			if (drawOrderOverrides.isNotEmpty()) {
+				val order = model.rig.ownLayerIdByDrawableId[id]?.let { drawOrderOverrides[it] }
+					?: drawOrderOverrides[id]
+				if (order != null && order.isFinite()) {
+					(drawOrders ?: LinkedHashMap<String, Float>().also { drawOrders = it })[id] = order
+				}
 			}
 		}
-		val hiddenSet = hidden
-		if (hiddenSet != null && model.rig.puppet.surfaceSlices.isNotEmpty()) {
+		if (model.rig.puppet.surfaceSlices.isNotEmpty() && (hidden != null || drawOrders != null || drawOrderOverrides.isNotEmpty())) {
+			val hiddenSet = hidden
 			for (slice in model.rig.puppet.surfaceSlices) {
-				if (slice.meshId.raw in hiddenSet) hiddenSet.add(slice.id.raw)
+				val meshRaw = slice.meshId.raw
+				val sliceRaw = slice.id.raw
+				if (hiddenSet != null && meshRaw in hiddenSet) hiddenSet.add(sliceRaw)
+				if (drawOrderOverrides.isNotEmpty()) {
+					val sliceOrder = drawOrders?.get(meshRaw)
+						?: (model.rig.ownLayerIdByDrawableId[sliceRaw]?.let { drawOrderOverrides[it] } ?: drawOrderOverrides[sliceRaw])
+					if (sliceOrder != null && sliceOrder.isFinite()) {
+						(drawOrders ?: LinkedHashMap<String, Float>().also { drawOrders = it })[sliceRaw] = sliceOrder
+					}
+				}
 			}
 		}
-		if (hidden == null && !revealsHidden) NativePreviewVisibility.Default
-		else NativePreviewVisibility(hidden ?: emptySet(), revealsHidden)
+		if (hidden == null && drawOrders == null && !revealsHidden) NativePreviewVisibility.Default
+		else NativePreviewVisibility(hidden ?: emptySet(), revealsHidden, drawOrders ?: emptyMap())
 	}
 
 	/**

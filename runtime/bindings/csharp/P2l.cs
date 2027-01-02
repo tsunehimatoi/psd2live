@@ -102,10 +102,40 @@ namespace PSD2Live.Runtime
         public string ParameterId(int index) { return P2l.Utf8(P2lNative.p2l_parameter_id(Handle, (uint)index)); }
         public int ParameterIndex(string id) { return P2lNative.p2l_parameter_index(Handle, P2l.Text(id)); }
         public void SetParameter(int index, float value) { P2lNative.p2l_set_parameter(Handle, (uint)index, value); }
+        public void ResetParameters() { P2lNative.p2l_reset_parameters(Handle); }
+        public bool SetParameterOverride(int index, float value, float weight) { return P2lNative.p2l_set_parameter_override(Handle, (uint)index, value, weight); }
+        public void ClearParameterOverrides() { P2lNative.p2l_clear_parameter_overrides(Handle); }
+        public void ClearOverrides(uint mask = P2lNative.OVERRIDE_ALL) { P2lNative.p2l_clear_overrides(Handle, mask); }
 
         public int ClipCount { get { return (int)P2lNative.p2l_clip_count(Handle); } }
         public string ClipId(int index) { return P2l.Utf8(P2lNative.p2l_clip_id(Handle, (uint)index)); }
+        public int ClipIndex(string id) { return P2lNative.p2l_clip_index(Handle, P2l.Text(id)); }
         public void Play(int clip) { P2lNative.p2l_play(Handle, clip); }
+        public bool PlayLayer(int layer, int clip, uint priority) { return P2lNative.p2l_play_layer(Handle, (uint)layer, clip, priority); }
+        public bool SetLayerWeight(int layer, float weight) { return P2lNative.p2l_set_layer_weight(Handle, (uint)layer, weight); }
+
+        public int ExpressionIndex(string id) { return P2lNative.p2l_expression_index(Handle, P2l.Text(id)); }
+        public void Expression(int index) { P2lNative.p2l_expression(Handle, index); }
+        public bool AddExpression(int index) { return P2lNative.p2l_expression_add(Handle, (uint)index); }
+        public bool RemoveExpression(int index) { return P2lNative.p2l_expression_remove(Handle, (uint)index); }
+        public float ExpressionWeight(int index) { return P2lNative.p2l_expression_weight(Handle, (uint)index); }
+        public uint ExpressionPriority(int index) { return P2lNative.p2l_expression_priority(Handle, (uint)index); }
+        public bool SetExpressionPriority(int index, uint priority) { return P2lNative.p2l_set_expression_priority(Handle, (uint)index, priority); }
+
+        public float Opacity
+        {
+            get { return P2lNative.p2l_opacity(Handle); }
+            set { P2lNative.p2l_set_opacity(Handle, value); }
+        }
+        public int PartIndex(string id) { return P2lNative.p2l_part_index(Handle, P2l.Text(id)); }
+        public float PartOpacity(int index) { return P2lNative.p2l_part_opacity(Handle, (uint)index); }
+        public bool SetPartOpacity(int index, float opacity) { return P2lNative.p2l_set_part_opacity(Handle, (uint)index, opacity); }
+        public bool SetPartColors(int index, float[] multiply, float[] screen) { return P2lNative.p2l_set_part_colors(Handle, (uint)index, multiply, screen); }
+
+        public int BoneIndex(string id) { return P2lNative.p2l_bone_index(Handle, P2l.Text(id)); }
+        public int HitAreaIndex(string id) { return P2lNative.p2l_hit_area_index(Handle, P2l.Text(id)); }
+        public int HitTest(float x, float y) { return P2lNative.p2l_hit_test(Handle, x, y); }
+        public int SurfaceIndex(string id) { return P2lNative.p2l_surface_index(Handle, P2l.Text(id)); }
 
         public void Update(float seconds) { P2lNative.p2l_update(Handle, seconds); }
         public void Evaluate() { P2lNative.p2l_evaluate(Handle); }
@@ -113,6 +143,12 @@ namespace PSD2Live.Runtime
         public void LipSync(float level) { P2lNative.p2l_lip_sync(Handle, level); }
 
         public int MeshCount { get { return (int)P2lNative.p2l_mesh_count(Handle); } }
+        public int MeshIndex(string id) { return P2lNative.p2l_mesh_index(Handle, P2l.Text(id)); }
+        public float MeshHostOpacity(int index) { return P2lNative.p2l_mesh_host_opacity(Handle, (uint)index); }
+        public bool SetMeshOpacity(int index, float opacity) { return P2lNative.p2l_set_mesh_opacity(Handle, (uint)index, opacity); }
+        public float MeshHostDrawOrder(int index) { return P2lNative.p2l_mesh_host_draw_order(Handle, (uint)index); }
+        public bool SetMeshDrawOrder(int index, float drawOrder) { return P2lNative.p2l_set_mesh_draw_order(Handle, (uint)index, drawOrder); }
+        public bool SetMeshColors(int index, float[] multiply, float[] screen) { return P2lNative.p2l_set_mesh_colors(Handle, (uint)index, multiply, screen); }
 
         /// <summary>Mesh [index]'s vertices from the last evaluation, canvas pixels with y down, two floats each.</summary>
         public float[] Vertices(int index)

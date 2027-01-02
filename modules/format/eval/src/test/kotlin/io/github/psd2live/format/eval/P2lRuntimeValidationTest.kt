@@ -1,11 +1,15 @@
 /** Verifies p2l_runtime symbol/ABI validation and ABI 1.7 GPU renderer FFM round-tripping. */
 package io.github.psd2live.format.eval
 
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.lang.foreign.MemorySegment
 import java.lang.foreign.SymbolLookup
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.Optional
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
@@ -162,5 +166,133 @@ class P2lRuntimeValidationTest {
 			gpu.freeMesh(1)
 			gpu.freeTexture(texId)
 		}
+	}
+
+	@Test
+	fun abi110OverridesLookupsAndExpressionStateOverFfm() {
+		val runtime = P2lRuntime.load() ?: run {
+			assertFalse(System.getenv("PSD2LIVE_NATIVE_REQUIRED") == "1", "Native p2l_runtime required but missing")
+			return
+		}
+		assertTrue(runtime.meshDrawOrderSupported, "Expected ABI 1.10+ per-mesh host draw-order support in compiled p2l_runtime")
+		assertEquals(1, P2lRuntime.OVERRIDE_PARAMETERS)
+		assertEquals(2, P2lRuntime.OVERRIDE_OPACITY)
+		assertEquals(4, P2lRuntime.OVERRIDE_COLORS)
+		assertEquals(8, P2lRuntime.OVERRIDE_DRAW_ORDER)
+		assertEquals(16, P2lRuntime.OVERRIDE_TOUCH)
+		assertEquals(31, P2lRuntime.OVERRIDE_ALL)
+
+		runtime.load(minimalV1Rig()).use { rig ->
+			// ID-to-index lookups.
+			assertEquals(0, rig.meshIndex("Mesh0"))
+			assertEquals(1, rig.meshIndex("Mesh1"))
+			assertEquals(-1, rig.meshIndex("NoSuchMesh"))
+			assertEquals(0, rig.partIndex("Part0"))
+			assertEquals(-1, rig.partIndex("NoSuchPart"))
+			assertEquals(0, rig.clipIndex("Clip0"))
+			assertEquals(-1, rig.clipIndex("NoSuchClip"))
+			assertEquals(-1, rig.boneIndex("NoSuchBone"))
+			assertEquals(-1, rig.expressionIndex("NoSuchExpression"))
+			assertEquals(-1, rig.hitAreaIndex("NoSuchHitArea"))
+			assertEquals(-1, rig.surfaceIndex("NoSuchSurface"))
+
+			// Unset host color readbacks return false.
+			val mult = FloatArray(3)
+			val scr = FloatArray(3)
+			assertFalse(rig.meshHostColors(0, mult, scr))
+			assertFalse(rig.partHostColors(0, mult, scr))
+			assertFalse(rig.meshHostColors(99, mult, scr))
+			assertFalse(rig.partHostColors(99, mult, scr))
+
+			// Expression state readbacks when empty/out of range.
+			assertTrue(rig.expressionWeight(0).isNaN())
+			assertEquals(0, rig.expressionPriority(0))
+
+			// Draw-order override, NaN clear, and render-order reordering.
+			assertTrue(rig.meshHostDrawOrder(0).isNaN())
+			assertTrue(rig.meshHostDrawOrder(99).isNaN())
+			assertFalse(rig.setMeshDrawOrder(99, 500f))
+			rig.evaluate()
+			assertContentEquals(intArrayOf(0, 1), rig.renderOrder())
+			assertEquals(100f, rig.drawOrder(0))
+
+			assertTrue(rig.setMeshDrawOrder(0, 500f))
+			assertEquals(500f, rig.meshHostDrawOrder(0))
+			rig.evaluate()
+			assertEquals(500f, rig.drawOrder(0))
+			assertContentEquals(intArrayOf(1, 0), rig.renderOrder())
+
+			assertTrue(rig.setMeshDrawOrder(0, Float.NaN))
+			assertTrue(rig.meshHostDrawOrder(0).isNaN())
+			rig.evaluate()
+			assertEquals(100f, rig.drawOrder(0))
+			assertContentEquals(intArrayOf(0, 1), rig.renderOrder())
+
+			// Selective clearOverrides bitmask.
+			assertTrue(rig.setMeshOpacity(0, 0.25f))
+			assertTrue(rig.setMeshDrawOrder(0, 500f))
+			rig.clearOverrides(P2lRuntime.OVERRIDE_DRAW_ORDER)
+			assertTrue(rig.meshHostDrawOrder(0).isNaN())
+			assertEquals(0.25f, rig.meshHostOpacity(0))
+			rig.clearOverrides(P2lRuntime.OVERRIDE_ALL)
+			assertEquals(1f, rig.meshHostOpacity(0))
+
+			// resetParameters restores default value (0.25f).
+			rig.values = floatArrayOf(0.9f)
+			assertEquals(0.9f, rig.values[0])
+			rig.resetParameters()
+			assertEquals(0.25f, rig.values[0])
+		}
+	}
+
+	private fun minimalV1Rig(): ByteArray {
+		val buf = ByteArrayOutputStream()
+		val tmp = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN)
+		fun u8(v: Int) = buf.write(v)
+		fun u16(v: Int) { tmp.clear(); tmp.putShort(v.toShort()); buf.write(tmp.array(), 0, 2) }
+		fun u32(v: Int) { tmp.clear(); tmp.putInt(v); buf.write(tmp.array(), 0, 4) }
+		fun f32(v: Float) { tmp.clear(); tmp.putFloat(v); buf.write(tmp.array(), 0, 4) }
+		fun str(s: String) { val b = s.encodeToByteArray(); u32(b.size); buf.write(b) }
+		fun composite(opacity: Float = 1f) {
+			u8(0); u8(0); u32(0); u32(0); u8(0); f32(opacity)
+			f32(1f); f32(1f); f32(1f); f32(0f); f32(0f); f32(0f)
+		}
+		fun mesh(id: String, drawOrder: Float) {
+			str(id); str(id); u32(-1); u8(0); u8(0); u32(0); u8(4 or 8); u32(-1)
+			u32(6); floatArrayOf(0f, 0f, 10f, 0f, 0f, 10f).forEach(::f32)
+			u32(6); floatArrayOf(0f, 0f, 1f, 0f, 0f, 1f).forEach(::f32)
+			u32(3); u32(2); u32(1); u32(0)
+			u16(0xFFFF); u8(0)
+			f32(drawOrder); f32(1f)
+			f32(1f); f32(1f); f32(1f); f32(0f); f32(0f); f32(0f)
+			u16(0)
+		}
+
+		// Header: magic + version 1
+		"P2LRT\u0000\u0000\u0000".forEach { u8(it.code) }; u32(1)
+		// Canvas
+		f32(100f); f32(100f); f32(0f); f32(0f); f32(-1f)
+		// 1 parameter ("ParamA", min=0, max=1, default=0.25)
+		u32(1); str("ParamA"); str("ParamA"); f32(0f); f32(1f); f32(0.25f); u8(0)
+		// 0 deformers
+		u32(0)
+		// 1 part ("Part0") containing Mesh0 & Mesh1
+		u32(1); str("Part0"); str("Part0"); u8(1); u8(0); u32(0)
+		u32(2); u8(1); u32(0); u8(1); u32(1)
+		u8(0); composite(); u16(0)
+		// 2 meshes
+		u32(2); mesh("Mesh0", 100f); mesh("Mesh1", 200f)
+		// 0 glues
+		u32(0)
+		// Render root group (2 leaf meshes)
+		u32(-1); u32(0); u8(0); u8(0)
+		u32(2); u8(1); u32(0); u8(1); u32(1)
+		// 0 textures, 0 physics groups
+		u32(0); f32(0f); u32(0)
+		// 1 clip ("Clip0")
+		u32(1); str("Clip0"); str("Clip0"); str("Idle"); f32(1f); f32(30f); u8(0); f32(-1f); f32(-1f); u32(0)
+		// 0 roles
+		u32(0)
+		return buf.toByteArray()
 	}
 }

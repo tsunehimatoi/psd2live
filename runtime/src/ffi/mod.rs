@@ -13,12 +13,13 @@ use crate::pose::PosePlayer;
 use crate::rig::{Child, Composite, CurveTarget, GuiLabel, RenderGroup, RenderNode, Rig, TextureKind};
 use std::any::Any;
 use std::cell::OnceCell;
-use std::ffi::{c_char, CString};
+use std::collections::HashMap;
+use std::ffi::{c_char, CStr, CString};
 use std::panic::{self, AssertUnwindSafe};
 use std::path::Path;
 use std::ptr;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 /// The ABI version, `p2l_abi_version`: the major changes when a function changes or goes, the minor when
 /// functions are added. Kept equal to `P2L_ABI_VERSION_MAJOR` / `_MINOR` in the header.
@@ -70,6 +71,14 @@ pub const PART_SKETCH: u32 = 2;
 
 /// Load flag: check the CRC of every chunk that carries one.
 pub const LOAD_VERIFY_CRC: u32 = 1;
+
+/// `p2l_clear_overrides` flags: which host override layers to clear.
+pub const OVERRIDE_PARAMETERS: u32 = 1;
+pub const OVERRIDE_OPACITY: u32 = 2;
+pub const OVERRIDE_COLORS: u32 = 4;
+pub const OVERRIDE_DRAW_ORDER: u32 = 8;
+pub const OVERRIDE_TOUCH: u32 = 16;
+pub const OVERRIDE_ALL: u32 = 31;
 
 /// How an isolated part's group composites, as the render tree (or else the part) gives it.
 pub(crate) struct Group {
@@ -144,6 +153,16 @@ pub struct Model {
     pub(super) part_parent: Vec<i32>,
     pub(crate) groups: Vec<Group>,
     pub(super) blink_parameters: Vec<usize>,
+    /// Lazy O(1) ID-to-index maps (first match wins, identical to linear scan).
+    pub(super) parameter_id_map: OnceLock<HashMap<Box<[u8]>, u32>>,
+    pub(super) clip_id_map: OnceLock<HashMap<Box<[u8]>, u32>>,
+    pub(super) mesh_id_map: OnceLock<HashMap<Box<[u8]>, u32>>,
+    pub(super) part_id_map: OnceLock<HashMap<Box<[u8]>, u32>>,
+    pub(super) bone_id_map: OnceLock<HashMap<Box<[u8]>, u32>>,
+    pub(super) expression_id_map: OnceLock<HashMap<Box<[u8]>, u32>>,
+    pub(super) hit_area_id_map: OnceLock<HashMap<Box<[u8]>, u32>>,
+    pub(super) graph_input_name_map: OnceLock<HashMap<Box<[u8]>, u32>>,
+    pub(super) surface_id_map: OnceLock<HashMap<Box<[u8]>, u32>>,
 }
 
 fn c_string(text: &str) -> CString {
@@ -296,6 +315,15 @@ impl Model {
             part_parent,
             groups,
             rig,
+            parameter_id_map: OnceLock::new(),
+            clip_id_map: OnceLock::new(),
+            mesh_id_map: OnceLock::new(),
+            part_id_map: OnceLock::new(),
+            bone_id_map: OnceLock::new(),
+            expression_id_map: OnceLock::new(),
+            hit_area_id_map: OnceLock::new(),
+            graph_input_name_map: OnceLock::new(),
+            surface_id_map: OnceLock::new(),
         }
     }
 }
@@ -417,6 +445,9 @@ pub struct Handle {
     /// Per-mesh opacity multiplier set by the host (1 unless overridden), applied in `apply_pose_overrides`.
     pub(super) mesh_opacities: Vec<f32>,
     pub(super) mesh_opacity_override_count: usize,
+    /// Per-mesh draw order override set by the host (NaN when unset).
+    pub(super) mesh_draw_orders: Vec<f32>,
+    pub(super) mesh_draw_order_override_count: usize,
     /// Colors the host puts in place of a mesh's, or of every mesh under a part.
     pub(super) mesh_colors: Vec<Option<Colors>>,
     pub(super) part_colors: Vec<Option<Colors>>,
@@ -514,6 +545,8 @@ impl Handle {
             clip_opacity: 1.0,
             mesh_opacities: vec![1.0; rig.meshes.len()],
             mesh_opacity_override_count: 0,
+            mesh_draw_orders: vec![f32::NAN; rig.meshes.len()],
+            mesh_draw_order_override_count: 0,
             mesh_colors: vec![None; rig.meshes.len()],
             part_colors: vec![None; rig.parts.len()],
             color_override_count: 0,
@@ -756,11 +789,17 @@ pub(super) fn evaluate(handle: &mut Handle) {
     let rig = &handle.model.rig;
     #[cfg(feature = "cubism-host")]
     let evaluated_by_cubism = if let (Some(c_data), Some(c_inst)) = (&handle.model.cubism, &mut handle.cubism) {
+        let draw_orders = if handle.mesh_draw_order_override_count > 0 {
+            &handle.mesh_draw_orders[..]
+        } else {
+            &[]
+        };
         c_inst.evaluate(
             c_data,
             rig,
             &handle.current,
             handle.poses.part_factors(),
+            draw_orders,
             &mut handle.evaluator.pose,
             &mut handle.render_order,
             &mut handle.render_commands,
@@ -775,6 +814,13 @@ pub(super) fn evaluate(handle: &mut Handle) {
     if !evaluated_by_cubism {
         let advanced = if handle.advanced.enabled() != 0 { Some(&mut handle.advanced) } else { None };
         handle.evaluator.evaluate_ext(rig, &handle.current, advanced);
+        if handle.mesh_draw_order_override_count > 0 {
+            for (dst, &ov) in handle.evaluator.pose.draw_order.iter_mut().zip(handle.mesh_draw_orders.iter()) {
+                if ov.is_finite() {
+                    *dst = ov;
+                }
+            }
+        }
         handle.evaluator.fill_render_lists(rig, &mut handle.render_commands, &mut handle.render_order);
         handle.poses.apply(rig, &mut handle.evaluator.pose);
     }
@@ -945,6 +991,38 @@ macro_rules! catch_or {
 /// The string at [index] of [strings], or null.
 pub(super) fn string_at(strings: &[CString], index: u32) -> *const c_char {
     strings.get(index as usize).map_or(ptr::null(), |s| s.as_ptr())
+}
+
+/// Lazily builds an O(1) byte-slice lookup map (first match wins) and returns the index of [id], or -1.
+pub(super) unsafe fn lookup_id(
+    cache: &OnceLock<HashMap<Box<[u8]>, u32>>,
+    ids: &[CString],
+    id: *const c_char,
+) -> i32 {
+    if id.is_null() {
+        return -1;
+    }
+    let key = CStr::from_ptr(id).to_bytes();
+    let map = cache.get_or_init(|| {
+        let mut m = HashMap::with_capacity(ids.len());
+        for (i, s) in ids.iter().enumerate() {
+            m.entry(s.as_bytes().into()).or_insert(i as u32);
+        }
+        m
+    });
+    map.get(key).map_or(-1, |&i| i as i32)
+}
+
+/// Writes host override [colors] into non-null [multiply] / [screen]; returns true when an override is set.
+pub(super) unsafe fn write_colors(colors: Option<Colors>, multiply: *mut f32, screen: *mut f32) -> bool {
+    let Some((m, s)) = colors else { return false };
+    if !multiply.is_null() {
+        ptr::copy_nonoverlapping(m.as_ptr(), multiply, 3);
+    }
+    if !screen.is_null() {
+        ptr::copy_nonoverlapping(s.as_ptr(), screen, 3);
+    }
+    true
 }
 
 /// Writes [values] into [out] up to [capacity]; returns how many there are.

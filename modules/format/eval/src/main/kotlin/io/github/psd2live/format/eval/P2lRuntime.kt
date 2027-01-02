@@ -27,6 +27,9 @@ public class P2lRuntime private constructor(private val native: P2lNativeBinding
 	/** Whether the loaded runtime exposes native per-mesh host opacity overrides (`p2l_set_mesh_opacity`, ABI 1.10+). */
 	public val meshOpacitySupported: Boolean get() = native.supportsMeshOpacity()
 
+	/** Whether the loaded runtime exposes native per-mesh host draw-order overrides (`p2l_set_mesh_draw_order`, ABI 1.10+). */
+	public val meshDrawOrderSupported: Boolean get() = native.supportsMeshDrawOrder()
+
 	/** Whether this `p2l_runtime` binary was compiled with the optional Cubism `.moc3` host layer (`false` by default). */
 	public val cubismHostEnabled: Boolean get() = native.cubismHostEnabled()
 
@@ -119,6 +122,53 @@ public class P2lRuntime private constructor(private val native: P2lNativeBinding
 			native.setParameterOverride(h(), index, value, weight)
 
 		public fun clearParameterOverrides(): Unit = native.clearParameterOverrides(h())
+
+		/** Clears host override groups selected by [mask] (`OVERRIDE_*` bitmask; defaults to [OVERRIDE_ALL]). */
+		public fun clearOverrides(mask: Int = OVERRIDE_ALL): Unit = native.clearOverrides(h(), mask)
+
+		/** Resets all rig parameters back to their compiled default values. */
+		public fun resetParameters(): Unit = native.resetParameters(h())
+
+		/** Returns the index of clip [id], or `-1` when absent. */
+		public fun clipIndex(id: String): Int = Arena.ofConfined().use { arena ->
+			native.clipIndex(h(), arena.allocateFrom(id))
+		}
+
+		/** Returns the index of mesh [id], or `-1` when absent. */
+		public fun meshIndex(id: String): Int = Arena.ofConfined().use { arena ->
+			native.meshIndex(h(), arena.allocateFrom(id))
+		}
+
+		/** Returns the index of part [id], or `-1` when absent. */
+		public fun partIndex(id: String): Int = Arena.ofConfined().use { arena ->
+			native.partIndex(h(), arena.allocateFrom(id))
+		}
+
+		/** Returns the index of bone [id], or `-1` when absent. */
+		public fun boneIndex(id: String): Int = Arena.ofConfined().use { arena ->
+			native.boneIndex(h(), arena.allocateFrom(id))
+		}
+
+		/** Returns the index of expression [id], or `-1` when absent. */
+		public fun expressionIndex(id: String): Int = Arena.ofConfined().use { arena ->
+			native.expressionIndex(h(), arena.allocateFrom(id))
+		}
+
+		/** Returns the index of hit area [id], or `-1` when absent. */
+		public fun hitAreaIndex(id: String): Int = Arena.ofConfined().use { arena ->
+			native.hitAreaIndex(h(), arena.allocateFrom(id))
+		}
+
+		/** Returns the index of surface [id], or `-1` when absent. */
+		public fun surfaceIndex(id: String): Int = Arena.ofConfined().use { arena ->
+			native.surfaceIndex(h(), arena.allocateFrom(id))
+		}
+
+		/** Active fade weight (`0f..1f`) of expression [index], `0f` when inactive, or `Float.NaN` when out of range. */
+		public fun expressionWeight(index: Int): Float = native.expressionWeight(h(), index)
+
+		/** Host priority set for expression [index], or `0` until set or when out of range. */
+		public fun expressionPriority(index: Int): Int = native.expressionPriority(h(), index)
 
 		/** Why a call panicked inside the runtime, after which the rig answers nothing; null while it works. */
 		public val failure: String? get() = native.rigFailure(h())
@@ -281,6 +331,36 @@ public class P2lRuntime private constructor(private val native: P2lNativeBinding
 		public fun meshHostOpacity(index: Int): Float = native.meshHostOpacity(h(), index)
 		/** Sets a host opacity multiplier (`0f..1f`) on mesh [index] without deactivating it as a clip mask. */
 		public fun setMeshOpacity(index: Int, opacity: Float): Boolean = native.setMeshOpacity(h(), index, opacity)
+		/** Host-supplied draw-order override for mesh [index] (`NaN` when not overridden or out of range). */
+		public fun meshHostDrawOrder(index: Int): Float = native.meshHostDrawOrder(h(), index)
+		/** Sets a host draw-order override on mesh [index]; pass `Float.NaN` to clear. */
+		public fun setMeshDrawOrder(index: Int, drawOrder: Float): Boolean = native.setMeshDrawOrder(h(), index, drawOrder)
+		/** Writes mesh [index]'s host multiply and screen RGB colors into [multiply] and [screen]; returns `false` when unset or out of range. */
+		public fun meshHostColors(index: Int, multiply: FloatArray, screen: FloatArray): Boolean {
+			require(multiply.size >= 3 && screen.size >= 3) { "Color buffers need at least 3 floats each" }
+			val scratch = p2lThreadScratch.get()
+			if (!native.meshHostColors(h(), index, scratch.multiply, scratch.screen)) return false
+			multiply[0] = scratch.multiply.get(P2L_FLOAT, 0L)
+			multiply[1] = scratch.multiply.get(P2L_FLOAT, 4L)
+			multiply[2] = scratch.multiply.get(P2L_FLOAT, 8L)
+			screen[0] = scratch.screen.get(P2L_FLOAT, 0L)
+			screen[1] = scratch.screen.get(P2L_FLOAT, 4L)
+			screen[2] = scratch.screen.get(P2L_FLOAT, 8L)
+			return true
+		}
+		/** Writes part [index]'s host multiply and screen RGB colors into [multiply] and [screen]; returns `false` when unset or out of range. */
+		public fun partHostColors(index: Int, multiply: FloatArray, screen: FloatArray): Boolean {
+			require(multiply.size >= 3 && screen.size >= 3) { "Color buffers need at least 3 floats each" }
+			val scratch = p2lThreadScratch.get()
+			if (!native.partHostColors(h(), index, scratch.multiply, scratch.screen)) return false
+			multiply[0] = scratch.multiply.get(P2L_FLOAT, 0L)
+			multiply[1] = scratch.multiply.get(P2L_FLOAT, 4L)
+			multiply[2] = scratch.multiply.get(P2L_FLOAT, 8L)
+			screen[0] = scratch.screen.get(P2L_FLOAT, 0L)
+			screen[1] = scratch.screen.get(P2L_FLOAT, 4L)
+			screen[2] = scratch.screen.get(P2L_FLOAT, 8L)
+			return true
+		}
 		public fun drawOrder(index: Int): Float = native.meshDrawOrder(h(), index)
 		public fun partDrawOrder(index: Int): Float = native.partDrawOrder(h(), index)
 
@@ -711,6 +791,13 @@ public class P2lRuntime private constructor(private val native: P2lNativeBinding
 		public const val TOUCH_PASSTHROUGH: Int = 0
 		public const val TOUCH_INTERACTIVE: Int = 1
 		public const val TOUCH_OCCLUDER: Int = 2
+
+		public const val OVERRIDE_PARAMETERS: Int = 1
+		public const val OVERRIDE_OPACITY: Int = 2
+		public const val OVERRIDE_COLORS: Int = 4
+		public const val OVERRIDE_DRAW_ORDER: Int = 8
+		public const val OVERRIDE_TOUCH: Int = 16
+		public const val OVERRIDE_ALL: Int = 31
 
 		public const val BLINK: Int = 1
 		public const val BREATH: Int = 2

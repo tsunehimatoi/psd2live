@@ -146,13 +146,13 @@ p2l-mcp stdio                                  # 启动原生 Stdio MCP 服务
 | 层次 | 职责与定位 | 许可与边界 |
 | --- | --- | --- |
 | **`.p2lrt` 模型容器** | 编译后的二进制交付格式：核心变形层之外，原生骨骼蒙皮、实时布料碰撞、逻辑图与动态表面作为可选扩展共存于同一文件 | 开放格式规范，不含编辑期工程状态（编辑仍保存 `.psd2live`） |
-| **`p2l-runtime` 核心库** | [`runtime/`](runtime/) 下的纯净 Rust 库与统一 C ABI 1.9（[`p2l_runtime.h`](runtime/include/p2l_runtime.h)），聚焦纯 2D 分层网格场景（零 Skiko 与编辑器矢量叠加钩子）：实现求值、物理、实时布料、点击测试与逻辑图，内置支持细粒度 Cargo 特性裁剪（`gpu-d3d12`、`gpu-d3d11`、`gpu-metal`、`gpu-opengl`、`gpu-vulkan`、`gpu-software`，默认 `["host-allocator", "gpu-all"]`，`strip = "symbols"`）的 Direct3D 12/11、Metal（macOS/iOS）、OpenGL 3.3 / ES 3.0（含 `p2l_gpu_target_gl_framebuffer`）、Vulkan 1.1+ 及 CPU 软件光栅；宿主也可仅取求值几何接入自有渲染器 | MIT，默认构建零外部专有 SDK 依赖；完整版（`gpu-all`）与精简 `-lite` 桌面 C/C++ SDK、Android、iOS、Web、精简 Godot（`default-features = false`）与 Unity 预编译包发布于 [`tsunehimatoi/p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime/releases/latest) |
+| **`p2l-runtime` 核心库** | [`runtime/`](runtime/) 下的纯净 Rust 库与统一 C ABI 1.10（[`p2l_runtime.h`](runtime/include/p2l_runtime.h)），聚焦纯 2D 分层网格场景（零 Skiko 与编辑器矢量叠加钩子）：实现求值、物理、实时布料、点击测试与逻辑图，内置支持细粒度 Cargo 特性裁剪（`gpu-d3d12`、`gpu-d3d11`、`gpu-metal`、`gpu-opengl`、`gpu-vulkan`、`gpu-software`，默认 `["host-allocator", "gpu-all"]`，`strip = "symbols"`）的 Direct3D 12/11、Metal（macOS/iOS）、OpenGL 3.3 / ES 3.0（含 `p2l_gpu_target_gl_framebuffer`）、Vulkan 1.1+ 及 CPU 软件光栅；宿主也可仅取求值几何接入自有渲染器 | MIT，默认构建零外部专有 SDK 依赖；完整版（`gpu-all`）与精简 `-lite` 桌面 C/C++ SDK、Android、iOS、Web、精简 Godot（`default-features = false`）与 Unity 预编译包发布于 [`tsunehimatoi/p2l-runtime`](https://github.com/tsunehimatoi/p2l-runtime/releases/latest) |
 | **可选 `.moc3` Host 层** | 可选编译特性（默认关闭）：搭配用户自行获取的官方 `Live2DCubismCore` 时，可在桌面、移动与网页端通过同一套接口加载 `.p2lrt` 与 `.moc3` | MIT 净室适配层；不分发官方 SDK，加载 `.moc3` 须遵守[第三方声明](#第三方格式与组件说明notice) |
 | **`p2l-player` 独立预览器** | 独立仓库 [`tsunehimatoi/p2l-player`](https://github.com/tsunehimatoi/p2l-player)：基于 `p2l-runtime` 的纯 Rust 轻量跨平台预览器（无需 JVM），支持 `.p2lrt` 与 Cubism 模型、透明桌面、置顶、参数滑块与动画播放，视觉风格与 `p2l-desktop` 一致 | MIT，专注日常预览 / 调参 / 动画播放 |
 | **语言绑定与引擎集成** | C / C++、Web（WebAssembly + WebGL）、Godot `P2LCharacter` 节点（[`runtime/godot/`](runtime/godot/)）、C# / .NET 与移动端原生工程绑定 | MIT，详见[多语言绑定](runtime/bindings/README.zh.md) |
 
 <details>
-<summary><b>平台与 GPU 后端兼容性矩阵（C ABI 1.9）</b>（<code>●</code> 实测+CI · <code>◐</code> 实测 · <code>◇</code> CI · <code>~</code> 理论兼容 · <code>—</code> 不支持）</summary>
+<summary><b>平台与 GPU 后端兼容性矩阵（C ABI 1.10）</b>（<code>●</code> 实测+CI · <code>◐</code> 实测 · <code>◇</code> CI · <code>~</code> 理论兼容 · <code>—</code> 不支持）</summary>
 
 <br>
 
@@ -175,7 +175,7 @@ p2l-mcp stdio                                  # 启动原生 Stdio MCP 服务
 > <sup>6</sup> **Web**：浏览器端经 `p2l.js`（WebGL）+ `p2l_runtime.wasm` 实测可用，CI 校验 WASM32 编译；原生 `p2l_gpu_*` 后端不适用于 WASM32，CPU `p2l_render` 在 WASM32 下已导出并编译。  
 > <sup>7</sup> **MoltenVK**：macOS / iOS 端 Vulkan 经 MoltenVK 适配（`libMoltenVK.dylib` / `libvulkan.1.dylib` 或宿主传入 `vkGetInstanceProcAddr`）。
 
-完整规范见[运行时规范](docs/zh/spec/RUNTIME.md#平台与-gpu-后端兼容性矩阵abi-19)。
+完整规范见[运行时规范](docs/zh/spec/RUNTIME.md#平台与-gpu-后端兼容性矩阵abi-110)。
 
 </details>
 

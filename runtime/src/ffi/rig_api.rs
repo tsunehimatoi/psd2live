@@ -2,10 +2,11 @@
 //! meshes/drawables, parts, textures metadata, layout, and color overrides.
 
 use super::{
-    colors_from, create, open_unified, put, read_unified_bytes, read_unified_file,
-    read_unified_model, string_at, write_all, write_error, Handle, Model,
-    ABI_MAJOR, ABI_MINOR, LOAD_VERIFY_CRC, MODEL_NONE, MODEL_P2LRT, PARAMETER_BLEND_SHAPE,
-    PARAMETER_REPEAT, PART_SKETCH, PART_VISIBLE,
+    colors_from, create, lookup_id, open_unified, put, read_unified_bytes, read_unified_file,
+    read_unified_model, string_at, write_all, write_colors, write_error, Handle, Model,
+    ABI_MAJOR, ABI_MINOR, LOAD_VERIFY_CRC, MODEL_NONE, MODEL_P2LRT, OVERRIDE_COLORS,
+    OVERRIDE_DRAW_ORDER, OVERRIDE_OPACITY, OVERRIDE_PARAMETERS, OVERRIDE_TOUCH,
+    PARAMETER_BLEND_SHAPE, PARAMETER_REPEAT, PART_SKETCH, PART_VISIBLE,
 };
 #[cfg(feature = "cubism-host")]
 use super::{panic_message, MODEL_CUBISM};
@@ -278,11 +279,7 @@ pub unsafe extern "C" fn p2l_parameter_name(handle: *const Handle, index: u32) -
 /// The index of the parameter with [id] as [p2l_parameter_id] gives it, or -1.
 #[no_mangle]
 pub unsafe extern "C" fn p2l_parameter_index(handle: *const Handle, id: *const c_char) -> i32 {
-    if id.is_null() {
-        return -1;
-    }
-    let id = CStr::from_ptr(id);
-    with!(handle, -1, |h| h.model.parameter_ids.iter().position(|s| s.as_c_str() == id).map_or(-1, |i| i as i32))
+    with!(handle, -1, |h| lookup_id(&h.model.parameter_id_map, &h.model.parameter_ids, id))
 }
 
 #[no_mangle]
@@ -352,6 +349,44 @@ pub unsafe extern "C" fn p2l_set_parameter_override(handle: *mut Handle, index: 
 #[no_mangle]
 pub unsafe extern "C" fn p2l_clear_parameter_overrides(handle: *mut Handle) {
     with_mut!(handle, (), |h| h.overrides.iter_mut().for_each(|o| *o = (0.0, 0.0)))
+}
+
+/// Clears the selected host override layers (`P2L_OVERRIDE_*`) from the next evaluation.
+#[no_mangle]
+pub unsafe extern "C" fn p2l_clear_overrides(handle: *mut Handle, mask: u32) {
+    with_mut!(handle, (), |h| {
+        if mask & OVERRIDE_PARAMETERS != 0 {
+            h.overrides.iter_mut().for_each(|o| *o = (0.0, 0.0));
+        }
+        if mask & OVERRIDE_OPACITY != 0 {
+            h.opacity = 1.0;
+            h.poses.clear_host_opacities();
+            h.mesh_opacities.fill(1.0);
+            h.mesh_opacity_override_count = 0;
+        }
+        if mask & OVERRIDE_COLORS != 0 {
+            h.mesh_colors.fill(None);
+            h.part_colors.fill(None);
+            h.color_override_count = 0;
+        }
+        if mask & OVERRIDE_DRAW_ORDER != 0 {
+            h.mesh_draw_orders.fill(f32::NAN);
+            h.mesh_draw_order_override_count = 0;
+        }
+        if mask & OVERRIDE_TOUCH != 0 {
+            h.touch_policies.clone_from(&h.model.default_touch_policies);
+        }
+    })
+}
+
+/// Resets every parameter in the host's base pose back to its default value.
+#[no_mangle]
+pub unsafe extern "C" fn p2l_reset_parameters(handle: *mut Handle) {
+    with_mut!(handle, (), |h| {
+        for (slot, p) in h.values.iter_mut().zip(h.model.rig.parameters.iter()) {
+            *slot = p.default;
+        }
+    })
 }
 
 /// Indices of the parameters with [role] (such as EyeBlink or LipSync) into [out]; returns how many there are.
@@ -508,6 +543,18 @@ pub unsafe extern "C" fn p2l_set_part_colors(handle: *mut Handle, index: u32, mu
     })
 }
 
+/// Reads back the host color override currently set on mesh [index] into non-null [multiply] / [screen].
+#[no_mangle]
+pub unsafe extern "C" fn p2l_mesh_host_colors(handle: *const Handle, index: u32, multiply: *mut f32, screen: *mut f32) -> bool {
+    with!(handle, false, |h| write_colors(h.mesh_colors.get(index as usize).copied().flatten(), multiply, screen))
+}
+
+/// Reads back the host color override currently set on part [index] into non-null [multiply] / [screen].
+#[no_mangle]
+pub unsafe extern "C" fn p2l_part_host_colors(handle: *const Handle, index: u32, multiply: *mut f32, screen: *mut f32) -> bool {
+    with!(handle, false, |h| write_colors(h.part_colors.get(index as usize).copied().flatten(), multiply, screen))
+}
+
 // --- meshes ---
 
 #[no_mangle]
@@ -523,6 +570,11 @@ pub unsafe extern "C" fn p2l_mesh_id(handle: *const Handle, index: u32) -> *cons
 #[no_mangle]
 pub unsafe extern "C" fn p2l_mesh_name(handle: *const Handle, index: u32) -> *const c_char {
     with!(handle, ptr::null(), |h| string_at(&h.model.mesh_names, index))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn p2l_mesh_index(handle: *const Handle, id: *const c_char) -> i32 {
+    with!(handle, -1, |h| lookup_id(&h.model.mesh_id_map, &h.model.mesh_ids, id))
 }
 
 #[no_mangle]
@@ -620,6 +672,30 @@ pub unsafe extern "C" fn p2l_mesh_draw_order(handle: *const Handle, index: u32) 
     with!(handle, 0.0, |h| h.evaluator.pose.draw_order.get(index as usize).copied().unwrap_or(f32::NAN))
 }
 
+/// The host draw order override on mesh [index] (NaN when unset or out of range; 0 on a null handle).
+#[no_mangle]
+pub unsafe extern "C" fn p2l_mesh_host_draw_order(handle: *const Handle, index: u32) -> f32 {
+    with!(handle, 0.0, |h| h.mesh_draw_orders.get(index as usize).copied().unwrap_or(f32::NAN))
+}
+
+/// Sets a per-mesh host draw order override (non-finite clears); false when there is no such mesh.
+#[no_mangle]
+pub unsafe extern "C" fn p2l_set_mesh_draw_order(handle: *mut Handle, index: u32, draw_order: f32) -> bool {
+    with_mut!(handle, false, |h| {
+        let Some(slot) = h.mesh_draw_orders.get_mut(index as usize) else { return false };
+        let was_overridden = slot.is_finite();
+        let next = if draw_order.is_finite() { draw_order } else { f32::NAN };
+        let is_overridden = next.is_finite();
+        *slot = next;
+        if !was_overridden && is_overridden {
+            h.mesh_draw_order_override_count += 1;
+        } else if was_overridden && !is_overridden {
+            h.mesh_draw_order_override_count = h.mesh_draw_order_override_count.saturating_sub(1);
+        }
+        true
+    })
+}
+
 /// Multiply and screen colors, three floats each.
 #[no_mangle]
 pub unsafe extern "C" fn p2l_mesh_colors(handle: *const Handle, index: u32, multiply: *mut f32, screen: *mut f32) {
@@ -664,6 +740,11 @@ pub unsafe extern "C" fn p2l_part_id(handle: *const Handle, index: u32) -> *cons
 #[no_mangle]
 pub unsafe extern "C" fn p2l_part_name(handle: *const Handle, index: u32) -> *const c_char {
     with!(handle, ptr::null(), |h| string_at(&h.model.part_names, index))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn p2l_part_index(handle: *const Handle, id: *const c_char) -> i32 {
+    with!(handle, -1, |h| lookup_id(&h.model.part_id_map, &h.model.part_ids, id))
 }
 
 /// The part holding this one, or -1.
