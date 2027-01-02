@@ -107,7 +107,7 @@ object RigHitAreas {
 
 	/**
 	 * Depth-ordered [areaAt] on [model] evaluated to [geometry]: tests visible meshes that belong to [areas] from
-	 * topmost to bottommost draw order, so untagged meshes above pass through while higher tagged meshes intercept
+	 * the one painted last to the one painted first, so untagged meshes above pass through while higher tagged meshes intercept
 	 * lower ones (matching `p2l_hit_test`). ([worldX], [worldY]) is in world space (canvas x, negated canvas y).
 	 */
 	fun areaAt(areas: List<RigHitArea>, model: PuppetModel, geometry: RigDeformedGeometry, worldX: Float, worldY: Float): RigHitArea? {
@@ -119,8 +119,10 @@ object RigHitAreas {
 		val shown = model.visibleDrawableIds()
 		val candidates = model.drawables.filter { d ->
 			d.id.raw in areaByMesh && d.id in shown && d.mesh != null && (geometry.opacity[d.id] ?: d.opacity) > 0f
-		}.sortedByDescending { d -> geometry.drawOrder[d.id] ?: d.drawOrder }
-		for (d in candidates) {
+		}.associateBy { it.id }
+		val frontToBack = RigCanvasSupport.paintOrder(model, geometry.partDrawOrders) { geometry.drawOrder[it.id] ?: it.drawOrder }
+			.asReversed().mapNotNull(candidates::get)
+		for (d in frontToBack) {
 			val points = geometry.worldPositions[d.id] ?: continue
 			if (covers(points, d.mesh!!.indices, worldX, worldY)) return areaByMesh[d.id.raw]
 		}

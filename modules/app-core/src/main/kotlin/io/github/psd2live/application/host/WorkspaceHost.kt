@@ -563,7 +563,7 @@ class WorkspaceHost<V>(
         /** The presentation's own snapshot at capture, before the archive's projection normalizes it. */
         val baseline: V,
         val model: io.github.psd2live.core.RigPreviewModel,
-        val layerVisibility: Map<String, Boolean>,
+        val document: WorkspaceDocument,
     )
     val projectDirectories = mutableListOf<Path>()
     fun rememberProjectDirectory(path: Path) = synchronized(historyLock) {
@@ -1080,6 +1080,7 @@ class WorkspaceHost<V>(
     override fun listSwings() = captureQueries().listSwings()
     override fun hitAreas() = captureQueries().hitAreas()
     override fun hitAreaModel() = captureQueries().hitAreaModel()
+    override fun shownLayerIds() = captureQueries().shownLayerIds()
     override fun runtimeExtensions() = captureQueries().runtimeExtensions()
     override fun layoutState() = captureQueries().layoutState()
     override fun rigModules() = captureQueries().rigModules()

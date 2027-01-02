@@ -145,6 +145,7 @@ class WorkspaceReadSession(
     override fun listSwings(): List<RigSwingEdit> = SwingCatalog.entries(capture().document.rigEdits)
     override fun hitAreas() = capture().document.rigEdits.hitAreas
     override fun hitAreaModel() = read.runtime.capture?.model
+    override fun shownLayerIds(): Set<String> = read.runtime.capture?.let { it.document.defaultRenderLayers(it.model) }.orEmpty()
     override fun runtimeExtensions() = read.runtime.capture?.document?.rigEdits ?: io.github.psd2live.document.RigEditOverlay.Empty
     override fun layoutState(): WorkspaceLayoutState? = read.runtime.capture?.let { captured ->
         val document = captured.document

@@ -199,7 +199,7 @@ private fun executeSpatialQuery(queries: WorkspaceQueries, request: JsonObject):
     val geometry = RigCanvasSupport.evaluateExact(model, typedParameters)
     val drawableBounds = RigCanvasSupport.boundsByDrawable(geometry)
     val deformerBounds = RigCanvasSupport.boundsByDeformer(model, drawableBounds)
-    val visibleLayerIds = snapshot.layers.filter { it.visible && !it.deleted }.mapTo(HashSet()) { it.id }
+    val visibleLayerIds = queries.shownLayerIds()
     val layerSnapshotsById = snapshot.layers.associateBy { it.id }
 
     val mode: String
@@ -231,6 +231,8 @@ private fun executeSpatialQuery(queries: WorkspaceQueries, request: JsonObject):
         queryCoords = listOf(rLeft, rTop, rRight, rBottom)
     }
 
+    val places = RigCanvasSupport.paintOrder(puppet, geometry.partDrawOrders) { RigCanvasSupport.displayOrder(model, it, geometry) }
+        .withIndex().associate { (place, id) -> id.raw to place }
     val matchedDrawables = puppet.drawables.mapNotNull { drawable ->
         val bounds = drawableBounds[drawable.id.raw] ?: return@mapNotNull null
         val textureLayerId = model.rig.layerIdByDrawableId[drawable.id.raw]
@@ -279,7 +281,7 @@ private fun executeSpatialQuery(queries: WorkspaceQueries, request: JsonObject):
             bounds = bounds,
             parentDeformerId = drawable.parentDeformerId?.raw,
         )
-    }.sortedWith(compareByDescending<SpatialMeshHit> { it.drawOrder }.thenBy { it.drawableId })
+    }.sortedByDescending { places[it.drawableId] ?: -1 }
 
     val seenLayers = LinkedHashSet<String>()
     val layerHits = matchedDrawables.mapNotNull { hit ->
@@ -784,7 +786,7 @@ private fun executeRenderMotion(
         if (frameCount == 1) start else minOf(end, start + idx.toDouble() / fps)
     }
 
-    val includeLayerIds = snapshot.layers.filter { it.visible && !it.deleted }.mapTo(HashSet()) { it.id }
+    val includeLayerIds = queries.shownLayerIds()
     val renderedFrames = ArrayList<Pair<Double, java.awt.image.BufferedImage>>(frameCount)
     val telemetryFrames = ArrayList<JsonObject>(frameCount)
     val trackedParams = LinkedHashMap<String, MutableList<Float>>()

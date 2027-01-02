@@ -2,6 +2,7 @@
 package io.github.psd2live.ui
 
 import androidx.compose.ui.geometry.Offset
+import io.github.psd2live.application.canvasLayers
 import io.github.psd2live.core.*
 import io.github.psd2live.core.scene.SceneBezierEdits
 import io.github.psd2live.document.*
@@ -428,7 +429,7 @@ internal fun CanvasEditor.reconcileWithDocumentImpl() {
     if (!validStage) {
         geometryEditStage = "final"; error = tr("editor.deformation.stage.unavailable")
     }
-    val layerIds = state.previewModel?.analysis?.layers?.mapTo(HashSet()) { it.source.id.raw }
+    val layerIds = state.previewModel?.canvasLayers()?.mapTo(HashSet()) { it.id }
     if (layerIds != null) {
         val nextObjects = objects.filterTo(LinkedHashSet()) { it in layerIds }
         if (nextObjects.size != objects.size) objects = nextObjects
