@@ -2,7 +2,7 @@
 
 #[cfg(p2l_has_gpu_backend)]
 use crate::render::Affine;
-use std::ffi::{c_char, c_void, CStr};
+use std::ffi::{c_char, c_void};
 
 // Public C ABI constants (`include/p2l_runtime.h`).
 pub const BACKEND_NONE: i32 = 0;
@@ -253,7 +253,7 @@ pub(super) fn scene_map([a, tx, d, ty]: [f32; 4]) -> Affine {
 pub(crate) trait GpuBackend {
     type Target;
     fn backend_kind(&self) -> i32;
-    fn adapter_name_cstr(&self) -> &CStr;
+    fn adapter_name_cstr(&self) -> &std::ffi::CStr;
     fn upload_texture(&mut self, mips: &[MipLevel<'_>], filtering: i32) -> Option<u32>;
     fn update_texture(
         &mut self,

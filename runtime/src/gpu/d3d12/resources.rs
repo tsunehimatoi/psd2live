@@ -6,6 +6,8 @@ use super::*;
 use crate::gpu::{
     FILTER_ANISO_16X, FILTER_ANISO_4X, FILTER_ANISO_8X, FILTER_NEAREST, FILTER_TRILINEAR,
 };
+#[cfg(not(p2l_precompiled_d3d12_shaders))]
+use std::ffi::{c_char, CStr};
 
 impl D3d12Backend {
     pub fn new(d3d12_device: u64, d3d12_queue: u64) -> Result<Self, String> {
