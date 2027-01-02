@@ -1026,9 +1026,11 @@ data class PSD2LiveState(
 			?: visibilityInFile[layerId] ?: true
 	}
 
-	fun isDeformerVisible(deformerId: String, defaultVisible: Boolean = true): Boolean {
-		return deformerVisibility[deformerId] ?: defaultVisible
-	}
+	/**
+	 * Whether the eye of [deformerId] is on. Only its canvas entry turns it off, and the meshes below with it: the flag a
+	 * file gives a deformer hides that deformer alone, and Cubism Core, the preview and every export draw its meshes.
+	 */
+	fun isDeformerVisible(deformerId: String): Boolean = deformerVisibility[deformerId] ?: true
 
 	val effectiveVisibleLayerIds: Set<String> by lazy(LazyThreadSafetyMode.PUBLICATION) {
 		val model = previewModel ?: return@lazy emptySet()
