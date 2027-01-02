@@ -4,8 +4,8 @@ use super::state::*;
 use super::sys::*;
 use super::OpenGlBackend;
 use crate::gpu::{
-    CullMode, FrameScratch, GpuBackend, HwBlend, LowOp, MaskSampling, MeshShaderMode, MipLevel,
-    PassTarget, StencilMode, TargetInfo, TriSource, BACKEND_OPENGL, FILTER_ANISO_16X,
+    area_to_clear, CullMode, FrameScratch, GpuBackend, HwBlend, LowOp, MaskSampling, MeshShaderMode,
+    MipLevel, PassTarget, StencilMode, TargetInfo, TriSource, BACKEND_OPENGL, FILTER_ANISO_16X,
     FILTER_ANISO_4X, FILTER_ANISO_8X, FILTER_NEAREST, FILTER_TRILINEAR,
 };
 use std::ffi::{c_void, CStr};
@@ -960,44 +960,17 @@ impl GpuBackend for OpenGlBackend {
                             {
                                 (self.gl.glDisable)(GL_SCISSOR_TEST);
                                 (self.gl.glClear)(GL_COLOR_BUFFER_BIT);
-                            } else if rect[2] > 0 && rect[3] > 0 {
-                                // Align offscreen scratch clears (Layer/Mask) to 2x2 fragment-quad
-                                // boundaries so MSAA drivers (e.g. Mesa llvmpipe) never read stale
-                                // pixels from prior draws at odd scissor edges.
-                                let align_quad =
-                                    matches!(pass, PassTarget::Layer(_) | PassTarget::Mask);
-                                let x0 = if align_quad {
-                                    (rect[0] & !1).min(draw_w)
-                                } else {
-                                    rect[0].min(draw_w)
-                                };
-                                let y0 = if align_quad {
-                                    (rect[1] & !1).min(draw_h)
-                                } else {
-                                    rect[1].min(draw_h)
-                                };
-                                let x1 = if align_quad {
-                                    (rect[0].saturating_add(rect[2]).saturating_add(1) & !1)
-                                        .min(draw_w)
-                                } else {
-                                    rect[0].saturating_add(rect[2]).min(draw_w)
-                                };
-                                let y1 = if align_quad {
-                                    (rect[1].saturating_add(rect[3]).saturating_add(1) & !1)
-                                        .min(draw_h)
-                                } else {
-                                    rect[1].saturating_add(rect[3]).min(draw_h)
-                                };
-                                if x1 > x0 && y1 > y0 {
-                                    (self.gl.glEnable)(GL_SCISSOR_TEST);
-                                    (self.gl.glScissor)(
-                                        x0 as GLint,
-                                        y0 as GLint,
-                                        (x1 - x0) as GLsizei,
-                                        (y1 - y0) as GLsizei,
-                                    );
-                                    (self.gl.glClear)(GL_COLOR_BUFFER_BIT);
-                                }
+                            } else if let Some([x, y, w, h]) =
+                                area_to_clear(pass, rect, draw_w, draw_h)
+                            {
+                                (self.gl.glEnable)(GL_SCISSOR_TEST);
+                                (self.gl.glScissor)(
+                                    x as GLint,
+                                    y as GLint,
+                                    w as GLsizei,
+                                    h as GLsizei,
+                                );
+                                (self.gl.glClear)(GL_COLOR_BUFFER_BIT);
                             }
                         }
                         if clear_stencil && active_has_stencil {

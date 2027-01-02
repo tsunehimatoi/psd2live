@@ -965,6 +965,17 @@ mod tests {
         }
     }
 
+    #[cfg(all(any(feature = "gpu-opengl", feature = "gpu-vulkan"), not(target_arch = "wasm32")))]
+    #[test]
+    fn layers_and_masks_are_cleared_one_pixel_past_the_area_drawn() {
+        for pass in [PassTarget::Layer(0), PassTarget::Mask] {
+            assert_eq!(area_to_clear(pass, [8, 9, 4, 5], 64, 32), Some([7, 8, 6, 7]));
+            assert_eq!(area_to_clear(pass, [0, 0, 64, 32], 64, 32), Some([0, 0, 64, 32]));
+            assert_eq!(area_to_clear(pass, [8, 9, 0, 5], 64, 32), None);
+        }
+        assert_eq!(area_to_clear(PassTarget::Root, [8, 9, 4, 5], 64, 32), Some([8, 9, 4, 5]));
+    }
+
     #[test]
     fn a_mask_pass_is_reused_only_inside_the_area_it_covered() {
         check_mask_reuse(software::SoftwareBackend::new());

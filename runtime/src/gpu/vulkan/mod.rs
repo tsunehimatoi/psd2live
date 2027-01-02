@@ -13,8 +13,8 @@ mod sys;
 mod tests;
 
 use super::{
-    CullMode, FrameScratch, GpuBackend, HwBlend, LowOp, MaskSampling, MeshShaderMode, MipLevel,
-    PassTarget, StencilMode, TargetInfo, TriSource, BACKEND_VULKAN, FILTER_ANISO_16X,
+    area_to_clear, CullMode, FrameScratch, GpuBackend, HwBlend, LowOp, MaskSampling, MeshShaderMode,
+    MipLevel, PassTarget, StencilMode, TargetInfo, TriSource, BACKEND_VULKAN, FILTER_ANISO_16X,
     FILTER_ANISO_4X, FILTER_ANISO_8X, FILTER_NEAREST, FILTER_TRILINEAR,
 };
 use pipeline::*;
