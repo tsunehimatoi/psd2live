@@ -394,7 +394,11 @@ const char *p2l_bone_id(const P2lRig *rig, uint32_t index);
 bool p2l_bone_transform(P2lRig *rig, uint32_t index, float *out);
 
 /* Expressions: a few parameters set over the motion, faded as Cubism fades exp3 expressions. p2l_expression
- * plays one alone, fading the others out; -1 fades them all out. */
+ * plays one alone, fading the others out; -1 fades them all out. However one starts (here, by p2l_expression_add
+ * or by the graph), when it still fades out it goes on from the weight it has left and rises to full over its
+ * whole fade in; stopped and started again with no p2l_update between, it plays on as if it had not been stopped.
+ * Only when another expression of the same priority started after it and still plays or fades out does it fade in
+ * from 0, over that one, while what is left of it fades out below. */
 uint32_t p2l_expression_count(const P2lRig *rig);
 const char *p2l_expression_id(const P2lRig *rig, uint32_t index);
 const char *p2l_expression_name(const P2lRig *rig, uint32_t index);
