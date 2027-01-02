@@ -1,4 +1,4 @@
-/** Verifies that canvases, panels and default renders show the meshes of an imported CMO3, which have no source layer. */
+/** Verifies that canvases, panels and agents show and reach the meshes of an imported CMO3, which have no source layer. */
 package io.github.psd2live.application
 
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -28,6 +28,8 @@ import io.github.psd2live.rig.model.DrawableMesh
 import io.github.psd2live.rig.model.KeyformCell
 import io.github.psd2live.rig.model.KeyformGrid
 import io.github.psd2live.rig.model.OrgChild
+import io.github.psd2live.rig.model.Parameter
+import io.github.psd2live.rig.model.ParameterId
 import io.github.psd2live.rig.model.PuppetModel
 import io.github.psd2live.rig.model.RigIrMapper
 import io.github.psd2live.rig.model.RotationPivotForm
@@ -41,14 +43,21 @@ import io.github.psd2live.ui.theme.CompactToolTheme
 import io.github.psd2live.ui.views.LayersTableView
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import org.junit.jupiter.api.io.TempDir
+import java.awt.image.BufferedImage
+import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
+import javax.imageio.ImageIO
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -121,6 +130,36 @@ class ImportedMeshVisibilityTest {
 	fun aClickTakesTheImportedMeshInFront() = imported { vm, _ ->
 		val viewport = CanvasViewport(1.0, 0.0, 0.0, 64f, 64f)
 		assertEquals(listOf("Face", "Nose"), onEdt { vm.canvasEditor.layerCandidates(Offset(44f, 44f), viewport) })
+	}
+
+	@Test
+	fun agentsFindTheImportedMeshesAtAPoint() = imported { vm, workspace ->
+		WorkspaceOperations(workspace.host).use { operations ->
+			suspend fun found(hidden: Boolean = false) = operations.registry.invoke("workspace_spatial_query", buildJsonObject {
+				putJsonArray("point") { add(44); add(44) }
+				put("include_hidden", hidden)
+			}, context).data.getValue("meshes").jsonArray.map { it.jsonObject.getValue("id").jsonPrimitive.content }
+
+			assertEquals(listOf("Face", "Nose"), found(), "front to back, right after the import")
+			assertEquals(listOf("Face", "Nose", "Hidden"), found(hidden = true), "with the hidden mesh")
+			vm.packAtlas()
+			assertEquals(listOf("Face", "Nose"), found(), "with its atlas packed")
+		}
+	}
+
+	@Test
+	fun aMotionRenderShowsImportedMeshes() = imported { vm, workspace ->
+		WorkspaceOperations(workspace.host, captureDirectory = temp.resolve("captures")).use { operations ->
+			suspend fun frame(): BufferedImage = ImageIO.read(File(operations.registry.invoke("view_render_motion", buildJsonObject {
+				putJsonArray("sweep") { for (time in 0..1) addJsonObject { put("time", time); putJsonObject("parameters") { put("ParamAngleX", time) } } }
+				put("fps", 1); put("format", "frames"); put("target_long_edge", 64); put("background", "transparent")
+			}, context).data.getValue("file_paths").jsonArray.first().jsonPrimitive.content))
+
+			fun BufferedImage.shown() = mapOf("Back" to (16 to 16), "Face" to (36 to 36), "Nose" to (52 to 52)).filterValues { (x, y) -> getRGB(x, y) ushr 24 > 200 }.keys
+			assertEquals(setOf("Back", "Face", "Nose"), frame().shown(), "right after the import")
+			vm.packAtlas()
+			assertEquals(setOf("Back", "Face", "Nose"), frame().shown(), "with its atlas packed")
+		}
 	}
 
 	@Test
@@ -220,7 +259,7 @@ class ImportedMeshVisibilityTest {
 			null, texturePage = 0, isVisible = visible)
 		val drawables = listOf(quad("Back", 8f, 8f), quad("Face", 0f, 0f, head), quad("Nose", 8f, 8f, head), quad("Hidden", 40f, 40f, visible = false))
 		val puppet = PuppetModel(
-			parameters = emptyList(), parts = emptyList(),
+			parameters = listOf(Parameter(ParameterId("ParamAngleX"), "Angle X", -30f, 30f, 0f)), parts = emptyList(),
 			deformers = listOf(Deformer.Rotation(head, "Head", null, null, 0f,
 				KeyformGrid(emptyList(), listOf(KeyformCell(intArrayOf(), RotationPivotForm(32f, 32f, 0f, 1f)))))),
 			drawables = drawables, rootChildren = drawables.map { OrgChild.Drawable(it.id) }, rootPartId = null,

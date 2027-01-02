@@ -1080,6 +1080,7 @@ class WorkspaceHost<V>(
     override fun listSwings() = captureQueries().listSwings()
     override fun hitAreas() = captureQueries().hitAreas()
     override fun hitAreaModel() = captureQueries().hitAreaModel()
+    override fun shownLayerIds() = captureQueries().shownLayerIds()
     override fun runtimeExtensions() = captureQueries().runtimeExtensions()
     override fun layoutState() = captureQueries().layoutState()
     override fun rigModules() = captureQueries().rigModules()

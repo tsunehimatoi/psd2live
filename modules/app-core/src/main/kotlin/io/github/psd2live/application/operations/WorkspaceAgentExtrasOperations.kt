@@ -199,7 +199,7 @@ private fun executeSpatialQuery(queries: WorkspaceQueries, request: JsonObject):
     val geometry = RigCanvasSupport.evaluateExact(model, typedParameters)
     val drawableBounds = RigCanvasSupport.boundsByDrawable(geometry)
     val deformerBounds = RigCanvasSupport.boundsByDeformer(model, drawableBounds)
-    val visibleLayerIds = snapshot.layers.filter { it.visible && !it.deleted }.mapTo(HashSet()) { it.id }
+    val visibleLayerIds = queries.shownLayerIds()
     val layerSnapshotsById = snapshot.layers.associateBy { it.id }
 
     val mode: String
@@ -786,7 +786,7 @@ private fun executeRenderMotion(
         if (frameCount == 1) start else minOf(end, start + idx.toDouble() / fps)
     }
 
-    val includeLayerIds = snapshot.layers.filter { it.visible && !it.deleted }.mapTo(HashSet()) { it.id }
+    val includeLayerIds = queries.shownLayerIds()
     val renderedFrames = ArrayList<Pair<Double, java.awt.image.BufferedImage>>(frameCount)
     val telemetryFrames = ArrayList<JsonObject>(frameCount)
     val trackedParams = LinkedHashMap<String, MutableList<Float>>()
