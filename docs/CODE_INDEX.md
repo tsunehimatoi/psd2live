@@ -1,6 +1,6 @@
 # PSD2Live Code Index
 
-Total indexed files: **2587** (machine-readable table: [`code-index.csv`](code-index.csv)).
+Total indexed files: **2590** (machine-readable table: [`code-index.csv`](code-index.csv)).
 
 ## `app-core/agent/agent` (10 files)
 
@@ -106,9 +106,9 @@ Total indexed files: **2587** (machine-readable table: [`code-index.csv`](code-i
 | [`WorkspaceConvertedIds.kt`](../modules/app-core/src/main/kotlin/io/github/psd2live/application/edits/WorkspaceConvertedIds.kt) | 44 | 4 | 在日志发生 ID 转换时同步重映射辅助数据中的参数 ID。 | WorkspaceConvertedIds | added header KDoc |
 | [`WorkspaceCoverage.kt`](../modules/app-core/src/main/kotlin/io/github/psd2live/application/edits/WorkspaceCoverage.kt) | 26 | 2 | 统计渲染图像矩形区域内未覆盖像素占比与包围盒。 | measureCoverage | added header KDoc |
 | [`WorkspaceCrossProjectPaste.kt`](../modules/app-core/src/main/kotlin/io/github/psd2live/application/edits/WorkspaceCrossProjectPaste.kt) | 251 | 14 | 基于 UnifiedClipboardEngine 与 CrossProjectClipboard 实现同工程/跨工程复制、剪切与粘贴。 | WorkspaceCrossProjectPaste, PasteOutcome, CutOutcome | added header KDoc |
-| [`WorkspaceDeformPrimitiveEdits.kt`](../modules/app-core/src/main/kotlin/io/github/psd2live/application/edits/WorkspaceDeformPrimitiveEdits.kt) | 741 | 36 | 提供统一变形原语（DeformInfluence、SurfaceSlice、原生 Bone 及跨层权重绘制）的文档编辑、schema 与 MCP 操作注册。 | WorkspaceDeformPrimitiveEdits, WorkspaceDeformPrimitiveSchemas, registerDeformPrimitiveOperations | header to L1; removed unnecessary !! on drawable.mesh at L169 / 文件超过 700 行，可将 Schema 与操作注册拆分至独立文件 |
+| [`WorkspaceDeformPrimitiveEdits.kt`](../modules/app-core/src/main/kotlin/io/github/psd2live/application/edits/WorkspaceDeformPrimitiveEdits.kt) | 738 | 36 | 提供统一变形原语（DeformInfluence、SurfaceSlice、原生 Bone 及跨层权重绘制）的文档编辑、schema 与 MCP 操作注册。 | WorkspaceDeformPrimitiveEdits, WorkspaceDeformPrimitiveSchemas, registerDeformPrimitiveOperations | header to L1; removed unnecessary !! on drawable.mesh at L169 / 文件超过 700 行，可将 Schema 与操作注册拆分至独立文件 |
 | [`WorkspaceDepthSplitEdits.kt`](../modules/app-core/src/main/kotlin/io/github/psd2live/application/edits/WorkspaceDepthSplitEdits.kt) | 266 | 29 | 实现直接在 AssetPool、SceneState 与 AtlasState 上执行的即时模式深度切片分割（source_split_depth）。 | WorkspaceDepthSplitEdits | header to L1 |
-| [`WorkspaceDrawOrderEdits.kt`](../modules/app-core/src/main/kotlin/io/github/psd2live/application/edits/WorkspaceDrawOrderEdits.kt) | 169 | 5 | 统一标尺、检查器与公开请求的显式图层绘制顺序覆盖（layer_draw_order）及插槽分配逻辑。 | WorkspaceDrawOrderEdits, WorkspaceDrawOrderSchemas, registerDrawOrderOperations | header to L1 |
+| [`WorkspaceDrawOrderEdits.kt`](../modules/app-core/src/main/kotlin/io/github/psd2live/application/edits/WorkspaceDrawOrderEdits.kt) | 167 | 5 | 统一标尺、检查器与公开请求的显式图层绘制顺序覆盖（layer_draw_order）及插槽分配逻辑。 | WorkspaceDrawOrderEdits, WorkspaceDrawOrderSchemas, registerDrawOrderOperations | header to L1 |
 | [`WorkspaceDrawingEdits.kt`](../modules/app-core/src/main/kotlin/io/github/psd2live/application/edits/WorkspaceDrawingEdits.kt) | 277 | 22 | 实现工作区矢量素材绘制（material_draw）、共享绘图套件更新（layout_set_drawing_kit）与 SVG 拆分（material_split_svg）。 | WorkspaceDrawingEdits | header to L1; removed unused import io.github.psd2live.project.config |
 | [`WorkspaceEmbeddedPlugins.kt`](../modules/app-core/src/main/kotlin/io/github/psd2live/application/edits/WorkspaceEmbeddedPlugins.kt) | 238 | 18 | 负责 v3 工程内嵌与外部修改器插件的解析、受信任白名单按需提取与状态检查。 | PendingUntrustedPlugin, PendingUntrustedPlugins, ExternalOnlyPluginStatus, ProjectEmbeddedPluginInspection, StorePluginPackageResolver, ProjectScopedEmbeddedPluginProvider, WorkspaceEmbeddedPlugins | added L1 header |
 | [`WorkspaceGenerationEdits.kt`](../modules/app-core/src/main/kotlin/io/github/psd2live/application/edits/WorkspaceGenerationEdits.kt) | 284 | 5 | 在完整可编辑工作区上执行显式语义生成（rig_generate），合并新生成结构并保留既有网格拓扑与用户编辑。 | WorkspaceGenerationEdits | header to L1 / materializeGeneratedScene 内部全限定类名较多，可考虑适当导入 |
@@ -219,10 +219,10 @@ Total indexed files: **2587** (machine-readable table: [`code-index.csv`](code-i
 | [`WorkspaceReferenceOpacity.kt`](../modules/app-core/src/main/kotlin/io/github/psd2live/application/media/WorkspaceReferenceOpacity.kt) | 50 | 5 | 统一修改参考图、待处理参考四边形和已物化参考网格的不透明度。 | WorkspaceReferenceOpacity | added header KDoc |
 | [`WorkspaceReferenceQueries.kt`](../modules/app-core/src/main/kotlin/io/github/psd2live/application/media/WorkspaceReferenceQueries.kt) | 348 | 10 | 提供画布坐标下的参考图查询：采样颜色与调色板、Lab 泛洪轮廓追踪与线条吸附。 | WorkspaceReferenceQueries | added header KDoc |
 | [`WorkspaceRenderCoordinator.kt`](../modules/app-core/src/main/kotlin/io/github/psd2live/application/media/WorkspaceRenderCoordinator.kt) | 82 | 4 | 独立于文档与 UI 状态管理预览帧流引用计数、呈现令牌及延迟模型加载。 | WorkspaceRenderCoordinator | added header KDoc |
-| [`WorkspaceRenderSession.kt`](../modules/app-core/src/main/kotlin/io/github/psd2live/application/media/WorkspaceRenderSession.kt) | 131 | 11 | 封装基于读快照的图层、上下文、模型与 Pad 预览渲染会话并管理可见性过滤。 | WorkspaceRenderSession, renderVisibleLayers | added header KDoc |
+| [`WorkspaceRenderSession.kt`](../modules/app-core/src/main/kotlin/io/github/psd2live/application/media/WorkspaceRenderSession.kt) | 175 | 17 | 封装基于读快照的图层、上下文、模型与 Pad 预览渲染会话并管理可见性过滤。 | WorkspaceRenderSession, renderVisibleLayers | added header KDoc |
 | [`WorkspaceSourceImporter.kt`](../modules/app-core/src/main/kotlin/io/github/psd2live/application/media/WorkspaceSourceImporter.kt) | 359 | 11 | 负责将 PSD、Layout 清单与生成画作隔离导入为新工作区工程并同步初始图集与修改器缓存。 | WorkspaceInitialModifiers, WorkspaceSourceImporter | added header KDoc / publishSource 逻辑较长且包含大量完全限定名引用，可按阶段拆分 |
 | [`WorkspaceSourcePainting.kt`](../modules/app-core/src/main/kotlin/io/github/psd2live/application/media/WorkspaceSourcePainting.kt) | 358 | 13 | 实现源图层取色、光栅绘制手势（画笔/橡皮/油漆桶/模糊/渐变/形状/变换/轮廓填充描边）及写回资产池。 | sampleSourceColor, sourceLayerImage, paintSourceImage, LayerPaintImage, GENERATED_LIP_PAINT, layerPaintImage, paintLayerImage, rasterTransformMatrix, paintRasterGesture, blurKernel, paintSource | added header KDoc / paintRasterGesture 的 mode 分支较多，可按工具类型拆分为独立处理函数 |
-| [`WorkspaceViewRenderer.kt`](../modules/app-core/src/main/kotlin/io/github/psd2live/application/media/WorkspaceViewRenderer.kt) | 1123 | 30 | 提供模型/图层/上下文离屏渲染、参考图对比、密度热图、网格与标注叠加、动画帧/GIF/APNG 编码及沙盒安全写出。 | ViewReferenceImage, ViewOutline, WorkspaceViewRenderer, WorkspaceViewCaptureSandbox | added header KDoc / 文件超过 1100 行，可将 GIF/APNG 编码与 WorkspaceViewCaptureSandbox 拆分到独立文件；存在未简化 FQCN 及冗余 RigInformationOverlay 导入 |
+| [`WorkspaceViewRenderer.kt`](../modules/app-core/src/main/kotlin/io/github/psd2live/application/media/WorkspaceViewRenderer.kt) | 1146 | 31 | 提供模型/图层/上下文离屏渲染、参考图对比、密度热图、网格与标注叠加、动画帧/GIF/APNG 编码及沙盒安全写出。 | ViewReferenceImage, ViewOutline, WorkspaceViewRenderer, WorkspaceViewCaptureSandbox | added header KDoc / 文件超过 1100 行，可将 GIF/APNG 编码与 WorkspaceViewCaptureSandbox 拆分到独立文件；存在未简化 FQCN 及冗余 RigInformationOverlay 导入 |
 
 ## `app-core/application/modifier` (8 files)
 
@@ -257,7 +257,7 @@ Total indexed files: **2587** (machine-readable table: [`code-index.csv`](code-i
 | [`WorkspaceMeshTopologyOperations.kt`](../modules/app-core/src/main/kotlin/io/github/psd2live/application/operations/WorkspaceMeshTopologyOperations.kt) | 110 | 11 | 提供单个网格拓扑（静止顶点、三角形与外轮廓边）的查询操作注册及拓扑编辑辅助判定。 | WorkspaceMeshTopology, registerMeshTopologyOperations | added KDoc header |
 | [`WorkspaceModifierOperations.kt`](../modules/app-core/src/main/kotlin/io/github/psd2live/application/operations/WorkspaceModifierOperations.kt) | 147 | 17 | 注册修改器栈的增删改移、应用、转换、升级与只读查询操作，并提供修改器栈快照序列化。 | registerModifierOperations, WorkspaceModifierQueries | added KDoc header |
 | [`WorkspaceMotionBakeOperations.kt`](../modules/app-core/src/main/kotlin/io/github/psd2live/application/operations/WorkspaceMotionBakeOperations.kt) | 78 | 9 | 为后台动作烘焙操作提供统一的注册封装与含尾帧的采样时间点计算工具。 | WorkspaceMotionBakeOperations | added KDoc header |
-| [`WorkspaceObjectOperations.kt`](../modules/app-core/src/main/kotlin/io/github/psd2live/application/operations/WorkspaceObjectOperations.kt) | 92 | 2 | 定义并注册对象复制粘贴、网格拓扑复制、查找替换重命名及 ID 转换等工作区操作的 schema 与执行逻辑。 | WorkspaceObjectSchemas, registerObjectOperations | added KDoc header; removed unused import io.github.psd2live.core.RigMeshDuplication |
+| [`WorkspaceObjectOperations.kt`](../modules/app-core/src/main/kotlin/io/github/psd2live/application/operations/WorkspaceObjectOperations.kt) | 90 | 2 | 定义并注册对象复制粘贴、网格拓扑复制、查找替换重命名及 ID 转换等工作区操作的 schema 与执行逻辑。 | WorkspaceObjectSchemas, registerObjectOperations | added KDoc header; removed unused import io.github.psd2live.core.RigMeshDuplication |
 | [`WorkspaceOperationRegistry.kt`](../modules/app-core/src/main/kotlin/io/github/psd2live/application/operations/WorkspaceOperationRegistry.kt) | 212 | 5 | 实现工作区操作注册表、能力与 ABI 版本推断、JSON Schema 严格校验及请求执行信封。 | WorkspaceOperationKind, OperationCapability, WorkspaceSessionView, inferOperationCapability, inferOperationAbiVersion, WorkspaceOperationDefinition, WorkspaceOperationContext, defaultOperationSummary, requestEnvelope, WorkspaceOperationRegistry | added KDoc header |
 | [`WorkspaceOperations.kt`](../modules/app-core/src/main/kotlin/io/github/psd2live/application/operations/WorkspaceOperations.kt) | 441 | 11 | 进程级工作区操作注册与托管中枢，汇总各领域操作、后台任务管理、多实例查询及能力探测。 | WorkspaceOperations, MCP_API_VERSION, P2LRT_ABI_VERSION, toJson | added KDoc header; removed redundant same-package import WorkspaceBackend |
 | [`WorkspacePhysicsAuditionOperations.kt`](../modules/app-core/src/main/kotlin/io/github/psd2live/application/operations/WorkspacePhysicsAuditionOperations.kt) | 51 | 1 | 定义并注册物理摆锤交互式试听会话（控制、步进与查询）的 Schema 与操作。 | WorkspacePhysicsAuditionSchemas, registerPhysicsAuditionOperations | added KDoc header |
@@ -495,7 +495,7 @@ Total indexed files: **2587** (machine-readable table: [`code-index.csv`](code-i
 
 | File | Lines | Imports | Summary | Key Symbols | Cleanup / Refactor Hints |
 | --- | ---: | ---: | --- | --- | --- |
-| [`Cmo3ModelImport.kt`](../modules/app-core/src/main/kotlin/io/github/psd2live/core/import/Cmo3ModelImport.kt) | 903 | 50 | 将 CMO3 模型导入为惰性 AssetPool/SceneState/AtlasState 工作区，并支持流式 PNG 解码与网格光栅化。 | Cmo3ImportMode, Cmo3ModelImport, Document, LazyCmo3SceneImport, prepareLazyScene, layers, rasterSize | added header KDoc; removed 2 unnecessary !! assertions / 文件超过 1400 行，PNG 流式解压与光栅化可拆分为独立文件 |
+| [`Cmo3ModelImport.kt`](../modules/app-core/src/main/kotlin/io/github/psd2live/core/import/Cmo3ModelImport.kt) | 952 | 51 | 将 CMO3 模型导入为惰性 AssetPool/SceneState/AtlasState 工作区，并支持流式 PNG 解码与网格光栅化。 | Cmo3ImportMode, Cmo3ModelImport, Document, LazyCmo3SceneImport, prepareLazyScene, meshLayer, layers, rasterSize | added header KDoc; removed 2 unnecessary !! assertions / 文件超过 1400 行，PNG 流式解压与光栅化可拆分为独立文件 |
 | [`LayerImport.kt`](../modules/app-core/src/main/kotlin/io/github/psd2live/core/import/LayerImport.kt) | 264 | 23 | 提供透明位图文件检测、解码、裁边居中放置及图层像素/密度预算校验工具。 | LayerImport, LayerSizeBudget, decodeRasterFile, placedLayer, fittedRect | added header KDoc |
 
 ## `app-core/core/interior` (9 files)
@@ -2049,7 +2049,7 @@ Total indexed files: **2587** (machine-readable table: [`code-index.csv`](code-i
 | [`HeadlessMcpCliTest.kt`](../modules/app-core/src/test/kotlin/io/github/psd2live/HeadlessMcpCliTest.kt) | 240 | 17 | 验证无头 MCP CLI 参数与环境变量解析、export/targets 离线帮助以及实例注册表令牌文件权限与清理。 | HeadlessMcpCliTest | added KDoc header |
 | [`UserDataTest.kt`](../modules/app-core/src/test/kotlin/io/github/psd2live/UserDataTest.kt) | 78 | 8 | 验证 UserData 清理期间持有实例锁、运行中实例阻止清理以及完整移除 .psd2live 目录。 | UserDataTest | added KDoc header |
 
-## `test-mod/app-core/application` (78 files)
+## `test-mod/app-core/application` (80 files)
 
 | File | Lines | Imports | Summary | Key Symbols | Cleanup / Refactor Hints |
 | --- | ---: | ---: | --- | --- | --- |
@@ -2059,6 +2059,7 @@ Total indexed files: **2587** (machine-readable table: [`code-index.csv`](code-i
 | [`AtlasAndMaterialSchemaContractTest.kt`](../modules/app-core/src/test/kotlin/io/github/psd2live/application/AtlasAndMaterialSchemaContractTest.kt) | 412 | 49 | 验证图集设置三处同步、素材查询与引用图、像素自动扩边位移、尾页收缩冲突检查及剪切操作严格 schema。 | AtlasAndMaterialSchemaContractTest | added KDoc header; removed 7 unused imports / solidRaster 辅助函数与 AssetPoolSingleSourceTest 重复 |
 | [`CoreSceneP1RegressionTest.kt`](../modules/app-core/src/test/kotlin/io/github/psd2live/application/CoreSceneP1RegressionTest.kt) | 757 | 87 | 验证核心场景 P1 回归：参数删除保留贝塞尔控制点与多轴插值、剪切板依赖恢复、重设父级翻转奇偶性及扩展数据守卫。 | CoreSceneP1RegressionTest | added KDoc header; removed 3 unused imports / raster 辅助函数与 AssetPoolSingleSourceTest 的 solidRaster 重复 |
 | [`DirectSceneEditsParityTest.kt`](../modules/app-core/src/test/kotlin/io/github/psd2live/application/DirectSceneEditsParityTest.kt) | 556 | 61 | 验证直接场景编辑与 CanvasEdits 在旋转句柄、保留图像网格拖拽及绑定弯曲变形器混合形状上的一致性。 | DirectSceneEditsParityTest | added KDoc; removed unused imports RigGeometryTools and assertNotNull |
+| [`EditResultContractTest.kt`](../modules/app-core/src/test/kotlin/io/github/psd2live/application/EditResultContractTest.kt) | 59 | 16 | 验证以简短形式应答编辑的操作在结果契约中声明几何诊断等全部字段，并验证对象编辑提交后能返回结果。 | EditResultContractTest | - |
 | [`HdFusionTest.kt`](../modules/app-core/src/test/kotlin/io/github/psd2live/application/HdFusionTest.kt) | 83 | 5 | 验证高清融合中的 SVG 规范化、边缘颜色清理、密度路由与渐变偏移单调化。 | HdFusionTest | added KDoc |
 | [`HdVectorControlsTest.kt`](../modules/app-core/src/test/kotlin/io/github/psd2live/application/HdVectorControlsTest.kt) | 95 | 4 | 验证高清矢量控制中的锁路径配置、底色对齐、源路由、色带拒绝、几何门控与重试限制。 | HdVectorControlsTest | added KDoc |
 | [`HeadlessSimulationBakeTest.kt`](../modules/app-core/src/test/kotlin/io/github/psd2live/application/HeadlessSimulationBakeTest.kt) | 31 | 2 | 验证无头模式下模拟烘焙任务在协程取消时能够正确停止。 | HeadlessSimulationBakeTest | added KDoc |
@@ -2074,6 +2075,7 @@ Total indexed files: **2587** (machine-readable table: [`code-index.csv`](code-i
 | [`SemanticOutputAliasesTest.kt`](../modules/app-core/src/test/kotlin/io/github/psd2live/application/SemanticOutputAliasesTest.kt) | 66 | 9 | 验证摆动修改器生成的 Cubism 风格短语义输出别名及新增段落时的别名保留。 | SemanticOutputAliasesTest | added KDoc header |
 | [`ShadowWorkflowTest.kt`](../modules/app-core/src/test/kotlin/io/github/psd2live/application/ShadowWorkflowTest.kt) | 359 | 27 | 验证投射/固有/全局阴影编辑、自动生成、烘焙、深度拆分重绑定、导出往返与插件 worker 解析。 | ShadowWorkflowTest | added KDoc header |
 | [`SourceExportTest.kt`](../modules/app-core/src/test/kotlin/io/github/psd2live/application/SourceExportTest.kt) | 43 | 5 | 验证独立源导出路径保留 CLI 别名、参数顺序、显式修改器栈及静态网格导出。 | SourceExportTest | added KDoc header |
+| [`SourceLayerRenderTest.kt`](../modules/app-core/src/test/kotlin/io/github/psd2live/application/SourceLayerRenderTest.kt) | 118 | 29 | 验证由美术素材创建的工程中，单图层与上下文渲染对源图层、隐藏图层及高密度图层的绘制结果。 | SourceLayerRenderTest | - |
 | [`StructureMeshCommandTest.kt`](../modules/app-core/src/test/kotlin/io/github/psd2live/application/StructureMeshCommandTest.kt) | 191 | 16 | 验证结构线重网格化、内部效果重烘焙、原子批处理提交及历史/工程保存恢复往返。 | StructureMeshCommandTest | added KDoc header |
 | [`TurnStyleCandidatesTest.kt`](../modules/app-core/src/test/kotlin/io/github/psd2live/application/TurnStyleCandidatesTest.kt) | 53 | 7 | 验证面部景深转头风格的邻近与随机候选生成遵守滑块范围、距离分档与预设覆盖。 | TurnStyleCandidatesTest | added KDoc header |
 | [`UnifiedAssetAndClipboardTest.kt`](../modules/app-core/src/test/kotlin/io/github/psd2live/application/UnifiedAssetAndClipboardTest.kt) | 754 | 67 | 验证单一资产权威及 8 类对象（网格/变形器/部件/图层/参考图/资产与文件夹/参数）的复制、剪切、粘贴与真删除。 | UnifiedAssetAndClipboardTest | added KDoc header; removed 4 unused imports (SceneStateMapper, WorkspaceRevisions, WorkspaceStore, JsonPrimitive) |
@@ -2492,11 +2494,12 @@ Total indexed files: **2587** (machine-readable table: [`code-index.csv`](code-i
 | --- | ---: | ---: | --- | --- | --- |
 | [`WebTargetTest.kt`](../modules/targets/web/src/test/kotlin/io/github/psd2live/targets/web/WebTargetTest.kt) | 83 | 11 | 验证 Web 导出中含保留字符的模型名称 URL 编码，以及压缩、名称剔除、紧凑浮点与高级选项透传。 | WebTargetTest | added KDoc header |
 
-## `test-root/application` (12 files)
+## `test-root/application` (13 files)
 
 | File | Lines | Imports | Summary | Key Symbols | Cleanup / Refactor Hints |
 | --- | ---: | ---: | --- | --- | --- |
 | [`Cmo3AtlasPackTest.kt`](../src/test/kotlin/io/github/psd2live/application/Cmo3AtlasPackTest.kt) | 794 | 60 | 验证未打包 CMO3 图集页面的延迟导入、网格/矩形打包、预算与自动模式切换、撤销重做、v3 持久化及导出像素一致性。 | Cmo3AtlasPackTest | added header KDoc; removed unused imports PipelineConfig and contentOrNull / 与其它测试共享的 solidQuadrantRgba 和 WorkspaceOperations.runJob 辅助函数可考虑抽取到 testing/ 公共辅助类。 |
+| [`ImportedMeshRenderTest.kt`](../src/test/kotlin/io/github/psd2live/application/ImportedMeshRenderTest.kt) | 325 | 48 | 验证导入的 CMO3 模型中没有源图层的网格在导入后与图集打包后均可通过单图层与上下文渲染得到正确画面。 | ImportedMeshRenderTest | - |
 | [`ImportedMeshVisibilityTest.kt`](../src/test/kotlin/io/github/psd2live/application/ImportedMeshVisibilityTest.kt) | 171 | 39 | 验证导入的 CMO3 模型中没有源图层的网格在画布、层级可见性、选择与默认渲染中均可见。 | ImportedMeshVisibilityTest | - |
 | [`LayerDependencyTest.kt`](../src/test/kotlin/io/github/psd2live/application/LayerDependencyTest.kt) | 94 | 6 | 验证无头层依赖边界：application、agent、project、core 和 history 等包不引用 UI 或 Compose 且包依赖无环。 | LayerDependencyTest | moved header KDoc before package; removed unused import Files |
 | [`MeshFillStrokeCommandTest.kt`](../src/test/kotlin/io/github/psd2live/application/MeshFillStrokeCommandTest.kt) | 215 | 14 | 验证网格填充描边命令的图层归属报告、保留拓扑的纹理更新、绘画会话轮廓撤销及非法参数拒绝。 | MeshFillStrokeCommandTest | added header KDoc |
