@@ -191,7 +191,7 @@ fn mask<'a>(scene: &Scene, ids: &[u32], transform: Affine, width: usize, height:
     for &id in ids {
         let m = id as usize;
         let Some(mesh) = scene.rig.meshes.get(m) else { continue };
-        if !scene.pose.mesh_active.get(m).copied().unwrap_or(true) {
+        if !scene.pose.mesh_is_active(m) {
             continue;
         }
         let Some(texture) = texture(scene, mesh) else { continue };

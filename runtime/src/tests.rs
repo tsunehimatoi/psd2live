@@ -11,11 +11,11 @@ fn blend_parameter(id: &str, min: f32, max: f32) -> Parameter {
     Parameter { blend: true, ..parameter(id, min, max, 0.0) }
 }
 
-fn single<F>(form: F) -> Grid<F> {
+pub(crate) fn single<F>(form: F) -> Grid<F> {
     Grid::new(vec![], vec![(vec![], form)]).unwrap()
 }
 
-fn grid<F>(parameter: usize, keys: &[f32], forms: Vec<F>) -> Grid<F> {
+pub(crate) fn grid<F>(parameter: usize, keys: &[f32], forms: Vec<F>) -> Grid<F> {
     Grid::new(vec![Axis { parameter, keys: keys.to_vec() }], forms.into_iter().enumerate().map(|(i, f)| (vec![i as u16], f)).collect()).unwrap()
 }
 
@@ -23,7 +23,7 @@ fn deformer(id: &str, parent: Option<usize>, kind: DeformerKind) -> Deformer {
     Deformer { id: id.into(), parent, part: None, visible: true, enabled: true, opacity: 1.0, multiply: WHITE, screen: BLACK, channels: vec![], kind }
 }
 
-fn rotation(id: &str, parent: Option<usize>, base_angle: f32, pivot: Grid<Pivot>, flip_x: bool, flip_y: bool) -> Deformer {
+pub(crate) fn rotation(id: &str, parent: Option<usize>, base_angle: f32, pivot: Grid<Pivot>, flip_x: bool, flip_y: bool) -> Deformer {
     deformer(id, parent, DeformerKind::Rotation { base_angle, pivot: Some(pivot), flip_x, flip_y, shapes: vec![] })
 }
 
@@ -31,7 +31,7 @@ fn warp(id: &str, parent: Option<usize>, points: Vec<f32>) -> Deformer {
     deformer(id, parent, DeformerKind::Warp { columns: 1, rows: 1, bilinear: true, lattice: Some(single(points)), shapes: vec![] })
 }
 
-fn pivot(x: f32, y: f32, angle: f32, scale: f32) -> Pivot {
+pub(crate) fn pivot(x: f32, y: f32, angle: f32, scale: f32) -> Pivot {
     Pivot { x, y, angle, scale }
 }
 

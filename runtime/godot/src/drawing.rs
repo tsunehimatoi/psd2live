@@ -375,7 +375,9 @@ impl Drawing {
         // Masks cover by their texture alpha at their own vertices, without their colors or opacity.
         for &(item, m) in &self.mask_items {
             rs.canvas_item_clear(item);
-            draw_mesh(&mut rs, item, rig, pose, textures, m, offset, Color::WHITE);
+            if pose.mesh_is_active(m) {
+                draw_mesh(&mut rs, item, rig, pose, textures, m, offset, Color::WHITE);
+            }
         }
 
         let mut open = vec![Open { layer: None, segment: 0, next: 0, composite: false }];

@@ -114,7 +114,7 @@ fn mesh_draws_in_pose(rig: &Rig, pose: &Pose, m: usize, part_hidden: &[bool]) ->
     has_vertices
         && mesh.visible
         && !part_hidden.get(m).copied().unwrap_or(false)
-        && pose.mesh_active.get(m).copied().unwrap_or(true)
+        && pose.mesh_is_active(m)
 }
 
 /// Visits the render tree back to front using a reusable `(sort_key, child_index)` stack buffer so nested groups
@@ -303,6 +303,14 @@ impl Pose {
     pub fn vertices_for(&self, rig: &Rig, m: usize) -> &[f32] {
         let host = rig.host_mesh_index(m);
         self.vertices.get(host).map(|v| v.as_slice()).unwrap_or(&[])
+    }
+
+    /// Whether drawable [m] is there at this pose: the values are inside the key ranges of its shape, of everything it
+    /// hangs on and of its parts, and its bones are enabled. One that is not neither draws nor masks; its vertices are
+    /// those of the nearest keys. Being hidden or transparent is another matter: such a drawable still masks.
+    #[inline]
+    pub fn mesh_is_active(&self, m: usize) -> bool {
+        self.mesh_active.get(m).copied().unwrap_or(true)
     }
 }
 
@@ -698,7 +706,7 @@ impl Evaluator {
                 } else {
                     true
                 };
-                let active = pose.mesh_active.get(host).copied().unwrap_or(true) && part_ok;
+                let active = pose.mesh_is_active(host) && part_ok;
                 pose.mesh_active[m] = active;
                 let host_parent = rig.meshes[host].parent;
                 let inherited_op = host_parent.map_or(1.0, |p| pose.deformer_opacity[p]);

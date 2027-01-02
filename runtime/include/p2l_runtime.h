@@ -30,7 +30,8 @@
  *   where k is the mask coverage, 1 without masks.
  * - Masks: coverage is the source-over union of the mask meshes' texture alpha at the point,
  *   1 - product(1 - alpha). Draw mask meshes at their own vertices with their culling flags and ignore
- *   their colors and opacity. An inverted mask takes 1 - coverage.
+ *   their colors and opacity, but leave out those out of effect (P2L_MESH_INACTIVE): they cover nothing. An
+ *   inverted mask takes 1 - coverage.
  * - Culling: with culling on, only Cubism's front faces draw: those with (b - a) x (c - a) < 0 in canvas
  *   coordinates (x right, y down), which turn counter-clockwise as the picture shows them.
  * - Compositing a source s over the destination d, both premultiplied, by a color blend mode and an alpha
@@ -74,8 +75,8 @@ extern "C" {
  * same-device/same-queue Metal and Direct3D 12 GPU rendering (plus a reference software GPU backend) for zero-copy
  * rig previews and binary canvas/atlas scene streams. 1.8 adds native OpenGL 3.3 Core / OpenGL ES 3.0,
  * Direct3D 11, and Vulkan 1.1+ GPU backends alongside iOS Metal and Android/iOS/HarmonyOS NEXT Cubism host support.
- * 1.9 adds GPU rig drawing through a full matrix, p2l_gpu_draw_rig_transform, and expression priorities,
- * p2l_set_expression_priority. */
+ * 1.9 adds GPU rig drawing through a full matrix, p2l_gpu_draw_rig_transform, expression priorities,
+ * p2l_set_expression_priority, and P2L_MESH_INACTIVE for hosts that draw masks themselves. */
 #define P2L_ABI_VERSION_MAJOR 1
 #define P2L_ABI_VERSION_MINOR 9
 #define P2L_ABI_VERSION ((P2L_ABI_VERSION_MAJOR << 16) | P2L_ABI_VERSION_MINOR)
@@ -317,7 +318,11 @@ float p2l_mesh_draw_order(const P2lRig *rig, uint32_t index);
 void p2l_mesh_colors(const P2lRig *rig, uint32_t index, float *multiply, float *screen);
 /* Whether the mesh draws at the last evaluation (in the render order with an opacity above 0), and what changed
  * from the evaluation before, as Cubism's dynamic flags: a host uploads only what changed. All change bits are set
- * after the first evaluation. */
+ * after the first evaluation.
+ * P2L_MESH_INACTIVE (1.9): the mesh is out of effect, as the values are outside the key range of its shape, of a
+ * deformer above it or of its part, or a bone above it is disabled. It neither draws nor masks; a hidden or
+ * transparent mesh is not inactive and still masks. P2L_MESH_VISIBILITY_CHANGED is set when this changes too. Cubism
+ * models never report it: their masks clip whatever the values are. */
 #define P2L_MESH_VISIBLE 1u
 #define P2L_MESH_VISIBILITY_CHANGED 2u
 #define P2L_MESH_OPACITY_CHANGED 4u
@@ -325,6 +330,7 @@ void p2l_mesh_colors(const P2lRig *rig, uint32_t index, float *multiply, float *
 #define P2L_MESH_RENDER_ORDER_CHANGED 16u
 #define P2L_MESH_VERTICES_CHANGED 32u
 #define P2L_MESH_COLORS_CHANGED 64u
+#define P2L_MESH_INACTIVE 128u
 uint32_t p2l_mesh_changes(const P2lRig *rig, uint32_t index);
 uint32_t p2l_render_order(const P2lRig *rig, uint32_t *out, uint32_t capacity);
 /* p2l_render_order with isolated groups kept: a mesh index, P2L_RENDER_BEGIN_GROUP(part) opening the group of

@@ -72,6 +72,7 @@ namespace PSD2Live.Runtime
         public const uint MESH_RENDER_ORDER_CHANGED = 16;
         public const uint MESH_VERTICES_CHANGED = 32;
         public const uint MESH_COLORS_CHANGED = 64;
+        public const uint MESH_INACTIVE = 128;
         public const uint PART_VISIBLE = 1;
         public const uint PART_SKETCH = 2;
         public const uint GROUP_PASS_THROUGH = 0;

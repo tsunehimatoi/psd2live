@@ -823,6 +823,10 @@ mod tests {
     /// An opaque rig whose `areas` (x0, y0, x1, y1), drawn in order, are all clipped by one hidden mesh as large as the
     /// canvas. The mask is on the meshes themselves, or with `grouped` on an isolated group around each.
     fn masked_rig(areas: &[[f32; 4]], grouped: bool) -> Handle {
+        on_a_page(masked_quads(areas, grouped, false))
+    }
+
+    fn masked_quads(areas: &[[f32; 4]], grouped: bool, invert_mask: bool) -> crate::rig::Rig {
         use crate::rig::*;
         let side = MASKED_FRAME as f32;
         let quad = |id: &str, [x0, y0, x1, y1]: [f32; 4]| {
@@ -841,6 +845,7 @@ mod tests {
             let mut m = quad(&format!("part{i}"), area);
             if !grouped {
                 m.masked_by = vec![0];
+                m.invert_mask = invert_mask;
             }
             meshes.push(m);
         }
@@ -855,7 +860,7 @@ mod tests {
                 continue;
             }
             let composite = Composite {
-                blend: 0, alpha_blend: 0, masked_by: vec![0], masked_by_parts: vec![], invert_mask: false,
+                blend: 0, alpha_blend: 0, masked_by: vec![0], masked_by_parts: vec![], invert_mask,
                 opacity: 1.0, multiply: [1.0; 3], screen: [0.0; 3],
             };
             r.parts.push(Part {
@@ -866,6 +871,10 @@ mod tests {
                 part: Some(i), draw_order: 500, channels: vec![], composite: Some(composite), children: vec![RenderNode::Mesh(mesh)],
             }));
         }
+        r
+    }
+
+    fn on_a_page(r: crate::rig::Rig) -> Handle {
         let mut handle = Handle::new(std::sync::Arc::new(crate::ffi::Model::new(r)));
         let page = [220u8, 80, 50, 255].repeat(16);
         assert!(unsafe { crate::ffi::p2l_render_texture(&mut handle, 0, page.as_ptr(), 4, 4) });
@@ -1015,6 +1024,105 @@ mod tests {
                 for positions in [mask, quad(CORNER), quad(CENTER)] {
                     assert!(drawn.contains(&&positions[..]), "{positions:?} not among {drawn:?}");
                 }
+            }
+        }
+    }
+
+    /// The ways the mask of `masked_quads` goes out of effect while parameter 0 is at 0, below all keys.
+    const OUT_OF_EFFECT: [(&str, fn(&mut crate::rig::Rig)); 4] = [
+        ("its shape", |r| r.meshes[0].offsets = Some(crate::tests::grid(0, &[0.5, 1.0], vec![vec![0.0; 8]; 2]))),
+        ("a deformer above it", |r| {
+            let still = crate::tests::grid(0, &[0.5, 1.0], vec![crate::tests::pivot(0.0, 0.0, 0.0, 1.0); 2]);
+            r.deformers.push(crate::tests::rotation("D", None, 0.0, still, false, false));
+            r.meshes[0].parent = Some(0);
+        }),
+        ("a deformer above the one it hangs on", |r| {
+            let still = crate::tests::pivot(0.0, 0.0, 0.0, 1.0);
+            let keyed = crate::tests::grid(0, &[0.5, 1.0], vec![still; 2]);
+            r.deformers.push(crate::tests::rotation("D", None, 0.0, keyed, false, false));
+            r.deformers.push(crate::tests::rotation("E", Some(0), 0.0, crate::tests::single(still), false, false));
+            r.meshes[0].parent = Some(1);
+        }),
+        ("its part", |r| {
+            use crate::rig::*;
+            let opaque = crate::tests::grid(0, &[0.5, 1.0], vec![ChannelValue::Scalar(1.0), ChannelValue::Scalar(1.0)]);
+            r.parts.push(Part {
+                id: "P".into(), name: "P".into(), visible: true, sketch: false, group_mode: 0, draw_order: 500,
+                children: vec![Child::Mesh(0)], channels: vec![(Channel::Opacity, opaque)],
+                composite: Composite {
+                    blend: 0, alpha_blend: 0, masked_by: vec![], masked_by_parts: vec![], invert_mask: false,
+                    opacity: 1.0, multiply: [1.0; 3], screen: [0.0; 3],
+                },
+                shapes: vec![],
+            });
+        }),
+    ];
+
+    fn with_parameter(mut r: crate::rig::Rig) -> Handle {
+        r.parameters = vec![crate::tests::parameter("T", 0.0, 1.0, 0.0)];
+        r.transform_order = crate::rig::Rig::compute_transform_order(&r.deformers, &r.bones).unwrap();
+        on_a_page(r)
+    }
+
+    fn set_parameter(handle: &mut Handle, value: f32) {
+        unsafe {
+            crate::ffi::p2l_set_parameter(handle, 0, value);
+            crate::ffi::p2l_evaluate(handle);
+        }
+    }
+
+    /// `p2l_render` and the GPU engine agree here in `check_masked_rig`; the counts say what both have to show.
+    #[test]
+    fn a_mask_out_of_effect_covers_nothing() {
+        let mut gpu = GpuEngine::new(software::SoftwareBackend::new());
+        let whole = 40 * 40;
+        for (reason, disable) in OUT_OF_EFFECT {
+            for (grouped, inverted) in [(false, false), (false, true), (true, false), (true, true)] {
+                let mut r = masked_quads(&[CENTER], grouped, inverted);
+                disable(&mut r);
+                let mut handle = with_parameter(r);
+                for (value, in_effect) in [(0.0, false), (1.0, true), (0.0, false)] {
+                    set_parameter(&mut handle, value);
+                    let (opaque, _) = check_masked_rig(&mut gpu, &mut handle, Affine::scale_and_offset(1.0, 0.0, 0.0));
+                    let shown = if in_effect != inverted { whole } else { 0 };
+                    assert_eq!(opaque, shown, "{reason} at {value}, grouped: {grouped}, inverted: {inverted}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_mask_under_a_disabled_bone_covers_nothing() {
+        use crate::rig::*;
+        let mut gpu = GpuEngine::new(software::SoftwareBackend::new());
+        for (enabled, shown) in [(true, 40 * 40), (false, 0)] {
+            let mut r = masked_quads(&[CENTER], false, false);
+            r.bones.push(Bone {
+                id: "B".into(), name: "B".into(), parent: None, part: None, visible: true, enabled, flip_x: false, flip_y: false,
+                rest_x: 0.0, rest_y: 0.0, rest_angle: 0.0, length: 10.0, pivot: None, shapes: vec![],
+            });
+            r.meshes[0].parent = Some(0);
+            let (opaque, _) = check_masked_rig(&mut gpu, &mut with_parameter(r), Affine::scale_and_offset(1.0, 0.0, 0.0));
+            assert_eq!(opaque, shown, "enabled: {enabled}");
+        }
+    }
+
+    #[test]
+    fn the_other_masks_still_cover_while_one_is_out_of_effect() {
+        let mut gpu = GpuEngine::new(software::SoftwareBackend::new());
+        for (reason, disable) in OUT_OF_EFFECT {
+            let mut r = masked_quads(&[CENTER], false, false);
+            let mut left_half = r.meshes[0].clone();
+            left_half.id = "left".into();
+            left_half.geometry.as_mut().unwrap().positions = vec![0.0, 0.0, 70.0, 0.0, 0.0, 100.0, 70.0, 100.0];
+            r.meshes.push(left_half);
+            r.meshes[1].masked_by = vec![0, 2];
+            disable(&mut r);
+            let mut handle = with_parameter(r);
+            for (value, shown) in [(0.0, 20 * 40), (1.0, 40 * 40)] {
+                set_parameter(&mut handle, value);
+                let (opaque, _) = check_masked_rig(&mut gpu, &mut handle, Affine::scale_and_offset(1.0, 0.0, 0.0));
+                assert_eq!(opaque, shown, "{reason} at {value}");
             }
         }
     }
