@@ -149,7 +149,7 @@ MCP 端点将「**工具暴露形态（Shape）**」与「**能力范围（Scope
 | 操作 | 说明与关键约束 |
 | --- | --- |
 | `workspace_list_operations` / `workspace_get_operation` | 按 `domain`、`kind`、`query` 分页发现操作；按 `id` 读取完整输入/输出 Schema 与 `job_backed`/`batchable` 元数据 |
-| `workspace_inspect` | 按 `scope`（`project`/`settings`/`preview`/`generation`/`objects`/`layers`/`parameters`/`physics`/`swings`/`paths`/`simulations`/`interiors`/`vertex_groups`）或 `target`（`kind:id`）查询同一捕获版本。`scope=project` 包含三项观察质量报告：`quality.overrides`（版本 4：覆盖冲突/孤立、`SUPERSEDED_ENTRY_SKIPPED`、`SEE_THROUGH_DROPPED`）、`quality.regeneration`（版本 2：再生成合并问题与 `REGENERATION_REPAIR_AVAILABLE`）、`quality.skeleton`（版本 1：`SKELETON_BINDING_INEFFECTIVE`、`SKELETON_TORSO_BYPASSED`、`SKELETON_BINDING_MISSING`），均不阻断操作（`can_proceed: true`） |
+| `workspace_inspect` | 按 `scope`（`project`/`settings`/`preview`/`generation`/`objects`/`layers`/`parameters`/`physics`/`swings`/`paths`/`simulations`/`interiors`/`vertex_groups`）或 `target`（`kind:id`）查询同一捕获版本。`scope=project` 包含三项观察质量报告：`quality.overrides`（版本 4：覆盖冲突/孤立、`SUPERSEDED_ENTRY_SKIPPED`、`SEE_THROUGH_DROPPED`）、`quality.regeneration`（版本 2：再生成合并问题与 `REGENERATION_REPAIR_AVAILABLE`）、`quality.skeleton`（版本 1：`SKELETON_BINDING_INEFFECTIVE`、`SKELETON_TORSO_BYPASSED`、`SKELETON_BINDING_MISSING`），均不阻断操作（`can_proceed: true`）。`scope=layers` 也列出导入模型的网格（不含 `mesh` 设置） |
 | `workspace_apply_edits` / `workspace_preview_edits` / `workspace_preview_regeneration` | 原子批量提交、几何试运行、再生成/修改器试运行（均后台任务） |
 | `project_import_psd` | 从绝对 PSD 路径新建工程（后台任务）。可选 `modifiers`（`recommended` 默认 / `empty` / `minimal` / `default` / `full` / `custom`）；仅 `custom` 可传 `preset` |
 | `project_reload_psd` | 从绝对 PSD 路径重载外部图像到当前工程（后台任务），保留作者 Rig、工程路径与历史；变化图层替换本地绘画，裁切新像素的网格自动重建并迁移 Rig 数据，不兼容的画布/结构变化将被拒绝 |
@@ -198,9 +198,9 @@ MCP 端点将「**工具暴露形态（Shape）**」与「**能力范围（Scope
 | `layer_delete` / `layer_restore` | 彻底删除源图层及其网格与引用（不可删最后一层，撤销靠 `history_checkout`）；`layer_restore` 仅用于恢复旧版本软删除的图层 |
 | `source_sample_color` | 读取源图层指定画布整数坐标的 RGBA |
 | `source_get_components` / `source_split_components` / `source_split_polygon` / `source_split_depth` | 查询可拆分连通块，执行连通块拆分、多边形（`3–32` 点）拆分或前后深度遮挡拆分（见 [深度拆分](../guide/DEPTH_SPLIT.md)）；支持预设新对象 ID 供同批后续引用 |
-| `source_paint_brush` / `source_paint_pencil` / `source_paint_eraser` / `source_paint_bucket` / `source_paint_shape` / `source_paint_clear` | 按画布坐标在图层自身栅格密度上单笔落笔（默认 `rebuild_mesh: false` 保留网格并裁切溢出为新层；`true` 扩展并迁移绑定） |
+| `source_paint_brush` / `source_paint_pencil` / `source_paint_eraser` / `source_paint_bucket` / `source_paint_shape` / `source_paint_clear` | 按画布坐标在图层自身栅格密度上单笔落笔（默认 `rebuild_mesh: false` 保留网格并裁切溢出为新层；`true` 扩展并迁移绑定）。导入模型的网格直接画在其显示的纹理页上：网格外的笔迹会丢失，显示相同像素的网格一并改变，且拒绝 `rebuild_mesh` |
 | `paint_session_begin` / `paint_session_list` / `paint_session_control` / `paint_session_commit` | 交互式多笔触草稿会话（支持 `layer_id` 或 `material_id`），支持选区、`contour_fill_stroke`、`transform`、`blur`、`fill`、`gradient`、`symmetry` 与 `lock_alpha`，确认时一次提交历史 |
-| `layer_get_texture` / `atlas_get` / `atlas_check_placement` / `atlas_render_page` | 查询图层画布矩形/栅格/图块、纹理集预算与占用、预检放置碰撞，或后台渲染纹理页 PNG |
+| `layer_get_texture` / `atlas_get` / `atlas_check_placement` / `atlas_render_page` | 查询图层画布矩形/栅格/图块、纹理集预算与占用、预检放置碰撞，或后台渲染纹理页 PNG。对导入模型的网格，栅格是其所显示的纹理页部分 |
 | `layer_set_canvas_rect` / `layer_replace_image` / `layer_set_pixel_density` / `atlas_set_tile` / `atlas_set_budget` / `atlas_pack` | 6 项可批量纹理集编辑：调整画布矩形、替换图像（批量仅接受 `png_base64`）、设密度/锁定、定位/旋转图块、设预算与自动排布、按网格或矩形一次性打包 |
 | `asset_prepare_reference` / `asset_import_png` / `asset_register` / `asset_preview_composite` / `asset_inspect` / `asset_reprocess` / `layer_add_from_asset` / `layer_set_placement` / `layer_finalize_placement` | 旧参考包配准与前景去底工作流（普通图片优先使用 `material_import` → `layer_place`） |
 

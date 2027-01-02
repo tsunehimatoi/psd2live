@@ -269,7 +269,7 @@ fun registerTextureOperations(registry: WorkspaceOperationRegistry, port: Worksp
                                        statePort: WorkspaceStatePort, jobs: WorkspaceJobs) {
     val s = WorkspaceResultSchema
     registry.register(WorkspaceOperationDefinition("layer_get_texture",
-        "Read one layer's texture from one committed capture: canvas rectangle (canvas units, may be fractional) and integer bounds, raster pixels, native density (raster pixels per canvas unit), texture override (density, lock, pin), atlas tile (page, texture-pixel rectangle, texture pixels per raster pixel) and the atlas fit.",
+        "Read one layer's texture from one committed capture: canvas rectangle (canvas units, may be fractional) and integer bounds, raster pixels, native density (raster pixels per canvas unit), texture override (density, lock, pin), atlas tile (page, texture-pixel rectangle, texture pixels per raster pixel) and the atlas fit. A mesh of an imported model has no layer: its raster is the part of an atlas page it shows, cut out where the mesh lies at rest.",
         s.obj(mapOf("layer_id" to s.handle())), WorkspaceOperationKind.QUERY, resultSchema = WorkspaceTextureSchemas.layer)) { request, _ ->
         WorkspaceOperationOutput(port.captureTextures().layerJson(request.getValue("layer_id").jsonPrimitive.content))
     }

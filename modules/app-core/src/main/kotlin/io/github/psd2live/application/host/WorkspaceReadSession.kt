@@ -7,12 +7,15 @@ import io.github.psd2live.algorithms.swing.*
 import io.github.psd2live.core.PhysicsCatalog
 
 import io.github.psd2live.core.*
+import io.github.psd2live.core.import.Cmo3ModelImport
 import io.github.psd2live.project.*
 import kotlinx.serialization.json.*
 import io.github.psd2live.document.art.isEffectivelyVisible
 import io.github.psd2live.rig.model.Deformer
 import io.github.psd2live.rig.model.FormChannel
 import io.github.psd2live.rig.model.PuppetModel
+import io.github.psd2live.rig.model.meshesAtRestOnCanvasRig
+import io.github.psd2live.rig.model.partNames
 import io.github.psd2live.document.SupersededEntryNote
 import io.github.psd2live.document.settings.WorkspaceSettingsCodec
 
@@ -112,7 +115,7 @@ class WorkspaceReadSession(
             projectId = captured?.projectId, revisionId = captured?.revision ?: "unloaded", historyHeadNodeId = captured?.historyHead,
             loaded = captured != null, inputName = presentation.inputName, canvasWidth = document?.source?.widthPx,
             canvasHeight = document?.source?.heightPx, busy = presentation.busy, status = presentation.status,
-            selectedLayerId = presentation.selectedLayerId, layers = active,
+            selectedLayerId = presentation.selectedLayerId, layers = active + captured?.let(::meshLayers).orEmpty(),
             parameters = currentPuppet()?.parameters.orEmpty().map { parameter ->
                 WorkspaceParameterSnapshot(parameter.id.raw, parameter.name, parameter.min, parameter.max, parameter.default,
                     pose.values[parameter.id] ?: parameter.default, parameter.kind.name.lowercase(), parameter.repeat)
@@ -121,6 +124,25 @@ class WorkspaceReadSession(
             persistenceStatus = presentation.persistenceStatus, persistenceError = presentation.persistenceError,
             state = read.runtime.state,
         )
+    }
+
+    /** The meshes no source layer stands for, among the layers because every command names them as it names a layer. */
+    private fun meshLayers(captured: WorkspaceCapture<RigPreviewModel>): List<WorkspaceLayerSnapshot> {
+        val model = captured.model
+        val ids = model.canvasLayersWithoutSource().mapTo(HashSet()) { it.id }
+        if (ids.isEmpty()) return emptyList()
+        val puppet = model.rig.puppet
+        val visible = captured.document.renderVisibleLayers(model)
+        val rest = meshesAtRestOnCanvasRig(puppet)
+        val folders = puppet.partNames()
+        return puppet.drawables.mapIndexedNotNull { order, mesh ->
+            val id = model.rig.ownLayerIdByDrawableId[mesh.id.raw]?.takeIf { it in ids } ?: return@mapIndexedNotNull null
+            val frame = Cmo3ModelImport.meshFrame(model, mesh, rest)
+            val bounds = LayerSpace.fromBounds(frame.bounds, frame.width, frame.height).canvasBounds()
+            WorkspaceLayerSnapshot(id, mesh.name, frame.width, frame.height, folders[mesh.id].orEmpty(), order,
+                SemanticTag.UNKNOWN.name.lowercase(), Side.NONE.name.lowercase(), confidence = 0f, bounds = bounds, opaqueBounds = bounds,
+                visible = id in visible, deleted = false)
+        }
     }
 
     override fun history(): WorkspaceHistorySnapshot {

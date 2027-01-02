@@ -400,6 +400,33 @@ object Cmo3ModelImport {
         return layers(document, mapOf(mesh to id), rest).single()
     }
 
+    /** Where a mesh lies on the canvas in whole units, and the size of the raster that holds its art. */
+    class ArtFrame(val bounds: LayerBounds, val width: Int, val height: Int)
+
+    /** The [ArtFrame] of what [meshLayer] gives, without reading a pixel. */
+    fun meshFrame(model: RigPreviewModel, drawable: Drawable, rest: Map<String, FloatArray>): ArtFrame {
+        val mesh = drawable.id.raw
+        val page = model.rig.pageByDrawableId[mesh]?.let(model.atlas.pages::getOrNull)
+        return artFrame(drawable, rest[mesh], texelDensity(drawable, rest[mesh], page), page)
+    }
+
+    private fun artFrame(drawable: Drawable, canvas: FloatArray?, density: Pair<Float, Float>?, page: AtlasPage?): ArtFrame {
+        val rawBounds = canvas?.takeIf { it.isNotEmpty() }?.let(::bounds)
+        val b = if (rawBounds != null && rawBounds.left.isFinite() && rawBounds.top.isFinite() &&
+            rawBounds.right.isFinite() && rawBounds.bottom.isFinite()
+        ) rawBounds else Bounds(0f, 0f, 1f, 1f)
+        val left = floor(b.left.toDouble()).toLong().coerceIn(Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong() - 1L)
+        val top = floor(b.top.toDouble()).toLong().coerceIn(Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong() - 1L)
+        val right = ceil(b.right.toDouble()).toLong().coerceIn(left + 1L, Int.MAX_VALUE.toLong())
+        val bottom = ceil(b.bottom.toDouble()).toLong().coerceIn(top + 1L, Int.MAX_VALUE.toLong())
+        val width = (right - left).coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
+        val height = (bottom - top).coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
+        // Art denser than the canvas keeps its texels; stretched swatches stay bounded to their atlas texels
+        // and every layer stays within LayerSizeBudget.MAX_PIXELS.
+        val (rasterWidth, rasterHeight) = rasterSize(width, height, density, uvMaxTexelSpan(drawable.mesh?.uvs, page?.width ?: 0, page?.height ?: 0))
+        return ArtFrame(LayerBounds(left.toInt(), top.toInt(), width, height), rasterWidth, rasterHeight)
+    }
+
     /**
      * Texels of [page] per canvas unit, along x and along y, that the art of [drawable] lying at [canvas] needs to keep its
      * pixels: what its finest triangles hold, but for a last hundredth of its texels, so that a sliver does not decide. Never
@@ -461,23 +488,10 @@ object Cmo3ModelImport {
             for (index in drawableIndices) {
                 val d = drawables[index]
                 val canvas = canvasById[d.id.raw]?.takeIf { it.isNotEmpty() }
-                val rawBounds = canvas?.let(::bounds)
-                val b = if (rawBounds != null && rawBounds.left.isFinite() && rawBounds.top.isFinite() &&
-                    rawBounds.right.isFinite() && rawBounds.bottom.isFinite()
-                ) rawBounds else Bounds(0f, 0f, 1f, 1f)
-                val leftLong = floor(b.left.toDouble()).toLong().coerceIn(Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong() - 1L)
-                val topLong = floor(b.top.toDouble()).toLong().coerceIn(Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong() - 1L)
-                val rightLong = ceil(b.right.toDouble()).toLong().coerceIn(leftLong + 1L, Int.MAX_VALUE.toLong())
-                val bottomLong = ceil(b.bottom.toDouble()).toLong().coerceIn(topLong + 1L, Int.MAX_VALUE.toLong())
-                val left = leftLong.toInt()
-                val top = topLong.toInt()
-                val boundsWidth = (rightLong - leftLong).coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
-                val boundsHeight = (bottomLong - topLong).coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
                 val mesh = d.mesh
-                val maxUvSpan = uvMaxTexelSpan(mesh?.uvs, pageWidth, pageHeight)
-                // Art denser than the canvas keeps its texels; stretched swatches stay bounded to their atlas texels
-                // and every layer stays within LayerSizeBudget.MAX_PIXELS.
-                val (width, height) = rasterSize(boundsWidth, boundsHeight, doc.densityByDrawableId[d.id.raw], maxUvSpan)
+                val frame = artFrame(d, canvas, doc.densityByDrawableId[d.id.raw], pageEntry)
+                val width = frame.width
+                val height = frame.height
                 val rgba = ByteArray(width * height * 4)
                 if (pageRgba != null && mesh != null && canvas != null && mesh.indices.size >= 3 && pageWidth > 0 && pageHeight > 0) {
                     // Reconstruct the rest artwork through the mesh, including rotated atlas materials.
@@ -486,10 +500,10 @@ object Cmo3ModelImport {
                         rgba = rgba,
                         width = width,
                         height = height,
-                        boundsWidth = boundsWidth,
-                        boundsHeight = boundsHeight,
-                        left = left,
-                        top = top,
+                        boundsWidth = frame.bounds.width,
+                        boundsHeight = frame.bounds.height,
+                        left = frame.bounds.left,
+                        top = frame.bounds.top,
                         xy = canvas,
                         uv = mesh.uvs,
                         indices = mesh.indices,
@@ -504,7 +518,7 @@ object Cmo3ModelImport {
                     override val groupPath = ""
                     override val order = index
                     override val visible = d.isVisible
-                    override val bounds = LayerBounds(left, top, boundsWidth, boundsHeight)
+                    override val bounds = frame.bounds
                     override val opacity = d.opacity
                     override val clipped = false
                     override val blend = LayerBlend.Normal
