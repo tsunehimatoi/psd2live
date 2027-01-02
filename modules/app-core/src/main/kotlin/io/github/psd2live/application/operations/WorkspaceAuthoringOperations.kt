@@ -225,7 +225,7 @@ fun registerAuthoringOperations(
         WorkspaceOperationOutput(workspace.updateGeneration(request.text("state")))
     }
 
-    registerJsonOperation("inspect", "Read project context, find objects/layers/parameters, or inspect one kind:id's direct axes, channels, parent, mesh_stats (on mesh targets) and static fields. scope=generation lists what waits for rig_generate. Supports compact summaries for modifiers, motions, expressions and materials, plus optional parent/role filters on objects/layers. No point arrays. Query and page before expanding.",
+    registerJsonOperation("inspect", "Read project context, find objects/layers/parameters, or inspect one kind:id's direct axes, channels, parent, mesh_stats (on mesh targets) and static fields. scope=generation lists what waits for rig_generate. Supports compact summaries for modifiers, motions, expressions and materials, plus optional parent/role filters on objects/layers. scope=layers also lists the meshes of an imported model, which have no layer and so no mesh settings. No point arrays. Query and page before expanding.",
         buildJsonObject {
             put("scope", choices("project", "settings", "preview", "generation", "objects", "layers", "parameters", "physics", "swings", "paths", "simulations", "interiors", "vertex_groups", "surfaces", "touch_policies", "colliders", "logic_graph", "modifiers", "motions", "expressions", "materials"))
             put("query", string())

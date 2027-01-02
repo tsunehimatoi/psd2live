@@ -149,7 +149,7 @@ MCP 端点将「**工具暴露形态（Shape）**」与「**能力范围（Scope
 | 操作 | 说明与关键约束 |
 | --- | --- |
 | `workspace_list_operations` / `workspace_get_operation` | 按 `domain`、`kind`、`query` 分页发现操作；按 `id` 读取完整输入/输出 Schema 与 `job_backed`/`batchable` 元数据 |
-| `workspace_inspect` | 按 `scope`（`project`/`settings`/`preview`/`generation`/`objects`/`layers`/`parameters`/`physics`/`swings`/`paths`/`simulations`/`interiors`/`vertex_groups`）或 `target`（`kind:id`）查询同一捕获版本。`scope=project` 包含三项观察质量报告：`quality.overrides`（版本 4：覆盖冲突/孤立、`SUPERSEDED_ENTRY_SKIPPED`、`SEE_THROUGH_DROPPED`）、`quality.regeneration`（版本 2：再生成合并问题与 `REGENERATION_REPAIR_AVAILABLE`）、`quality.skeleton`（版本 1：`SKELETON_BINDING_INEFFECTIVE`、`SKELETON_TORSO_BYPASSED`、`SKELETON_BINDING_MISSING`），均不阻断操作（`can_proceed: true`） |
+| `workspace_inspect` | 按 `scope`（`project`/`settings`/`preview`/`generation`/`objects`/`layers`/`parameters`/`physics`/`swings`/`paths`/`simulations`/`interiors`/`vertex_groups`）或 `target`（`kind:id`）查询同一捕获版本。`scope=project` 包含三项观察质量报告：`quality.overrides`（版本 4：覆盖冲突/孤立、`SUPERSEDED_ENTRY_SKIPPED`、`SEE_THROUGH_DROPPED`）、`quality.regeneration`（版本 2：再生成合并问题与 `REGENERATION_REPAIR_AVAILABLE`）、`quality.skeleton`（版本 1：`SKELETON_BINDING_INEFFECTIVE`、`SKELETON_TORSO_BYPASSED`、`SKELETON_BINDING_MISSING`），均不阻断操作（`can_proceed: true`）。`scope=layers` 也列出导入模型的网格（不含 `mesh` 设置） |
 | `workspace_apply_edits` / `workspace_preview_edits` / `workspace_preview_regeneration` | 原子批量提交、几何试运行、再生成/修改器试运行（均后台任务） |
 | `project_import_psd` | 从绝对 PSD 路径新建工程（后台任务）。可选 `modifiers`（`recommended` 默认 / `empty` / `minimal` / `default` / `full` / `custom`）；仅 `custom` 可传 `preset` |
 | `project_reload_psd` | 从绝对 PSD 路径重载外部图像到当前工程（后台任务），保留作者 Rig、工程路径与历史；变化图层替换本地绘画，裁切新像素的网格自动重建并迁移 Rig 数据，不兼容的画布/结构变化将被拒绝 |

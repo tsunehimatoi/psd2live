@@ -276,6 +276,7 @@ fun WorkspaceQueries.inspect(a: JsonObject): JsonObject {
                                 ?: return@mapNotNull null
                             layerId to drawable.parentDeformerId?.raw
                         }.toMap()
+                        val withoutSource = model?.canvasLayersWithoutSource().orEmpty().mapTo(HashSet()) { it.id }
                         snapshot.layers.filterNot { it.deleted }.filter { layer ->
                             val matchesRole = roleFilter == null || layer.semanticTag.lowercase() == roleFilter
                             val deformerParent = deformerParentByLayer[layer.id]
@@ -296,7 +297,7 @@ fun WorkspaceQueries.inspect(a: JsonObject): JsonObject {
                             putJsonArray("tags") { layer.tags.forEach { add(JsonPrimitive(it)) } }
                             if (layer.pending) put("pending", true)
                             layer.materialId?.let { put("material_id", it) }
-                            put("mesh", queries.layerMeshSettings(layer.id))
+                            if (layer.id !in withoutSource) put("mesh", queries.layerMeshSettings(layer.id))
                             putJsonArray("bounds") { listOf(layer.opaqueBounds.left, layer.opaqueBounds.top, layer.opaqueBounds.right, layer.opaqueBounds.bottom).forEach { add(JsonPrimitive(it)) } }
                         } }
                     }

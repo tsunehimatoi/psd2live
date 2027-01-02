@@ -1,11 +1,14 @@
-/** Verifies that agents read and export the art of the meshes of an imported CMO3, which lies on shared atlas pages. */
+/** Verifies that agents list, read and export the meshes of an imported CMO3, whose art lies on shared atlas pages. */
 package io.github.psd2live.application
 
 import io.github.psd2live.codec.image.PngCodec
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonObjectBuilder
+import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.float
 import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
@@ -13,8 +16,26 @@ import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
 
 class ImportedMeshTextureTest : ImportedMeshStudio() {
+	@Test
+	fun theLayerListHoldsTheMeshesOfAnImportedModel() = imported { at ->
+		val rows = inspect { put("scope", "layers") }.associateBy { it.getValue("id").jsonPrimitive.content }
+		assertEquals(emptySet(), MESHES - rows.keys, at)
+		fun row(id: String) = rows.getValue(id)
+		assertEquals(listOf(40f, 40f, 56f, 56f), row("Face").getValue("bounds").jsonArray.map { it.jsonPrimitive.float }, "$at: where it lies at rest")
+		assertEquals("Face", row("Face").getValue("name").jsonPrimitive.content, at)
+		assertEquals("unknown", row("Face").getValue("role").jsonPrimitive.content, at)
+		assertEquals(setOf("Hidden"), MESHES.filterNotTo(HashSet()) { row(it).getValue("visible").jsonPrimitive.boolean }, at)
+		assertTrue(MESHES.none { "mesh" in row(it) }, "$at: no mesh of them is generated from a layer")
+		assertEquals(listOf("Face"), inspect { put("scope", "layers"); put("parent", "Head") }.map { it.getValue("id").jsonPrimitive.content }, "$at: under the deformer")
+
+		val overview = registry.invoke("workspace_overview", buildJsonObject { put("limit", 64) }, context).data
+		val listed = overview.getValue("layers").jsonObject.getValue("items").jsonArray.map { it.jsonObject.getValue("id").jsonPrimitive.content }
+		assertEquals(emptySet(), MESHES - listed.toSet(), "$at: the overview")
+	}
+
 	@Test
 	fun theTextureOfAnImportedMeshIsItsArt() = imported { at ->
 		texture("Face").let { face ->
@@ -50,5 +71,12 @@ class ImportedMeshTextureTest : ImportedMeshStudio() {
 
 	private suspend fun WorkspaceOperations.texture(id: String) = registry.invoke("layer_get_texture", buildJsonObject { put("layer_id", id) }, context).data
 
+	private suspend fun WorkspaceOperations.inspect(request: JsonObjectBuilder.() -> Unit): List<JsonObject> =
+		registry.invoke("workspace_inspect", buildJsonObject { request(); put("limit", 64) }, context).data.getValue("items").jsonArray.map { it.jsonObject }
+
 	private fun JsonObject.rect(name: String) = getValue(name).jsonObject.let { rect -> listOf("left", "top", "width", "height").map { rect.getValue(it).jsonPrimitive.float } }
+
+	private companion object {
+		val MESHES = setOf("Over", "Back", "Face", "Mouth", "Hidden", "Fine", "Swatch", "Clear", "Wide", "Uneven")
+	}
 }

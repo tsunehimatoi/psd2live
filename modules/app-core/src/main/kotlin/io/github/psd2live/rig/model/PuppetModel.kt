@@ -128,3 +128,20 @@ fun PuppetModel.partByDrawable(): Map<DrawableId, PartId?> {
 	walk(rootChildren, parent = null)
 	return owner
 }
+
+/** The names of the parts that hold each drawable, from the outermost in and joined by `/`, as the folders of a source layer are. */
+fun PuppetModel.partNames(): Map<DrawableId, String> {
+	val partById = parts.associateBy { it.id }
+	val names = HashMap<DrawableId, String>()
+
+	fun walk(children: List<OrgChild>, path: String) {
+		for (child in children) {
+			when (child) {
+				is OrgChild.Drawable -> names[child.id] = path
+				is OrgChild.Part -> partById[child.id]?.let { walk(it.children, if (path.isEmpty()) it.name else "$path/${it.name}") }
+			}
+		}
+	}
+	walk(rootChildren, "")
+	return names
+}
