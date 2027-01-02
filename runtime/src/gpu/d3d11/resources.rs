@@ -6,6 +6,8 @@ use super::D3d11Backend;
 use crate::gpu::{
     FILTER_ANISO_16X, FILTER_ANISO_4X, FILTER_ANISO_8X, FILTER_NEAREST, FILTER_TRILINEAR,
 };
+#[cfg(not(p2l_precompiled_d3d12_shaders))]
+use std::ffi::CStr;
 use std::ffi::{c_void, CString};
 use std::ptr;
 

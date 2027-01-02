@@ -68,13 +68,15 @@ fn main() {
         }
         "windows" => {
             println!("cargo:rustc-link-lib=dylib=kernel32");
-            if env::var_os("CARGO_FEATURE_GPU_D3D12").is_some() {
+            let d3d12 = env::var_os("CARGO_FEATURE_GPU_D3D12").is_some();
+            if d3d12 {
                 println!("cargo:rustc-link-lib=dylib=d3d12");
                 println!("cargo:rustc-link-lib=dylib=dxgi");
-                #[cfg(target_os = "windows")]
-                if precompile_d3d12_shaders() {
-                    println!("cargo:rustc-cfg=p2l_precompiled_d3d12_shaders");
-                }
+            }
+            // Direct3D 11 draws with the same shaders, so they are compiled for either.
+            #[cfg(target_os = "windows")]
+            if (d3d12 || env::var_os("CARGO_FEATURE_GPU_D3D11").is_some()) && precompile_d3d12_shaders() {
+                println!("cargo:rustc-cfg=p2l_precompiled_d3d12_shaders");
             }
         }
         _ => {}
