@@ -1,14 +1,20 @@
 /** Provides a read-captured render session for layer, context, model, and pad preview views. */
 package io.github.psd2live.application
 
+import io.github.psd2live.core.CanvasDensity
+import io.github.psd2live.core.LayerSpace
 import io.github.psd2live.core.PreviewRenderer
 import io.github.psd2live.core.RigPreviewModel
+import io.github.psd2live.core.import.Cmo3ModelImport
 import io.github.psd2live.project.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import io.github.psd2live.document.Bounds
 import io.github.psd2live.document.art.SourceLayer
 import io.github.psd2live.document.art.isEffectivelyVisible
+import io.github.psd2live.document.asset.AssetOrigin
+import io.github.psd2live.rig.model.meshesAtRestOnCanvasRig
 import java.awt.AlphaComposite
 import java.awt.RenderingHints
 import java.awt.image.BufferedImage
@@ -29,23 +35,51 @@ class WorkspaceRenderSession(
         remember(view)
     }
 
+    /** [stretched] as in [WorkspaceViewRenderer.isolatedLayer]. */
+    private class Art(val layer: SourceLayer, val bounds: Bounds, val stretched: Boolean)
+
+    private fun sourceArt(model: RigPreviewModel, layerId: String): Art? =
+        model.analysis.layers.firstOrNull { it.source.id.raw == layerId }?.let { Art(it.source, it.bounds, CanvasDensity.dense(it.source)) }
+
+    /** The art of the mesh [layerId] names, cut out where it lies at [rest]. */
+    private fun meshArt(model: RigPreviewModel, layerId: String, rest: () -> Map<String, FloatArray>): Art? {
+        val mesh = model.rig.puppet.drawables.firstOrNull { model.rig.ownLayerIdByDrawableId[it.id.raw] == layerId } ?: return null
+        val layer = Cmo3ModelImport.meshLayer(model, mesh, layerId, rest())
+        return Art(layer, LayerSpace.of(layer).canvasBounds(), stretched = true)
+    }
+
+    private fun notFound(layerId: String): Nothing = throw IllegalArgumentException("Layer not found: $layerId")
+
     override suspend fun renderLayer(layerId: String, background: WorkspaceViewBackground, output: WorkspaceViewOutputSpec): WorkspaceRenderedView {
         val captured = capture()
-        val analysis = captured.model.analysis
-        val layer = analysis.layers.firstOrNull { it.source.id.raw == layerId }?.source
-            ?: throw IllegalArgumentException("Layer not found: $layerId")
-        return rendered { WorkspaceViewRenderer.isolatedLayer(layer, analysis.source.widthPx, analysis.source.heightPx,
-            captured.revision, background, output) }
+        val model = captured.model
+        return rendered {
+            val art = sourceArt(model, layerId) ?: meshArt(model, layerId) { meshesAtRestOnCanvasRig(model.rig.puppet) } ?: notFound(layerId)
+            WorkspaceViewRenderer.isolatedLayer(art.layer, model.analysis.source.widthPx, model.analysis.source.heightPx,
+                captured.revision, background, output, art.stretched)
+        }
     }
 
     override suspend fun renderContext(layerId: String, objectScale: Float, aspectRatio: Float, background: WorkspaceViewBackground,
                                        output: WorkspaceViewOutputSpec): WorkspaceRenderedView {
         val captured = capture()
-        val analysis = captured.model.analysis
-        val classified = analysis.layers.firstOrNull { it.source.id.raw == layerId }
-            ?: throw IllegalArgumentException("Layer not found: $layerId")
-        return rendered { WorkspaceViewRenderer.context(composite(captured), classified.source, classified.bounds,
-            captured.revision, objectScale, aspectRatio, background, output) }
+        val model = captured.model
+        return rendered {
+            val art: Art
+            val surroundings: BufferedImage
+            if (captured.document.layersLieOnCanvas(model)) {
+                art = sourceArt(model, layerId) ?: notFound(layerId)
+                surroundings = composite(captured)
+            } else {
+                // Every layer shows where its mesh is, an added image too: both halves of the view have to agree on the place.
+                val rest by lazy { meshesAtRestOnCanvasRig(model.rig.puppet) }
+                art = meshArt(model, layerId) { rest } ?: sourceArt(model, layerId) ?: notFound(layerId)
+                val hidden = ReferencePins.hidden(captured.document.layout.referencePins, model.rig.puppet.parameters) { null }
+                surroundings = WorkspaceViewRenderer.restComposite(model, rest, captured.document.defaultRenderLayers(model) - hidden)
+            }
+            WorkspaceViewRenderer.context(surroundings, art.layer, art.bounds,
+                captured.revision, objectScale, aspectRatio, background, output, art.stretched)
+        }
     }
 
     override suspend fun renderModel(request: WorkspaceModelViewRequest): WorkspaceRenderedView {
@@ -115,6 +149,16 @@ private fun WorkspaceDocument.setLayerVisibility(id: String): Boolean? =
 
 private fun WorkspaceDocument.renderLayerVisible(layer: SourceLayer, model: RigPreviewModel): Boolean =
     setLayerVisibility(layer.id.raw) ?: model.analysis.source.isEffectivelyVisible(layer)
+
+/**
+ * Whether the source layers of [model], laid on the canvas, make its picture. Those of an imported model do not: its meshes
+ * have no layer, and its atlas pages are layers that no mesh shows as a whole and that lie nowhere on the canvas.
+ */
+private fun WorkspaceDocument.layersLieOnCanvas(model: RigPreviewModel): Boolean {
+    val drawn = model.rig.layerIdByDrawableId.values.toHashSet()
+    return model.canvasLayersWithoutSource().isEmpty() && model.analysis.layers.map { it.source.id.raw }
+        .none { it !in drawn && assetOfLayer(it)?.origin == AssetOrigin.CMO3_LAYER }
+}
 
 /** The layers the document itself shows, whatever a canvas hides. */
 fun WorkspaceDocument.renderVisibleLayers(model: RigPreviewModel): Set<String> =

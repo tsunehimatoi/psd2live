@@ -51,6 +51,7 @@ import java.util.Base64
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
+import kotlin.math.hypot
 
 enum class Cmo3ImportMode { REPLACE, NEW }
 
@@ -387,15 +388,63 @@ object Cmo3ModelImport {
         return Bounds(minX, minY, maxX, maxY)
     }
 
-    fun layers(doc: Document, ids: Map<String, String>): List<SourceLayer> {
+    /**
+     * The art of the mesh [drawable] of [model] as a layer called [id], cut as [layers] does: an imported model keeps no
+     * layers of its meshes. [rest] is where the meshes of [model] lie on the canvas at rest. Only the page the mesh is on
+     * is decoded, and it is not kept.
+     */
+    fun meshLayer(model: RigPreviewModel, drawable: Drawable, id: String, rest: Map<String, FloatArray>): SourceLayer {
+        val mesh = drawable.id.raw
+        val density = texelDensity(drawable, rest[mesh], model.rig.pageByDrawableId[mesh]?.let(model.atlas.pages::getOrNull))
+        val document = Document(model.rig.puppet, model.atlas, model.rig.pageByDrawableId, emptyList(), null, mapOf(mesh to density))
+        return layers(document, mapOf(mesh to id), rest).single()
+    }
+
+    /**
+     * Texels of [page] per canvas unit, along x and along y, that the art of [drawable] lying at [canvas] needs to keep its
+     * pixels: what its finest triangles hold, but for a last hundredth of its texels, so that a sliver does not decide. Never
+     * below one: the outline of a mesh stretched over a few texels takes the resolution of the canvas.
+     */
+    private fun texelDensity(drawable: Drawable, canvas: FloatArray?, page: AtlasPage?): Pair<Float, Float> {
+        val mesh = drawable.mesh
+        if (mesh == null || canvas == null || page == null) return 1f to 1f
+        val vertices = minOf(canvas.size, mesh.uvs.size) / 2
+        /** The [texels] of a triangle, and how many of them lie along one canvas unit in [x] and in [y]. */
+        class Triangle(val texels: Double, val x: Double, val y: Double)
+        val triangles = (0 until mesh.indices.size / 3).mapNotNull { triangle ->
+            val (a, b, c) = List(3) { mesh.indices[triangle * 3 + it] }
+            if (minOf(a, b, c) < 0 || maxOf(a, b, c) >= vertices) return@mapNotNull null
+            fun side(points: FloatArray, to: Int, axis: Int) = points[to * 2 + axis].toDouble() - points[a * 2 + axis]
+            val x1 = side(canvas, b, 0); val y1 = side(canvas, b, 1); val x2 = side(canvas, c, 0); val y2 = side(canvas, c, 1)
+            val u1 = side(mesh.uvs, b, 0) * page.width; val v1 = side(mesh.uvs, b, 1) * page.height
+            val u2 = side(mesh.uvs, c, 0) * page.width; val v2 = side(mesh.uvs, c, 1) * page.height
+            val area = x1 * y2 - x2 * y1
+            Triangle(abs(u1 * v2 - u2 * v1), hypot(u1 * y2 - u2 * y1, v1 * y2 - v2 * y1) / abs(area), hypot(u2 * x1 - u1 * x2, v2 * x1 - v1 * x2) / abs(area))
+                .takeIf { it.texels > 0.0 && it.x.isFinite() && it.y.isFinite() }
+        }
+        fun finest(along: (Triangle) -> Double): Float {
+            var left = triangles.sumOf { it.texels } * 0.99
+            val density = triangles.sortedBy(along).firstOrNull { left -= it.texels; left <= 0.0 }?.let(along)?.toFloat() ?: 1f
+            return if (density <= 1f + DENSITY_EPSILON) 1f else density
+        }
+        return finest { it.x } to finest { it.y }
+    }
+
+    /**
+     * The art of the drawables [ids] names, each as a layer with the id given there. [canvasById] is where they lie on the
+     * canvas: at rest, where a mesh shows its art. The default pose may have closed it, as it does a mouth.
+     */
+    fun layers(
+        doc: Document,
+        ids: Map<String, String>,
+        canvasById: Map<String, FloatArray> = meshesAtRestOnCanvasRig(doc.puppet),
+    ): List<SourceLayer> {
         val drawables = doc.puppet.drawables
-        if (drawables.isEmpty()) return emptyList()
-        // At rest a mesh shows its art. The default pose may have closed it, as it does a mouth.
-        val canvasById = meshesAtRestOnCanvasRig(doc.puppet)
         // Group drawables by atlas page so each page is decoded at most once and released
         // immediately after its layers are rasterized (peak heap stays at 1 decoded page).
         val byPage = LinkedHashMap<Int, ArrayList<Int>>()
         for (index in drawables.indices) {
+            if (drawables[index].id.raw !in ids) continue
             val pageIdx = doc.pages[drawables[index].id.raw]?.takeIf { it in doc.atlas.pages.indices } ?: -1
             byPage.getOrPut(pageIdx) { ArrayList() }.add(index)
         }
@@ -463,7 +512,7 @@ object Cmo3ModelImport {
                 }
             }
         }
-        return List(drawables.size) { result[it]!! }
+        return result.filterNotNull()
     }
 
     /**

@@ -20,6 +20,7 @@ import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.document.CanvasViewport
 import io.github.psd2live.core.RigCanvasSupport
 import io.github.psd2live.document.art.SourceLayer
+import io.github.psd2live.rig.model.DrawableId
 import io.github.psd2live.rig.model.ParameterId
 import java.awt.AlphaComposite
 import java.awt.BasicStroke
@@ -382,6 +383,7 @@ object WorkspaceViewRenderer {
 		g.composite = saved
 	}
 
+	/** [stretched]: the raster covers the canvas rectangle of [layer] whatever its size; else one pixel is one canvas unit. */
 	fun isolatedLayer(
 		layer: SourceLayer,
 		canvasWidth: Int,
@@ -389,16 +391,17 @@ object WorkspaceViewRenderer {
 		revisionId: String,
 		background: WorkspaceViewBackground,
 		output: WorkspaceViewOutputSpec,
+		stretched: Boolean,
 	): WorkspaceRenderedView {
 		validateOutput(output)
 		val foreground = PreviewRenderer.rasterImage(layer.raster.width, layer.raster.height, layer.raster.rgba)
-		val canvasRect = if (!CanvasDensity.dense(layer)) Bounds(
+		val canvasRect = if (!stretched) Bounds(
 			layer.bounds.left.toFloat(),
 			layer.bounds.top.toFloat(),
 			(layer.bounds.left + layer.bounds.width).toFloat(),
 			(layer.bounds.top + layer.bounds.height).toFloat(),
 		) else LayerSpace.of(layer).canvasBounds()
-		if (!CanvasDensity.dense(layer)) requireMatchingAspect(foreground.width, foreground.height, canvasRect)
+		if (!stretched) requireMatchingAspect(foreground.width, foreground.height, canvasRect)
 		val size = targetPixelSize(canvasRect, output.targetLongEdge)
 		val image = when (background) {
 			WorkspaceViewBackground.TRANSPARENT -> BufferedImage(size.first, size.second, BufferedImage.TYPE_INT_ARGB)
@@ -427,6 +430,25 @@ object WorkspaceViewRenderer {
 		)
 	}
 
+	/**
+	 * The layers [included] of [model] over its whole canvas at the default pose, but with each mesh where [rest] puts it: the
+	 * surroundings of a mesh whose own art is shown at rest.
+	 */
+	fun restComposite(model: RigPreviewModel, rest: Map<String, FloatArray>, included: Set<String>): BufferedImage {
+		val canvas = model.analysis.source
+		val image = BufferedImage(canvas.widthPx, canvas.heightPx, BufferedImage.TYPE_INT_ARGB)
+		val viewport = CanvasViewport(1.0, 0.0, 0.0, canvas.widthPx.toFloat(), canvas.heightPx.toFloat())
+		// World coordinates point up. A slice lies on the vertices of its mesh.
+		val meshes = rest.entries.associate { (id, points) -> DrawableId(id) to FloatArray(points.size) { if (it % 2 == 1) -points[it] else points[it] } }
+		val slices = model.rig.puppet.surfaceSlices.mapNotNull { slice -> meshes[slice.meshId]?.let { slice.id to it } }
+		val geometry = RigCanvasSupport.evaluateExact(model).withMoved(meshes + slices)
+		paintReferenceLayers(image, model, geometry, viewport, included)
+		val graphics = image.createGraphics()
+		try { RigCanvasSupport.paintTexturedRig(graphics, model, geometry, viewport, visibleLayerIds = included) } finally { graphics.dispose() }
+		return image
+	}
+
+	/** [stretched] as in [isolatedLayer]. */
 	fun context(
 		composite: BufferedImage,
 		layer: SourceLayer,
@@ -436,6 +458,7 @@ object WorkspaceViewRenderer {
 		aspectRatio: Float,
 		background: WorkspaceViewBackground,
 		output: WorkspaceViewOutputSpec,
+		stretched: Boolean,
 	): WorkspaceRenderedView {
 		validateOutput(output)
 		val viewRect = focusViewRect(focusRect, objectScale, aspectRatio)
@@ -458,7 +481,7 @@ object WorkspaceViewRenderer {
 			graphics.drawImage(composite, transform, null)
 			graphics.composite = AlphaComposite.getInstance(AlphaComposite.SRC_OVER, 0.58f)
 			val layerTransform = AffineTransform(transform).apply {
-				if (!CanvasDensity.dense(layer)) translate(layer.bounds.left.toDouble(), layer.bounds.top.toDouble()) else {
+				if (!stretched) translate(layer.bounds.left.toDouble(), layer.bounds.top.toDouble()) else {
 					// A raster denser or sparser than its canvas rectangle is stretched over it.
 					val space = LayerSpace.of(layer)
 					translate(space.left.toDouble(), space.top.toDouble())
