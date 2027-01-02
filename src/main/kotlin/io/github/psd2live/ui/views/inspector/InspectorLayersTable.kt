@@ -41,6 +41,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.psd2live.application.canvasLayers
 import io.github.psd2live.core.LayerTags
 import io.github.psd2live.document.LayerClassificationOverride
 import io.github.psd2live.document.LayerType
@@ -175,7 +176,8 @@ internal fun LayersTableView(
         else (override?.tag ?: layer.semantic.tag) != SemanticTag.UNKNOWN
     }
     val unknown = layers.size - recognized
-    val visibleCount = layers.count { it.source.id.raw in state.effectiveVisibleLayerIds }
+    // The meshes of an imported model are no layers of this table, but the canvas shows and hides them as layers.
+    val canvasLayerCount = remember(state.previewModel) { state.previewModel?.canvasLayers()?.size } ?: layers.size
 
     val existingSwitchParams = remember(state.layerOverrides, layers) {
         val fromOverrides = state.layerOverrides.values
@@ -207,7 +209,7 @@ internal fun LayersTableView(
                 labels[0],
                 showLabel = labelsShown > 0,
                 onClick = { viewModel.setAllLayersVisibility(true) },
-                enabled = layers.isNotEmpty(),
+                enabled = canvasLayerCount > 0,
                 tooltip = labels[0],
             ) {
                 IconEye(visible = true, modifier = Modifier.size(12.dp), tint = colors.textPrimary)
@@ -216,7 +218,7 @@ internal fun LayersTableView(
                 labels[1],
                 showLabel = labelsShown > 1,
                 onClick = { viewModel.setAllLayersVisibility(false) },
-                enabled = layers.isNotEmpty(),
+                enabled = canvasLayerCount > 0,
                 tooltip = labels[1],
             ) {
                 IconEye(visible = false, modifier = Modifier.size(12.dp), tint = colors.textPrimary)
@@ -225,7 +227,7 @@ internal fun LayersTableView(
                 labels[2],
                 showLabel = labelsShown > 2,
                 onClick = { viewModel.invertLayerVisibility() },
-                enabled = layers.isNotEmpty(),
+                enabled = canvasLayerCount > 0,
                 tooltip = labels[2],
             ) {
                 IconPaintColorSwap(modifier = Modifier.size(11.dp), tint = colors.textPrimary)
@@ -261,7 +263,7 @@ internal fun LayersTableView(
             }
             val canvasPrefix = if (state.activeWorkspace.canvases.size > 1) "${viewModel.canvasTitle(state.activeCanvas)} · " else ""
             PanelToolbarText(
-                canvasPrefix + if (analysis != null) tr("layers.summary", visibleCount, layers.size, recognized, unknown) else tr("layers.title"),
+                canvasPrefix + if (analysis != null) tr("layers.summary", state.effectiveVisibleLayerIds.size, canvasLayerCount, recognized, unknown) else tr("layers.title"),
                 modifier = Modifier.weight(1f),
                 textAlign = TextAlign.End,
             )
