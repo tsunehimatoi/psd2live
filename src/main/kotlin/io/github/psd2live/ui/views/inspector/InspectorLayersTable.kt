@@ -301,7 +301,7 @@ internal fun LayersTableView(
                 itemsIndexed(layers) { index, layer ->
                     val layerId = layer.source.id.raw
                     val isSelected = state.selectedLayerId == layerId || layerId in state.selectedLayerIds
-                    val isVisible = state.isLayerVisible(layerId, layer.source.visible)
+                    val isVisible = state.isLayerVisible(layerId)
                     // A classification waiting for the next generation shows over the one the rig reads.
                     val override = state.layout.generation.pendingClassifications[layerId] ?: state.layerOverrides[layerId]
                     val currentType = override?.type ?: layer.semantic.type

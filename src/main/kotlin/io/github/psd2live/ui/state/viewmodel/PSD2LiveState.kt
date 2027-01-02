@@ -1009,14 +1009,21 @@ data class PSD2LiveState(
 		io.github.psd2live.application.WorkspaceHierarchyEdits.displayParentOverrides(parentOverrides)
 	}
 
-	fun isLayerVisible(layerId: String, defaultVisible: Boolean = true): Boolean {
+	/** The layers a canvas shows or hides, each with the visibility it has in the file it came from. */
+	private val visibilityInFile: Map<String, Boolean> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+		previewModel?.canvasLayers().orEmpty().associate { it.id to it.sourceVisible }
+	}
+
+	/** Whether the eye of [layerId] is on: its canvas entry, then the document's, then the visibility in its file. */
+	fun isLayerVisible(layerId: String): Boolean {
 		layerVisibility[layerId]?.let { return it }
 		val parentId = when {
 			layerId.endsWith(":l") || layerId.endsWith(":r") -> layerId.dropLast(2)
 			else -> null
 		}
 		return parentId?.let(layerVisibility::get)
-			?: documentLayerVisibility[layerId] ?: parentId?.let(documentLayerVisibility::get) ?: defaultVisible
+			?: documentLayerVisibility[layerId] ?: parentId?.let(documentLayerVisibility::get)
+			?: visibilityInFile[layerId] ?: true
 	}
 
 	fun isDeformerVisible(deformerId: String, defaultVisible: Boolean = true): Boolean {
@@ -1047,10 +1054,7 @@ data class PSD2LiveState(
 			::isHidden
 		}
 
-		model.canvasLayers()
-			.asSequence()
-			.filter { isLayerVisible(it.id, it.sourceVisible) && !layerHiddenByDeformer(it.id) }
-			.mapTo(linkedSetOf()) { it.id }
+		visibilityInFile.keys.filterTo(linkedSetOf()) { isLayerVisible(it) && !layerHiddenByDeformer(it) }
 	}
 
 	/**
