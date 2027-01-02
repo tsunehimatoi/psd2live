@@ -24,7 +24,7 @@ PACKAGE_NAME = "PSD2Live"
 MONIKER = "p2l"
 PRODUCT_CODE = "{D4FE9F65-F78D-46BB-8927-24BE9617E4AC}_is1"
 REPO = "tsunehimatoi/psd2live"
-SCHEMA_VERSION = "1.9.0"
+SCHEMA_VERSION = "1.28.0"
 
 SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+(?:[.-][0-9A-Za-z.-]+)?$")
@@ -120,7 +120,6 @@ def render_installer_manifest(
         "AppsAndFeaturesEntries:",
         f"- DisplayName: {PACKAGE_NAME}",
         f"  Publisher: {PUBLISHER}",
-        f"  DisplayVersion: {version}",
         f"  ProductCode: '{PRODUCT_CODE}'",
         "  InstallerType: inno",
         "Installers:",

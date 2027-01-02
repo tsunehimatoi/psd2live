@@ -43,8 +43,11 @@ class GenerateManifestsTest(unittest.TestCase):
 
             installer_yaml = (out / "tsunehimatoi.p2l.installer.yaml").read_text(encoding="utf-8")
             self.assertIn("PackageIdentifier: tsunehimatoi.p2l", installer_yaml)
+            self.assertIn("winget-manifest.installer.1.28.0.schema.json", installer_yaml)
+            self.assertIn("ManifestVersion: 1.28.0", installer_yaml)
             self.assertIn("InstallerType: inno", installer_yaml)
             self.assertIn("ProductCode: '{D4FE9F65-F78D-46BB-8927-24BE9617E4AC}_is1'", installer_yaml)
+            self.assertNotIn("DisplayVersion:", installer_yaml)
             self.assertIn("Custom: /CURRENTUSER /MERGETASKS=\"addtopath\"", installer_yaml)
             self.assertIn("Custom: /ALLUSERS /MERGETASKS=\"addtopath\"", installer_yaml)
             self.assertIn("- p2l", installer_yaml)
