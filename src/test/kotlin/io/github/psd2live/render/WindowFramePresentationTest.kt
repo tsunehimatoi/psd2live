@@ -64,4 +64,53 @@ class WindowFramePresentationTest {
         prepareWindowPresentation(listOf(frame), { it === current }, { current = assertNotNull(token.frame("view")) }, { 20 })?.dispatch()
         assertTrue(receipts.isEmpty())
     }
+
+    @Test fun installWrapsAwtRendererAnalyticsAndUninstallRestoresOriginal() {
+        val layer = org.jetbrains.skiko.SkiaLayer()
+        val renderer = attachTestSkikoRenderer(layer)
+        val analyticsField = assertNotNull(SkikoInternals.awtRendererAnalyticsField)
+        val deviceField = assertNotNull(SkikoInternals.awtRendererDeviceAnalyticsField)
+        val originalAnalytics = analyticsField.get(renderer)
+        val originalDeviceAnalytics = assertNotNull(deviceField.get(renderer))
+        val prevObserver = io.github.psd2live.util.PresentationMeasurements.onCompleted
+        try {
+            io.github.psd2live.util.PresentationMeasurements.onCompleted = {}
+            // Case 1: deviceAnalytics already initialized (e.g. SoftwareRenderer / Direct3DRenderer).
+            val p1 = WindowFramePresentation(
+                layer = layer,
+                renderer = renderer,
+                drawLock = null,
+                context = { null },
+                valid = { true },
+                current = { true },
+                sceneOffset = { 0f to 0f },
+            )
+            p1.begin()
+            p1.end(false)
+            assertNotSame(originalDeviceAnalytics, deviceField.get(renderer), "install() must wrap AwtRenderer.deviceAnalytics when initialized")
+            p1.uninstall()
+            assertSame(originalDeviceAnalytics, deviceField.get(renderer), "uninstall() must restore original AwtRenderer.deviceAnalytics")
+
+            // Case 2: deviceAnalytics not yet initialized before first device selection.
+            deviceField.set(renderer, null)
+            val p2 = WindowFramePresentation(
+                layer = layer,
+                renderer = renderer,
+                drawLock = null,
+                context = { null },
+                valid = { true },
+                current = { true },
+                sceneOffset = { 0f to 0f },
+            )
+            p2.begin()
+            p2.end(false)
+            assertNotSame(originalAnalytics, analyticsField.get(renderer), "install() must wrap AwtRenderer.analytics when deviceAnalytics is null")
+            p2.uninstall()
+            assertSame(originalAnalytics, analyticsField.get(renderer), "uninstall() must restore original AwtRenderer.analytics")
+        } finally {
+            deviceField.set(renderer, originalDeviceAnalytics)
+            analyticsField.set(renderer, originalAnalytics)
+            io.github.psd2live.util.PresentationMeasurements.onCompleted = prevObserver
+        }
+    }
 }

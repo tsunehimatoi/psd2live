@@ -25,7 +25,6 @@ import org.jetbrains.skia.Surface
 import org.jetbrains.skiko.SkiaLayer
 import org.jetbrains.skiko.SkikoRenderDelegate
 import java.awt.image.BufferedImage
-import java.lang.reflect.Proxy
 import java.util.Collections
 import java.util.IdentityHashMap
 import java.util.concurrent.ConcurrentHashMap
@@ -40,42 +39,14 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class RenderP2RegressionTest {
-	private fun dummyRedrawer(): Any {
-		val redrawerItf = Class.forName("org.jetbrains.skiko.redrawer.Redrawer")
-		return Proxy.newProxyInstance(
-			redrawerItf.classLoader,
-			arrayOf(redrawerItf),
-		) { _, method, _ ->
-			when (method.returnType) {
-				java.lang.Boolean.TYPE -> false
-				java.lang.Long.TYPE -> 0L
-				java.lang.Integer.TYPE -> 0
-				else -> ""
-			}
-		}
-	}
-
-	private fun attachDummyRedrawer(layer: SkiaLayer, redrawer: Any) {
-		val managerField = layer.javaClass.declaredFields.firstOrNull { it.type.simpleName.contains("RedrawerManager") }
-		assertNotNull(managerField, "SkiaLayer.redrawerManager field must exist")
-		managerField.isAccessible = true
-		val manager = assertNotNull(managerField.get(layer))
-		manager.javaClass.getDeclaredField("redrawer").apply {
-			isAccessible = true
-			set(manager, redrawer)
-		}
-	}
-
 	private fun newValidOpenGlWindowGpu(): Triple<SkiaLayer, Any, WindowGpu> {
-		val contextField = assertNotNull(SkikoInternals.contextHandlerContextField)
 		val layer = SkiaLayer()
-		val redrawer = dummyRedrawer()
-		attachDummyRedrawer(layer, redrawer)
+		val renderer = attachTestSkikoRenderer(layer)
 		// Cross-platform OpenGL binding owned by a distinct thread so isCurrent()/makeCurrent()
 		// return false cleanly without invoking Windows-only WGL symbols on Linux/macOS.
-		val gpu = WindowGpu(layer, redrawer, GlBinding.Glfw(1L, Thread("test-gl-owner")), Any(), contextField)
+		val gpu = WindowGpu(layer, renderer, GlBinding.Glfw(1L, Thread("test-gl-owner")))
 		assertTrue(gpu.valid())
-		return Triple(layer, redrawer, gpu)
+		return Triple(layer, renderer, gpu)
 	}
 
 	private fun activateTestCompositing(gpu: WindowGpu, compositor: WindowCompositor) {

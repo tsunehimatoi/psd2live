@@ -19,7 +19,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import io.github.psd2live.ui.components.Divider
 import io.github.psd2live.ui.components.Text
@@ -584,19 +587,26 @@ internal fun MaterialsPanel(state: PSD2LiveState, vm: PSD2LiveViewModel) {
 						if (entry is MaterialEntry.Item) vm.showInMaterialEditor(entry.id)
 					}
 					val open: (MaterialEntry) -> Unit = { entry -> if (entry is MaterialEntry.Folder) { folderId = entry.id; query = "" } else vm.openMaterialEditor(entry.id) }
+					val materialCacheWindow = remember { LazyLayoutCacheWindow(ahead = 320.dp, behind = 240.dp) }
 					when (view) {
-						MaterialView.GRID -> LazyVerticalGrid(GridCells.Adaptive(thumb.dp + 14.dp), Modifier.fillMaxSize().padding(4.dp)) {
-							items(shown, key = { it.id }) { entry ->
-								MaterialTile(entry, thumb.dp, entry.id == selected, entry.id == dropFolder, references[entry.id].orEmpty(), state,
-									counts(entry.id), vm, if (entry is MaterialEntry.Folder) track("tile:${entry.id}") else Modifier,
-									{ select(entry) }, { open(entry) }, { at -> openMenu(entry.id, at) }, ::drop, first = entry == shown.first())
+						MaterialView.GRID -> {
+							val gridState = rememberLazyGridState()
+							LazyVerticalGrid(GridCells.Adaptive(thumb.dp + 14.dp), Modifier.fillMaxSize().padding(4.dp), state = gridState, cacheWindow = materialCacheWindow) {
+								items(shown, key = { it.id }) { entry ->
+									MaterialTile(entry, thumb.dp, entry.id == selected, entry.id == dropFolder, references[entry.id].orEmpty(), state,
+										counts(entry.id), vm, if (entry is MaterialEntry.Folder) track("tile:${entry.id}") else Modifier,
+										{ select(entry) }, { open(entry) }, { at -> openMenu(entry.id, at) }, ::drop, first = entry == shown.first())
+								}
 							}
 						}
-						MaterialView.LIST -> LazyColumn(Modifier.fillMaxSize()) {
-							items(shown, key = { it.id }) { entry ->
-								MaterialRow(entry, entry.id == selected, entry.id == dropFolder, references[entry.id].orEmpty(), state, counts(entry.id), vm,
-									if (entry is MaterialEntry.Folder) track("tile:${entry.id}") else Modifier,
-									{ select(entry) }, { open(entry) }, { at -> openMenu(entry.id, at) }, ::drop)
+						MaterialView.LIST -> {
+							val listState = rememberLazyListState()
+							LazyColumn(Modifier.fillMaxSize(), state = listState, cacheWindow = materialCacheWindow) {
+								items(shown, key = { it.id }) { entry ->
+									MaterialRow(entry, entry.id == selected, entry.id == dropFolder, references[entry.id].orEmpty(), state, counts(entry.id), vm,
+										if (entry is MaterialEntry.Folder) track("tile:${entry.id}") else Modifier,
+										{ select(entry) }, { open(entry) }, { at -> openMenu(entry.id, at) }, ::drop)
+								}
 							}
 						}
 					}

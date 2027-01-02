@@ -25,8 +25,8 @@ enum class RenderPath(override val labelKey: String, override val descriptionKey
 
 /**
  * Which graphics API draws windows and GPU canvases on Windows:
- * - [DIRECT3D]: Native Direct3D 12 (`Direct3DRedrawer` + `p2l_gpu` D3D12), default on both Windows `amd64` and `arm64`.
- * - [OPENGL]: OpenGL 3.3 (`WindowsOpenGLRedrawer`), selectable on Windows `amd64` as a fallback or for legacy OpenGL SDK comparison.
+ * - [DIRECT3D]: Native Direct3D 12 (`Direct3DRenderer` + `p2l_gpu` D3D12), default on both Windows `amd64` and `arm64`.
+ * - [OPENGL]: OpenGL 3.3 (`WindowsOpenGLRenderer`), selectable on Windows `amd64` as a fallback or for legacy OpenGL SDK comparison.
  */
 enum class WindowsGraphicsApi : GraphicsChoice {
 	DIRECT3D,
@@ -436,6 +436,17 @@ object GraphicsSettings {
 		// macOS draws with Metal, where Skiko picks the card via skiko.metal.gpu.priority.
 		if (isMac && System.getProperty("skiko.metal.gpu.priority") == null) {
 			skikoGpuPriorityValue(options.gpu)?.let { System.setProperty("skiko.metal.gpu.priority", it) }
+		}
+		// Skiko 0.156+ synchronous live resize eliminates black gutters/lag during window border drags.
+		if (isWindows && options.renderPath != RenderPath.SOFTWARE &&
+			System.getProperty("skiko.rendering.windows.direct3DSynchronousLiveResize") == null
+		) {
+			System.setProperty("skiko.rendering.windows.direct3DSynchronousLiveResize", "true")
+		}
+		if (isMac && options.renderPath != RenderPath.SOFTWARE &&
+			System.getProperty("skiko.rendering.macos.metalSynchronousLiveResize") == null
+		) {
+			System.setProperty("skiko.rendering.macos.metalSynchronousLiveResize", "true")
 		}
 	}
 

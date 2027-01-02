@@ -8,6 +8,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -76,11 +78,12 @@ internal fun LogicGraphPanel(state: PSD2LiveState, viewModel: PSD2LiveViewModel)
 	var mode by remember { mutableStateOf(GraphViewMode.NODES) }
 	var showInspector by remember { mutableStateOf(true) }
 	var graphDoc by remember(saved) { mutableStateOf(LogicGraphModel.fromEdit(saved)) }
-	var script by remember(saved) {
-		mutableStateOf(
-			saved?.script?.takeIf { it.isNotBlank() } ?: LogicGraphModel.toScript(LogicGraphModel.fromEdit(saved)),
-		)
+	val initialScript = remember(saved) {
+		saved?.script?.takeIf { it.isNotBlank() } ?: LogicGraphModel.toScript(LogicGraphModel.fromEdit(saved))
 	}
+	val scriptState = remember(saved) { TextFieldState(initialText = initialScript) }
+	var syncedScript by remember(saved) { mutableStateOf(initialScript) }
+	val script = scriptState.text.toString()
 	val canvasState = remember { LogicGraphCanvasState() }
 	var canvasSize by remember { mutableStateOf(IntSize.Zero) }
 
@@ -123,14 +126,21 @@ internal fun LogicGraphPanel(state: PSD2LiveState, viewModel: PSD2LiveViewModel)
 
 	fun applyGraphChange(next: LogicGraphDocument) {
 		graphDoc = next
-		script = next.toScript()
+		val nextScript = next.toScript()
+		syncedScript = nextScript
+		if (scriptState.text.toString() != nextScript) {
+			scriptState.setTextAndPlaceCursorAtEnd(nextScript)
+		}
 	}
 
-	fun applyScriptChange(nextScript: String) {
-		script = nextScript
-		val check = LogicGraphScript.compile(nextScript, irMachines)
-		if (check.errors.isEmpty()) {
-			graphDoc = LogicGraphModel.fromIr(check.graph, graphDoc.machines, graphDoc.nodes)
+	LaunchedEffect(scriptState, irMachines) {
+		snapshotFlow { scriptState.text.toString() }.collect { nextScript ->
+			if (nextScript == syncedScript) return@collect
+			syncedScript = nextScript
+			val check = LogicGraphScript.compile(nextScript, irMachines)
+			if (check.errors.isEmpty()) {
+				graphDoc = LogicGraphModel.fromIr(check.graph, graphDoc.machines, graphDoc.nodes)
+			}
 		}
 	}
 
@@ -192,7 +202,8 @@ internal fun LogicGraphPanel(state: PSD2LiveState, viewModel: PSD2LiveViewModel)
 					val template = SAMPLE_SCRIPT
 						.replace("ParamAngleZ", templateParam)
 						.replace("expr.blush", "expr.$templateExpr")
-					script = template
+					syncedScript = template
+					scriptState.setTextAndPlaceCursorAtEnd(template)
 					val parsed = LogicGraphModel.fromScript(template, graphDoc.machines)
 					graphDoc = parsed
 					canvasState.frameAll(parsed.nodes, canvasSize)
@@ -273,8 +284,7 @@ internal fun LogicGraphPanel(state: PSD2LiveState, viewModel: PSD2LiveViewModel)
 							.padding(8.dp),
 					) {
 						BasicTextField(
-							value = script,
-							onValueChange = ::applyScriptChange,
+							state = scriptState,
 							enabled = editable,
 							textStyle = TextStyle(
 								color = colors.textPrimary,

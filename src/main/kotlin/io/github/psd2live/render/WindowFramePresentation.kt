@@ -3,32 +3,44 @@
  */
 package io.github.psd2live.render
 
-import io.github.psd2live.util.PresentationMeasurements
 import io.github.psd2live.util.PresentationFrame
+import io.github.psd2live.util.PresentationMeasurements
 import io.github.psd2live.util.runBestEffort
-import org.jetbrains.skia.Canvas
 import org.jetbrains.skia.DirectContext
+import org.jetbrains.skiko.ExperimentalSkikoApi
+import org.jetbrains.skiko.GraphicsApi
+import org.jetbrains.skiko.OS
 import org.jetbrains.skiko.SkiaLayer
+import org.jetbrains.skiko.SkiaLayerAnalytics
 
 /**
- * Opt-in receipt after Skiko replays the recorded picture onto the actual window surface. onRender alone
- * only records a picture. The hook follows the same pinned Skiko internals as WindowCompositor; failure
- * disables measurement, never substitutes a recording timestamp. This does not observe buffer swap/scanout.
+ * Opt-in receipt after Skiko replays the recorded picture onto the actual window surface. `onRender` alone
+ * only records a picture. The hook wraps Skiko 0.156's `AwtRenderer.deviceAnalytics` (`afterFrameRender`),
+ * which `FrameProducer` invokes immediately after `renderer.renderFrame` / `drawFrame` finishes replaying
+ * `SkiaLayer.picture`; failure disables measurement and never substitutes a recording timestamp.
+ * This does not observe buffer swap/scanout.
  */
+@OptIn(ExperimentalSkikoApi::class)
 internal class WindowFramePresentation(
     private val layer: SkiaLayer,
-    private val handler: Any,
+    private val renderer: Any,
+    private val drawLock: Any?,
     private val context: () -> DirectContext?,
     private val valid: () -> Boolean,
     private val current: (GpuFrame) -> Boolean,
     private val sceneOffset: () -> Pair<Float, Float>?,
 ) {
-    private data class Recording(val previousPicture: Any?, val frames: MutableList<GpuFrame> = ArrayList(),
-        var origins: java.util.IdentityHashMap<GpuFrame, Pair<Float, Float>>? = null)
+    private data class Recording(
+        val previousPicture: Any?,
+        val frames: MutableList<GpuFrame> = ArrayList(),
+        var origins: java.util.IdentityHashMap<GpuFrame, Pair<Float, Float>>? = null,
+    )
+
     @Volatile private var recorded: Recording? = null
     private var recording: Recording? = null
     private var installed: Boolean? = null
-    private var originalDrawContent: ((Canvas) -> Unit)? = null
+    private var originalAnalytics: SkiaLayerAnalytics? = null
+    private var originalDeviceAnalytics: SkiaLayerAnalytics.DeviceAnalytics? = null
 
     fun begin() {
         recorded = null
@@ -44,58 +56,115 @@ internal class WindowFramePresentation(
         recording = null
     }
 
-    /** Restores Skiko's original `ContextHandler.drawContent` callback when the window closes. */
+    /** Restores Skiko's original `AwtRenderer` analytics hooks when the window closes. */
     fun uninstall() {
         recorded = null
         recording = null
-        val original = originalDrawContent ?: return
-        originalDrawContent = null
+        val origDev = originalDeviceAnalytics
+        val origAnalytics = originalAnalytics
+        originalDeviceAnalytics = null
+        originalAnalytics = null
         installed = null
-        runBestEffort("WindowFramePresentation.uninstall") { SkikoInternals.contextHandlerDrawContentField?.set(handler, original) }
+        if (origDev != null) {
+            runBestEffort("WindowFramePresentation.uninstallDeviceAnalytics") {
+                SkikoInternals.awtRendererDeviceAnalyticsField?.set(renderer, origDev)
+            }
+        }
+        if (origAnalytics != null) {
+            runBestEffort("WindowFramePresentation.uninstallAnalytics") {
+                SkikoInternals.awtRendererAnalyticsField?.set(renderer, origAnalytics)
+            }
+        }
     }
+
+    private fun wrapDeviceAnalytics(delegate: SkiaLayerAnalytics.DeviceAnalytics): SkiaLayerAnalytics.DeviceAnalytics =
+        object : SkiaLayerAnalytics.DeviceAnalytics by delegate {
+            override fun afterFrameRender() {
+                delegate.afterFrameRender()
+                onAfterFrameRender()
+            }
+        }
 
     private fun install(): Boolean {
         installed?.let { return it }
         installed = runCatching {
-            val field = SkikoInternals.contextHandlerDrawContentField ?: error("ContextHandler.drawContent unavailable")
-            val pictureField = SkikoInternals.skiaLayerPictureField ?: error("SkiaLayer.picture unavailable")
-            val pictureLock = SkikoInternals.skiaLayerPictureLockField?.get(layer) ?: error("SkiaLayer.pictureLock unavailable")
-            @Suppress("UNCHECKED_CAST")
-            val original = field.get(handler) as (Canvas) -> Unit
-            originalDrawContent = original
-            field.set(handler, { canvas: Canvas ->
-                // Zero-lock fast path when no measured presentation is pending (normal production frames).
-                if (recorded == null) {
-                    original(canvas)
-                } else {
-                    var completion: WindowPresentationCompletion? = null
-                    var pixels: (() -> Unit)? = null
-                    // SkiaLayer.draw uses the same reentrant lock. The receipt must describe the picture it replayed.
-                    synchronized(pictureLock) {
-                        val batch = recorded
-                        val picture = pictureField.get(layer)
-                        original(canvas)
-                        if (batch != null && picture != null && picture !== batch.previousPicture &&
-                            batch === recorded && picture === pictureField.get(layer) && valid()) {
-                            runCatching {
-                                val skia = context() ?: return@runCatching
-                                completion = prepareWindowPresentation(batch.frames.mapNotNull { it.presentation },
-                                    stillCurrent = { stamp -> valid() && batch === recorded &&
-                                        batch.frames.any { it.presentation === stamp && current(it) } },
-                                    submit = { skia.flush(); skia.submit(true) })
-                                completion?.let { pixels = readWindowPixels(batch, it.completedAtNanos) }
-                            }.onFailure { System.err.println("Window presentation receipt failed: $it") }
-                            if (batch === recorded) recorded = null
+            val deviceField = SkikoInternals.awtRendererDeviceAnalyticsField
+                ?.takeIf { it.declaringClass.isInstance(renderer) }
+                ?: error("AwtRenderer.deviceAnalytics unavailable")
+            val analyticsField = SkikoInternals.awtRendererAnalyticsField
+                ?.takeIf { it.declaringClass.isInstance(renderer) }
+                ?: error("AwtRenderer.analytics unavailable")
+            SkikoInternals.skiaLayerPictureField ?: error("SkiaLayer.picture unavailable")
+            SkikoInternals.skiaLayerPictureLockField?.get(layer) ?: error("SkiaLayer.pictureLock unavailable")
+
+            val existingDevice = deviceField.get(renderer) as? SkiaLayerAnalytics.DeviceAnalytics
+            if (existingDevice != null) {
+                originalDeviceAnalytics = existingDevice
+                deviceField.set(renderer, wrapDeviceAnalytics(existingDevice))
+            } else {
+                val existingAnalytics = analyticsField.get(renderer) as? SkiaLayerAnalytics
+                    ?: error("AwtRenderer.analytics is null")
+                originalAnalytics = existingAnalytics
+                analyticsField.set(
+                    renderer,
+                    object : SkiaLayerAnalytics by existingAnalytics {
+                        override fun device(
+                            skikoVersion: String,
+                            os: OS,
+                            api: GraphicsApi,
+                            deviceName: String?,
+                        ): SkiaLayerAnalytics.DeviceAnalytics {
+                            val created = existingAnalytics.device(skikoVersion, os, api, deviceName)
+                            originalDeviceAnalytics = created
+                            return wrapDeviceAnalytics(created)
                         }
-                    }
-                    // Only GPU submission/readback need the replay lock. Receipt observers, pixel validation and
-                    // PNG/report encoding run after releasing it. Delivery retains the original GPU timestamp.
-                    try { completion?.dispatch() } finally { pixels?.invoke() }
-                }
-            })
+                    },
+                )
+            }
             true
         }.onFailure { System.err.println("Window presentation measurement unavailable: $it") }.getOrDefault(false)
         return installed == true
+    }
+
+    private fun onAfterFrameRender() {
+        // Zero-lock fast path when no measured presentation is pending (normal production frames).
+        if (recorded == null) return
+        val pictureField = SkikoInternals.skiaLayerPictureField ?: return
+        val pictureLock = runCatching { SkikoInternals.skiaLayerPictureLockField?.get(layer) }.getOrNull() ?: return
+        var completion: WindowPresentationCompletion? = null
+        var pixels: (() -> Unit)? = null
+        val capture = {
+            synchronized(pictureLock) {
+                val batch = recorded
+                val picture = pictureField.get(layer)
+                if (batch != null && picture != null && picture !== batch.previousPicture &&
+                    batch === recorded && picture === pictureField.get(layer) && valid()
+                ) {
+                    runCatching {
+                        val skia = context() ?: return@runCatching
+                        completion = prepareWindowPresentation(
+                            batch.frames.mapNotNull { it.presentation },
+                            stillCurrent = { stamp ->
+                                valid() && batch === recorded &&
+                                    batch.frames.any { it.presentation === stamp && current(it) }
+                            },
+                            submit = { skia.flush(); skia.submit(true) },
+                        )
+                        completion?.let { pixels = readWindowPixels(batch, it.completedAtNanos) }
+                    }.onFailure { System.err.println("Window presentation receipt failed: $it") }
+                    if (batch === recorded) recorded = null
+                }
+            }
+        }
+        val lock = drawLock
+        if (lock != null) synchronized(lock) { capture() } else capture()
+        // Only GPU submission/readback need the replay lock. Receipt observers, pixel validation and
+        // PNG/report encoding run after releasing it. Delivery retains the original GPU timestamp.
+        try {
+            completion?.dispatch()
+        } finally {
+            pixels?.invoke()
+        }
     }
 
     private fun readWindowPixels(batch: Recording, completedAt: Long): (() -> Unit)? {
@@ -107,12 +176,47 @@ internal class WindowFramePresentation(
             it in origins && it.presentation?.camera != null && it.presentation.current && current(it) && request(it.presentation)
         }
         if (wanted.isEmpty()) return null
-        val surfaceField = SkikoInternals.contextHandlerSurfaceField ?: error("ContextHandler.surface unavailable")
-        val surface = surfaceField.get(handler) as? org.jetbrains.skia.Surface ?: error("Skiko window surface unavailable")
-        val bitmap = org.jetbrains.skia.Bitmap()
+        val isOpenGl = SkikoInternals.abstractOpenGlRendererClass?.isInstance(renderer) == true
+        val surface = SkikoInternals.surfaceOf(renderer)
+        val bitmap = if (isOpenGl && surface != null) {
+            // GLFrameBatch invokes afterFrameRender() before swapBuffers, so the window backbuffer is directly readable.
+            org.jetbrains.skia.Bitmap().also { bmp ->
+                try {
+                    check(bmp.allocPixels(org.jetbrains.skia.ImageInfo.makeN32Premul(surface.width, surface.height)))
+                    check(surface.readPixels(bmp, 0, 0)) { "Actual window surface readback failed" }
+                } catch (error: Throwable) {
+                    bmp.close()
+                    throw error
+                }
+            }
+        } else {
+            // Direct3DRenderer / MetalRenderer invoke afterFrameRender() after swap/present, when the swapchain
+            // backbuffer is no longer readable on FLIP_DISCARD / CAMetalDrawable. Replay the exact presented
+            // SkiaLayer.picture onto a GPU render target on the same live DirectContext and read it back cleanly.
+            val skia = context() ?: error("Skiko DirectContext unavailable for pixel readback")
+            val holder = SkikoInternals.skiaLayerPictureField?.get(layer) ?: error("Skiko window picture unavailable")
+            val picture = SkikoInternals.pictureOf(holder) ?: error("Skiko window picture instance unavailable")
+            val w = surface?.width ?: (layer.width * layer.contentScale).toInt().coerceAtLeast(1)
+            val h = surface?.height ?: (layer.height * layer.contentScale).toInt().coerceAtLeast(1)
+            val info = org.jetbrains.skia.ImageInfo.makeN32Premul(w, h)
+            val tempSurface = org.jetbrains.skia.Surface.makeRenderTarget(skia, false, info)
+            val bmp = org.jetbrains.skia.Bitmap()
+            try {
+                tempSurface.canvas.clear(0)
+                tempSurface.canvas.drawPicture(picture)
+                skia.flush()
+                skia.submit(true)
+                check(bmp.allocPixels(info))
+                check(tempSurface.readPixels(bmp, 0, 0)) { "Window GPU picture readback failed" }
+                bmp
+            } catch (error: Throwable) {
+                bmp.close()
+                throw error
+            } finally {
+                tempSurface.close()
+            }
+        }
         try {
-            check(bitmap.allocPixels(org.jetbrains.skia.ImageInfo.makeN32Premul(surface.width, surface.height)))
-            check(surface.readPixels(bitmap, 0, 0)) { "Actual window surface readback failed" }
             val readbacks = wanted.mapNotNull { frame ->
                 if (!valid() || batch !== recorded || !current(frame) || frame.presentation?.current != true) return@mapNotNull null
                 val origin = origins.getValue(frame)
@@ -120,9 +224,11 @@ internal class WindowFramePresentation(
             }
             return {
                 bitmap.use {
-                    readbacks.forEach { readback -> if (readback.frame.current) {
-                        runCatching { callback(readback) }.onFailure { System.err.println("Window pixel observer failed: $it") }
-                    } }
+                    readbacks.forEach { readback ->
+                        if (readback.frame.current) {
+                            runCatching { callback(readback) }.onFailure { System.err.println("Window pixel observer failed: $it") }
+                        }
+                    }
                 }
             }
         } catch (error: Throwable) {
@@ -133,6 +239,7 @@ internal class WindowFramePresentation(
 
     companion object {
         private val active = ThreadLocal<WindowFramePresentation>()
+
         /** Called only after the viewport actually issues drawImage for this exact texture draw. */
         fun consume(frame: GpuFrame, left: Float? = null, top: Float? = null) {
             if (frame.presentation?.measured != true) return

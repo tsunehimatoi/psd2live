@@ -18,7 +18,7 @@ import kotlin.test.assertTrue
 
 /**
  * Cross-platform contract tests for multi-OS GPU/windowing/loader fixes:
- * - macOS Metal `MetalRedrawer.drawLock` reflection contract
+ * - macOS Metal `MetalRenderer.drawLock` reflection contract
  * - macOS GLFW OpenGL 3.3 Core + forward-compatible profile hint & HiDPI cursor mapping
  * - Windows `VsyncMode.ON` vs `OFF` startup `skiko.vsync.enabled` contract
  * - `P2lRuntime.locate()` blank property fallthrough and non-poisoning invalid-library `load()`
@@ -26,10 +26,10 @@ import kotlin.test.assertTrue
  */
 class MultiPlatformRenderContractTest {
 	@Test
-	fun metalRedrawerDrawLockFieldExistsInSkiko() {
+	fun metalRendererDrawLockFieldExistsInSkiko() {
 		assertNotNull(
-			SkikoInternals.metalRedrawerDrawLockField,
-			"Skiko MetalRedrawer.drawLock field must be resolved so Metal WindowGpu synchronizes with DispatcherToBlockOn",
+			SkikoInternals.metalRendererDrawLockField,
+			"Skiko MetalRenderer.drawLock field must be resolved so Metal WindowGpu synchronizes with DispatcherToBlockOn",
 		)
 	}
 
@@ -75,16 +75,23 @@ class MultiPlatformRenderContractTest {
 	fun windowsStartupVsyncOnDoesNotDisableSkikoVsync() {
 		val prevProp = System.getProperty("skiko.vsync.enabled")
 		val prevApi = System.getProperty("skiko.renderApi")
+		val prevWinLiveResize = System.getProperty("skiko.rendering.windows.direct3DSynchronousLiveResize")
+		val prevMacLiveResize = System.getProperty("skiko.rendering.macos.metalSynchronousLiveResize")
 		val prevStartup = GraphicsSettings.startup
 		val prevCurrent = GraphicsSettings.current
 		try {
 			System.clearProperty("skiko.vsync.enabled")
+			System.clearProperty("skiko.rendering.windows.direct3DSynchronousLiveResize")
+			System.clearProperty("skiko.rendering.macos.metalSynchronousLiveResize")
 			GraphicsSettings.applyAtStartup(
 				GraphicsOptions(renderPath = RenderPath.GPU, vsync = VsyncMode.ON),
 			)
 			if (GraphicsSettings.isWindows) {
 				assertEquals("true", System.getProperty("skiko.vsync.enabled"))
+				assertEquals("true", System.getProperty("skiko.rendering.windows.direct3DSynchronousLiveResize"))
 				assertFalse(GraphicsSettings.windowsVsyncManagedByPacer)
+			} else if (GraphicsSettings.isMac) {
+				assertEquals("true", System.getProperty("skiko.rendering.macos.metalSynchronousLiveResize"))
 			}
 
 			System.clearProperty("skiko.vsync.enabled")
@@ -96,6 +103,10 @@ class MultiPlatformRenderContractTest {
 		} finally {
 			if (prevProp == null) System.clearProperty("skiko.vsync.enabled") else System.setProperty("skiko.vsync.enabled", prevProp)
 			if (prevApi == null) System.clearProperty("skiko.renderApi") else System.setProperty("skiko.renderApi", prevApi)
+			if (prevWinLiveResize == null) System.clearProperty("skiko.rendering.windows.direct3DSynchronousLiveResize")
+			else System.setProperty("skiko.rendering.windows.direct3DSynchronousLiveResize", prevWinLiveResize)
+			if (prevMacLiveResize == null) System.clearProperty("skiko.rendering.macos.metalSynchronousLiveResize")
+			else System.setProperty("skiko.rendering.macos.metalSynchronousLiveResize", prevMacLiveResize)
 			if (prevStartup != null) GraphicsSettings.applyAtStartup(prevStartup)
 			GraphicsSettings.update(prevCurrent)
 		}

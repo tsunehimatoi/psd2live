@@ -16,7 +16,6 @@ import org.lwjgl.opengl.GL
 import org.lwjgl.opengl.GL11
 import java.awt.Container
 import java.awt.Window
-import java.lang.reflect.Field
 import java.lang.ref.WeakReference
 import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -27,9 +26,9 @@ internal fun supportsGpuCanvasCapabilities(openGl33: Boolean): Boolean = openGl3
 
 /**
  * The application's unified multi-platform GPU renderer lives in Skia's own window device & queue:
- * - Windows (`amd64` & `arm64`): Direct3D 12 (`Direct3DRedrawer` + `p2l_gpu` D3D12), or OpenGL 3.3 (`WindowsOpenGLRedrawer`) on `amd64`.
- * - macOS (`arm64` & `x86_64`): Metal (`MetalRedrawer` + `p2l_gpu` Metal).
- * - Linux (`x86_64` & `aarch64`): OpenGL 3.3 (`LinuxOpenGLRedrawer`).
+ * - Windows (`amd64` & `arm64`): Direct3D 12 (`Direct3DRenderer` + `p2l_gpu` D3D12), or OpenGL 3.3 (`WindowsOpenGLRenderer`) on `amd64`.
+ * - macOS (`arm64` & `x86_64`): Metal (`MetalRenderer` + `p2l_gpu` Metal).
+ * - Linux (`x86_64` & `aarch64`): OpenGL 3.3 (`LinuxOpenGLRenderer`).
  *
  * Every canvas (editing, preview, texture atlas) draws on the thread that renders the window into textures Skia
  * samples in the same frame ([GpuTarget]), with no second GPU device, no cross-API bridge, and no CPU pixel readback.
@@ -107,8 +106,8 @@ object SkiaGpu {
 				while (true) { val next = primaryWaiters.poll() ?: break; next(gpu) }
 				return
 			}
-			// Fail fast only when Skiko has initialized an unsupported redrawer (e.g. SoftwareRedrawer).
-			if (remaining == 0 || hasUnsupportedRedrawer(window)) {
+			// Fail fast only when Skiko has initialized an unsupported renderer (e.g. SoftwareRenderer).
+			if (remaining == 0 || hasUnsupportedRenderer(window)) {
 				_status.value = Status.Unavailable(failure(window))
 				return
 			}
@@ -330,16 +329,16 @@ object SkiaGpu {
 		return false
 	}
 
-	private fun hasUnsupportedRedrawer(window: Window): Boolean {
+	private fun hasUnsupportedRenderer(window: Window): Boolean {
 		val layer = findLayer(window) ?: return false
-		val redrawer = SkikoInternals.redrawerOf(layer) ?: return false
-		return redrawer.javaClass.simpleName !in WindowBackend.SUPPORTED_REDRAWER_NAMES
+		val renderer = SkikoInternals.rendererOf(layer) ?: return false
+		return renderer.javaClass.simpleName !in WindowBackend.SUPPORTED_RENDERER_NAMES
 	}
 
 	private fun failure(window: Window): String = runCatching {
 		val layer = findLayer(window) ?: return "The window has no Skia layer"
-		val redrawer = SkikoInternals.redrawerOf(layer) ?: return "The window has no redrawer yet"
-		"The window draws with ${redrawer.javaClass.simpleName}"
+		val renderer = SkikoInternals.rendererOf(layer) ?: return "The window has no renderer yet"
+		"The window draws with ${renderer.javaClass.simpleName}"
 	}.getOrElse { it.message ?: it.javaClass.simpleName }
 
 	// --- reflection on Skiko (centralized in SkikoInternals) ---
@@ -348,11 +347,9 @@ object SkiaGpu {
 		val layer = findLayer(window) ?: return null
 		observeWindow(window)
 		observeRenderer(window, layer)
-		val redrawer = SkikoInternals.redrawerOf(layer) ?: return null
-		val handler = SkikoInternals.contextHandlerOf(redrawer) ?: return null
-		val backend = WindowBackend.of(layer, redrawer, handler) ?: return null
-		val field = SkikoInternals.contextHandlerContextField ?: return null
-		return WindowGpu(layer, redrawer, backend, handler, field)
+		val renderer = SkikoInternals.rendererOf(layer) ?: return null
+		val backend = WindowBackend.of(layer, renderer) ?: return null
+		return WindowGpu(layer, renderer, backend)
 	}
 
 	private fun observeWindow(window: Window) {
@@ -422,9 +419,9 @@ object SkiaGpu {
 		return null
 	}
 
-	/** Whether the redrawer [layer] uses is still [redrawer]: Skiko replaces it when it falls back to another API. */
-	internal fun sameRedrawer(layer: SkiaLayer, redrawer: Any): Boolean =
-		runCatching { SkikoInternals.redrawerOf(layer) === redrawer }.getOrDefault(false)
+	/** Whether the renderer [layer] uses is still [renderer]: Skiko replaces it when it falls back to another API. */
+	internal fun sameRenderer(layer: SkiaLayer, renderer: Any): Boolean =
+		runCatching { SkikoInternals.rendererOf(layer) === renderer }.getOrDefault(false)
 }
 
 /**
@@ -449,19 +446,15 @@ interface ExternalWindowHost {
  */
 class WindowGpu internal constructor(
 	private val layer: SkiaLayer?,
-	private val redrawer: Any?,
+	private val renderer: Any?,
 	private val backend: WindowBackend,
-	private val handler: Any?,
-	private val contextField: Field?,
 	private val externalHost: ExternalWindowHost? = null,
 ) {
 	internal constructor(
 		layer: SkiaLayer,
-		redrawer: Any,
+		renderer: Any,
 		binding: GlBinding,
-		handler: Any,
-		contextField: Field,
-	) : this(layer, redrawer, binding as WindowBackend, handler, contextField, null)
+	) : this(layer, renderer, binding as WindowBackend, null)
 
 	companion object {
 		/** Creates a [WindowGpu] attached directly to a native GLFW OpenGL window context. */
@@ -471,10 +464,8 @@ class WindowGpu internal constructor(
 			host: ExternalWindowHost,
 		): WindowGpu = WindowGpu(
 			layer = null,
-			redrawer = null,
+			renderer = null,
 			backend = GlBinding.Glfw(windowHandle, ownerThread),
-			handler = null,
-			contextField = null,
 			externalHost = host,
 		)
 	}
@@ -482,7 +473,7 @@ class WindowGpu internal constructor(
 	/** Which native graphics API drives this window. */
 	internal val api: WindowBackend.GpuApi get() = backend.api
 
-	/** True when this window renders via OpenGL (`WindowsOpenGLRedrawer` or `LinuxOpenGLRedrawer`). */
+	/** True when this window renders via OpenGL (`WindowsOpenGLRenderer` or `LinuxOpenGLRenderer`). */
 	val isOpenGl: Boolean get() = backend is GlBinding
 
 	/** The `HGLRC` or `GLXContext` Skia draws with on OpenGL windows; 0 on Metal / Direct3D 12. */
@@ -496,13 +487,14 @@ class WindowGpu internal constructor(
 	internal var desktopOverlay: DesktopHostNative.OverlayRenderer? = null
 		private set
 
-	private val presentation: WindowFramePresentation? = if (layer != null && handler != null) {
+	private val presentation: WindowFramePresentation? = if (layer != null && renderer != null) {
 		WindowFramePresentation(
 			layer,
-			handler,
+			renderer,
+			backend.drawLock,
 			::directContext,
-			// On D3D12 and Metal, Skiko runs ContextHandler.drawContent on DispatcherToBlockOn (not EDT)
-			// while holding drawLock; only OpenGL requires a thread-bound GL context check here.
+			// On D3D12 and Metal, Skiko runs renderFrame on DispatcherToBlockOn (not EDT) while holding
+			// drawLock; only OpenGL requires a thread-bound GL context check here.
 			{ valid() && (!isOpenGl || isCurrentContext()) },
 			{ frame -> frame.presentation?.let { resources.frame(it.viewId) === frame } == true },
 			{ compositor?.presentationOffset() },
@@ -567,12 +559,15 @@ class WindowGpu internal constructor(
 		WindowBackend.GpuApi.OPENGL -> "OpenGL"
 	}
 		private set
+	/** Whether Skiko's Windows D3D12 swapchain was upgraded to `DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING`. */
+	@Volatile internal var d3d12TearingEnabled: Boolean = false
+		private set
 	/** Whether Skia's OpenGL context is a core profile, where renderers written for compatibility GL (Cubism's) cannot draw. */
 	@Volatile var coreProfile: Boolean = false
 		private set
 
 	internal fun valid(): Boolean = !disposed && (
-		externalHost?.isOpen() ?: (layer != null && redrawer != null && SkiaGpu.sameRedrawer(layer, redrawer))
+		externalHost?.isOpen() ?: (layer != null && renderer != null && SkiaGpu.sameRenderer(layer, renderer))
 	)
 
 	internal fun rendererLost() {
@@ -613,10 +608,10 @@ class WindowGpu internal constructor(
 	internal fun releaseGpuManaged(resource: AutoCloseable?) {
 		if (resource == null) return
 		withBackendLock {
-			val redrawerAlive = !disposed && (externalHost?.isOpen() ?: (redrawer != null && !SkikoInternals.isRedrawerDisposed(redrawer)))
-			val liveContext = if (redrawerAlive) directContext()?.takeIf { !it.isClosed } else null
+			val rendererAlive = !disposed && (externalHost?.isOpen() ?: (renderer != null && !SkikoInternals.isRendererDisposed(renderer)))
+			val liveContext = if (rendererAlive) directContext()?.takeIf { !it.isClosed } else null
 			val onUi = UiThreadDispatch.isUiThread()
-			val canRelease = redrawerAlive && liveContext != null &&
+			val canRelease = rendererAlive && liveContext != null &&
 				(isCurrent() || (onUi && isDisplayable && makeCurrent()))
 			if (canRelease) {
 				runCatching { resource.close() }
@@ -638,10 +633,10 @@ class WindowGpu internal constructor(
 		resumeFrameWaiters(System.nanoTime())
 		presentation?.uninstall()
 		withBackendLock {
-			val redrawerAlive = externalHost?.isOpen() ?: (redrawer != null && !SkikoInternals.isRedrawerDisposed(redrawer))
-			val liveContext = if (redrawerAlive) directContext()?.takeIf { !it.isClosed } else null
+			val rendererAlive = externalHost?.isOpen() ?: (renderer != null && !SkikoInternals.isRendererDisposed(renderer))
+			val liveContext = if (rendererAlive) directContext()?.takeIf { !it.isClosed } else null
 			val onUi = UiThreadDispatch.isUiThread()
-			val canReleaseGpu = redrawerAlive && liveContext != null &&
+			val canReleaseGpu = rendererAlive && liveContext != null &&
 				(isCurrent() || (onUi && isDisplayable && makeCurrent()))
 			if (canReleaseGpu) {
 				if (isOpenGl) capabilities?.let { runBestEffort("WindowGpu.setGlCapabilities") { GL.setCapabilities(it) } }
@@ -746,7 +741,7 @@ class WindowGpu internal constructor(
 
 	/** The `DirectContext` that draws the window; null before its first frame. */
 	internal fun directContext(): DirectContext? =
-		externalHost?.directContext() ?: runCatching { contextField?.get(handler) as? DirectContext }.getOrNull()
+		externalHost?.directContext() ?: renderer?.let(SkikoInternals::directContextOf)
 
 	internal fun isCurrentContext(): Boolean = isCurrent()
 	internal val pixelGeometry: org.jetbrains.skia.PixelGeometry?
@@ -790,8 +785,8 @@ class WindowGpu internal constructor(
 						failCapabilities("PSD2Live desktop-host native library unavailable")
 						return false
 					}
-					val obj = b.metalDeviceObj()
-					val (mtlDev, mtlQueue) = host.probeSkikoMetal(obj)
+					val (mtlDev, mtlQueue) = b.metalDeviceAndQueue()
+						?: host.probeSkikoMetal(b.metalDeviceObj())
 						?: run {
 							failCapabilities("Skiko Metal device probe failed")
 							return false
@@ -816,7 +811,8 @@ class WindowGpu internal constructor(
 					}
 					val dxPtr = b.directXDevicePtr()
 					val hwnd = b.expectedHwnd()
-					val (d3dDev, d3dQueue) = host.probeSkikoD3d12(dxPtr, hwnd)
+					val (d3dDev, d3dQueue) = b.direct3DDeviceAndQueue()
+						?: host.probeSkikoD3d12(dxPtr, hwnd)
 						?: run {
 							failCapabilities("Skiko Direct3D 12 device probe failed")
 							return false
@@ -830,10 +826,10 @@ class WindowGpu internal constructor(
 							if (ctx != null) {
 								ctx.flush()
 								ctx.submit(true)
-								if (handler != null && SkikoInternals.disposeContextHandlerCanvas(handler)) {
+								if (renderer != null && SkikoInternals.disposeDirect3DSurfaces(renderer)) {
 									ctx.flush()
 									ctx.submit(true)
-									host.enableSkikoD3d12Tearing(dxPtr, hwnd)
+									d3d12TearingEnabled = host.enableSkikoD3d12Tearing(dxPtr, hwnd)
 								}
 							}
 						}
@@ -1384,7 +1380,13 @@ class WindowGpu internal constructor(
 			ext.requestRedraw()
 			return
 		}
-		runBestEffort("WindowGpu.requestRedraw") { layer?.needRender() }
+		if (UiThreadDispatch.isUiThread()) {
+			runBestEffort("WindowGpu.requestRedraw") { layer?.needRender() }
+		} else {
+			UiThreadDispatch.post {
+				if (valid()) runBestEffort("WindowGpu.requestRedraw") { layer?.needRender() }
+			}
+		}
 	}
 
 	private val pacing: AdaptiveVsync? = layer?.let { AdaptiveVsync(it) }

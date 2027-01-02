@@ -29,19 +29,18 @@ class SkikoInternalsContractTest {
 		assertTrue(missing.isEmpty(), "Skiko/Compose internal contracts broken: $missing")
 	}
 
-	private open class FakeAwtRedrawer(private val disposedFlag: Boolean) {
+	private open class FakeAwtRenderer(private val disposedFlag: Boolean) {
 		@Suppress("unused")
 		fun isDisposed(): Boolean = disposedFlag
 	}
 
 	@Test fun deadContextTearDownSkipsGpuCloseAndRetainsWrappersSafely() {
-		assertTrue(SkikoInternals.redrawerIsDisposedMethod != null || SkikoInternals.redrawerIsDisposedField != null)
-		assertFalse(SkikoInternals.isRedrawerDisposed(FakeAwtRedrawer(true))) // not an AWTRedrawer subclass
+		assertTrue(SkikoInternals.awtRendererIsDisposedMethod != null || SkikoInternals.awtRendererIsDisposedField != null)
+		assertFalse(SkikoInternals.isRendererDisposed(FakeAwtRenderer(true))) // not an AwtRenderer subclass
 
-		val contextField = assertNotNull(SkikoInternals.contextHandlerContextField)
 		val layer = SkiaLayer()
-		val redrawer = Any()
-		val gpu = WindowGpu(layer, redrawer, GlBinding.Glfw(1L, Thread("test-gl-owner")), Any(), contextField)
+		val renderer = Any()
+		val gpu = WindowGpu(layer, renderer, GlBinding.Glfw(1L, Thread("test-gl-owner")))
 
 		val deadCompositor = WindowCompositor(gpu, org.jetbrains.skiko.SkikoRenderDelegate { _, _, _, _ -> })
 		// Force a GPU-like software stand-in is not needed to verify compositor close(false) idempotency and dead-context safety.
@@ -65,11 +64,10 @@ class SkikoInternalsContractTest {
 	}
 
 	@Test fun windowGpuDisposeReleasesRegisteredPicturesAndLayerPictureSafelyWithoutLiveContext() {
-		val contextField = assertNotNull(SkikoInternals.contextHandlerContextField)
 		val pictureField = assertNotNull(SkikoInternals.skiaLayerPictureField)
 		val layer = SkiaLayer()
-		val redrawer = Any()
-		val gpu = WindowGpu(layer, redrawer, GlBinding.Glfw(1L, Thread("test-gl-owner")), Any(), contextField)
+		val renderer = Any()
+		val gpu = WindowGpu(layer, renderer, GlBinding.Glfw(1L, Thread("test-gl-owner")))
 
 		// Install a real Skia Picture into SkiaLayer.picture to simulate Skiko's last recorded frame.
 		val layerPicture = org.jetbrains.skia.PictureRecorder().use { rec ->
@@ -134,10 +132,9 @@ class SkikoInternalsContractTest {
 	}
 
 	@Test fun compositedDrawDisposeBeforeWindowGpuDisposeRetainsPictureWhenContextIsDead() {
-		val contextField = assertNotNull(SkikoInternals.contextHandlerContextField)
 		val layer = SkiaLayer()
-		val redrawer = Any()
-		val gpu = WindowGpu(layer, redrawer, GlBinding.Glfw(1L, Thread("test-gl-owner")), Any(), contextField)
+		val renderer = Any()
+		val gpu = WindowGpu(layer, renderer, GlBinding.Glfw(1L, Thread("test-gl-owner")))
 
 		val recorded = org.jetbrains.skia.PictureRecorder().use { rec ->
 			rec.beginRecording(org.jetbrains.skia.Rect.makeWH(24f, 24f))
@@ -222,6 +219,8 @@ class SkikoInternalsContractTest {
 		val previousOptions = GraphicsSettings.current
 		val previousProp = System.getProperty("skiko.vsync.enabled")
 		val previousRenderApi = System.getProperty("skiko.renderApi")
+		val previousWinLiveResize = System.getProperty("skiko.rendering.windows.direct3DSynchronousLiveResize")
+		val previousMacLiveResize = System.getProperty("skiko.rendering.macos.metalSynchronousLiveResize")
 		try {
 			System.clearProperty("skiko.vsync.enabled")
 			GraphicsSettings.applyAtStartup(GraphicsOptions(vsync = VsyncMode.ADAPTIVE))
@@ -262,16 +261,19 @@ class SkikoInternalsContractTest {
 			else System.clearProperty("skiko.vsync.enabled")
 			if (previousRenderApi != null) System.setProperty("skiko.renderApi", previousRenderApi)
 			else System.clearProperty("skiko.renderApi")
+			if (previousWinLiveResize != null) System.setProperty("skiko.rendering.windows.direct3DSynchronousLiveResize", previousWinLiveResize)
+			else System.clearProperty("skiko.rendering.windows.direct3DSynchronousLiveResize")
+			if (previousMacLiveResize != null) System.setProperty("skiko.rendering.macos.metalSynchronousLiveResize", previousMacLiveResize)
+			else System.clearProperty("skiko.rendering.macos.metalSynchronousLiveResize")
 			GraphicsSettings.update(previousOptions)
 		}
 	}
 
 	@Test fun renderPreviewBridgePreservesIdentityAndDoesNotPinCollectedWindows() {
-		val contextField = assertNotNull(SkikoInternals.contextHandlerContextField)
 		fun makeWindowGpu(): WindowGpu {
 			val layer = SkiaLayer()
-			val redrawer = Any()
-			return WindowGpu(layer, redrawer, GlBinding.Glfw(1L, Thread("test-gl-owner")), Any(), contextField)
+			val renderer = Any()
+			return WindowGpu(layer, renderer, GlBinding.Glfw(1L, Thread("test-gl-owner")))
 		}
 
 		var gpu: WindowGpu? = makeWindowGpu()
@@ -304,10 +306,9 @@ class SkikoInternalsContractTest {
 	}
 
 	@Test fun awaitFrameSuspendsInsteadOfSpinningAfterDisposeOnImmediateDispatcher() = runBlocking {
-		val contextField = assertNotNull(SkikoInternals.contextHandlerContextField)
 		val layer = SkiaLayer()
-		val redrawer = Any()
-		val gpu = WindowGpu(layer, redrawer, GlBinding.Glfw(1L, Thread("test-gl-owner")), Any(), contextField)
+		val renderer = Any()
+		val gpu = WindowGpu(layer, renderer, GlBinding.Glfw(1L, Thread("test-gl-owner")))
 		gpu.dispose()
 
 		val iterations = AtomicInteger(0)
@@ -374,11 +375,10 @@ class SkikoInternalsContractTest {
 	}
 
 	@Test fun metalAndDirect3D12WindowBackendsDoNotTouchOpenGlOnLifecycleAndDispose() {
-		val contextField = assertNotNull(SkikoInternals.contextHandlerContextField)
 		val layer = SkiaLayer()
-		val redrawer = Any()
+		val renderer = Any()
 
-		val metalGpu = WindowGpu(layer, redrawer, WindowBackend.MetalBackend(layer, redrawer, Any()), Any(), contextField)
+		val metalGpu = WindowGpu(layer, renderer, WindowBackend.MetalBackend(layer, renderer))
 		assertEquals(WindowBackend.GpuApi.METAL, metalGpu.api)
 		assertFalse(metalGpu.isOpenGl)
 		assertFalse(metalGpu.resources.compatibilityOpenGl)
@@ -386,7 +386,7 @@ class SkikoInternalsContractTest {
 		assertEquals(0L, metalGpu.glContext)
 		metalGpu.dispose()
 
-		val d3dGpu = WindowGpu(layer, redrawer, WindowBackend.Direct3D12Backend(layer, redrawer), Any(), contextField)
+		val d3dGpu = WindowGpu(layer, renderer, WindowBackend.Direct3D12Backend(layer, renderer))
 		assertEquals(WindowBackend.GpuApi.DIRECT3D12, d3dGpu.api)
 		assertFalse(d3dGpu.isOpenGl)
 		assertFalse(d3dGpu.resources.compatibilityOpenGl)
@@ -405,33 +405,124 @@ class SkikoInternalsContractTest {
 		}
 	}
 
-	@Test fun disposeContextHandlerCanvasClearsSurfaceSlotsPreventingDoubleCloseOnInitCanvas() {
-		val d3dHandlerCls = assertNotNull(SkikoInternals.direct3DContextHandlerClass)
-		val ctor = d3dHandlerCls.getDeclaredConstructor(SkiaLayer::class.java).apply { isAccessible = true }
-		val handler = ctor.newInstance(SkiaLayer())
-		val surfacesField = assertNotNull(SkikoInternals.findField(d3dHandlerCls, "surfaces"))
-		val surfaceField = assertNotNull(SkikoInternals.contextHandlerSurfaceField)
-		val canvasField = assertNotNull(SkikoInternals.contextHandlerClass?.let { SkikoInternals.findField(it, "canvas") })
-		val disposeMethod = assertNotNull(SkikoInternals.findDeclaredMethod(d3dHandlerCls, "disposeCanvas"))
+	private class FakeDirect3DRenderer(
+		@Suppress("unused") val surfaces: Array<org.jetbrains.skia.Surface?>,
+		@Suppress("unused") val renderTargets: Array<AutoCloseable?>,
+		@Suppress("unused") var surface: org.jetbrains.skia.Surface?,
+		@Suppress("unused") var canvas: org.jetbrains.skia.Canvas?,
+	)
 
-		@Suppress("UNCHECKED_CAST")
-		val surfaces = surfacesField.get(handler) as Array<Any?>
+	@Test fun disposeDirect3DSurfacesClearsSurfaceAndRenderTargetSlotsWithoutDoubleClose() {
+		assertNotNull(SkikoInternals.direct3DRendererSurfacesField)
+		assertNotNull(SkikoInternals.direct3DRendererRenderTargetsField)
+		assertNotNull(SkikoInternals.direct3DRendererSurfaceField)
+		assertNotNull(SkikoInternals.direct3DRendererCanvasField)
+		assertNotNull(SkikoInternals.direct3DRendererDisposeSurfacesMethod)
+
 		val s0 = org.jetbrains.skia.Surface.makeRasterN32Premul(16, 16)
 		val s1 = org.jetbrains.skia.Surface.makeRasterN32Premul(16, 16)
-		surfaces[0] = s0
-		surfaces[1] = s1
-		surfaceField.set(handler, s0)
-		canvasField.set(handler, s0.canvas)
+		var rt0Closed = 0
+		var rt1Closed = 0
+		val rt0 = AutoCloseable { rt0Closed++ }
+		val rt1 = AutoCloseable { rt1Closed++ }
+		val fake = FakeDirect3DRenderer(
+			surfaces = arrayOf(s0, s1),
+			renderTargets = arrayOf(rt0, rt1),
+			surface = s0,
+			canvas = s0.canvas,
+		)
 
-		assertTrue(SkikoInternals.disposeContextHandlerCanvas(handler))
+		assertTrue(SkikoInternals.disposeDirect3DSurfaces(fake))
 		assertTrue(s0.isClosed)
 		assertTrue(s1.isClosed)
-		assertEquals(null, surfaces[0])
-		assertEquals(null, surfaces[1])
-		assertEquals(null, surfaceField.get(handler))
-		assertEquals(null, canvasField.get(handler))
+		assertEquals(1, rt0Closed)
+		assertEquals(1, rt1Closed)
+		assertNull(fake.surfaces[0])
+		assertNull(fake.surfaces[1])
+		assertNull(fake.renderTargets[0])
+		assertNull(fake.renderTargets[1])
+		assertNull(fake.surface)
+		assertNull(fake.canvas)
 
-		// Subsequent Skiko `Direct3DContextHandler.initCanvas` -> `disposeCanvas()` must NOT double-close!
-		disposeMethod.invoke(handler)
+		// Repeating disposal after slots are nulled must be an idempotent no-op (no double-close).
+		assertTrue(SkikoInternals.disposeDirect3DSurfaces(fake))
+		assertEquals(1, rt0Closed)
+		assertEquals(1, rt1Closed)
 	}
+
+	@Test fun windowGpuRequestRedrawOffEdtMarshalsOntoEdtWithoutThrowing() {
+		val layer = SkiaLayer()
+		val renderer = attachTestSkikoRenderer(layer)
+		val gpu = WindowGpu(layer, renderer, GlBinding.Glfw(1L, Thread("test-gl-owner")))
+		val prevErr = System.err
+		val captured = java.io.ByteArrayOutputStream()
+		System.setErr(java.io.PrintStream(captured, true, Charsets.UTF_8))
+		try {
+			val done = java.util.concurrent.CountDownLatch(1)
+			var thrown: Throwable? = null
+			val worker = Thread({
+				try {
+					gpu.requestRedraw()
+				} catch (t: Throwable) {
+					thrown = t
+				} finally {
+					done.countDown()
+				}
+			}, "off-edt-redraw-test")
+			worker.start()
+			assertTrue(done.await(5, java.util.concurrent.TimeUnit.SECONDS))
+			assertNull(thrown)
+			// Flush queued EDT runnables so any dispatched needRender() executes before checking stderr.
+			javax.swing.SwingUtilities.invokeAndWait { }
+			val errText = captured.toString(Charsets.UTF_8)
+			assertFalse(
+				errText.contains("Method should be called from AWT event dispatch thread"),
+				"WindowGpu.requestRedraw must marshal off-EDT calls onto EDT instead of failing: $errText",
+			)
+		} finally {
+			System.setErr(prevErr)
+			gpu.dispose()
+		}
+	}
+}
+
+/**
+ * Installs a lightweight Skiko `SoftwareRenderer` + `FrameProducer` + `FrameDriver` into [layer]'s
+ * `frameDriverManager` so tests exercise the real `SkiaLayer -> FrameDriver -> FrameProducer -> AwtRenderer`
+ * lookup path without initializing a native GPU device.
+ */
+@OptIn(org.jetbrains.skiko.ExperimentalSkikoApi::class)
+internal fun attachTestSkikoRenderer(layer: SkiaLayer): Any {
+	val rendererCls = Class.forName("org.jetbrains.skiko.renderer.SoftwareRenderer")
+	val rendererCtor = rendererCls.getDeclaredConstructor(
+		SkiaLayer::class.java,
+		org.jetbrains.skiko.SkiaLayerAnalytics::class.java,
+		org.jetbrains.skiko.SkiaLayerProperties::class.java,
+	).apply { isAccessible = true }
+	val renderer = rendererCtor.newInstance(layer, org.jetbrains.skiko.SkiaLayerAnalytics.Empty, layer.properties)
+
+	val producerCls = Class.forName("org.jetbrains.skiko.renderer.FrameProducer")
+	val awtRendererCls = Class.forName("org.jetbrains.skiko.renderer.AwtRenderer")
+	val producer = producerCls.getDeclaredConstructor(SkiaLayer::class.java, awtRendererCls)
+		.apply { isAccessible = true }
+		.newInstance(layer, renderer)
+
+	val schedulerCls = Class.forName("org.jetbrains.skiko.renderer.SingleFrameScheduler")
+	val scheduler = schedulerCls.getDeclaredConstructor(producerCls)
+		.apply { isAccessible = true }
+		.newInstance(producer)
+
+	val driverCls = Class.forName("org.jetbrains.skiko.renderer.FrameDriver")
+	val schedulerItf = Class.forName("org.jetbrains.skiko.renderer.FrameScheduler")
+	val driver = driverCls.getDeclaredConstructor(SkiaLayer::class.java, producerCls, schedulerItf)
+		.apply { isAccessible = true }
+		.newInstance(layer, producer, scheduler)
+
+	val managerField = SkikoInternals.skiaLayerFrameDriverManagerField
+		?: error("SkiaLayer.frameDriverManager field missing")
+	val manager = managerField.get(layer) ?: error("SkiaLayer.frameDriverManager is null")
+	val currentField = SkikoInternals.findField(manager.javaClass, "current")
+		?: error("RenderApiFallbackManager.current field missing")
+	currentField.set(manager, driver)
+	return renderer
 }

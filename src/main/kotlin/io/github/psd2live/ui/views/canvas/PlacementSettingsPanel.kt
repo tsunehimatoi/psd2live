@@ -12,6 +12,11 @@ import kotlinx.coroutines.flow.first
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.OutputTransformation
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import io.github.psd2live.ui.components.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -452,8 +457,31 @@ internal fun MiniStepper(
 ) {
     val colors = LocalToolColors.current
     val typography = LocalToolTypography.current
-    var textValue by remember(value) { mutableStateOf(value.toString()) }
+    val textFieldState = remember { TextFieldState(initialText = value.toString()) }
+    var syncedText by remember { mutableStateOf(value.toString()) }
     var isFocused by remember { mutableStateOf(false) }
+    val currentOnValueChange by rememberUpdatedState(onValueChange)
+    val currentMin by rememberUpdatedState(min)
+    val currentMax by rememberUpdatedState(max)
+
+    LaunchedEffect(value, isFocused) {
+        val target = value.toString()
+        val currentText = textFieldState.text.toString()
+        val matchesValue = isFocused && currentText.toIntOrNull()?.coerceIn(currentMin, currentMax) == value
+        if (!matchesValue && currentText != target) {
+            syncedText = target
+            textFieldState.setTextAndPlaceCursorAtEnd(target)
+        }
+    }
+    LaunchedEffect(textFieldState) {
+        snapshotFlow { textFieldState.text.toString() }.collect { input ->
+            if (input == syncedText) return@collect
+            syncedText = input
+            input.toIntOrNull()?.let { num ->
+                currentOnValueChange(num.coerceIn(currentMin, currentMax))
+            }
+        }
+    }
 
     Row(
         modifier = modifier
@@ -501,20 +529,23 @@ internal fun MiniStepper(
             contentAlignment = Alignment.Center,
         ) {
             BasicTextField(
-                value = if (isFocused) textValue else if (unit.isNotEmpty()) "$value$unit" else value.toString(),
-                onValueChange = { input ->
-                    val filtered = input.filter { it.isDigit() }.take(4)
-                    textValue = filtered
-                    filtered.toIntOrNull()?.let { num ->
-                        onValueChange(num.coerceIn(min, max))
-                    }
+                state = textFieldState,
+                inputTransformation = InputTransformation {
+                    val raw = asCharSequence().toString()
+                    val filtered = raw.filter { it.isDigit() }.take(4)
+                    if (filtered != raw) replace(0, length, filtered)
                 },
+                outputTransformation = if (!isFocused && unit.isNotEmpty()) OutputTransformation { append(unit) } else null,
                 modifier = Modifier
                     .fillMaxWidth()
                     .onFocusChanged { focusState ->
                         isFocused = focusState.isFocused
                         if (!focusState.isFocused) {
-                            textValue = value.toString()
+                            val target = value.toString()
+                            if (textFieldState.text.toString() != target) {
+                                syncedText = target
+                                textFieldState.setTextAndPlaceCursorAtEnd(target)
+                            }
                         }
                     },
                 textStyle = typography.mono.copy(
@@ -524,7 +555,7 @@ internal fun MiniStepper(
                     textAlign = TextAlign.Center,
                 ),
                 cursorBrush = SolidColor(colors.accent),
-                singleLine = true,
+                lineLimits = TextFieldLineLimits.SingleLine,
             )
         }
 

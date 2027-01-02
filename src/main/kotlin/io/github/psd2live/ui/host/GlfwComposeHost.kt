@@ -392,6 +392,7 @@ object GlfwComposeHost {
 		onFileDrop: ((List<File>) -> Unit)? = null,
 		content: @Composable () -> Unit,
 	): Session {
+		androidx.compose.ui.platform.registerSkikoComposeImplementation()
 		GLFWErrorCallback.createPrint(System.err).set()
 		check(GLFW.glfwInit()) { "Failed to initialize GLFW" }
 		val (glProfile, forwardCompat) = resolveOpenGlProfileHint()

@@ -19,6 +19,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -28,6 +31,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -213,21 +217,49 @@ fun CompactNumberSpinner(
 	val useLiveHole = liveValue != null && windowGpu != null && windowGpu.composited.value
 	val formatted = if (decimals == 0) value.toLong().toString() else "%.${decimals}f".format(value)
 
-	var textState by remember(value) { mutableStateOf(formatted) }
+	val textFieldState = remember { TextFieldState(initialText = formatted) }
+	var syncedText by remember { mutableStateOf(formatted) }
 	var editing by remember { mutableStateOf(false) }
 	var textFieldActive by remember { mutableStateOf(false) }
+	val currentOnValueChange by rememberUpdatedState(onValueChange)
+	val currentOnEditStart by rememberUpdatedState(onEditStart)
+	val currentOnEditEnd by rememberUpdatedState(onEditEnd)
+	val currentMin by rememberUpdatedState(min)
+	val currentMax by rememberUpdatedState(max)
+
+	LaunchedEffect(formatted) {
+		val currentText = textFieldState.text.toString()
+		val sameNumeric = editing && currentText.toDoubleOrNull()?.let { it.coerceIn(currentMin, currentMax) == value } == true
+		if (!sameNumeric && currentText != formatted) {
+			syncedText = formatted
+			textFieldState.setTextAndPlaceCursorAtEnd(formatted)
+		}
+	}
+	LaunchedEffect(textFieldState) {
+		snapshotFlow { textFieldState.text.toString() }.collect { input ->
+			if (input == syncedText) return@collect
+			syncedText = input
+			if (!editing) {
+				editing = true
+				currentOnEditStart()
+			}
+			input.toDoubleOrNull()?.let { num ->
+				currentOnValueChange(num.coerceIn(currentMin, currentMax))
+			}
+		}
+	}
 	// The session has to end even when the user never leaves the field, because ending it is what writes
 	// the history node. A pause this long is the end of the edit as far as history is concerned; typing
 	// restarts it, so a pause mid-number can split one edit into two nodes. That is the deliberate trade:
 	// the alternative is leaving an abandoned session open forever.
-	LaunchedEffect(textState, editing) {
+	LaunchedEffect(syncedText, editing) {
 		if (!editing) return@LaunchedEffect
 		delay(EDIT_SETTLE_MILLIS)
 		editing = false
-		onEditEnd()
+		currentOnEditEnd()
 	}
 	// Leaving the composition mid-edit — switching tabs, closing a panel — ends the session too.
-	DisposableEffect(Unit) { onDispose { if (editing) onEditEnd() } }
+	DisposableEffect(Unit) { onDispose { if (editing) currentOnEditEnd() } }
 
 	Row(
 		modifier = modifier
@@ -298,22 +330,17 @@ fun CompactNumberSpinner(
 				}
 			}
 			BasicTextField(
-				value = textState,
-				onValueChange = { input ->
-					if (input == textState) return@BasicTextField
-					if (!editing) { editing = true; onEditStart() }
-					textState = input
-					input.toDoubleOrNull()?.let { num ->
-						onValueChange(num.coerceIn(min, max))
-					}
-				},
+				state = textFieldState,
 				modifier = Modifier
 					.weight(1f)
 					.padding(horizontal = 4.dp)
 					.then(if (useLiveHole) Modifier.focusRequester(focusRequester) else Modifier)
 					.onFocusChanged { focus ->
 						if (!focus.isFocused) {
-							if (editing) { editing = false; onEditEnd() }
+							if (editing) {
+								editing = false
+								currentOnEditEnd()
+							}
 							if (useLiveHole) textFieldActive = false
 						}
 					},
@@ -323,7 +350,7 @@ fun CompactNumberSpinner(
 					textAlign = TextAlign.Right,
 				),
 				cursorBrush = SolidColor(colors.accent),
-				singleLine = true,
+				lineLimits = TextFieldLineLimits.SingleLine,
 				enabled = enabled,
 			)
 		}

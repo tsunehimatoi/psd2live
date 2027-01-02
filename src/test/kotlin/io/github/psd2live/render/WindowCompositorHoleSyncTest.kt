@@ -22,10 +22,9 @@ import kotlin.test.assertTrue
 
 class WindowCompositorHoleSyncTest {
 	private fun newCompositor(): WindowCompositor {
-		val contextField = assertNotNull(SkikoInternals.contextHandlerContextField)
 		val layer = SkiaLayer()
-		val redrawer = Any()
-		val gpu = WindowGpu(layer, redrawer, GlBinding.Glfw(1L, Thread("test-gl-owner")), Any(), contextField)
+		val renderer = Any()
+		val gpu = WindowGpu(layer, renderer, GlBinding.Glfw(1L, Thread("test-gl-owner")))
 		return WindowCompositor(gpu, SkikoRenderDelegate { _, _, _, _ -> })
 	}
 
@@ -219,34 +218,22 @@ class WindowCompositorHoleSyncTest {
 
 	@Test
 	fun replacingWindowGpuPreservesCarriedCompositedViews() {
-		val contextField = assertNotNull(SkikoInternals.contextHandlerContextField)
 		val layer = SkiaLayer()
 		val r1 = Any()
 		val r2 = Any()
-		val gpu1 = WindowGpu(layer, r1, GlBinding.Glfw(1L, Thread("test-gl-owner-1")), Any(), contextField)
+		val gpu1 = WindowGpu(layer, r1, GlBinding.Glfw(1L, Thread("test-gl-owner-1")))
 		val view = CompositedView(16f, 24f, 200f, 120f) { _, _ -> }
 		gpu1.showView("preview:main", view)
 
-		val gpu2 = WindowGpu(layer, r2, GlBinding.Glfw(2L, Thread("test-gl-owner-2")), Any(), contextField)
+		val gpu2 = WindowGpu(layer, r2, GlBinding.Glfw(2L, Thread("test-gl-owner-2")))
 		gpu2.importCompositedViews(gpu1.exportCompositedViews().ifEmpty { mapOf("preview:main" to view) })
 		val comp2 = WindowCompositor(gpu2, SkikoRenderDelegate { _, _, _, _ -> })
 		for ((id, v) in mapOf("preview:main" to view)) comp2.show(id, v)
 		assertSame(view, comp2.viewForTest("preview:main"))
 	}
 
-	private fun activateTestCompositing(layer: SkiaLayer, gpu: WindowGpu, compositor: WindowCompositor, redrawer: Any) {
-		val managerField = layer.javaClass.declaredFields.firstOrNull { it.type.simpleName.contains("RedrawerManager") }
-		if (managerField != null) {
-			managerField.isAccessible = true
-			val manager = managerField.get(layer)
-			if (manager != null) {
-				manager.javaClass.getDeclaredField("redrawer").apply {
-					isAccessible = true
-					set(manager, redrawer)
-				}
-			}
-		}
-		assertTrue(gpu.valid(), "Test WindowGpu must resolve injected redrawer via SkiaLayer.redrawerManager")
+	private fun activateTestCompositing(gpu: WindowGpu, compositor: WindowCompositor) {
+		assertTrue(gpu.valid(), "Test WindowGpu must resolve injected renderer via SkiaLayer.frameDriverManager")
 		val activeField = WindowCompositor::class.java.getDeclaredField("active").apply { isAccessible = true }
 		val compositorField = WindowGpu::class.java.getDeclaredField("compositor").apply { isAccessible = true }
 		val compositedField = WindowGpu::class.java.getDeclaredField("_composited").apply { isAccessible = true }
@@ -256,27 +243,11 @@ class WindowCompositorHoleSyncTest {
 		activeField.setBoolean(compositor, true)
 	}
 
-	private fun dummyRedrawer(): Any {
-		val redrawerItf = Class.forName("org.jetbrains.skiko.redrawer.Redrawer")
-		return java.lang.reflect.Proxy.newProxyInstance(
-			redrawerItf.classLoader,
-			arrayOf(redrawerItf),
-		) { _, method, _ ->
-			when (method.returnType) {
-				java.lang.Boolean.TYPE -> false
-				java.lang.Long.TYPE -> 0L
-				java.lang.Integer.TYPE -> 0
-				else -> ""
-			}
-		}
-	}
-
 	@Test
 	fun liveHoleScrollUpdatesMutateZeroComposeSnapshotsAfterActivation() = io.github.psd2live.testing.onEdt {
-		val contextField = assertNotNull(SkikoInternals.contextHandlerContextField)
 		val layer = SkiaLayer()
-		val redrawer = dummyRedrawer()
-		val gpu = WindowGpu(layer, redrawer, GlBinding.Glfw(1L, Thread("test-gl-owner")), Any(), contextField)
+		val renderer = attachTestSkikoRenderer(layer)
+		val gpu = WindowGpu(layer, renderer, GlBinding.Glfw(1L, Thread("test-gl-owner")))
 		val compositor = WindowCompositor(gpu, SkikoRenderDelegate { _, _, _, _ -> })
 		val enabled = androidx.compose.runtime.mutableStateOf(true)
 		val fallback = androidx.compose.runtime.mutableStateOf<androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit>({})
@@ -296,7 +267,7 @@ class WindowCompositorHoleSyncTest {
 		val drawScope = androidx.compose.ui.graphics.drawscope.CanvasDrawScope()
 		val recorder = org.jetbrains.skia.PictureRecorder()
 		try {
-			activateTestCompositing(layer, gpu, compositor, redrawer)
+			activateTestCompositing(gpu, compositor)
 
 			holders.forEachIndexed { idx, holder ->
 				val y = idx * 32f
@@ -359,10 +330,9 @@ class WindowCompositorHoleSyncTest {
 
 	@Test
 	fun compositedDrawReusesCachedPictureAcrossUnchangedWindowRedraws() {
-		val contextField = assertNotNull(SkikoInternals.contextHandlerContextField)
 		val layer = SkiaLayer()
-		val redrawer = dummyRedrawer()
-		val gpu = WindowGpu(layer, redrawer, GlBinding.Glfw(1L, Thread("test-gl-owner")), Any(), contextField)
+		val renderer = attachTestSkikoRenderer(layer)
+		val gpu = WindowGpu(layer, renderer, GlBinding.Glfw(1L, Thread("test-gl-owner")))
 		val compositor = WindowCompositor(gpu, SkikoRenderDelegate { _, _, _, _ -> })
 		var recordCount = 0
 		val drawLambda = androidx.compose.runtime.mutableStateOf<androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit>({
@@ -386,7 +356,7 @@ class WindowCompositorHoleSyncTest {
 		val drawScope = androidx.compose.ui.graphics.drawscope.CanvasDrawScope()
 		val recorder = org.jetbrains.skia.PictureRecorder()
 		try {
-			activateTestCompositing(layer, gpu, compositor, redrawer)
+			activateTestCompositing(gpu, compositor)
 			compositedDraw.start()
 
 			fun runWindowComposeDraw(size: androidx.compose.ui.geometry.Size, density: Float = 1.5f) {

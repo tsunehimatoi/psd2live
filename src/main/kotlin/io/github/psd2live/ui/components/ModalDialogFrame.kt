@@ -32,8 +32,10 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -86,7 +88,17 @@ internal fun ModalDialogFrame(
 ) {
 	val colors = LocalToolColors.current
 	Box(
-		Modifier.fillMaxSize().background(colors.scrim).scrimDismiss(enabled = dismissible, onDismiss = onDismiss),
+		Modifier
+			.fillMaxSize()
+			.background(colors.scrim)
+			.pointerInput(Unit) {
+				awaitPointerEventScope {
+					while (true) {
+						awaitPointerEvent(PointerEventPass.Main).changes.forEach { it.consume() }
+					}
+				}
+			}
+			.scrimDismiss(enabled = dismissible, onDismiss = onDismiss),
 		contentAlignment = Alignment.Center,
 	) {
 		BoxWithConstraints(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {

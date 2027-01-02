@@ -183,7 +183,9 @@ private fun parseDesktopCompanionLaunch(rawCommand: List<String>): CompanionLaun
 	return null
 }
 
+@OptIn(androidx.compose.ui.InternalComposeUiApi::class)
 private fun prepareDesktopGraphics(armRecovery: Boolean = true) {
+	androidx.compose.ui.platform.registerSkikoComposeImplementation()
 	SessionLog.install(Path.of(System.getProperty("user.home"), ".psd2live", "logs"))
 	io.github.psd2live.render.NativeLibraryPaths.configureBeforeGraphics()
 	// Canvases draw on the GPU in Skia's own context, so Skia must start with the user's graphics settings

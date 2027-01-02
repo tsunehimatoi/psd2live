@@ -210,7 +210,7 @@ internal fun computeEditorViewport(model: RigPreviewModel, size: IntSize, zoom: 
 }
 
 /** An onion-skin ghost's colour: [tint] laid over the artwork's own colours, its coverage kept. */
-internal fun onionTintFilter(tint: Color): org.jetbrains.skia.ColorFilter =
+internal fun onionTintFilter(tint: Color): org.jetbrains.skia.ColorFilter? =
 	org.jetbrains.skia.ColorFilter.makeBlend(tint.copy(alpha = ONION_TINT).toArgb(), org.jetbrains.skia.BlendMode.SRC_ATOP)
 
 /** How much of its colour an onion-skin ghost takes over the artwork's. */

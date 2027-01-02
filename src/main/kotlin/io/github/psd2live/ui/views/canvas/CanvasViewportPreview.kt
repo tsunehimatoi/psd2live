@@ -304,7 +304,7 @@ internal class PreviewFpsLabelPainter : AutoCloseable {
 		val existing = font
 		if (existing != null && kotlin.math.abs(sizePx - fontSizePx) < 0.05f) return existing
 		existing?.close()
-		val mediumStyle = org.jetbrains.skia.FontStyle(500, org.jetbrains.skia.FontWidth.NORMAL, org.jetbrains.skia.FontSlant.UPRIGHT)
+		val mediumStyle = org.jetbrains.skia.FontStyle(org.jetbrains.skia.FontWeight.MEDIUM, org.jetbrains.skia.FontWidth.NORMAL, org.jetbrains.skia.FontSlant.UPRIGHT)
 		val typeface = org.jetbrains.skia.FontMgr.default.matchFamilyStyle("Microsoft YaHei UI", mediumStyle)
 			?: org.jetbrains.skia.FontMgr.default.matchFamilyStyle("Segoe UI", mediumStyle)
 			?: LiveSkiaFonts.uiTypeface

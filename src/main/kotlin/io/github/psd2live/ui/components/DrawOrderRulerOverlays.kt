@@ -22,6 +22,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -51,7 +55,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -215,24 +218,24 @@ fun InlineDrawOrderInput(
 	val inputFocus = remember { FocusRequester() }
 
 	val initialInt = currentOrder.roundToInt().coerceIn(0, 1000)
-	var field by remember(targetId, initialInt) {
+	val fieldState = remember(targetId, initialInt) {
 		val text = initialInt.toString()
-		mutableStateOf(TextFieldValue(text = text, selection = TextRange(0, text.length)))
+		TextFieldState(initialText = text, initialSelection = TextRange(0, text.length))
 	}
 	LaunchedEffect(targetId, autoFocus) {
 		if (autoFocus) runBestEffort("InlineDrawOrderInput.focus") { inputFocus.requestFocus() }
 	}
 
-	val parsedInt = field.text.toIntOrNull()
+	val parsedInt = fieldState.text.toString().toIntOrNull()
 	val isValid = parsedInt != null && parsedInt in 0..1000
 
 	fun setDraft(nextInt: Int) {
 		val clamped = nextInt.coerceIn(0, 1000).toString()
-		field = TextFieldValue(text = clamped, selection = TextRange(clamped.length))
+		fieldState.setTextAndPlaceCursorAtEnd(clamped)
 	}
 
 	fun commit() {
-		val value = field.text.toIntOrNull()?.coerceIn(0, 1000) ?: return
+		val value = fieldState.text.toString().toIntOrNull()?.coerceIn(0, 1000) ?: return
 		if (value != initialInt) onApply(value.toFloat())
 		onDone()
 	}
@@ -242,7 +245,7 @@ fun InlineDrawOrderInput(
 			.onPointerEvent(PointerEventType.Scroll) { event ->
 				val deltaY = event.changes.firstOrNull()?.scrollDelta?.y ?: 0f
 				if (deltaY != 0f) {
-					val base = field.text.toIntOrNull() ?: initialInt
+					val base = fieldState.text.toString().toIntOrNull() ?: initialInt
 					setDraft(
 						stepDrawOrderByWheel(
 							current = base,
@@ -266,12 +269,12 @@ fun InlineDrawOrderInput(
 						true
 					}
 					Key.DirectionUp -> {
-						val base = field.text.toIntOrNull() ?: initialInt
+						val base = fieldState.text.toString().toIntOrNull() ?: initialInt
 						setDraft(base + if (event.isKeyShiftPressed) 10 else 1)
 						true
 					}
 					Key.DirectionDown -> {
-						val base = field.text.toIntOrNull() ?: initialInt
+						val base = fieldState.text.toString().toIntOrNull() ?: initialInt
 						setDraft(base - if (event.isKeyShiftPressed) 10 else 1)
 						true
 					}
@@ -294,13 +297,13 @@ fun InlineDrawOrderInput(
 			contentAlignment = Alignment.CenterEnd,
 		) {
 			BasicTextField(
-				value = field,
-				onValueChange = { next ->
-					val filtered = next.text.filter { it.isDigit() }.take(4)
-					field = if (filtered == next.text) next
-					else TextFieldValue(filtered, TextRange(filtered.length))
+				state = fieldState,
+				inputTransformation = InputTransformation {
+					val raw = asCharSequence().toString()
+					val filtered = raw.filter { it.isDigit() }.take(4)
+					if (filtered != raw) replace(0, length, filtered)
 				},
-				singleLine = true,
+				lineLimits = TextFieldLineLimits.SingleLine,
 				textStyle = typography.monoSmall.copy(
 					fontSize = 10.5.sp,
 					color = colors.textPrimary,

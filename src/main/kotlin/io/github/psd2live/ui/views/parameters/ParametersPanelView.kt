@@ -4,6 +4,7 @@ package io.github.psd2live.ui.views
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.drag
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollbarAdapter
 import io.github.psd2live.ui.components.Divider
@@ -86,7 +88,7 @@ import java.awt.Cursor
 import kotlin.math.abs
 import kotlinx.coroutines.delay
 
-@OptIn(ExperimentalComposeUiApi::class)
+@OptIn(ExperimentalComposeUiApi::class, ExperimentalFoundationApi::class)
 @Composable
 internal fun ParametersListView(
 	state: PSD2LiveState,
@@ -254,6 +256,7 @@ internal fun ParametersListView(
 		if (puppet == null) emptyList() else buildParameterPanelRows(puppet, query, openOverrides, if (activeRelatedFilter) relatedIds else null)
 	}
 	val listState = rememberLazyListState()
+	val listCacheWindow = remember { LazyLayoutCacheWindow(ahead = 320.dp, behind = 240.dp) }
 
 	var nameWidth by remember { mutableStateOf(AppSettings.parameterNameWidth.dp) }
 	// The divider sits at one x for every row: deeper rows give their indent back out of the name column.
@@ -454,7 +457,7 @@ internal fun ParametersListView(
 							overrideDescendants = dividerHovered || dividerDrag != null,
 						),
 				) {
-				LazyColumn(state = listState, modifier = Modifier.fillMaxSize().padding(end = ParamListScrollbarWidth)) {
+				LazyColumn(state = listState, modifier = Modifier.fillMaxSize().padding(end = ParamListScrollbarWidth), cacheWindow = listCacheWindow) {
 					items(
 						items = rows,
 						key = { row -> rowKey(row) },

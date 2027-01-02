@@ -9,6 +9,7 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -30,6 +31,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -120,7 +122,7 @@ private data class MotionEntry(
 	val menu: ContextMenuBuilder.(dismiss: () -> Unit) -> Unit,
 )
 
-@OptIn(ExperimentalComposeUiApi::class)
+@OptIn(ExperimentalComposeUiApi::class, ExperimentalFoundationApi::class)
 @Composable
 internal fun AnimationPanelView(
 	viewModel: PSD2LiveViewModel,
@@ -203,8 +205,9 @@ internal fun AnimationPanelView(
 			"${viewModel.canvasTitle(state.previewControlCanvas())} · ${tr("animation.builtinSection")}"
 		else tr("animation.builtinSection")
 		val listState = rememberLazyListState()
+		val cacheWindow = remember { LazyLayoutCacheWindow(ahead = 320.dp, behind = 240.dp) }
 		Box(Modifier.fillMaxSize()) {
-			LazyColumn(state = listState, modifier = Modifier.fillMaxSize().padding(end = 6.dp)) {
+			LazyColumn(state = listState, modifier = Modifier.fillMaxSize().padding(end = 6.dp), cacheWindow = cacheWindow) {
 				fun LazyListScope.section(id: String, title: String, entries: List<MotionEntry>, empty: String?) {
 					val open = needle.isNotEmpty() || openSections[id] != false
 					item(key = "s:$id") {

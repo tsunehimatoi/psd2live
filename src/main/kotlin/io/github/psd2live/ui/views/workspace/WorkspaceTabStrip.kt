@@ -24,6 +24,9 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.setTextAndSelectAll
 import io.github.psd2live.ui.components.Text
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
@@ -558,7 +561,7 @@ private fun WorkspaceChip(
 	val isHovered by interactionSource.collectIsHoveredAsState()
 	var showMenu by remember(workspace.id) { mutableStateOf(false) }
 	var renaming by remember(workspace.id) { mutableStateOf(false) }
-	var draft by remember(workspace.id, workspace.name) { mutableStateOf(workspace.displayName()) }
+	val draftState = remember(workspace.id) { TextFieldState(initialText = workspace.displayName()) }
 	var renameArmed by remember(workspace.id) { mutableStateOf(false) }
 	val focusRequester = remember(workspace.id) { FocusRequester() }
 	val currentOnDragStart by rememberUpdatedState(onDragStart)
@@ -604,7 +607,7 @@ private fun WorkspaceChip(
 				}
 				.hoverable(interactionSource)
 				.selectOrOpen(!renaming, onSelect) {
-					draft = workspace.displayName()
+					draftState.setTextAndSelectAll(workspace.displayName())
 					renaming = true
 				}
 				.padding(start = 8.dp, end = 4.dp),
@@ -618,9 +621,8 @@ private fun WorkspaceChip(
 			Spacer(Modifier.width(5.dp))
 			if (renaming && isActive) {
 				BasicTextField(
-					value = draft,
-					onValueChange = { draft = it },
-					singleLine = true,
+					state = draftState,
+					lineLimits = TextFieldLineLimits.SingleLine,
 					textStyle = typography.body.copy(fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = colors.textPrimary),
 					cursorBrush = SolidColor(colors.accent),
 					modifier = Modifier
@@ -630,7 +632,7 @@ private fun WorkspaceChip(
 							if (renameArmed && !focus.isFocused) {
 								renameArmed = false
 								renaming = false
-								onRename(draft)
+								onRename(draftState.text.toString())
 							}
 						}
 						.onPreviewKeyEvent { event ->
@@ -639,13 +641,13 @@ private fun WorkspaceChip(
 								Key.Enter -> {
 									renameArmed = false
 									renaming = false
-									onRename(draft)
+									onRename(draftState.text.toString())
 									true
 								}
 								Key.Escape -> {
 									renameArmed = false
 									renaming = false
-									draft = workspace.displayName()
+									draftState.setTextAndSelectAll(workspace.displayName())
 									true
 								}
 								else -> false
@@ -694,7 +696,7 @@ private fun WorkspaceChip(
 			onDismiss = { showMenu = false },
 			onRename = {
 				onSelect()
-				draft = workspace.displayName()
+				draftState.setTextAndSelectAll(workspace.displayName())
 				renaming = true
 			},
 			onDuplicate = onDuplicate,

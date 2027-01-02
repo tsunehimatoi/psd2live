@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -297,9 +298,10 @@ internal fun LayersTableView(
             }
         } else {
             val layerListState = rememberLazyListState()
+            val layerCacheWindow = remember { LazyLayoutCacheWindow(ahead = 320.dp, behind = 240.dp) }
             val tutorialRowIndex = (layerListState.firstVisibleItemIndex +
                 if (layerListState.firstVisibleItemScrollOffset > 0) 1 else 0).coerceAtMost(layers.lastIndex)
-            LazyColumn(state = layerListState, modifier = Modifier.fillMaxSize()) {
+            LazyColumn(state = layerListState, modifier = Modifier.fillMaxSize(), cacheWindow = layerCacheWindow) {
                 itemsIndexed(layers) { index, layer ->
                     val layerId = layer.source.id.raw
                     val isSelected = state.selectedLayerId == layerId || layerId in state.selectedLayerIds

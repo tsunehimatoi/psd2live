@@ -124,44 +124,113 @@ unsafe fn verify_com_iid(com_ptr: usize, iid: &GUID) -> bool {
     }
 }
 
-/// Safely probes Skiko's C++ `DirectXDevice` struct (`Direct3DRedrawer.device`) with 4-layer
-/// memory, HWND, duplicate-field, and `IUnknown::QueryInterface` validation.
+struct SkikoD3d12Layout {
+    hwnd: *mut c_void,
+    device: u64,
+    queue: u64,
+    swap_chain_idx: Option<usize>,
+}
+
+unsafe fn verify_queue_belongs_to_device(device: usize, queue: usize) -> bool {
+    // ID3D12DeviceChild::GetDevice is vtable slot 7 on ID3D12CommandQueue.
+    let get_dev: unsafe extern "system" fn(*mut c_void, *const GUID, *mut *mut c_void) -> HRESULT =
+        std::mem::transmute(vtable_slot(queue as *mut c_void, 7));
+    let mut out: *mut c_void = ptr::null_mut();
+    let hr = get_dev(queue as *mut c_void, &IID_ID3D12_DEVICE, &mut out);
+    if hr == 0 && !out.is_null() {
+        let matches = out as usize == device;
+        com_release(out);
+        matches
+    } else {
+        false
+    }
+}
+
+unsafe fn locate_skiko_d3d12_layout(
+    directx_device_ptr: u64,
+    expected_hwnd: u64,
+) -> Option<SkikoD3d12Layout> {
+    let addr = directx_device_ptr as usize;
+    if addr == 0 || (addr & 0x7) != 0 {
+        return None;
+    }
+    if !is_readable_range(addr, 72) {
+        return None;
+    }
+    let words = std::slice::from_raw_parts(addr as *const u64, 9);
+    let hwnd = words[0];
+    if hwnd == 0 || (expected_hwnd != 0 && hwnd != expected_hwnd) {
+        return None;
+    }
+    if IsWindow(hwnd as *mut c_void) == 0 {
+        return None;
+    }
+
+    // Skiko 0.156+ DirectXDevice layout:
+    //   [0] hWnd, [1] adapter, [2] device, [3] swapChain, [4] queue, [5..6] buffers[2]
+    let dev_new = words[2];
+    let queue_new = words[4];
+    if dev_new != 0
+        && queue_new != 0
+        && verify_com_iid(dev_new as usize, &IID_ID3D12_DEVICE)
+        && verify_com_iid(queue_new as usize, &IID_ID3D12_COMMAND_QUEUE)
+        && verify_queue_belongs_to_device(dev_new as usize, queue_new as usize)
+    {
+        let sc_idx = if words[3] != 0 && verify_com_iid(words[3] as usize, &IID_IDXGISWAPCHAIN3) {
+            Some(3)
+        } else {
+            None
+        };
+        return Some(SkikoD3d12Layout {
+            hwnd: hwnd as *mut c_void,
+            device: dev_new,
+            queue: queue_new,
+            swap_chain_idx: sc_idx,
+        });
+    }
+
+    // Legacy Skiko <= 0.150 DirectXDevice layout (embedded GrD3DBackendContext):
+    //   [0] hWnd, [2]==[6] device, [3]==[8] queue, [7] swapChain, [9..10] buffers[2]
+    let dev_old = words[2];
+    let queue_old = words[3];
+    if dev_old != 0
+        && queue_old != 0
+        && dev_old == words[6]
+        && queue_old == words[8]
+        && verify_com_iid(dev_old as usize, &IID_ID3D12_DEVICE)
+        && verify_com_iid(queue_old as usize, &IID_ID3D12_COMMAND_QUEUE)
+    {
+        let sc_idx = if words[7] != 0 && verify_com_iid(words[7] as usize, &IID_IDXGISWAPCHAIN3) {
+            Some(7)
+        } else {
+            None
+        };
+        return Some(SkikoD3d12Layout {
+            hwnd: hwnd as *mut c_void,
+            device: dev_old,
+            queue: queue_old,
+            swap_chain_idx: sc_idx,
+        });
+    }
+
+    None
+}
+
+/// Safely probes Skiko's C++ `DirectXDevice` struct (`Direct3DRenderer.device` / legacy
+/// `Direct3DRedrawer.device`) with memory, HWND, COM IID, and device-ownership validation.
 pub fn probe_skiko_d3d12(
     directx_device_ptr: u64,
     expected_hwnd: u64,
     out_device: &mut u64,
     out_queue: &mut u64,
 ) -> bool {
-    let addr = directx_device_ptr as usize;
-    if addr == 0 || (addr & 0x7) != 0 {
+    let Some(layout) = (unsafe { locate_skiko_d3d12_layout(directx_device_ptr, expected_hwnd) })
+    else {
         return false;
-    }
-    unsafe {
-        if !is_readable_range(addr, 72) {
-            return false;
-        }
-        let words = std::slice::from_raw_parts(addr as *const u64, 9);
-        let hwnd = words[0];
-        if hwnd == 0 || (expected_hwnd != 0 && hwnd != expected_hwnd) {
-            return false;
-        }
-        if IsWindow(hwnd as *mut c_void) == 0 {
-            return false;
-        }
-        let dev = words[2];
-        let queue = words[3];
-        if dev == 0 || queue == 0 || dev != words[6] || queue != words[8] {
-            return false;
-        }
-        if !verify_com_iid(dev as usize, &IID_ID3D12_DEVICE)
-            || !verify_com_iid(queue as usize, &IID_ID3D12_COMMAND_QUEUE)
-        {
-            return false;
-        }
-        *out_device = dev;
-        *out_queue = queue;
-        true
-    }
+    };
+    *out_device = layout.device;
+    *out_queue = layout.queue;
+    true
 }
 
 const DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING: u32 = 0x800;
@@ -677,24 +746,22 @@ unsafe fn wait_d3d12_queue_idle(device: *mut c_void, queue: *mut c_void) -> bool
 /// Upgrades Skiko's HWND-backed `IDXGISwapChain3` on `DirectXDevice` in-place to support
 /// `DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING` (`Present(0, DXGI_PRESENT_ALLOW_TEARING)` + `DXGI_SCALING_NONE`).
 pub fn enable_skiko_d3d12_tearing(directx_device_ptr: u64, expected_hwnd: u64) -> bool {
-    let mut dev_u64 = 0u64;
-    let mut queue_u64 = 0u64;
-    if !probe_skiko_d3d12(
-        directx_device_ptr,
-        expected_hwnd,
-        &mut dev_u64,
-        &mut queue_u64,
-    ) {
+    let Some(layout) = (unsafe { locate_skiko_d3d12_layout(directx_device_ptr, expected_hwnd) })
+    else {
         return false;
-    }
+    };
+    let Some(sc_idx) = layout.swap_chain_idx else {
+        return false;
+    };
+    let dev_u64 = layout.device;
+    let queue_u64 = layout.queue;
+    let hwnd = layout.hwnd;
     let addr = directx_device_ptr as usize;
     unsafe {
-        if !is_writable_range(addr, 96) {
+        if !is_writable_range(addr, (sc_idx + 1) * 8) {
             return false;
         }
-        let words = std::slice::from_raw_parts(addr as *const u64, 12);
-        let hwnd = words[0] as *mut c_void;
-        let sc_u64 = words[7];
+        let sc_u64 = *((addr as *const u64).add(sc_idx));
         if sc_u64 == 0 || !verify_com_iid(sc_u64 as usize, &IID_IDXGISWAPCHAIN3) {
             return false;
         }
@@ -769,19 +836,23 @@ pub fn enable_skiko_d3d12_tearing(directx_device_ptr: u64, expected_hwnd: u64) -
         com_release(q_b0);
         com_release(q_b1);
 
-        let mut buf_word_idx: Option<usize> = None;
-        for idx in 9..16usize {
+        let mut buf_match: Option<(usize, bool, bool)> = None;
+        for idx in (sc_idx + 1)..16usize {
             if !is_readable_range(addr + idx * 8, 16) || !is_writable_range(addr + idx * 8, 16) {
                 break;
             }
             let p0 = *((addr as *const u64).add(idx));
             let p1 = *((addr as *const u64).add(idx + 1));
-            if p0 == b0_addr && p1 == b1_addr {
-                buf_word_idx = Some(idx);
+            let has_b0 = p0 == b0_addr;
+            let has_b1 = p1 == b1_addr;
+            // Skiko lazily populates buffers[i] on first getDirectXBackBuffer(i), so after frame 1
+            // one slot may still be null while the other holds the acquired backbuffer.
+            if (has_b0 || has_b1) && (has_b0 || p0 == 0) && (has_b1 || p1 == 0) {
+                buf_match = Some((idx, has_b0, has_b1));
                 break;
             }
         }
-        let Some(b_idx) = buf_word_idx else {
+        let Some((b_idx, had_b0, had_b1)) = buf_match else {
             com_release(factory5);
             return false;
         };
@@ -796,19 +867,27 @@ pub fn enable_skiko_d3d12_tearing(directx_device_ptr: u64, expected_hwnd: u64) -
         let slots = addr as *mut u64;
         ptr::write(slots.add(b_idx), 0);
         ptr::write(slots.add(b_idx + 1), 0);
-        ptr::write(slots.add(7), 0);
-        com_release(b0_addr as *mut c_void);
-        com_release(b1_addr as *mut c_void);
+        ptr::write(slots.add(sc_idx), 0);
+        if had_b0 {
+            com_release(b0_addr as *mut c_void);
+        }
+        if had_b1 {
+            com_release(b1_addr as *mut c_void);
+        }
         let rem = com_release_ret(old_sc);
         if rem != 0 {
             com_add_ref(old_sc);
-            let mut rb0: *mut c_void = ptr::null_mut();
-            let mut rb1: *mut c_void = ptr::null_mut();
-            let _ = get_buf(old_sc, 0, &IID_ID3D12_RESOURCE, &mut rb0);
-            let _ = get_buf(old_sc, 1, &IID_ID3D12_RESOURCE, &mut rb1);
-            ptr::write(slots.add(b_idx), rb0 as u64);
-            ptr::write(slots.add(b_idx + 1), rb1 as u64);
-            ptr::write(slots.add(7), old_sc as u64);
+            if had_b0 {
+                let mut rb0: *mut c_void = ptr::null_mut();
+                let _ = get_buf(old_sc, 0, &IID_ID3D12_RESOURCE, &mut rb0);
+                ptr::write(slots.add(b_idx), rb0 as u64);
+            }
+            if had_b1 {
+                let mut rb1: *mut c_void = ptr::null_mut();
+                let _ = get_buf(old_sc, 1, &IID_ID3D12_RESOURCE, &mut rb1);
+                ptr::write(slots.add(b_idx + 1), rb1 as u64);
+            }
+            ptr::write(slots.add(sc_idx), old_sc as u64);
             com_release(factory5);
             return false;
         }
@@ -897,19 +976,23 @@ pub fn enable_skiko_d3d12_tearing(directx_device_ptr: u64, expected_hwnd: u64) -
             *const GUID,
             *mut *mut c_void,
         ) -> HRESULT = std::mem::transmute(vtable_slot(real_sc3, 9));
-        let mut nb0: *mut c_void = ptr::null_mut();
-        let mut nb1: *mut c_void = ptr::null_mut();
-        let _ = new_get_buf(real_sc3, 0, &IID_ID3D12_RESOURCE, &mut nb0);
-        let _ = new_get_buf(real_sc3, 1, &IID_ID3D12_RESOURCE, &mut nb1);
-        ptr::write(slots.add(b_idx), nb0 as u64);
-        ptr::write(slots.add(b_idx + 1), nb1 as u64);
+        if had_b0 {
+            let mut nb0: *mut c_void = ptr::null_mut();
+            let _ = new_get_buf(real_sc3, 0, &IID_ID3D12_RESOURCE, &mut nb0);
+            ptr::write(slots.add(b_idx), nb0 as u64);
+        }
+        if had_b1 {
+            let mut nb1: *mut c_void = ptr::null_mut();
+            let _ = new_get_buf(real_sc3, 1, &IID_ID3D12_RESOURCE, &mut nb1);
+            ptr::write(slots.add(b_idx + 1), nb1 as u64);
+        }
 
         let installed_sc = if tearing_enabled {
             TearingSwapChain3::wrap(real_sc3)
         } else {
             real_sc3
         };
-        ptr::write(slots.add(7), installed_sc as u64);
+        ptr::write(slots.add(sc_idx), installed_sc as u64);
         tearing_enabled
     }
 }
@@ -1082,6 +1165,94 @@ mod tests {
             }
             if fake_dx_device[7] != 0 {
                 com_release(fake_dx_device[7] as *mut c_void);
+            }
+
+            // Skiko 0.156+ DirectXDevice layout:
+            //   [0] hWnd, [1] adapter, [2] device, [3] swapChain, [4] queue, [5..6] buffers[2]
+            // Test with only buffers[0] populated (lazy backbuffer acquisition on frame 1).
+            let mut factory5_b: *mut c_void = ptr::null_mut();
+            if CreateDXGIFactory1(&IID_IDXGIFACTORY5, &mut factory5_b) >= 0 && !factory5_b.is_null() {
+                let create_sc_b: unsafe extern "system" fn(
+                    *mut c_void,
+                    *mut c_void,
+                    *mut c_void,
+                    *const DXGI_SWAP_CHAIN_DESC1,
+                    *const c_void,
+                    *mut c_void,
+                    *mut *mut c_void,
+                ) -> HRESULT = std::mem::transmute(vtable_slot(factory5_b, 15));
+                let mut sc1_b: *mut c_void = ptr::null_mut();
+                let hr_b = create_sc_b(
+                    factory5_b,
+                    queue,
+                    hwnd,
+                    &sc_desc,
+                    ptr::null(),
+                    ptr::null_mut(),
+                    &mut sc1_b,
+                );
+                com_release(factory5_b);
+                if hr_b >= 0 && !sc1_b.is_null() {
+                    let qi_b: unsafe extern "system" fn(*mut c_void, *const GUID, *mut *mut c_void) -> HRESULT =
+                        std::mem::transmute(vtable_slot(sc1_b, 0));
+                    let mut sc3_b: *mut c_void = ptr::null_mut();
+                    assert!(qi_b(sc1_b, &IID_IDXGISWAPCHAIN3, &mut sc3_b) >= 0 && !sc3_b.is_null());
+                    com_release(sc1_b);
+                    let get_buf_b: unsafe extern "system" fn(
+                        *mut c_void,
+                        u32,
+                        *const GUID,
+                        *mut *mut c_void,
+                    ) -> HRESULT = std::mem::transmute(vtable_slot(sc3_b, 9));
+                    let mut b0_b: *mut c_void = ptr::null_mut();
+                    assert!(get_buf_b(sc3_b, 0, &IID_ID3D12_RESOURCE, &mut b0_b) >= 0 && !b0_b.is_null());
+
+                    let mut skiko156_device = [0u64; 15];
+                    skiko156_device[0] = hwnd as u64;
+                    skiko156_device[2] = device as u64;
+                    skiko156_device[3] = sc3_b as u64;
+                    skiko156_device[4] = queue as u64;
+                    skiko156_device[5] = b0_b as u64;
+                    skiko156_device[6] = 0;
+
+                    let mut probed_dev_b = 0u64;
+                    let mut probed_q_b = 0u64;
+                    assert!(probe_skiko_d3d12(
+                        skiko156_device.as_ptr() as u64,
+                        hwnd as u64,
+                        &mut probed_dev_b,
+                        &mut probed_q_b
+                    ));
+                    assert_eq!(probed_dev_b, device as u64);
+                    assert_eq!(probed_q_b, queue as u64);
+
+                    let upgraded_b = enable_skiko_d3d12_tearing(
+                        skiko156_device.as_mut_ptr() as u64,
+                        hwnd as u64,
+                    );
+                    if feat_ok {
+                        assert!(upgraded_b);
+                        let wrapped_sc_b = skiko156_device[3] as *mut c_void;
+                        let get_desc1_b: unsafe extern "system" fn(
+                            *mut c_void,
+                            *mut DXGI_SWAP_CHAIN_DESC1,
+                        ) -> HRESULT = std::mem::transmute(vtable_slot(wrapped_sc_b, 18));
+                        let mut desc_b: DXGI_SWAP_CHAIN_DESC1 = std::mem::zeroed();
+                        assert!(get_desc1_b(wrapped_sc_b, &mut desc_b) >= 0);
+                        assert_ne!(desc_b.Flags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING, 0);
+                        assert_ne!(skiko156_device[5], 0);
+                        assert_eq!(skiko156_device[6], 0);
+                    }
+                    if skiko156_device[5] != 0 {
+                        com_release(skiko156_device[5] as *mut c_void);
+                    }
+                    if skiko156_device[6] != 0 {
+                        com_release(skiko156_device[6] as *mut c_void);
+                    }
+                    if skiko156_device[3] != 0 {
+                        com_release(skiko156_device[3] as *mut c_void);
+                    }
+                }
             }
             DestroyWindow(hwnd);
             com_release(queue);

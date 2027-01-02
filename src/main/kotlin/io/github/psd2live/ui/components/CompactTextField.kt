@@ -1,4 +1,4 @@
-/** Compact single-line text field with session-based undo grouping and unechoed-edit tracking. */
+/** Compact single-line text field backed by Compose 1.13 TextFieldState with session-based undo grouping. */
 package io.github.psd2live.ui.components
 
 import androidx.compose.foundation.BorderStroke
@@ -15,15 +15,21 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldDecorator
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.selectAll
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -32,9 +38,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.onPointerEvent
-import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -46,7 +50,7 @@ import kotlinx.coroutines.delay
 /** Quiet period that ends an abandoned field session; see CompactNumberSpinner. */
 internal const val EDIT_SETTLE_MILLIS = 800L
 
-/** Bounds [CompactTextField]'s queue of unechoed edits when a caller never echoes them back. */
+/** Bounds [CompactTextField]'s queue of pending caller echoes while focused. */
 private const val MAX_UNECHOED_EDITS = 64
 
 /** Practical Compact Text Field */
@@ -78,14 +82,21 @@ fun CompactTextField(
 	val interactionSource = remember { MutableInteractionSource() }
 	val isHovered by interactionSource.collectIsHoveredAsState()
 	var editing by remember { mutableStateOf(false) }
-	var fieldValue by remember { mutableStateOf(TextFieldValue(value)) }
-	// Texts sent through onValueChange that [value] has not echoed back yet. The echo of a keystroke can arrive after
-	// the next keystroke, so an echo is matched against this queue rather than the field: resetting the field to it
-	// would drop the newer keystroke. Only a focused field is typed in, so an unfocused one always takes [value].
+	val textFieldState = remember { TextFieldState(initialText = value) }
+	// Texts sent through onValueChange that [value] has not echoed back yet. Matching incoming echoes
+	// against this queue keeps fast typing / CJK IME preedit from being clobbered by stale async state
+	// while still honoring genuine external mutations (undo/redo, selection switch, programmatic reset).
 	val unechoed = remember { ArrayDeque<String>() }
+	var syncedText by remember { mutableStateOf(value) }
 	// The node reports unfocused as soon as it is attached. That is not a blur.
 	var gainedFocus by remember { mutableStateOf(false) }
 	val editorRegions = LocalInlineEditorRegions.current
+	val currentOnValueChange by rememberUpdatedState(onValueChange)
+	val currentOnEditStart by rememberUpdatedState(onEditStart)
+	val currentOnEditEnd by rememberUpdatedState(onEditEnd)
+	val currentOnCommit by rememberUpdatedState(onCommit)
+	val currentOnFocusLost by rememberUpdatedState(onFocusLost)
+
 	LaunchedEffect(value) {
 		val echo = if (gainedFocus) unechoed.indexOf(value) else -1
 		if (echo >= 0) {
@@ -93,32 +104,38 @@ fun CompactTextField(
 			return@LaunchedEffect
 		}
 		unechoed.clear()
-		if (fieldValue.text != value) {
-			fieldValue = TextFieldValue(value, TextRange(value.length))
+		if (textFieldState.text.toString() != value) {
+			syncedText = value
+			textFieldState.setTextAndPlaceCursorAtEnd(value)
+		} else {
+			syncedText = value
 		}
 	}
-	LaunchedEffect(value, editing, endEditOnSettle) {
+	LaunchedEffect(textFieldState) {
+		snapshotFlow { textFieldState.text.toString() }.collect { currentText ->
+			if (currentText == syncedText) return@collect
+			syncedText = currentText
+			if (!editing) {
+				editing = true
+				currentOnEditStart()
+			}
+			if (unechoed.size >= MAX_UNECHOED_EDITS) unechoed.removeFirst()
+			unechoed.addLast(currentText)
+			currentOnValueChange(currentText)
+		}
+	}
+	LaunchedEffect(syncedText, editing, endEditOnSettle) {
 		if (!endEditOnSettle || !editing) return@LaunchedEffect
 		delay(EDIT_SETTLE_MILLIS)
 		editing = false
-		onEditEnd()
+		currentOnEditEnd()
 	}
-	DisposableEffect(Unit) { onDispose { if (editing) onEditEnd() } }
+	DisposableEffect(Unit) { onDispose { if (editing) currentOnEditEnd() } }
 
 	val textStyle = if (isMono) typography.mono else typography.body
 
 	BasicTextField(
-		value = fieldValue,
-		onValueChange = { input ->
-			if (!editing) { editing = true; onEditStart() }
-			val changed = input.text != fieldValue.text
-			fieldValue = input
-			if (changed) {
-				if (unechoed.size >= MAX_UNECHOED_EDITS) unechoed.removeFirst()
-				unechoed.addLast(input.text)
-				onValueChange(input.text)
-			}
-		},
+		state = textFieldState,
 		modifier = modifier
 			.height(height)
 			.then(
@@ -136,30 +153,33 @@ fun CompactTextField(
 				if (focus.isFocused) {
 					gainedFocus = true
 					if (selectAllOnFocus) {
-						fieldValue = fieldValue.copy(selection = TextRange(0, fieldValue.text.length))
+						textFieldState.edit { selectAll() }
 					}
 				} else if (gainedFocus) {
 					gainedFocus = false
 					unechoed.clear()
 					if (editing) {
 						editing = false
-						onEditEnd()
+						currentOnEditEnd()
 					}
-					onFocusLost?.invoke()
+					currentOnFocusLost?.invoke()
 				}
 			},
 		enabled = enabled,
 		textStyle = textStyle.copy(color = if (enabled) colors.textPrimary else colors.textDisabled, fontSize = 11.5.sp),
 		cursorBrush = SolidColor(colors.accent),
-		singleLine = true,
+		lineLimits = TextFieldLineLimits.SingleLine,
 		keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
 		// Enter is a confirm: it ends the session, which is what records the edit.
-		keyboardActions = KeyboardActions(onDone = {
-			if (editing) { editing = false; onEditEnd() }
-			onCommit?.invoke()
-		}),
+		onKeyboardAction = {
+			if (editing) {
+				editing = false
+				currentOnEditEnd()
+			}
+			currentOnCommit?.invoke()
+		},
 		interactionSource = interactionSource,
-		decorationBox = { innerTextField ->
+		decorator = TextFieldDecorator { innerTextField ->
 			Row(
 				verticalAlignment = Alignment.CenterVertically,
 				modifier = Modifier.fillMaxSize(),
@@ -169,7 +189,7 @@ fun CompactTextField(
 					Spacer(Modifier.width(4.dp))
 				}
 				Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-					if (value.isEmpty() && placeholder.isNotEmpty()) {
+					if (textFieldState.text.isEmpty() && placeholder.isNotEmpty()) {
 						Text(
 							text = placeholder,
 							style = textStyle.copy(fontSize = 11.5.sp),

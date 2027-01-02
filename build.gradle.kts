@@ -21,7 +21,7 @@ import java.util.zip.ZipOutputStream
 plugins {
 	kotlin("jvm") version "2.5.0"
 	kotlin("plugin.serialization") version "2.5.0"
-	id("org.jetbrains.compose") version "1.12.2"
+	id("org.jetbrains.compose") version "1.13.0"
 	id("org.jetbrains.kotlin.plugin.compose") version "2.5.0"
 }
 
@@ -92,12 +92,9 @@ dependencies {
 	// The main window's custom title bar on the JetBrains Runtime (Compose already brings this version).
 	implementation("org.jetbrains.runtime:jbr-api:1.12.0")
 	implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.11.0")
-	implementation(compose.desktop.currentOs) {
-		exclude(group = "org.jetbrains.compose.material")
-	}
-	implementation("org.jetbrains.compose.runtime:runtime:1.12.2")
-	implementation("org.jetbrains.compose.foundation:foundation:1.12.2")
-	implementation("org.jetbrains.compose.ui:ui:1.12.2")
+	implementation("org.jetbrains.compose.runtime:runtime:1.13.0")
+	implementation("org.jetbrains.compose.foundation:foundation:1.13.0")
+	implementation("org.jetbrains.compose.ui:ui:1.13.0")
 	testImplementation(kotlin("test"))
 }
 
@@ -719,12 +716,14 @@ tasks.withType<Sync>().matching { it.name == "prepareAppResources" }.configureEa
 }
 
 // Saved algorithm plugins run in separate JVMs through $JAVA = java.home/bin/java.
-// Compose 1.11.1 strips that executable by default and exposes the switch only on its jlink task.
+// Compose strips that executable by default and exposes the switch only as an internal property on its jlink task.
 // Configure the pinned task directly: freeArgs precede Compose's --strip-native-commands, so a
 // --disable-plugin override there is undone. The packaged-worker smoke test guards this integration.
-@Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 fun org.jetbrains.compose.desktop.application.tasks.AbstractJLinkTask.retainWorkerJavaLauncher() {
-	stripNativeCommands.set(false)
+	val getter = javaClass.methods.firstOrNull { it.name.startsWith("getStripNativeCommands") && it.parameterCount == 0 }
+		?: error("AbstractJLinkTask.stripNativeCommands getter not found")
+	@Suppress("UNCHECKED_CAST")
+	(getter.invoke(this) as Property<Boolean>).set(false)
 }
 tasks.withType<org.jetbrains.compose.desktop.application.tasks.AbstractJLinkTask>().configureEach {
 	retainWorkerJavaLauncher()
@@ -732,6 +731,9 @@ tasks.withType<org.jetbrains.compose.desktop.application.tasks.AbstractJLinkTask
 }
 // Serialize jlink/jpackage + JDK 25 AOT training after JVM test suites so TestWorker heaps exit before packaging.
 tasks.withType<org.jetbrains.compose.desktop.application.tasks.AbstractJPackageTask>().configureEach {
+	mustRunAfter(tasks.test, unitTest, integrationTest, pluginBuildTest, ":app-core:test", ":app-core:unitTest", ":app-core:integrationTest", ":app-core:pluginBuildTest")
+}
+tasks.withType<org.jetbrains.compose.desktop.application.tasks.AbstractCreateDistributableTask>().configureEach {
 	mustRunAfter(tasks.test, unitTest, integrationTest, pluginBuildTest, ":app-core:test", ":app-core:unitTest", ":app-core:integrationTest", ":app-core:pluginBuildTest")
 }
 
@@ -757,6 +759,8 @@ compose.desktop {
 			// LWJGL (the canvas GPU renderer) reaches native memory through sun.misc.Unsafe.
 			// FreezeWatchdog needs ManagementFactory even when no freeze occurs during module scanning.
 			modules("java.net.http", "jdk.unsupported", "java.management")
+			// PSD2Live renders with OS/CJK fonts via Skia FontMgr; drop unused JRE Lucida fonts from jlink images.
+			stripJreFonts = true
 			// Compose only packages formats supported on the build host; Deb is for Linux. The Windows
 			// installer is built below from the app image instead, with Inno Setup.
 			targetFormats(org.jetbrains.compose.desktop.application.dsl.TargetFormat.Deb)
@@ -792,7 +796,7 @@ if (hostOs == "linux") afterEvaluate {
 	val linuxMimeXml = file("packaging/linux/psd2live-mime.xml")
 	val linuxInstallDesktopSh = file("packaging/linux/install-desktop.sh")
 	for (variant in listOf("", "Release")) {
-		val image = tasks.named<org.jetbrains.compose.desktop.application.tasks.AbstractJPackageTask>("create${variant}Distributable")
+		val image = tasks.named<org.jetbrains.compose.desktop.application.tasks.AbstractCreateDistributableTask>("create${variant}Distributable")
 		tasks.named<org.jetbrains.compose.desktop.application.tasks.AbstractJPackageTask>("package${variant}Deb") {
 			// Use the patched image as jpackage's --app-image input for the Debian installer.
 			appImage.set(image.flatMap { it.destinationDir.dir(packageName) })
@@ -904,7 +908,7 @@ if (hostOs == "linux") afterEvaluate {
 			}
 		}
 	}
-	tasks.withType<org.jetbrains.compose.desktop.application.tasks.AbstractJPackageTask>()
+	tasks.withType<org.jetbrains.compose.desktop.application.tasks.AbstractCreateDistributableTask>()
 		.matching { it.name in setOf("createDistributable", "createReleaseDistributable") }.configureEach {
 			val name = packageName
 			val image = destinationDir.dir(name)
@@ -959,7 +963,7 @@ if (hostOs == "macos") afterEvaluate {
 	val packageName = compose.desktop.application.nativeDistributions.packageName!!
 	val algorithmPrefixes = setOf("binding-", "physics-", "motion-", "swing-", "simulation-", "geometry-", "shadow-")
 	val runtimeElements = configurations.named("runtimeClasspath").flatMap { it.elements }
-	tasks.withType<org.jetbrains.compose.desktop.application.tasks.AbstractJPackageTask>()
+	tasks.withType<org.jetbrains.compose.desktop.application.tasks.AbstractCreateDistributableTask>()
 		.matching { it.name in setOf("createDistributable", "createReleaseDistributable") }.configureEach {
 			val imageDir = destinationDir.dir("$packageName.app")
 			val classpathElements = runtimeElements
@@ -989,7 +993,7 @@ if (hostOs == "macos") afterEvaluate {
 // without hitting cmd.exe's 8191-character command-line limit.
 if (hostOs == "windows") afterEvaluate {
 	val packageName = compose.desktop.application.nativeDistributions.packageName!!
-	tasks.withType<org.jetbrains.compose.desktop.application.tasks.AbstractJPackageTask>()
+	tasks.withType<org.jetbrains.compose.desktop.application.tasks.AbstractCreateDistributableTask>()
 		.matching { it.name in setOf("createDistributable", "createReleaseDistributable") }.configureEach {
 			val name = packageName
 			val image = destinationDir.dir(name)
@@ -1045,7 +1049,7 @@ afterEvaluate {
 	val aotEnabled = providers.gradleProperty("psd2live.aotCache").map { it != "false" }.orElse(true)
 	val packageName = compose.desktop.application.nativeDistributions.packageName!!
 	val currentHostOs = hostOs
-	tasks.withType<org.jetbrains.compose.desktop.application.tasks.AbstractJPackageTask>()
+	tasks.withType<org.jetbrains.compose.desktop.application.tasks.AbstractCreateDistributableTask>()
 		.matching { it.name in setOf("createDistributable", "createReleaseDistributable") }.configureEach {
 			val name = packageName
 			val imageDir = destinationDir.dir(if (currentHostOs == "macos") "$name.app" else name)
@@ -1169,7 +1173,7 @@ if (hostOs == "windows") afterEvaluate {
 	val utf8Manifest = file("packaging/windows/utf8.manifest")
 	val currentArch = if (hostArm) "arm64" else "x64"
 	val launcherBinary = windowsLauncherExe
-	tasks.withType<org.jetbrains.compose.desktop.application.tasks.AbstractJPackageTask>()
+	tasks.withType<org.jetbrains.compose.desktop.application.tasks.AbstractCreateDistributableTask>()
 		.matching { it.name in setOf("createDistributable", "createReleaseDistributable") }.configureEach {
 			dependsOn(buildWindowsLauncher)
 			val image = destinationDir.dir(packageName)
@@ -1303,7 +1307,7 @@ if (hostOs == "windows") afterEvaluate {
 				}
 			}
 		}
-	val createDistributable = tasks.named<org.jetbrains.compose.desktop.application.tasks.AbstractJPackageTask>("createDistributable")
+	val createDistributable = tasks.named<org.jetbrains.compose.desktop.application.tasks.AbstractCreateDistributableTask>("createDistributable")
 	val packageExe = tasks.register<Exec>("packageExe") {
 		group = "compose desktop"
 		description = "Builds the Windows .exe installer from the app image with Inno Setup."
@@ -1333,7 +1337,7 @@ if (hostOs == "windows") afterEvaluate {
 // runtime that createDistributable bundled. The image matches the machine that builds it (Apple silicon or Intel).
 if (hostOs == "macos") afterEvaluate {
 	val distributions = compose.desktop.application.nativeDistributions
-	val createDistributable = tasks.named<org.jetbrains.compose.desktop.application.tasks.AbstractJPackageTask>("createDistributable")
+	val createDistributable = tasks.named<org.jetbrains.compose.desktop.application.tasks.AbstractCreateDistributableTask>("createDistributable")
 	val packageDmg = tasks.register<Exec>("packageDmg") {
 		group = "compose desktop"
 		description = "Builds a macOS .dmg whose app is the Swift shell around the bundled runtime."
