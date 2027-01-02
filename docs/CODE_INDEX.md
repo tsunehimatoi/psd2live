@@ -1,6 +1,6 @@
 # PSD2Live Code Index
 
-Total indexed files: **2587** (machine-readable table: [`code-index.csv`](code-index.csv)).
+Total indexed files: **2588** (machine-readable table: [`code-index.csv`](code-index.csv)).
 
 ## `app-core/agent/agent` (10 files)
 
@@ -2676,7 +2676,7 @@ Total indexed files: **2587** (machine-readable table: [`code-index.csv`](code-i
 | [`WindowReceiptInbox.kt`](../src/test/kotlin/io/github/psd2live/tools/WindowReceiptInbox.kt) | 31 | 2 | 提供按激活边界切分与排队记录窗口呈现回执（PresentationReceipt）的测试辅助类。 | WindowReceiptInbox | added header KDoc |
 | [`WorkspaceLifecyclePerfTool.kt`](../src/test/kotlin/io/github/psd2live/tools/WorkspaceLifecyclePerfTool.kt) | 167 | 24 | 基于合成工程测量全量历史重开、快照与呈现状态标识复用的耗时与分配量。 | WorkspaceLifecyclePerfTool | added header KDoc; removed unused import RigParameterEdit |
 
-## `test-root/ui` (68 files)
+## `test-root/ui` (69 files)
 
 | File | Lines | Imports | Summary | Key Symbols | Cleanup / Refactor Hints |
 | --- | ---: | ---: | --- | --- | --- |
@@ -2738,6 +2738,7 @@ Total indexed files: **2587** (machine-readable table: [`code-index.csv`](code-i
 | [`CanvasBreadcrumbAndModeMenuTest.kt`](../src/test/kotlin/io/github/psd2live/ui/views/CanvasBreadcrumbAndModeMenuTest.kt) | 237 | 15 | 验证画面包屑祖先链解析、层级覆写环保护、折叠策略及模式菜单映射。 | CanvasBreadcrumbAndModeMenuTest | added header KDoc |
 | [`DockGroupTest.kt`](../src/test/kotlin/io/github/psd2live/ui/views/DockGroupTest.kt) | 39 | 3 | 验证停靠分组的合并、整体拆分及旧版画布布局修复与阴影标签补齐。 | DockGroupTest | added header KDoc |
 | [`HierarchyCpuThumbnailSchedulingTest.kt`](../src/test/kotlin/io/github/psd2live/ui/views/HierarchyCpuThumbnailSchedulingTest.kt) | 212 | 35 | 验证层级树 CPU 缩略图无论何时渲染完成，都不会丢失就绪回调或使用错误的行缓存键。 | HierarchyCpuThumbnailSchedulingTest | - |
+| [`HierarchyHiddenInFileTest.kt`](../src/test/kotlin/io/github/psd2live/ui/views/HierarchyHiddenInFileTest.kt) | 274 | 42 | 验证层级树的可见性图标以源文件（CMO3 网格或 PSD 图层）中的可见性为初始状态，单击、菜单与拖动均可一次显示隐藏项。 | HierarchyHiddenInFileTest | - |
 | [`HierarchyRelationIndexTest.kt`](../src/test/kotlin/io/github/psd2live/ui/views/HierarchyRelationIndexTest.kt) | 249 | 17 | 验证层级关系索引对遮罩、反向遮罩、胶合、深度拆分、切片、变形影响及原生骨骼的索引与高亮。 | HierarchyRelationIndexTest | added header KDoc |
 | [`HistoryTreeCompressionTest.kt`](../src/test/kotlin/io/github/psd2live/ui/views/HistoryTreeCompressionTest.kt) | 91 | 6 | 验证历史树紧凑分组对线性版本合并、分叉拆分、完整视图保留及布局计算的行为。 | HistoryTreeCompressionTest | moved class KDoc to file header |
 | [`MaterialUsageBadgeTest.kt`](../src/test/kotlin/io/github/psd2live/ui/views/MaterialUsageBadgeTest.kt) | 24 | 6 | 验证材质使用预览条目对共享图层、待生成几何图层与未知图层的展示。 | MaterialUsageBadgeTest | added header KDoc |
@@ -3236,7 +3237,7 @@ Total indexed files: **2587** (machine-readable table: [`code-index.csv`](code-i
 
 | File | Lines | Imports | Summary | Key Symbols | Cleanup / Refactor Hints |
 | --- | ---: | ---: | --- | --- | --- |
-| [`PSD2LiveState.kt`](../src/main/kotlin/io/github/psd2live/ui/state/viewmodel/PSD2LiveState.kt) | 1118 | 23 | 定义 PSD2Live 不可变 UI 状态快照、画布视图与聚焦模式、工作区预设、日志条目及导出提示等核心状态模型。 | PSD2LiveState, TabViewOptions, CanvasModeSession, CanvasWindowState, EditorWorkspace, WorkspacePreset, AppLogEntry, CanvasFocusMode, MeshWireframeScope | added file-level KDoc header / PSD2LiveState 字段较多且包含部分与 document/project 投影相关的衍生逻辑，可按领域（如导出、画布、历史）进一步内聚分组。 |
+| [`PSD2LiveState.kt`](../src/main/kotlin/io/github/psd2live/ui/state/viewmodel/PSD2LiveState.kt) | 1122 | 23 | 定义 PSD2Live 不可变 UI 状态快照、画布视图与聚焦模式、工作区预设、日志条目及导出提示等核心状态模型。 | PSD2LiveState, TabViewOptions, CanvasModeSession, CanvasWindowState, EditorWorkspace, WorkspacePreset, AppLogEntry, CanvasFocusMode, MeshWireframeScope | added file-level KDoc header / PSD2LiveState 字段较多且包含部分与 document/project 投影相关的衍生逻辑，可按领域（如导出、画布、历史）进一步内聚分组。 |
 | [`PSD2LiveViewModel.kt`](../src/main/kotlin/io/github/psd2live/ui/state/viewmodel/PSD2LiveViewModel.kt) | 1774 | 75 | 桌面 UI 中枢视图模型，统一协调权威工作区状态、各领域控制器、预览帧调度、历史与工程生命周期。 | PSD2LiveViewModel, SwingSession, SimulationStatus, SimulationBaking, ProjectProgress, AnimationAuthoringModal, MeshSplitOffer, LayerSplitDecision, DepthSplitOffer, MeshFillStrokeOffer | added 1-line KDoc header / 1772行接近1800行门禁，虽已按控制器委托但仍含大量转发方法与跨文件*Impl委托 |
 | [`PreviewPoseMath.kt`](../src/main/kotlin/io/github/psd2live/ui/state/viewmodel/PreviewPoseMath.kt) | 195 | 16 | 提供预览姿态参数合并、软件帧/布局动画预览判定及烘焙任务执行工具函数。 | mergeUnlockedParameterValues, parameterValuesForPreview, parameterValuesAfterPreviewFrame, POINTER_POSE_PARAMETERS, parameterValuesAfterSoftwareFrame, LayoutAnimationPresentation, showsLayoutAnimationPreview, sameLayoutAnimationInputs, previewFrameMatchesState, executeWorkspaceBakeOperation | added KDoc header |
 | [`StateChangeLog.kt`](../src/main/kotlin/io/github/psd2live/ui/state/viewmodel/StateChangeLog.kt) | 75 | 3 | 根据工作区状态与历史快照变化生成并去重应用日志条目。 | stateChangeLogEntries, withChangeLog, historyLogEntries | added KDoc header |
