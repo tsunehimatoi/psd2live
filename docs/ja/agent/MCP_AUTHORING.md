@@ -200,7 +200,7 @@ MCP エンドポイントでは「**ツール公開形態（Shape）**」と「*
 | `source_get_components` / `source_split_components` / `source_split_polygon` / `source_split_depth` | 分割可能な連結成分の照会、連結成分分割、多角形（`3–32` 点）分割、前後深度遮蔽分割（[前後分割](../guide/DEPTH_SPLIT.md)参照）。同一バッチの後続参照用に新オブジェクト ID を事前指定可能 |
 | `source_paint_brush` / `source_paint_pencil` / `source_paint_eraser` / `source_paint_bucket` / `source_paint_shape` / `source_paint_clear` | キャンバス座標でレイヤー固有ラスタ密度へ単発描画（既定 `rebuild_mesh: false` はメッシュを保ちはみ出しを新レイヤーへ切り出し、`true` は拡張してバインド移行） |
 | `paint_session_begin` / `paint_session_list` / `paint_session_control` / `paint_session_commit` | 複数ストロークの対話ドラフトセッション（`layer_id` または `material_id` 対応）。選択範囲、`contour_fill_stroke`、`transform`、`blur`、`fill`、`gradient`、`symmetry`、`lock_alpha` に対応し、確定時に 1 履歴としてコミット |
-| `layer_get_texture` / `atlas_get` / `atlas_check_placement` / `atlas_render_page` | レイヤーのキャンバス矩形・ラスタ・タイル照会、アトラス予算と占有率照会、配置衝突チェック、またはアトラスページ PNG のバックグラウンド描画 |
+| `layer_get_texture` / `atlas_get` / `atlas_check_placement` / `atlas_render_page` | レイヤーのキャンバス矩形・ラスタ・タイル照会、アトラス予算と占有率照会、配置衝突チェック、またはアトラスページ PNG のバックグラウンド描画。インポートしたモデルのメッシュでは、ラスタは表示しているアトラスページの部分 |
 | `layer_set_canvas_rect` / `layer_replace_image` / `layer_set_pixel_density` / `atlas_set_tile` / `atlas_set_budget` / `atlas_pack` | 一括編集可能な 6 種のアトラス操作：キャンバス矩形変更、画像差し替え（一括時は `png_base64` のみ）、密度 / ロック設定、タイル配置 / 回転、予算と自動配置設定、メッシュまたは矩形基準での一括パッキング |
 | `asset_prepare_reference` / `asset_import_png` / `asset_register` / `asset_preview_composite` / `asset_inspect` / `asset_reprocess` / `layer_add_from_asset` / `layer_set_placement` / `layer_finalize_placement` | 旧参照パッケージ位置合わせと前景抜きワークフロー（通常画像は `material_import` → `layer_place` を優先） |
 

@@ -200,7 +200,7 @@ MCP 엔드포인트는 「**도구 노출 형태(Shape)**」와 「**기능 범�
 | `source_get_components` / `source_split_components` / `source_split_polygon` / `source_split_depth` | 분할 가능한 연결 요소 조회, 연결 요소 분할, 다각형(`3–32`점) 분할 또는 전후 깊이 가림 분할([깊이 분할](../guide/DEPTH_SPLIT.md) 참조). 같은 배치 후속 참조를 위한 신규 객체 ID 사전 지정 지원 |
 | `source_paint_brush` / `source_paint_pencil` / `source_paint_eraser` / `source_paint_bucket` / `source_paint_shape` / `source_paint_clear` | 레이어 고유 래스터 밀도에서 캔버스 좌표 기준 단획 페인팅(기본 `rebuild_mesh: false`는 메시를 유지하고 넘친 영역을 새 레이어로 분리; `true`는 확장 및 바인딩 이전) |
 | `paint_session_begin` / `paint_session_list` / `paint_session_control` / `paint_session_commit` | 대화형 다획 초안 세션(`layer_id` 또는 `material_id` 지원), 선택 영역·`contour_fill_stroke`·`transform`·`blur`·`fill`·`gradient`·`symmetry`·`lock_alpha` 지원, 확정 시 단일 히스토리 커밋 |
-| `layer_get_texture` / `atlas_get` / `atlas_check_placement` / `atlas_render_page` | 레이어 캔버스 사각형/래스터/타일 조회, 텍스처 아틀라스 예산 및 점유율 조회, 배치 충돌 사전 검사 또는 백그라운드 텍스처 페이지 PNG 렌더링 |
+| `layer_get_texture` / `atlas_get` / `atlas_check_placement` / `atlas_render_page` | 레이어 캔버스 사각형/래스터/타일 조회, 텍스처 아틀라스 예산 및 점유율 조회, 배치 충돌 사전 검사 또는 백그라운드 텍스처 페이지 PNG 렌더링. 가져온 모델의 메시에서 래스터는 표시하는 아틀라스 페이지의 일부 |
 | `layer_set_canvas_rect` / `layer_replace_image` / `layer_set_pixel_density` / `atlas_set_tile` / `atlas_set_budget` / `atlas_pack` | 배치 가능한 6개 텍스처 아틀라스 편집: 캔버스 사각형 조정, 이미지 교체(배치에서는 `png_base64`만 허용), 밀도/잠금 설정, 타일 배치/회전, 예산 설정 및 자동 배치, 메시 또는 사각형 기준 일괄 패킹 |
 | `asset_prepare_reference` / `asset_import_png` / `asset_register` / `asset_preview_composite` / `asset_inspect` / `asset_reprocess` / `layer_add_from_asset` / `layer_set_placement` / `layer_finalize_placement` | 구버전 레퍼런스 패키지 정합 및 전경 누끼 워크플로(일반 이미지는 `material_import` → `layer_place` 우선 사용) |
 

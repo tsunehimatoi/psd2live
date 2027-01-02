@@ -200,7 +200,7 @@ MCP 端点将「**工具暴露形态（Shape）**」与「**能力范围（Scope
 | `source_get_components` / `source_split_components` / `source_split_polygon` / `source_split_depth` | 查询可拆分连通块，执行连通块拆分、多边形（`3–32` 点）拆分或前后深度遮挡拆分（见 [深度拆分](../guide/DEPTH_SPLIT.md)）；支持预设新对象 ID 供同批后续引用 |
 | `source_paint_brush` / `source_paint_pencil` / `source_paint_eraser` / `source_paint_bucket` / `source_paint_shape` / `source_paint_clear` | 按画布坐标在图层自身栅格密度上单笔落笔（默认 `rebuild_mesh: false` 保留网格并裁切溢出为新层；`true` 扩展并迁移绑定） |
 | `paint_session_begin` / `paint_session_list` / `paint_session_control` / `paint_session_commit` | 交互式多笔触草稿会话（支持 `layer_id` 或 `material_id`），支持选区、`contour_fill_stroke`、`transform`、`blur`、`fill`、`gradient`、`symmetry` 与 `lock_alpha`，确认时一次提交历史 |
-| `layer_get_texture` / `atlas_get` / `atlas_check_placement` / `atlas_render_page` | 查询图层画布矩形/栅格/图块、纹理集预算与占用、预检放置碰撞，或后台渲染纹理页 PNG |
+| `layer_get_texture` / `atlas_get` / `atlas_check_placement` / `atlas_render_page` | 查询图层画布矩形/栅格/图块、纹理集预算与占用、预检放置碰撞，或后台渲染纹理页 PNG。对导入模型的网格，栅格是其所显示的纹理页部分 |
 | `layer_set_canvas_rect` / `layer_replace_image` / `layer_set_pixel_density` / `atlas_set_tile` / `atlas_set_budget` / `atlas_pack` | 6 项可批量纹理集编辑：调整画布矩形、替换图像（批量仅接受 `png_base64`）、设密度/锁定、定位/旋转图块、设预算与自动排布、按网格或矩形一次性打包 |
 | `asset_prepare_reference` / `asset_import_png` / `asset_register` / `asset_preview_composite` / `asset_inspect` / `asset_reprocess` / `layer_add_from_asset` / `layer_set_placement` / `layer_finalize_placement` | 旧参考包配准与前景去底工作流（普通图片优先使用 `material_import` → `layer_place`） |
 

@@ -484,7 +484,7 @@ fun registerLayoutOperations(registry: WorkspaceOperationRegistry, port: Workspa
         }
     }
     registry.register(WorkspaceOperationDefinition(WorkspaceLayoutOperations.EXPORT_LAYER_PNG,
-        "Write a source layer's raw Straight RGBA pixels to an absolute PNG path, unscaled and read-only, even on legacy projects without adopted materials. Returns a job handle.",
+        "Write a source layer's raw Straight RGBA pixels to an absolute PNG path, unscaled and read-only, even on legacy projects without adopted materials. A mesh of an imported model gives the part of the atlas page it shows. Returns a job handle.",
         WorkspaceLayoutOperations.schema(mapOf("state" to schemaNonEmptyString(),
             "layer_id" to schemaNonEmptyString(),
             "path" to schemaNonEmptyString()), listOf("state", "layer_id", "path")),
@@ -499,14 +499,16 @@ fun registerLayoutOperations(registry: WorkspaceOperationRegistry, port: Workspa
         val state = queries.layoutState() ?: throw IllegalStateException("No workspace is loaded")
         val layerId = request.reqString("layer_id")
         val layer = state.layers.singleOrNull { it.id.raw == layerId }
-            ?: throw IllegalArgumentException("Source layer not found: $layerId")
-        require(layer.raster.width > 0 && layer.raster.height > 0) { "Layer has no pixels: $layerId" }
+        val model = queries.hitAreaModel()
+        require(layer != null || model?.meshWithoutSource(layerId) != null) { "Source layer not found: $layerId" }
+        require(layer == null || layer.raster.width > 0 && layer.raster.height > 0) { "Layer has no pixels: $layerId" }
         startWorkspaceOperationJob(reads, jobs, WorkspaceLayoutOperations.EXPORT_LAYER_PNG) {
             val coroutine = currentCoroutineContext()
             val (bytes, width, height) = runInterruptible(Dispatchers.Default) {
-                val image = io.github.psd2live.core.PreviewRenderer.rasterImage(layer.raster.width, layer.raster.height, layer.raster.rgba)
+                val raster = (layer ?: requireNotNull(model?.meshArt(layerId))).raster
+                val image = io.github.psd2live.core.PreviewRenderer.rasterImage(raster.width, raster.height, raster.rgba)
                 val encoded = java.io.ByteArrayOutputStream().use { out -> javax.imageio.ImageIO.write(image, "png", out); out.toByteArray() }
-                Triple(encoded, layer.raster.width, layer.raster.height)
+                Triple(encoded, raster.width, raster.height)
             }
             coroutine.ensureActive()
             val output = buildJsonObject { put("state", captured); put("path", path.toString()); put("bytes", bytes.size); put("width", width); put("height", height) }

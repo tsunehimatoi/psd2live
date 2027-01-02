@@ -5,7 +5,6 @@ import io.github.psd2live.core.CanvasDensity
 import io.github.psd2live.core.LayerSpace
 import io.github.psd2live.core.PreviewRenderer
 import io.github.psd2live.core.RigPreviewModel
-import io.github.psd2live.core.import.Cmo3ModelImport
 import io.github.psd2live.project.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -41,12 +40,8 @@ class WorkspaceRenderSession(
     private fun sourceArt(model: RigPreviewModel, layerId: String): Art? =
         model.analysis.layers.firstOrNull { it.source.id.raw == layerId }?.let { Art(it.source, it.bounds, CanvasDensity.dense(it.source)) }
 
-    /** The art of the mesh [layerId] names, cut out where it lies at [rest]. */
-    private fun meshArt(model: RigPreviewModel, layerId: String, rest: () -> Map<String, FloatArray>): Art? {
-        val mesh = model.rig.puppet.drawables.firstOrNull { model.rig.ownLayerIdByDrawableId[it.id.raw] == layerId } ?: return null
-        val layer = Cmo3ModelImport.meshLayer(model, mesh, layerId, rest())
-        return Art(layer, LayerSpace.of(layer).canvasBounds(), stretched = true)
-    }
+    private fun meshArt(model: RigPreviewModel, layerId: String, rest: () -> Map<String, FloatArray>): Art? =
+        model.meshArt(layerId, rest)?.let { Art(it, LayerSpace.of(it).canvasBounds(), stretched = true) }
 
     private fun notFound(layerId: String): Nothing = throw IllegalArgumentException("Layer not found: $layerId")
 

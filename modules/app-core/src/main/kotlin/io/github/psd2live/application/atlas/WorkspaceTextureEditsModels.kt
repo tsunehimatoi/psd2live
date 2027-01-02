@@ -2,10 +2,12 @@
 package io.github.psd2live.application.atlas
 
 import io.github.psd2live.application.WorkspaceCapture
+import io.github.psd2live.application.meshWithoutSource
 import io.github.psd2live.core.ClassifiedLayer
 import io.github.psd2live.core.LayerSpace
 import io.github.psd2live.core.PackedAtlas
 import io.github.psd2live.core.RigPreviewModel
+import io.github.psd2live.core.import.Cmo3ModelImport
 import io.github.psd2live.core.textureLayer
 import io.github.psd2live.document.LayerCanvasRect
 import io.github.psd2live.document.art.LayerBounds
@@ -19,6 +21,7 @@ import io.github.psd2live.document.atlas.AtlasRotationMode
 import io.github.psd2live.document.canvasRect
 import io.github.psd2live.document.displayedRect
 import io.github.psd2live.project.WorkspaceMutationResult
+import io.github.psd2live.rig.model.meshesAtRestOnCanvasRig
 import io.github.psd2live.util.PresentationOrigin
 import java.awt.image.BufferedImage
 import java.awt.image.DataBufferInt
@@ -307,16 +310,25 @@ class WorkspaceTextureView constructor(private val capture: WorkspaceCapture<Rig
     fun layer(layerId: String): WorkspaceLayerTexture {
         val layer = document.source.layers.firstOrNull { it.id.raw == layerId }
             ?: model.analysis.layers.firstOrNull { it.source.id.raw == layerId }?.source?.textureLayer
-            ?: throw IllegalArgumentException("Layer not found: $layerId")
-        val shown = layer.displayedRect() ?: layer.canvasRect()
-        val space = LayerSpace(shown.left, shown.top, shown.width, shown.height, layer.raster.width, layer.raster.height)
+            ?: return meshTexture(layerId) ?: throw IllegalArgumentException("Layer not found: $layerId")
+        return texture(layerId, layer.name, layer.displayedRect() ?: layer.canvasRect(), layer.bounds, layer.raster.width, layer.raster.height)
+    }
+
+    /** The texture of a mesh no layer stands for: its part of an atlas page, over the canvas the mesh covers at rest. */
+    private fun meshTexture(layerId: String): WorkspaceLayerTexture? = model.meshWithoutSource(layerId)?.let { mesh ->
+        val frame = Cmo3ModelImport.meshFrame(model, mesh, meshesAtRestOnCanvasRig(model.rig.puppet))
+        texture(layerId, mesh.name, LayerCanvasRect.of(frame.bounds), frame.bounds, frame.width, frame.height)
+    }
+
+    private fun texture(layerId: String, name: String, shown: LayerCanvasRect, bounds: LayerBounds, rasterWidth: Int, rasterHeight: Int): WorkspaceLayerTexture {
+        val space = LayerSpace(shown.left, shown.top, shown.width, shown.height, rasterWidth, rasterHeight)
         return WorkspaceLayerTexture(
             layerId = layerId,
-            name = layer.name,
+            name = name,
             canvasRect = shown,
-            bounds = layer.bounds,
-            rasterWidth = layer.raster.width,
-            rasterHeight = layer.raster.height,
+            bounds = bounds,
+            rasterWidth = rasterWidth,
+            rasterHeight = rasterHeight,
             nativeDensityX = space.scaleX,
             nativeDensityY = space.scaleY,
             override = overrideForLayer(layerId),
