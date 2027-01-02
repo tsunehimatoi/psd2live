@@ -10,6 +10,7 @@ import io.github.psd2live.document.PipelineConfig
 import io.github.psd2live.core.ProgressListener
 import io.github.psd2live.core.RigPreviewModel
 import io.github.psd2live.application.WorkspaceBackend
+import io.github.psd2live.application.canvasLayers
 import io.github.psd2live.project.WorkspaceHistorySnapshot
 import io.github.psd2live.i18n.tr
 import kotlinx.coroutines.Dispatchers
@@ -330,6 +331,7 @@ internal fun PSD2LiveViewModel.showWorkspaceCommit(
 		val assets = io.github.psd2live.application.asset.AssetPoolProjection.withModifierDerived(shown.assets, preview)
 		val layerAssetIds = shown.layerAssetIds()
 		val meshOverrides = shown.meshOverrides
+		val canvasLayerIds = preview.canvasLayers().mapTo(HashSet()) { it.id }
 		val shownAtlasConfig = io.github.psd2live.document.settings.WorkspaceSettingsCodec.atlasPackConfig(settings)
 		val shownAtlas = if (shown.atlas.config == shownAtlasConfig) shown.atlas else shown.atlas.copy(config = shownAtlasConfig)
 		io.github.psd2live.ui.state.WorkspaceStateCodec.decode(settings, current).copy(
@@ -346,12 +348,8 @@ internal fun PSD2LiveViewModel.showWorkspaceCommit(
             scene = shown.scene,
             atlas = shownAtlas,
 			meshOverrides = meshOverrides,
-			selectedLayerId = current.selectedLayerId?.takeIf { selected ->
-				preview.analysis.layers.any { it.source.id.raw == selected }
-			},
-			selectedLayerIds = current.selectedLayerIds.filterTo(LinkedHashSet()) { selected ->
-				preview.analysis.layers.any { it.source.id.raw == selected }
-			},
+			selectedLayerId = current.selectedLayerId?.takeIf { it in canvasLayerIds },
+			selectedLayerIds = current.selectedLayerIds.filterTo(LinkedHashSet()) { it in canvasLayerIds },
 			// Canvas solo is local presentation; a document commit neither ends nor forgets it.
 			isolationSnapshot = current.isolationSnapshot,
 			lockedParameters = current.lockedParameters.intersect(preview.rig.puppet.parameters.mapTo(mutableSetOf()) { it.id }),

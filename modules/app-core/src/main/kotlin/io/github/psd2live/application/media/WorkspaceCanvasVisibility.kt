@@ -29,11 +29,23 @@ data class CanvasVisibility(
 
 data class CanvasLayer(val id: String, val sourceVisible: Boolean)
 
+/** The meshes no source layer stands for, as a canvas names them: an imported model has atlas pages in place of layers. */
+fun RigPreviewModel.canvasLayersWithoutSource(): List<CanvasLayer> {
+    val sources = analysis.layers.mapTo(HashSet()) { it.source.id.raw }
+    return rig.puppet.drawables.mapNotNull { drawable ->
+        rig.ownLayerIdByDrawableId[drawable.id.raw]?.takeIf { it !in sources }?.let { CanvasLayer(it, drawable.isVisible) }
+    }
+}
+
+/** Everything a canvas shows or hides as a layer. */
+fun RigPreviewModel.canvasLayers(): List<CanvasLayer> =
+    analysis.layers.map { CanvasLayer(it.source.id.raw, it.source.visible) } + canvasLayersWithoutSource()
+
 /** What a canvas can name. [layers] drives whole-canvas actions; IDs also accept drawable-mapped layers. */
 data class CanvasVisibilityScope(val layers: List<CanvasLayer>, val layerIds: Set<String>, val deformerIds: Set<String>) {
     companion object {
         fun of(model: RigPreviewModel): CanvasVisibilityScope {
-            val layers = model.analysis.layers.map { CanvasLayer(it.source.id.raw, it.source.visible) }
+            val layers = model.canvasLayers()
             return CanvasVisibilityScope(layers, layers.mapTo(HashSet()) { it.id } + model.rig.layerIdByDrawableId.values,
                 model.rig.puppet.deformers.mapTo(HashSet()) { it.id.raw })
         }

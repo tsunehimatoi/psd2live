@@ -229,7 +229,7 @@ suspend fun <V> WorkspaceHost<V>.doRenderSimulationPreview(
         capture.revision,
         request.copy(
             parameters = preview.values.mapKeys { it.key.raw },
-            includeLayerIds = request.includeLayerIds ?: capture.document.renderVisibleLayers(preview.model),
+            includeLayerIds = request.includeLayerIds ?: capture.document.defaultRenderLayers(preview.model),
         ),
         preview.frame.positions,
     )
@@ -254,7 +254,7 @@ suspend fun <V> WorkspaceHost<V>.doRenderSwingPreview(
         capture.revision,
         request.copy(
             parameters = preview.values.mapKeys { it.key.raw } + request.parameters,
-            includeLayerIds = request.includeLayerIds ?: capture.document.renderVisibleLayers(preview.model),
+            includeLayerIds = request.includeLayerIds ?: capture.document.defaultRenderLayers(preview.model),
         ),
     )
 }

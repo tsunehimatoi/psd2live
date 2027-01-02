@@ -56,7 +56,7 @@ class WorkspaceObservationSession(
             val y = explicit?.get(1) ?: floor((layerBounds?.centerY ?: (layer.bounds.top + layer.bounds.height / 2f)) - 64).toInt()
             val rect = WorkspaceViewFrame.CanvasRect(Bounds(x.toFloat(), y.toFloat(), x + 128f, y + 128f))
             val images = listOf(source to sourceModel, candidate to candidateModel).map { (document, model) ->
-                val visible = visibleLayerIds ?: document.renderVisibleLayers(model)
+                val visible = document.defaultRenderLayers(model, visibleLayerIds)
                 val view = renderer.renderModel(model, WorkspaceRevisions.of(document), WorkspaceModelViewRequest(
                     parameters = pose, includeLayerIds = visible, frame = rect, output = WorkspaceViewOutputSpec(128 * scale)),
                     referencePins = document.layout.referencePins)
@@ -99,7 +99,7 @@ class WorkspaceObservationSession(
                 selection to builder.build(selection.snapshot, captured.model)
             }
             for (pose in poses) for ((selection, preview) in prepared) {
-                views += render(preview, selection.node.revisionId, pose, selection.snapshot.renderVisibleLayers(preview))
+                views += render(preview, selection.node.revisionId, pose, selection.snapshot.defaultRenderLayers(preview))
             }
             val sheet = renderPoseSheet(views, output, states.size, compareVersions = true)
             return sheet.copy(metadata = JsonObject(sheet.metadata + ("states" to JsonArray(states.map(::JsonPrimitive)))))
@@ -126,7 +126,7 @@ class WorkspaceObservationSession(
         check(samples.size == count && samples.all { sample -> sample.keys == parameterIds && sample.values.all(Float::isFinite) }) {
             "Motion evaluator returned incomplete or invalid samples"
         }
-        val layers = visibleLayerIds ?: captured.document.renderVisibleLayers(preview)
+        val layers = captured.document.defaultRenderLayers(preview, visibleLayerIds)
         times.forEachIndexed { index, time ->
             views += render(preview, captured.revision, samples[(time * fps).toInt().coerceIn(samples.indices)].mapKeys { it.key.raw }, layers)
             progress(0.7f + 0.25f * (index + 1) / times.size, "Rendering sampled poses")

@@ -175,7 +175,7 @@ internal fun LayersTableView(
         else (override?.tag ?: layer.semantic.tag) != SemanticTag.UNKNOWN
     }
     val unknown = layers.size - recognized
-    val visibleCount = state.effectiveVisibleLayerIds.size
+    val visibleCount = layers.count { it.source.id.raw in state.effectiveVisibleLayerIds }
 
     val existingSwitchParams = remember(state.layerOverrides, layers) {
         val fromOverrides = state.layerOverrides.values
