@@ -120,6 +120,34 @@ def patch_cargo_lock(cargo_lock: Path, version: str) -> None:
     cargo_lock.write_text(text, encoding="utf-8", newline="\n")
 
 
+def _parse_lock_packages(cargo_lock: Path) -> dict[str, set[str]]:
+    packages: dict[str, set[str]] = {}
+    for block in cargo_lock.read_text(encoding="utf-8").split("[[package]]\n")[1:]:
+        name_m = re.search(r'^name = "([^"]+)"', block, re.MULTILINE)
+        ver_m = re.search(r'^version = "([^"]+)"', block, re.MULTILINE)
+        if name_m and ver_m:
+            packages.setdefault(name_m.group(1), set()).add(ver_m.group(1))
+    return packages
+
+
+def verify_godot_lock_alignment(root_lock: Path, godot_lock: Path) -> None:
+    if not root_lock.exists() or not godot_lock.exists():
+        return
+    root_pkgs = _parse_lock_packages(root_lock)
+    godot_pkgs = _parse_lock_packages(godot_lock)
+    mismatches = [
+        f"{name}: runtime/Cargo.lock={sorted(vers)} vs runtime/godot/Cargo.lock={sorted(godot_pkgs.get(name, set()))}"
+        for name, vers in sorted(root_pkgs.items())
+        if not vers.issubset(godot_pkgs.get(name, set()))
+    ]
+    if mismatches:
+        raise RuntimeError(
+            "runtime/godot/Cargo.lock is out of sync with runtime/Cargo.lock "
+            "(run `cargo metadata --manifest-path runtime/godot/Cargo.toml --format-version 1`):\n  - "
+            + "\n  - ".join(mismatches)
+        )
+
+
 def audit_staged_tree(out_dir: Path) -> None:
     license_file = out_dir / "LICENSE"
     if not license_file.exists() or "MIT License" not in license_file.read_text(encoding="utf-8"):
@@ -221,6 +249,7 @@ def stage_distribution(
     patch_cargo_toml(out_dir / "Cargo.toml", version, dist_repo)
     patch_cargo_lock(out_dir / "Cargo.lock", version)
     patch_cargo_lock(out_dir / "godot" / "Cargo.lock", version)
+    verify_godot_lock_alignment(out_dir / "Cargo.lock", out_dir / "godot" / "Cargo.lock")
 
     # 6. Audit staged tree
     audit_staged_tree(out_dir)
