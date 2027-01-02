@@ -23,7 +23,7 @@ import kotlin.test.Test
  * every alpha blend mode over opaque, half-transparent and empty backdrops, isolated groups (each group mode,
  * opacity, multiply and screen colors, masks by meshes and by a part, an inverted mask, a nested group,
  * extended modes inside a layer) and masked meshes with extended modes. Soft masks exercise feathering, overlapping
- * coverage, inversion and culling. Writes build/tools/web-player-check/:
+ * coverage, inversion and culling; masks out of their own or their part's key range cover nothing. Writes build/tools/web-player-check/:
  * the exported web folder plus check.html, which draws one frame and compares it with reference.rgba, the
  * frame drawn here with the editor's per-pixel compositing (BlendMath.compositeReference), premultiplied,
  * rows top down; regions.json names the cells, reference.png shows it.
@@ -39,7 +39,7 @@ class WebPlayerCheckTool {
 
 	private sealed interface Node
 	private class Quad(val id: String, val x0: Int, val y0: Int, val x1: Int, val y1: Int, val block: Int, val look: Look = Look(),
-	                   val visible: Boolean = true, val culling: Boolean = false) : Node
+	                   val visible: Boolean = true, val culling: Boolean = false, val inRange: Boolean = true) : Node
 	private class Group(val id: String, val look: Look, val children: List<Node>, val maskParts: List<String> = emptyList()) : Node
 
 	private val width = 800
@@ -165,6 +165,17 @@ class WebPlayerCheckTool {
 		nodes += groupCell(2, row3, "soft-union", Look(ColorBlend.OVERLAY, opacity = 0.65f,
 			masks = listOf("group-ramp", "group-half", "group-culled")))
 
+		// A mask out of its own key range, then one in a part out of its range, each alone, inverted and beside a mask that holds.
+		for ((cell, mask) in listOf("out-of-range", "in-a-part-out-of-range").withIndex()) for ((k, masks) in listOf("alone", "inverted", "beside").withIndex()) {
+			val x = 10 + (3 + cell * 2) * 97 + k * 60
+			val id = "$mask-$masks"
+			nodes += Quad("$id-mask", x + 5, row3 + 5, x + 45, row3 + 85, 4, visible = false, inRange = false)
+			nodes += Quad("$id-half", x + 5, row3 + 5, x + 25, row3 + 85, 4, visible = false)
+			nodes += Quad("$id-masked", x + 5, row3 + 5, x + 45, row3 + 85, 3,
+				Look(masks = listOf("$id-mask") + if (masks == "beside") listOf("$id-half") else emptyList(), invert = masks == "inverted"))
+			region("mesh $id", x, row3, x + 50, row3 + 90)
+		}
+
 		val ir = rig(nodes)
 		File(out, "rig.p2lrt").writeBytes(io.github.psd2live.targets.runtime.P2lrt.write(ir))
 		Compiler.export(WebTarget, ir, ExportOptions("rig")) { path, bytes -> File(out, path).writeBytes(bytes) }
@@ -197,8 +208,9 @@ class WebPlayerCheckTool {
 			val x0 = q.x0.toFloat(); val y0 = q.y0.toFloat(); val x1 = q.x1.toFloat(); val y1 = q.y1.toFloat()
 			Mesh(q.id, q.id, null, blend = q.look.blend, alphaBlend = q.look.alpha, maskedBy = q.look.masks, invertMask = q.look.invert,
 				opacity = q.look.opacity, multiply = q.look.multiply, screen = q.look.screen, page = 0, visible = q.visible,
-				culling = q.culling, offsets = null, geometry = MeshGeometry(Floats.values(x0, y0, x1, y0, x0, y1, x1, y1),
-					Floats.values(u0, 0.5f, u1, 0.5f, u0, 0.5f, u1, 0.5f), Ints.values(0, 1, 2, 1, 3, 2)))
+				culling = q.culling, offsets = if (q.inRange || q.id.startsWith("in-a-part")) null else aboveDefault(MeshOffsets(Floats.values(*FloatArray(8)))), geometry = MeshGeometry(Floats.values(x0, y0, x1, y0, x0, y1, x1, y1),
+					Floats.values(u0, 0.5f, u1, 0.5f, u0, 0.5f, u1, 0.5f),
+					if (q.culling) Ints.values(0, 2, 1, 1, 2, 3) else Ints.values(0, 1, 2, 1, 3, 2)))
 		}
 		val parts = ArrayList<Part>()
 		fun composite(g: Group) = Composite(g.look.blend, g.look.alpha, g.look.masks, g.maskParts, g.look.invert, g.look.opacity, g.look.multiply, g.look.screen)
@@ -212,9 +224,15 @@ class WebPlayerCheckTool {
 		}
 		val root = RenderGroup(null, RigIR.DEFAULT_DRAW_ORDER, nodes.map(::tree))
 		parts += Part("mask-part", "mask-part", listOf(ChildRef.MeshRef("part-mask-a"), ChildRef.MeshRef("part-mask-b")))
-		return RigIR(Canvas(width.toFloat(), height.toFloat()), emptyList(), meshes = meshes, parts = parts,
+		parts += Part("part-out-of-range", "part-out-of-range", quads(nodes).filter { !it.inRange && it.id.startsWith("in-a-part") }.map { ChildRef.MeshRef(it.id) },
+			channels = mapOf(Channel.OPACITY to aboveDefault(ChannelValue.Scalar(1f))))
+		return RigIR(Canvas(width.toFloat(), height.toFloat()), listOf(Parameter("T", "T", 0f, 1f, 0f)), meshes = meshes, parts = parts,
 			textures = Textures(pages = listOf(TexturePage(atlasWidth, 8, png))), renderRoot = root)
 	}
+
+	/** [form] keyed only on the upper half of parameter T, so out of range at its default. */
+	private fun <F> aboveDefault(form: F): KeyGrid<F> =
+		KeyGrid(listOf(KeyAxis("T", Floats.values(0.5f, 1f))), listOf(KeyCell(Ints.values(0), form), KeyCell(Ints.values(1), form)))
 
 	/** The frame as the editor composites it, premultiplied RGBA floats, rows top down. */
 	private fun reference(nodes: List<Node>): FloatArray {
@@ -225,8 +243,8 @@ class WebPlayerCheckTool {
 			var uncovered = 1f
 			for (id in masks) {
 				val q = byId.getValue(id)
-				// The fixture's winding faces back, so a mask with culling enabled contributes no coverage.
-				if (q.culling || x !in q.x0 until q.x1 || y !in q.y0 until q.y1) continue
+				// Quads with culling on face back here, so they cover nothing.
+				if (!q.inRange || q.culling || x !in q.x0 until q.x1 || y !in q.y0 until q.y1) continue
 				val alpha = if (q.block == rampBlock) {
 					val texel = (x + 0.5f - q.x0) * (alphaRamp.size - 1) / (q.x1 - q.x0)
 					val left = texel.toInt()

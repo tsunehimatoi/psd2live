@@ -231,6 +231,9 @@ public class P2lRuntime private constructor(private val native: P2lNativeBinding
 		/** Mesh [index]'s change flags (`MESH_VISIBLE`, `MESH_VERTICES_CHANGED`, ...) since the previous evaluation. */
 		public fun meshChanges(index: Int): Int = native.meshChanges(h(), index)
 
+		/** Whether mesh [index] is out of effect at the last evaluation, so that it neither draws nor masks. */
+		public fun isInactive(index: Int): Boolean = meshChanges(index) and MESH_INACTIVE != 0
+
 		/** Mesh [index]'s vertices from the last evaluation, canvas pixels with y down. */
 		public fun vertices(index: Int): FloatArray {
 			val count = meshVertexCounts[index]
@@ -714,6 +717,7 @@ public class P2lRuntime private constructor(private val native: P2lNativeBinding
 		public const val MESH_RENDER_ORDER_CHANGED: Int = 16
 		public const val MESH_VERTICES_CHANGED: Int = 32
 		public const val MESH_COLORS_CHANGED: Int = 64
+		public const val MESH_INACTIVE: Int = 128
 
 		public const val RENDER_STRAIGHT: Int = 1
 		public const val RENDER_KEEP: Int = 2

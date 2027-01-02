@@ -20,7 +20,8 @@ object IrGeometryEvaluator : GeometryEvaluator {
 				// The evaluator's world space negates canvas y.
 				return PoseGeometry(
 					geometry.worldPositions.entries.associate { (id, points) -> id.raw to FloatArray(points.size) { if (it % 2 == 0) points[it] else -points[it] } },
-					geometry.opacity.mapKeys { it.key.raw }, geometry.drawOrder.mapKeys { it.key.raw })
+					geometry.opacity.mapKeys { it.key.raw }, geometry.drawOrder.mapKeys { it.key.raw },
+					inactive = geometry.inactive.mapTo(HashSet()) { it.raw })
 			}
 			override fun close() {}
 		}

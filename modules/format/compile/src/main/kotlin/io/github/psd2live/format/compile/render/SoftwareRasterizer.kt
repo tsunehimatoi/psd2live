@@ -297,11 +297,12 @@ public class SoftwareRasterizer(
 		return textures.getOrNull(page)
 	}
 
-	/** Source-over union of the mask textures' alpha, 0..1 per pixel. */
+	/** Source-over union of the mask textures' alpha, 0..1 per pixel; masks out of effect at [pose] cover nothing. */
 	private fun mask(ids: List<String>, pose: PoseGeometry, view: View): FloatArray {
 		val coverage = FloatArray(view.width * view.height)
 		val sample = FloatArray(4)
 		for (id in ids) {
+			if (id in pose.inactive) continue
 			val mesh = meshes[id] ?: continue
 			val texture = texture(mesh) ?: continue
 			triangles(mesh, pose, view, cull = mesh.culling) { pixel, u, v ->

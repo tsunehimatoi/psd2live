@@ -435,16 +435,16 @@ internal class NativeCanvasRenderer(
 		val used = view.usedScratch
 		used.clear()
 
-		fun meshFor(id: DrawableId): CachedMesh? {
+		fun meshFor(id: DrawableId, world: FloatArray?): CachedMesh? {
 			val drawable = drawables[id] ?: return null
 			val mesh = drawable.mesh ?: return null
-			val world = scene.geometry.worldPositions[id] ?: return null
+			if (world == null) return null
 			used += id
 			return syncMesh(view, id, world, mesh.uvs, mesh.indices)
 		}
 
 		fun encodeLeaf(draw: ArtworkDraw) {
-			val mesh = meshFor(draw.drawableId) ?: return
+			val mesh = meshFor(draw.drawableId, scene.geometry.worldPositions[draw.drawableId]) ?: return
 			if (!mesh.validIndices) return
 			val page = pages.getOrNull(draw.page) ?: return
 			val texId = texture(page)
@@ -456,13 +456,15 @@ internal class NativeCanvasRenderer(
 					leafMaskTextures = IntArray(draw.maskIds.size)
 				}
 				draw.maskIds.forEachIndexed { idx, maskId ->
-					val maskMesh = meshFor(maskId) ?: return@forEachIndexed
+					val maskMesh = meshFor(maskId, scene.geometry.maskPositions(maskId)) ?: return@forEachIndexed
 					if (!maskMesh.validIndices) return@forEachIndexed
 					val maskPage = pages.getOrNull(draw.maskPages.getOrElse(idx) { draw.page }) ?: return@forEachIndexed
 					leafMaskMeshes[mCount] = maskMesh.id
 					leafMaskTextures[mCount] = texture(maskPage)
 					mCount++
 				}
+				// Masks with nothing to draw cover nothing, and a scene without masks would show the mesh whole.
+				if (mCount == 0 && !draw.invertMask) return
 			}
 
 			val hasTint = draw.tintColor != 0
@@ -520,13 +522,14 @@ internal class NativeCanvasRenderer(
 						groupMaskMeshes = IntArray(node.maskIds.size)
 						groupMaskTextures = IntArray(node.maskIds.size)
 						node.maskIds.forEachIndexed { idx, maskId ->
-							val maskMesh = meshFor(maskId) ?: return@forEachIndexed
+							val maskMesh = meshFor(maskId, scene.geometry.maskPositions(maskId)) ?: return@forEachIndexed
 							if (!maskMesh.validIndices) return@forEachIndexed
 							val maskPage = pages.getOrNull(node.maskPages.getOrElse(idx) { 0 }) ?: return@forEachIndexed
 							groupMaskMeshes[mCount] = maskMesh.id
 							groupMaskTextures[mCount] = texture(maskPage)
 							mCount++
 						}
+						if (mCount == 0 && !node.invertMask) continue
 					}
 					val flags = if (mCount > 0 && node.invertMask) P2lRuntime.GPU_GROUP_INVERT_MASK else 0
 					encoder.beginGroup(

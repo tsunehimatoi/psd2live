@@ -464,6 +464,9 @@ impl<B: GpuBackend> GpuEngine<B> {
         for &mid in mask_meshes {
             let m = mid as usize;
             let Some(mesh) = handle.model.rig.meshes.get(m) else { continue };
+            if !handle.evaluator.pose.mesh_is_active(m) {
+                continue;
+            }
             let Ok(page) = usize::try_from(mesh.page) else { continue };
             let tid = pages.get(page).copied().unwrap_or(0);
             if tid != 0 {

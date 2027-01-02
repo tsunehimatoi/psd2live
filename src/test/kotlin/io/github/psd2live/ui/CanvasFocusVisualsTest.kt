@@ -29,10 +29,13 @@ import io.github.psd2live.ui.state.CanvasFocusMode
 import io.github.psd2live.ui.state.CanvasModeSession
 import io.github.psd2live.ui.state.Keymap
 import io.github.psd2live.ui.state.MeshWireframeScope
+import io.github.psd2live.ui.state.CanvasRailEntry
+import io.github.psd2live.ui.state.CanvasViewContent
 import io.github.psd2live.ui.state.PSD2LiveState
 import io.github.psd2live.ui.state.ShortcutAction
 import io.github.psd2live.ui.state.TabViewOptions
 import io.github.psd2live.ui.state.WorkspaceStateCodec
+import io.github.psd2live.ui.views.railShows
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlin.test.Test
@@ -391,5 +394,25 @@ class CanvasFocusVisualsTest {
 		val decodedCustom = WorkspaceStateCodec.decode(customEncoded)
 		assertTrue(decodedCustom.activeTabView.showPreviewMesh)
 		assertFalse(decodedCustom.activeTabView.showEditMesh)
+	}
+
+	@Test
+	fun showingWithoutMasksIsSavedAndStaysInSightWhileOn() {
+		val base = PSD2LiveState()
+		val saved = base.updateCanvas(base.activeCanvas.id) { canvas ->
+			canvas.updateSession(CanvasMode.EDIT) { it.copy(view = it.view.copy(showUnmasked = true)) }
+		}
+		assertTrue(WorkspaceStateCodec.decode(WorkspaceStateCodec.encode(saved)).activeTabView.showUnmasked)
+		assertFalse("showUnmasked" in WorkspaceStateCodec.encode(base).toString())
+
+		val masked = CanvasViewContent(edit = true, textures = true, reference = false, referenceLayers = false, warps = false,
+			rotations = false, paths = false, skeleton = false, masks = true)
+		val off = TabViewOptions.Default
+		val on = off.copy(showUnmasked = true)
+		assertFalse(railShows(CanvasRailEntry.UNMASKED, CanvasRailEntry.Defaults, off, masked))
+		assertTrue(railShows(CanvasRailEntry.UNMASKED, CanvasRailEntry.Defaults, on, masked))
+		assertTrue(railShows(CanvasRailEntry.UNMASKED, setOf(CanvasRailEntry.UNMASKED), off, masked))
+		assertFalse(railShows(CanvasRailEntry.UNMASKED, setOf(CanvasRailEntry.UNMASKED), on, masked.copy(masks = false)))
+		assertFalse(railShows(CanvasRailEntry.UNMASKED, setOf(CanvasRailEntry.UNMASKED), on, masked.copy(edit = false)))
 	}
 }

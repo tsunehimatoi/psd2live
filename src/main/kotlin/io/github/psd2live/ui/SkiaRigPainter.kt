@@ -61,11 +61,16 @@ internal class SkiaRigPainter(
         tintLayerIds: Set<String>? = null,
         tintColor: Int = 0,
         tintAlpha: Float = HOVER_TINT_STRENGTH,
+        showUnmasked: Boolean = false,
         sources: SourcePixelImages? = null,
-    ) = paint(canvas, model, geometry, viewport, ArtworkDrawList.build(model, geometry, ArtworkOptions(
+    ) = paint(canvas, model, geometry, viewport, ArtworkOptions(
         alpha, visibleLayerIds, drawOrderOverrides, dimUnselected, highlightedLayerIds, dimmedAlphaMultiplier,
-        tintLayerIds, tintColor, tintAlpha,
-    )), sources, drawOrderOverrides)
+        tintLayerIds, tintColor, tintAlpha, showUnmasked,
+    ), sources)
+
+    fun paint(canvas: Canvas, model: RigPreviewModel, geometry: RigDeformedGeometry, viewport: CanvasViewport, options: ArtworkOptions,
+              sources: SourcePixelImages? = null) =
+        paint(canvas, model, geometry, viewport, ArtworkDrawList.build(model, geometry, options), sources, options.drawOrderOverrides)
 
     /**
      * Draws [draws], the list the GPU renderer draws too, so the two paths cannot disagree about what shows.
@@ -81,9 +86,9 @@ internal class SkiaRigPainter(
         val blendPaint = Paint()
         val coverPaint = Paint()
         /** View positions and texel coordinates of [id]'s triangles, expanded: no unsigned-short index limit. */
-        fun vertices(id: DrawableId, page: Int): Pair<FloatArray, FloatArray>? {
+        fun vertices(id: DrawableId, page: Int, world: FloatArray?): Pair<FloatArray, FloatArray>? {
             val mesh = byId[id]?.mesh ?: return null
-            val world = geometry.worldPositions[id] ?: return null
+            if (world == null) return null
             val image = images.getOrNull(page) ?: return null
             // Source pixels: page texel (u * W, v * H) lies at the raster pixel the tile's placement maps it to, through any turn.
             val source = sources?.forDrawable(id.raw, page)
@@ -114,7 +119,7 @@ internal class SkiaRigPainter(
             try {
                 ids.forEachIndexed { index, id ->
                     val page = pageOfMask(index, id) ?: return@forEachIndexed
-                    val (maskPositions, maskUvs) = vertices(id, page) ?: return@forEachIndexed
+                    val (maskPositions, maskUvs) = vertices(id, page, geometry.maskPositions(id)) ?: return@forEachIndexed
                     coverPaint.shader = shaderFor(id, page)
                     canvas.drawVertices(VertexMode.TRIANGLES, maskPositions, null, maskUvs, null, BlendMode.MODULATE, coverPaint)
                 }
@@ -123,7 +128,7 @@ internal class SkiaRigPainter(
         Paint().use { paint ->
             try {
                 fun drawMesh(draw: ArtworkDraw) {
-                    val (positions, uvs) = vertices(draw.drawableId, draw.page) ?: return
+                    val (positions, uvs) = vertices(draw.drawableId, draw.page, geometry.worldPositions[draw.drawableId]) ?: return
                     val masked = draw.maskIds.isNotEmpty()
                     val saved = canvas.save()
                     try {
@@ -192,6 +197,7 @@ internal class SkiaRigPainter(
                                 val state = geometry.partCompositeStates[node.partId]
                                 val opacity = (state?.opacity ?: composite.opacity).coerceIn(0f, 1f)
                                 if (opacity <= 0.001f) continue
+                                val masks = ArtworkDrawList.groupMasks(node, drawsById, byId, geometry) ?: continue
                                 val region = groupBounds(node.children) ?: continue
                                 val multiply = state?.multiplyColor ?: composite.multiplyColor
                                 val screen = state?.screenColor ?: composite.screenColor
@@ -208,9 +214,7 @@ internal class SkiaRigPainter(
                                         canvas.saveLayer(region, groupPaint)
                                         try {
                                             drawPlan(node.children)
-                                            applyMask(composite.maskedBy, { _, id ->
-                                                pageOf(id).takeIf { byId[id]?.isVisible == true }
-                                            }, composite.invertMask)
+                                            applyMask(masks, { _, id -> pageOf(id) }, composite.invertMask)
                                         } finally { canvas.restore() }
                                     }
                                 } finally { tint?.close() }

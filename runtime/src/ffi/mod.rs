@@ -46,7 +46,8 @@ pub const STAGE_ALL: u32 = 127;
 pub const RENDER_STRAIGHT: u32 = 1;
 pub const RENDER_KEEP: u32 = 2;
 
-/// `p2l_mesh_changes` bits: whether the mesh draws, then what changed since the evaluation before the last.
+/// `p2l_mesh_changes` bits: whether the mesh draws, what changed since the evaluation before the last, and whether the
+/// mesh is out of effect, so that it masks nothing.
 pub const MESH_VISIBLE: u32 = 1;
 pub const MESH_VISIBILITY_CHANGED: u32 = 2;
 pub const MESH_OPACITY_CHANGED: u32 = 4;
@@ -54,6 +55,7 @@ pub const MESH_DRAW_ORDER_CHANGED: u32 = 8;
 pub const MESH_RENDER_ORDER_CHANGED: u32 = 16;
 pub const MESH_VERTICES_CHANGED: u32 = 32;
 pub const MESH_COLORS_CHANGED: u32 = 64;
+pub const MESH_INACTIVE: u32 = 128;
 
 /// How many clip layers a rig can play at once.
 pub const MAX_LAYERS: u32 = 16;
@@ -672,13 +674,13 @@ pub(super) fn track_changes(h: &mut Handle) {
     if first {
         shown.vertices.resize(n, Vec::new());
     }
-    h.changes.clear();
-    h.changes.reserve(n);
+    h.changes.resize(n, 0);
     for m in 0..n {
         let opacity = pose.opacity.get(m).copied().unwrap_or(0.0);
         let place_m = shown.place_scratch[m];
         let visible = place_m >= 0 && opacity > 0.0;
-        let mut bits = if visible { MESH_VISIBLE } else { 0 };
+        let inactive = if pose.mesh_is_active(m) { 0 } else { MESH_INACTIVE };
+        let mut bits = inactive | if visible { MESH_VISIBLE } else { 0 };
         let cur_verts = pose.vertices_for(rig, m);
         if first {
             bits |= MESH_VISIBILITY_CHANGED | MESH_OPACITY_CHANGED | MESH_DRAW_ORDER_CHANGED | MESH_RENDER_ORDER_CHANGED | MESH_VERTICES_CHANGED | MESH_COLORS_CHANGED;
@@ -692,14 +694,16 @@ pub(super) fn track_changes(h: &mut Handle) {
                 shown.vertices[m].clear();
                 shown.vertices[m].extend_from_slice(cur_verts);
             }
-            bits |= changed(MESH_VISIBILITY_CHANGED, visible != was_visible)
+            // What a mask covers changes with this, and nothing else tells when the mask itself does not show.
+            let was_inactive = h.changes[m] & MESH_INACTIVE;
+            bits |= changed(MESH_VISIBILITY_CHANGED, visible != was_visible || inactive != was_inactive)
                 | changed(MESH_OPACITY_CHANGED, opacity.to_bits() != shown.opacity[m].to_bits())
                 | changed(MESH_DRAW_ORDER_CHANGED, pose.draw_order.get(m).map(|d| d.to_bits()) != Some(shown.draw_order[m].to_bits()))
                 | changed(MESH_RENDER_ORDER_CHANGED, place_m != shown.place[m])
                 | changed(MESH_VERTICES_CHANGED, verts_differ)
                 | changed(MESH_COLORS_CHANGED, pose.multiply.get(m) != shown.multiply.get(m) || pose.screen.get(m) != shown.screen.get(m));
         }
-        h.changes.push(bits);
+        h.changes[m] = bits;
     }
     shown.opacity.clone_from(&pose.opacity);
     shown.opacity.resize(n, 0.0);

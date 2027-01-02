@@ -611,7 +611,8 @@ pub unsafe extern "C" fn p2l_mesh_colors(handle: *const Handle, index: u32, mult
     })
 }
 
-/// Mesh [index]'s MESH_* bits: whether it draws at the last evaluation, and what changed from the one before.
+/// Mesh [index]'s MESH_* bits: whether it draws at the last evaluation, what changed from the one before, and whether
+/// it is out of effect and masks nothing.
 #[no_mangle]
 pub unsafe extern "C" fn p2l_mesh_changes(handle: *const Handle, index: u32) -> u32 {
     with!(handle, 0, |h| h.changes.get(index as usize).copied().unwrap_or(0))

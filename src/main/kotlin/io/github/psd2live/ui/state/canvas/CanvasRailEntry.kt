@@ -13,6 +13,7 @@ enum class CanvasRailEntry(val id: String, val pinnedByDefault: Boolean) {
 	REFERENCE("reference", false),
 	REFERENCE_LAYERS_OVER("referenceLayersOver", false),
 	DENSITY("density", false),
+	UNMASKED("unmasked", false),
 	MESH("mesh", true),
 	WARP("warp", true),
 	ROTATION("rotation", false),
@@ -49,11 +50,13 @@ data class CanvasViewContent(
 	val rotations: Boolean,
 	val paths: Boolean,
 	val skeleton: Boolean,
+	val masks: Boolean,
 ) {
 	/** Whether [entry] has anything to show here. */
 	fun shows(entry: CanvasRailEntry): Boolean = when (entry) {
 		CanvasRailEntry.TEXTURE, CanvasRailEntry.MESH -> textures
 		CanvasRailEntry.SOURCE_PIXELS, CanvasRailEntry.DENSITY -> edit && textures
+		CanvasRailEntry.UNMASKED -> edit && masks
 		CanvasRailEntry.REFERENCE -> edit && reference
 		CanvasRailEntry.REFERENCE_LAYERS_OVER -> edit && referenceLayers
 		CanvasRailEntry.WARP -> warps
@@ -79,6 +82,7 @@ data class CanvasViewContent(
 				rotations = puppet?.deformers?.any { it is io.github.psd2live.rig.model.Deformer.Rotation } == true,
 				paths = puppet?.deformPaths?.isNotEmpty() == true,
 				skeleton = skeleton,
+				masks = puppet?.let { rig -> rig.drawables.any { it.maskedBy.isNotEmpty() } || rig.parts.any { it.activeComposite?.maskedBy?.isNotEmpty() == true || it.activeComposite?.maskedByParts?.isNotEmpty() == true } } == true,
 			)
 		}
 	}

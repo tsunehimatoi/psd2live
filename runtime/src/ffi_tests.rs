@@ -927,6 +927,32 @@ fn meshes_report_what_changed_since_the_evaluation_before() {
     }
 }
 
+/// Nothing else tells of it when the mesh is a hidden mask.
+#[test]
+fn a_mesh_reports_when_it_goes_out_of_effect() {
+    let mut r = triangle(None);
+    r.meshes[0].offsets = Some(crate::tests::grid(0, &[0.5, 1.0], vec![vec![0.0; 6]; 2]));
+    r.meshes[0].opacity = 0.0;
+    r.meshes[0].visible = false;
+    r.render.children = vec![RenderNode::Mesh(0)];
+    let handle = rig_on(r);
+    unsafe {
+        assert_eq!(p2l_mesh_changes(handle, 0) & MESH_INACTIVE, MESH_INACTIVE);
+        for (value, bits) in [
+            (0.0, MESH_INACTIVE),
+            (0.7, MESH_VISIBILITY_CHANGED),
+            (0.9, 0),
+            (0.2, MESH_INACTIVE | MESH_VISIBILITY_CHANGED),
+            (0.1, MESH_INACTIVE),
+        ] {
+            p2l_set_parameter(handle, 0, value);
+            p2l_evaluate(handle);
+            assert_eq!(p2l_mesh_changes(handle, 0), bits, "at {value}");
+        }
+        p2l_rig_free(handle);
+    }
+}
+
 #[test]
 fn what_goes_wrong_reaches_the_hosts_log() {
     use std::sync::Mutex;

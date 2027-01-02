@@ -281,6 +281,14 @@ internal fun BoxScope.CanvasViewportArtLayer(
 			selectedDeformerId != null -> selectedDeformerDescendants
 			else -> null
 		}
+		val showUnmasked = mode == CanvasMode.EDIT && viewOptions.showUnmasked
+		// The onion skin, the simulation and the saved pose over the artwork: undimmed, and clipped or whole as it is.
+		val ghostOptions = ArtworkOptions(
+			visibleLayerIds = targetVisibleLayerIds,
+			drawOrderOverrides = canvasState.drawOrderOverrides,
+			highlightedLayerIds = highlightedLayerIds.takeIf { showUnmasked },
+			showUnmasked = showUnmasked,
+		)
 
 		val accentArgb = colors.accent.toArgb()
 		val hoverTintLayerIds = when {
@@ -505,6 +513,7 @@ internal fun BoxScope.CanvasViewportArtLayer(
 						dimmedAlphaMultiplier = dimUnselectedOpacity,
 						tintLayerIds = hoverTintLayerIds,
 						tintColor = hoverTintColor,
+						showUnmasked = showUnmasked,
 					)
 					val wireKey = wireItems.map { listOf(it.drawable.id, it.selected, it.dimmed, it.hovered) }
 					val hoverSilhouetteKey = if (hoveredDrawables.isEmpty() || hoverTintColor == 0) null
@@ -538,7 +547,7 @@ internal fun BoxScope.CanvasViewportArtLayer(
 					val key = listOf(
 						IdentityKey(editingPainter), puppetRef, geometryRef, viewport, w, h,
 						effectiveVisible, canvasState.drawOrderOverrides, dimUnselected, dimUnselectedOpacity,
-						highlightedLayerIds, hoverTintLayerIds, hoverTintColor, IdentityKey(sourceImages),
+						highlightedLayerIds, hoverTintLayerIds, hoverTintColor, showUnmasked, IdentityKey(sourceImages),
 					)
 					artworkCache.draw(target.skiaCanvas, key, w, h, panShift(key)) { recording ->
 						editingPainter.paint(
@@ -550,6 +559,7 @@ internal fun BoxScope.CanvasViewportArtLayer(
 							dimmedAlphaMultiplier = dimUnselectedOpacity,
 							tintLayerIds = hoverTintLayerIds,
 							tintColor = hoverTintColor,
+							showUnmasked = showUnmasked,
 							sources = sourceImages,
 						)
 					}
@@ -811,7 +821,6 @@ internal fun BoxScope.CanvasViewportArtLayer(
 		// overlapping within a ghost do not darken it. Their GPU views keep their frames while the ghost stays.
 		val onion = onionFrame
 		if (snapshotGeometry == null && onion != null) {
-			val options = ArtworkOptions(visibleLayerIds = targetVisibleLayerIds, drawOrderOverrides = canvasState.drawOrderOverrides)
 			val model = onion.model
 			onion.ghosts.forEachIndexed { index, (ghost, ghostGeometry) ->
 				val before = ghost.offset < 0
@@ -826,9 +835,8 @@ internal fun BoxScope.CanvasViewportArtLayer(
 					viewport = viewport,
 					width = w,
 					height = h,
-					options = options,
+					options = ghostOptions,
 					editingPainter = editingPainter,
-					drawOrderOverrides = canvasState.drawOrderOverrides,
 					alpha = alpha,
 					tint = tint,
 				)
@@ -841,8 +849,7 @@ internal fun BoxScope.CanvasViewportArtLayer(
 				if (mode == CanvasMode.EDIT) activeEditPose else informationPose, null, transient = isTransientEditModel)
 			val ghost = simulationGhost.geometry(exported, simulationOverlay)
 			val simulatedLayers = simulationOverlay.positions.keys.mapTo(HashSet()) { model.rig.layerIdByDrawableId[it.raw] ?: it.raw }
-			val options = ArtworkOptions(visibleLayerIds = targetVisibleLayerIds.filterTo(HashSet()) { it in simulatedLayers },
-				drawOrderOverrides = canvasState.drawOrderOverrides)
+			val options = ghostOptions.copy(visibleLayerIds = targetVisibleLayerIds.filterTo(HashSet()) { it in simulatedLayers })
 			drawFadedRigGhost(
 				gpuReady = gpuReady,
 				awtWindow = awtWindow,
@@ -854,7 +861,6 @@ internal fun BoxScope.CanvasViewportArtLayer(
 				height = h,
 				options = options,
 				editingPainter = editingPainter,
-				drawOrderOverrides = canvasState.drawOrderOverrides,
 				alpha = SIMULATION_GHOST_ALPHA,
 			)
 		}
@@ -862,20 +868,17 @@ internal fun BoxScope.CanvasViewportArtLayer(
 		// Composite after rendering its parts so overlapping meshes do not darken the ghost.
 		if (snapshotGeometry != null && gpuReady) {
 			// The GPU frame is already one flattened layer, so fading the whole of it is the ghost.
-			val options = ArtworkOptions(visibleLayerIds = targetVisibleLayerIds, drawOrderOverrides = canvasState.drawOrderOverrides)
-			CanvasGpu.draw(awtWindow, ghostKey, listOf(IdentityKey(model.rig.puppet), IdentityKey(model.atlas), IdentityKey(snapshotGeometry), viewport, w, h, options)) {
-				ArtworkDrawList.buildPlan(model, snapshotGeometry, options).let { plan -> CanvasScene(w, h, viewport, model.toRenderSnapshot(), snapshotGeometry, plan.draws, nodes = plan.nodes) }
+			CanvasGpu.draw(awtWindow, ghostKey, listOf(IdentityKey(model.rig.puppet), IdentityKey(model.atlas), IdentityKey(snapshotGeometry), viewport, w, h, ghostOptions)) {
+				ArtworkDrawList.buildPlan(model, snapshotGeometry, ghostOptions).let { plan -> CanvasScene(w, h, viewport, model.toRenderSnapshot(), snapshotGeometry, plan.draws, nodes = plan.nodes) }
 			}?.let { drawGpuFrame(it, alpha = 0.6f) }
 		} else if (snapshotGeometry != null && editingPainter != null) drawIntoCanvas { target ->
-			val key = listOf(IdentityKey(editingPainter), IdentityKey(model), IdentityKey(snapshotGeometry), viewport, w, h,
-				targetVisibleLayerIds, canvasState.drawOrderOverrides)
+			val key = listOf(IdentityKey(editingPainter), IdentityKey(model), IdentityKey(snapshotGeometry), viewport, w, h, ghostOptions)
 			snapshotArtworkCache.draw(target.skiaCanvas, key, w, h) { recording ->
 				org.jetbrains.skia.Paint().use { fade ->
 					fade.setAlphaf(0.6f)
 					val saved = recording.saveLayer(org.jetbrains.skia.Rect.makeWH(w.toFloat(), h.toFloat()), fade)
 					try {
-						editingPainter.paint(recording, model, snapshotGeometry, viewport,
-							visibleLayerIds = targetVisibleLayerIds, drawOrderOverrides = canvasState.drawOrderOverrides)
+						editingPainter.paint(recording, model, snapshotGeometry, viewport, ghostOptions)
 					} finally { recording.restoreToCount(saved) }
 				}
 			}

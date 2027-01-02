@@ -97,6 +97,7 @@ internal object WorkspaceStateCodec {
             showReference = booleanOr(obj, "showReference", defaults.showReference),
             referenceLayersOver = booleanOr(obj, "referenceLayersOver", defaults.referenceLayersOver),
             densityHeatmap = booleanOr(obj, "densityHeatmap", defaults.densityHeatmap),
+            showUnmasked = booleanOr(obj, "showUnmasked", defaults.showUnmasked),
             simulationView = obj["simulationView"]?.jsonPrimitive?.contentOrNull?.let(SimulationView::parse) ?: defaults.simulationView,
             aids = decodeAids(obj["aids"] as? JsonObject, defaults.aids),
             focusMode = focusMode,
@@ -196,6 +197,7 @@ internal object WorkspaceStateCodec {
         if (!options.showReference) put("showReference", false)
         if (options.referenceLayersOver) put("referenceLayersOver", true)
         if (options.densityHeatmap) put("densityHeatmap", true)
+        if (options.showUnmasked) put("showUnmasked", true)
         if (options.simulationView != SimulationView.REFERENCE) put("simulationView", options.simulationView.jsonName)
         encodeAids(options.aids).takeIf { it.isNotEmpty() }?.let { put("aids", it) }
     }

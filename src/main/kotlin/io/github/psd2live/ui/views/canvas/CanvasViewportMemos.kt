@@ -263,9 +263,7 @@ internal class DrawnGeometryMemo {
 			(editGeometry != null || this.pose == pose)
 		) return cached
 		val evaluated = editGeometry ?: RigCanvasSupport.evaluate(model, pose, transient = transient)
-		val next = if (simulated == null) evaluated else evaluated.withWorldPositions(
-			evaluated.worldPositions + simulated.positions.filterKeys { it in evaluated.worldPositions },
-		)
+		val next = if (simulated == null) evaluated else evaluated.withMoved(simulated.positions)
 		puppet = model.rig.puppet
 		edit = editGeometry
 		this.pose = pose
@@ -284,7 +282,7 @@ internal class SimulationGhostMemo {
 	fun geometry(exported: RigDeformedGeometry, frame: SimulatedFrame): RigDeformedGeometry {
 		val cached = geometry
 		if (cached != null && this.exported === exported && this.frame === frame) return cached
-		val next = exported.withWorldPositions(exported.worldPositions + frame.positions.filterKeys { it in exported.worldPositions })
+		val next = exported.withMoved(frame.positions)
 		this.exported = exported
 		this.frame = frame
 		geometry = next

@@ -406,7 +406,9 @@ public interface FrameSession : AutoCloseable {
 
 /**
  * Evaluated geometry of a rig at one pose: mesh vertices in canvas pixels (y down), opacity and draw order, and
- * the multiply and screen colours (RGB) of the meshes that have them.
+ * the multiply and screen colours (RGB) of the meshes that have them. [inactive] are the meshes out of effect at the
+ * pose, which neither draw nor mask: outside the key range of their shape, of a deformer above them or of their part,
+ * or under a disabled bone. An evaluator may leave such a mesh out of [positions] instead.
  */
 public class PoseGeometry(
 	public val positions: Map<String, FloatArray>,
@@ -414,6 +416,7 @@ public class PoseGeometry(
 	public val drawOrder: Map<String, Float>,
 	public val multiplyColor: Map<String, FloatArray> = emptyMap(),
 	public val screenColor: Map<String, FloatArray> = emptyMap(),
+	public val inactive: Set<String> = emptySet(),
 )
 
 /**

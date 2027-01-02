@@ -97,6 +97,37 @@ fun PuppetModel.deformerSelfAndDescendants(id: DeformerId): Set<DeformerId> {
 	return collected
 }
 
+/** The drawables and slices that mask something but are hidden themselves, or under a hidden part. */
+fun PuppetModel.hiddenMaskIds(): Set<DrawableId> {
+	val masks = HashSet<DrawableId>()
+	drawables.forEach { masks += it.maskedBy }
+	surfaceSlices.forEach { masks += it.maskedBy }
+	fun collect(group: RenderGroup) {
+		group.composite?.let { masks += it.maskedBy }
+		for (child in group.children) if (child is RenderGroup) collect(child)
+	}
+	collect(renderRoot)
+	if (masks.isNotEmpty()) masks -= visibleDrawableIds()
+	return masks
+}
+
+/** The drawables and slices in guide (sketch) parts, which are there to draw after and stay out of the export. */
+fun PuppetModel.guideDrawableIds(): Set<DrawableId> {
+	if (parts.none { it.isSketch }) return emptySet()
+	val guides = HashSet<DrawableId>()
+	val guideParts = HashSet<PartId>()
+	fun collect(part: Part) {
+		if (!guideParts.add(part.id)) return
+		for (child in part.children) when (child) {
+			is OrgChild.Drawable -> guides += child.id
+			is OrgChild.Part -> partById[child.id]?.let(::collect)
+		}
+	}
+	parts.filter { it.isSketch }.forEach(::collect)
+	surfaceSlices.forEach { if (it.partId in guideParts) guides += it.id }
+	return guides
+}
+
 fun flattenedMasks(composite: PartComposite, subtrees: Map<PartId, List<DrawableId>>): List<DrawableId> {
 	if (composite.maskedByParts.isEmpty()) {
 		return composite.maskedBy

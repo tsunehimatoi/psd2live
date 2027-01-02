@@ -160,5 +160,6 @@ internal fun ArtworkDrawList.buildPlan(
     }
     val plan = RigCanvasSupport.groupedRenderPlan(puppet, geometry, order)
     val nodes = buildNodes(plan, puppet.drawables, pages, geometry, draws)
-    return ArtworkPlan(draws, nodes)
+    // Without nodes the renderer would draw the list flat, as for a model without groups.
+    return if (nodes.isEmpty()) ArtworkPlan.EMPTY else ArtworkPlan(draws, nodes)
 }

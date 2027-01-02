@@ -22,6 +22,7 @@ import io.github.psd2live.rig.model.ParameterId
 import io.github.psd2live.rig.model.PartId
 import io.github.psd2live.rig.model.PuppetModel
 import io.github.psd2live.rig.model.RenderGroup
+import io.github.psd2live.rig.model.guideDrawableIds
 
 /**
  * Backend-neutral per-pose deform inputs for one drawable - the cheap output of [preparePose]: which
@@ -42,6 +43,7 @@ class DrawableDeformInputs(
 	val screenColor: ColorRgb = ColorRgb.ScreenIdentity,
 	val blend: MeshBlendState? = null,
 	val influences: List<ResolvedInfluence> = emptyList(),
+	val inactive: Boolean = false,
 )
 
 /** Per-pose resolved attributes for one [SurfaceSlice] sharing [meshId]'s deformed vertex buffer. */
@@ -52,6 +54,7 @@ class SliceDeformInputs(
 	val opacity: Float,
 	val multiplyColor: ColorRgb = ColorRgb.MultiplyIdentity,
 	val screenColor: ColorRgb = ColorRgb.ScreenIdentity,
+	val inactive: Boolean = false,
 )
 
 /**
@@ -267,7 +270,7 @@ fun preparePose(
 		drawables.add(
 			DrawableDeformInputs(
 				drawable.id, corners, parentWorld, parentDeformerId != null,
-				ch.drawOrder, ch.opacity, ch.multiplyColor, ch.screenColor, blend, resolvedInfluences,
+				ch.drawOrder, ch.opacity, ch.multiplyColor, ch.screenColor, blend, resolvedInfluences, drawableInactive,
 			),
 		)
 	}
@@ -291,7 +294,7 @@ fun preparePose(
 				},
 				hostParentWorlds?.get(slice.meshId), sliceInactive,
 			)
-			out.add(SliceDeformInputs(slice.id, slice.meshId, ch.drawOrder, ch.opacity, ch.multiplyColor, ch.screenColor))
+			out.add(SliceDeformInputs(slice.id, slice.meshId, ch.drawOrder, ch.opacity, ch.multiplyColor, ch.screenColor, sliceInactive))
 		}
 	}
 	// Blend each group's (animated) part draw order, so the renderer can position whole groups per
@@ -408,6 +411,7 @@ fun applyCpuDeform(model: PuppetModel, inputs: PoseDeformInputs): DeformedGeomet
 	val opacities = HashMap<DrawableId, Float>(inputs.drawables.size)
 	val multiplyColors = HashMap<DrawableId, ColorRgb>()
 	val screenColors = HashMap<DrawableId, ColorRgb>()
+	val inactive = HashSet<DrawableId>()
 	for (drawableInputs in inputs.drawables) {
 		val corners = drawableInputs.corners ?: continue
 		// A parented mesh whose ancestor deformer is hidden produces no geometry (the cascade omitted it).
@@ -428,6 +432,7 @@ fun applyCpuDeform(model: PuppetModel, inputs: PoseDeformInputs): DeformedGeomet
 			)
 		drawOrders[drawableInputs.drawableId] = drawableInputs.drawOrder
 		opacities[drawableInputs.drawableId] = drawableInputs.opacity
+		if (drawableInputs.inactive) inactive += drawableInputs.drawableId
 		if (drawableInputs.multiplyColor != ColorRgb.MultiplyIdentity) multiplyColors[drawableInputs.drawableId] = drawableInputs.multiplyColor
 		if (drawableInputs.screenColor != ColorRgb.ScreenIdentity) screenColors[drawableInputs.drawableId] = drawableInputs.screenColor
 	}
@@ -436,9 +441,10 @@ fun applyCpuDeform(model: PuppetModel, inputs: PoseDeformInputs): DeformedGeomet
 		worldPositions[slice.sliceId] = hostPositions
 		drawOrders[slice.sliceId] = slice.drawOrder
 		opacities[slice.sliceId] = slice.opacity
+		if (slice.inactive) inactive += slice.sliceId
 		if (slice.multiplyColor != ColorRgb.MultiplyIdentity) multiplyColors[slice.sliceId] = slice.multiplyColor
 		if (slice.screenColor != ColorRgb.ScreenIdentity) screenColors[slice.sliceId] = slice.screenColor
 	}
 	return DeformedGeometry(worldPositions, drawOrders, opacities, multiplyColors, screenColors,
-		inputs.partDrawOrders, inputs.partCompositeStates)
+		inputs.partDrawOrders, inputs.partCompositeStates, inactive = inactive, guides = model.guideDrawableIds())
 }

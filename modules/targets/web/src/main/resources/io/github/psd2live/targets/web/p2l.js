@@ -14,9 +14,11 @@
 //   the layer with the group's opacity, multiply and screen colors, masks and blend modes.
 // - Masks retain their texture alpha. Overlapping masks combine by source-over, and inverted masks use
 //   the complement of the combined coverage. Coverage scales both premultiplied color and opacity.
+//   A mesh out of effect at the pose (P2L_MESH_INACTIVE) covers nothing.
 // Without layer framebuffers isolated groups draw as their meshes alone.
 
 const BLINK = 1, BREATH = 2, LOOK = 4, LIP_SYNC = 8;
+const MESH_INACTIVE = 128;
 
 const VERTEX = `
 attribute vec2 position;
@@ -1063,6 +1065,7 @@ export class P2LPlayer {
     this.blendFunction(0);
     this.use("mask");
     for (const mask of masks) {
+      if (this.rt.p2l_mesh_changes(this.rig, mask) & MESH_INACTIVE) continue;
       if (this.meshes[mask]?.culling) gl.enable(gl.CULL_FACE); else gl.disable(gl.CULL_FACE);
       this.drawMesh(mask);
     }
