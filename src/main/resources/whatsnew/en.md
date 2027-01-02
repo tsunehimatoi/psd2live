@@ -1,3 +1,16 @@
+## v4.2.0 · 2027-01-02
+
+### New Features & Architecture
+
+- **Immediate-Mode Single-Source State & Resident GPU Pipeline.** Unified pixel assets, scene state, and atlas layout onto one authoritative immediate-mode state, unified desktop rendering onto native OpenGL / Metal / Direct3D 12 backends, and migrated older projects cleanly on open.
+- **Full Imported-Model Mesh Editing & Painting.** Imported model meshes (`.cmo3`, etc.) now support canvas display, picking, persistent selection, on-demand atlas repacking, direct painting, and full MCP listing, querying, animation, and texture export.
+- **Runtime C ABI 1.9 & Canvas Mask Toggle.** Added full-matrix GPU drawing and host-ordered expression priorities in `p2l-runtime`, fixed restarting fading-out expressions, and added a canvas toggle to ignore clipping masks.
+
+### Fixes & Improvements
+
+- **Cross-Backend Clipping Mask & Visibility Parity.** Aligned clipping-mask rules across canvas, reference rasterizer, Rust GPU, Godot, and Web; initialized hierarchy visibility from source files, kept hidden folders/parts out of thumbnails and raw exports, and picked the frontmost mesh on equal draw order.
+- **Deformer Preservation & Stability Fixes.** Preserved deformer geometry and Bezier controls when unbinding the last parameter axis, and fixed `llvmpipe` MSAA edge remains and hierarchy CPU thumbnail scheduling races.
+
 ## v4.1.4 · 2026-12-27
 
 ### Fixes & Improvements

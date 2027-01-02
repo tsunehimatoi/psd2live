@@ -7,6 +7,21 @@
 
 Only changes a user can notice are recorded. Versions v1.4.2 and earlier are on [Releases](https://github.com/tsunehimatoi/psd2live/releases).
 
+## v4.2.0 · 2027-01-02
+
+### New Features & Architecture
+
+- **Immediate-Mode Single-Source State & Resident GPU Pipeline.** Unified pixel assets, scene state, and atlas layout onto one authoritative immediate-mode state, removing dual pixel pools and isolated edit session walls; hollow-aware atlas packing supports lossless 90° and free-angle placement, desktop rendering unifies onto native OpenGL / Metal / Direct3D 12 backends, and older projects migrate once explicitly on open.
+- **Full Imported-Model Mesh Editing & Painting.** Imported model meshes (`.cmo3`, etc.) can now be shown, picked, kept selected across edits, rendered individually or as a whole, repacked on demand (#118, thanks to @softsock), painted directly in place, and listed, queried, animated, or read/exported through MCP (thanks to @Des1re7).
+- **Runtime C ABI 1.9 (GPU Full-Matrix Draw & Expression Priorities).** Added `p2l_gpu_draw_rig_transform` for full-matrix GPU rig rendering and host-ordered expression priorities in `p2l-runtime`, preserved smooth weights when restarting a fading-out expression, and updated C# / Godot bindings and the bundled Web player (thanks to @Des1re7).
+- **Canvas Ignore-Clipping-Masks Option.** Added a canvas view toggle to ignore clipping masks while rigging or painting (thanks to @Des1re7).
+
+### Fixes & Improvements
+
+- **Cross-Backend Clipping Mask & Visibility Parity.** Aligned effective clipping-mask rules across the canvas, reference rasterizer, Rust GPU backends, Godot, and the Web player; hierarchy eyes now initialize from source-file visibility, hidden folders/parts cascade cleanly and stay out of thumbnails and raw exports, and equal draw-order picking selects the frontmost mesh (thanks to @Des1re7).
+- **Preserve Deformer Geometry When Unbinding Last Axis (#117).** Unbinding the final parameter axis, deleting keys, or removing a parameter now keeps deformer geometry and Bezier controls in place instead of snapping child meshes back (thanks to @softsock).
+- **Rendering, Thumbnail & Packaging Fixes.** Fixed MSAA edge remains on `llvmpipe`, hierarchy CPU thumbnail async scheduling races, standalone `gpu-d3d11` shader precompilation, SignPath Windows code signing integration, and WinGet `1.28.0` manifest compatibility.
+
 ## v4.1.4 · 2026-12-27
 
 ### Fixes & Improvements
