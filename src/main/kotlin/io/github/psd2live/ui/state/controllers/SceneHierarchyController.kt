@@ -394,7 +394,7 @@ internal class SceneHierarchyController(private val vm: PSD2LiveViewModel) {
 			}
 			return
 		}
-		val scope = current.previewModel?.let { CanvasVisibilityScope.of(it) }
+		val scope = current.previewModel?.let { CanvasVisibilityScope.of(it, current.documentLayerVisibility) }
 		val next = try {
 			CanvasVisibilityProcessor.apply(CanvasPresentation.capture(current).canvasVisibility(), intent, scope)
 		} catch (failure: IllegalArgumentException) {
