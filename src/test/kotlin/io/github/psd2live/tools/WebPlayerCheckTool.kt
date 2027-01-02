@@ -198,7 +198,8 @@ class WebPlayerCheckTool {
 			Mesh(q.id, q.id, null, blend = q.look.blend, alphaBlend = q.look.alpha, maskedBy = q.look.masks, invertMask = q.look.invert,
 				opacity = q.look.opacity, multiply = q.look.multiply, screen = q.look.screen, page = 0, visible = q.visible,
 				culling = q.culling, offsets = null, geometry = MeshGeometry(Floats.values(x0, y0, x1, y0, x0, y1, x1, y1),
-					Floats.values(u0, 0.5f, u1, 0.5f, u0, 0.5f, u1, 0.5f), Ints.values(0, 1, 2, 1, 3, 2)))
+					Floats.values(u0, 0.5f, u1, 0.5f, u0, 0.5f, u1, 0.5f),
+					if (q.culling) Ints.values(0, 2, 1, 1, 2, 3) else Ints.values(0, 1, 2, 1, 3, 2)))
 		}
 		val parts = ArrayList<Part>()
 		fun composite(g: Group) = Composite(g.look.blend, g.look.alpha, g.look.masks, g.maskParts, g.look.invert, g.look.opacity, g.look.multiply, g.look.screen)
@@ -225,7 +226,7 @@ class WebPlayerCheckTool {
 			var uncovered = 1f
 			for (id in masks) {
 				val q = byId.getValue(id)
-				// The fixture's winding faces back, so a mask with culling enabled contributes no coverage.
+				// Quads with culling on face back here, so they cover nothing.
 				if (q.culling || x !in q.x0 until q.x1 || y !in q.y0 until q.y1) continue
 				val alpha = if (q.block == rampBlock) {
 					val texel = (x + 0.5f - q.x0) * (alphaRamp.size - 1) / (q.x1 - q.x0)
