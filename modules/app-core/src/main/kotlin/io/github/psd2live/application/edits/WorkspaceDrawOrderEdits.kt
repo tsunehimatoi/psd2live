@@ -149,9 +149,7 @@ object WorkspaceDrawOrderSchemas {
         "target" to WorkspaceResultSchema.handle(),
         "order" to buildJsonObject { put("type", JsonArray(listOf(JsonPrimitive("integer"), JsonPrimitive("null")))); put("minimum", 0); put("maximum", 1000) },
     ))
-    val result = WorkspaceResultSchema.obj(WorkspaceResultSchema.identity + mapOf(
-        "applied" to WorkspaceResultSchema.constant(false), "changed" to WorkspaceResultSchema.array(WorkspaceResultSchema.handle(), 1, Int.MAX_VALUE)),
-        WorkspaceResultSchema.identity.keys)
+    val result = WorkspaceResultSchema.obj(WorkspaceAuthoringResultSchemas.compactFields, WorkspaceResultSchema.identity.keys)
 }
 
 fun registerDrawOrderOperations(registry: WorkspaceOperationRegistry, port: WorkspaceDocumentPort) {

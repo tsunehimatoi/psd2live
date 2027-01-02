@@ -48,11 +48,9 @@ object WorkspaceObjectSchemas {
 	), listOf("renames"))
 	val find = s.obj(findFields + mapOf("offset" to s.integer(0), "limit" to s.integer(1)), emptySet())
 
-	private val changed = s.array(s.handle(), 1, Int.MAX_VALUE)
-	private fun result(fields: Map<String, JsonObject>) =
-		s.obj(s.identity + mapOf("applied" to s.constant(false), "changed" to changed) + fields, s.identity.keys + fields.keys)
-	val pasteResult = s.obj(s.identity + mapOf("applied" to s.constant(false), "changed" to changed, "ids" to s.dictionary(s.handle()),
-		"paths" to s.dictionary(s.handle())), s.identity.keys + "ids")
+	private fun result(fields: Map<String, JsonObject>, optional: Map<String, JsonObject> = emptyMap()) =
+		s.obj(WorkspaceAuthoringResultSchemas.compactFields + fields + optional, s.identity.keys + fields.keys)
+	val pasteResult = result(mapOf("ids" to s.dictionary(s.handle())), optional = mapOf("paths" to s.dictionary(s.handle())))
 	val meshDuplicateResult = result(mapOf("targets" to s.array(s.obj(mapOf("target" to s.handle(), "vertices" to s.integer(3),
 		"outside" to s.integer(0))))))
 	val renameResult = result(mapOf("field" to s.choices("name", "id"), "renamed" to s.array(s.obj(mapOf("target" to s.handle(),

@@ -998,7 +998,7 @@ object WorkspaceRuntimeExtensionSchemas {
         else -> error("Unknown runtime extension operation: $operation")
     }
 
-    val mutationResult = s.obj(s.identity + mapOf("applied" to s.boolean(), "changed" to s.array(s.handle())), s.identity.keys)
+    val mutationResult = s.obj(WorkspaceAuthoringResultSchemas.compactFields + mapOf("applied" to s.boolean(), "changed" to s.array(s.handle())), s.identity.keys)
 
     val surfaceItem = s.obj(
         mapOf("id" to s.handle(), "mesh" to s.handle(), "present" to s.boolean(),
