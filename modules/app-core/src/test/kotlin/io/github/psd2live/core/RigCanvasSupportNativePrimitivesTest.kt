@@ -142,6 +142,42 @@ class RigCanvasSupportNativePrimitivesTest {
 		assertEquals(620f, gSlice.drawOrder[sliceId]!!, 1e-5f)
 	}
 
+	/** An edited deformer moves what hangs on it through bones and what follows it or them by weights. */
+	@Test
+	fun incrementalEvalFollowsAnEditedDeformerThroughBonesAndWeights() {
+		fun pivot(x: Float) = KeyformGrid(emptyList(), listOf(KeyformCell(intArrayOf(), RotationPivotForm(x, 0f, 0f, 1f))))
+		fun rotation(id: String, parent: String?, x: Float) =
+			Deformer.Rotation(DeformerId(id), id, parent?.let(::DeformerId), null, 0f, pivot(x))
+		fun skinned(source: InfluenceSource, mode: InfluenceBlendMode) = listOf(DeformInfluence(source, FloatArray(4) { 1f }, mode))
+		val drawables = (0 until 12).map { i ->
+			Drawable(
+				id = DrawableId("mesh_$i"), name = "Mesh $i", blendMode = BlendMode.Normal, maskedBy = emptyList(),
+				parentDeformerId = when (i) { 0 -> DeformerId("top"); 1 -> DeformerId("bone"); 2 -> DeformerId("low"); else -> null },
+				mesh = quadMesh(i * 50f), geometryGrid = null, texturePage = 0,
+				influences = when (i) {
+					3 -> skinned(InfluenceSource.Bone(BoneId("bone")), InfluenceBlendMode.SKIN_LBS)
+					4 -> skinned(InfluenceSource.DeformerChain(DeformerId("top")), InfluenceBlendMode.WEIGHTED_SUM)
+					else -> emptyList()
+				},
+			)
+		}
+		val before = PuppetModel(
+			parameters = emptyList(), parts = emptyList(), deformers = listOf(rotation("top", null, 0f), rotation("low", "bone", 0f)),
+			bones = listOf(Bone(BoneId("bone"), "Bone", parent = "top", length = 40f)), drawables = drawables,
+			rootChildren = drawables.map { OrgChild.Drawable(it.id) }, rootPartId = null, canvasWidth = 500f, canvasHeight = 500f,
+		).withDerivedRenderRoot()
+		val g0 = RigCanvasSupport.evaluate(previewOf(before), emptyMap(), transient = true)
+		val after = before.copy(deformers = listOf(rotation("top", null, 30f), before.deformers[1]))
+		val g1 = RigCanvasSupport.evaluate(previewOf(after), emptyMap(), transient = true)
+		val exact = RigCanvasSupport.evaluateExact(previewOf(after), emptyMap())
+
+		for (drawable in drawables) {
+			assertArrayEquals(exact.worldPositions[drawable.id], g1.worldPositions[drawable.id], 1e-4f, drawable.id.raw)
+		}
+		assertTrue((0..2).all { g1.worldPositions.getValue(drawables[it].id)[0] != g0.worldPositions.getValue(drawables[it].id)[0] }, "The edit moves the meshes")
+		assertSame(g0.worldPositions[drawables[7].id], g1.worldPositions[drawables[7].id], "An untouched mesh keeps its array")
+	}
+
 	@Test
 	fun incrementalEvalRefreshesSurfaceSlicesWhenHostDrawableChanges() {
 		val hostId = DrawableId("mesh_1")

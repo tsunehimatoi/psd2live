@@ -20,6 +20,7 @@ import io.github.psd2live.rig.model.Deformer
 import io.github.psd2live.rig.model.Drawable
 import io.github.psd2live.rig.model.DrawableId
 import io.github.psd2live.rig.model.DrawableMesh
+import io.github.psd2live.rig.model.InfluenceSource
 import io.github.psd2live.rig.model.ParameterId
 import io.github.psd2live.rig.model.PuppetModel
 import io.github.psd2live.rig.model.RenderGroup
@@ -155,26 +156,33 @@ object RigCanvasSupport {
 		// A drawable that has just become a mask has no mask positions in the previous geometry yet.
 		val hiddenMaskIds = puppet.hiddenMaskIds()
 		if (hiddenMaskIds != prev.hiddenMaskIds) return null
-		val dirtyDeformers = HashSet<io.github.psd2live.rig.model.DeformerId>()
+		// Deformers and bones, by raw ID: they hang on each other, so a change passes down through both.
+		val dirtyTransforms = HashSet<String>()
 		if (puppet.deformers !== prev.puppet.deformers) {
 			val prevDefs = prev.puppet.deformers
 			for (i in puppet.deformers.indices) {
 				val def = puppet.deformers[i]
 				val old = if (prevDefs[i].id == def.id) prevDefs[i] else prev.deformersById[def.id] ?: return null
 				if (def.parent != old.parent) return null
-				if (def !== old) dirtyDeformers += def.id
+				if (def !== old) dirtyTransforms += def.id.raw
 			}
-			if (dirtyDeformers.isNotEmpty()) {
+			if (dirtyTransforms.isNotEmpty()) {
 				var expanded = true
 				while (expanded) {
 					expanded = false
 					for (def in puppet.deformers) {
-						val p = def.parent
-						if (p != null && p in dirtyDeformers && dirtyDeformers.add(def.id)) {
-							expanded = true
-						}
+						if (def.parent?.raw in dirtyTransforms && dirtyTransforms.add(def.id.raw)) expanded = true
+					}
+					for (bone in puppet.bones) {
+						if (bone.parent in dirtyTransforms && dirtyTransforms.add(bone.id.raw)) expanded = true
 					}
 				}
+			}
+		}
+		fun follows(drawable: Drawable): Boolean = drawable.parentDeformerId?.raw in dirtyTransforms || drawable.influences.any {
+			when (val source = it.source) {
+				is InfluenceSource.Bone -> source.boneId.raw in dirtyTransforms
+				is InfluenceSource.DeformerChain -> source.deformerId?.raw in dirtyTransforms
 			}
 		}
 		val dirtyIds = HashSet<DrawableId>()
@@ -182,7 +190,7 @@ object RigCanvasSupport {
 		for (i in puppet.drawables.indices) {
 			val d = puppet.drawables[i]
 			val old = if (prevDrawables[i].id == d.id) prevDrawables[i] else prev.drawablesById[d.id] ?: return null
-			if (d !== old || (d.parentDeformerId != null && d.parentDeformerId in dirtyDeformers)) {
+			if (d !== old || (dirtyTransforms.isNotEmpty() && follows(d))) {
 				dirtyIds += d.id
 			}
 		}
